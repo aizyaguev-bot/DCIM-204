@@ -22,7 +22,7 @@ WebSocket:
   FastAPI's WebSocket endpoint tunnels them through to the device.
 """
 
-import asyncio, re, ssl, logging, html, inspect
+import asyncio, json, re, ssl, logging, html, inspect
 from urllib.parse import urlencode
 import httpx
 import websockets
@@ -49,6 +49,19 @@ STRIP_RESP_HEADERS = frozenset({
     "transfer-encoding",
     "connection",
     "keep-alive",
+})
+
+# In legacy mode the browser's Authorization carries the shared site password. It, the site's
+# CSRF token and the client-address headers (plus every x-forwarded-*) never reach a device.
+STRIP_REQ_HEADERS = frozenset({
+    "host",
+    "connection",
+    "transfer-encoding",
+    "cookie",
+    "authorization",
+    "proxy-authorization",
+    "x-dcim-csrf",
+    "forwarded",
 })
 
 # SSL context that ignores self-signed certs
@@ -122,7 +135,7 @@ def _norm_location(location: str, dev_ip: str, device_id: str) -> str:
 _OVERRIDE_TMPL = (
     '<script>\n'
     '(function(){\n'
-    '  var KI="%(kvm_ip)s",P="%(proxy)s",O=window.location;\n'
+    '  var KI=%(kvm_ip)s,P=%(proxy)s,O=window.location;\n'
     '  try{Object.defineProperty(window,"location",{configurable:true,get:function(){\n'
     '    return new Proxy(O,{get:function(t,p){\n'
     '      if(p==="hostname"||p==="host")return KI;\n'
@@ -157,6 +170,14 @@ _OVERRIDE_TMPL = (
 )
 
 
+def _override_script(kvm_ip: str, proxy: str) -> str:
+    """Values go in as JSON string literals with <, > and & escaped, so they can end neither
+    the JavaScript string nor the surrounding <script> element."""
+    def literal(value: str) -> str:
+        return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return _OVERRIDE_TMPL % {"kvm_ip": literal(kvm_ip), "proxy": literal(proxy)}
+
+
 def _rewrite(text: str, device_id: str, dev_ip: str, inject_head: str = "") -> str:
     """Rewrite all URLs that reference the KVM device to go through our proxy."""
     proxy = f"/api/kvms/{device_id}/proxy"
@@ -168,22 +189,24 @@ def _rewrite(text: str, device_id: str, dev_ip: str, inject_head: str = "") -> s
     # Normalize :443 in absolute URLs
     text = text.replace(f"https://{dev_ip}:443/", f"https://{dev_ip}/")
 
+    # The original quote is kept: these attributes also occur inside JS strings (jQuery builds
+    # `"<a href='/a'>"`), where switching quotes would end the string and break the script.
     # Absolute https://ip/... URLs in HTML attributes (href, src, action, frame src)
     text = re.sub(
-        rf'(href|src|action|data-src)=["\']https?://{re.escape(dev_ip)}(/[^"\']*)["\']',
-        lambda m: f'{m.group(1)}="{proxy}{m.group(2)}"',
+        rf'(href|src|action|data-src)=(["\'])https?://{re.escape(dev_ip)}(/[^"\']*)\2',
+        lambda m: f'{m.group(1)}={m.group(2)}{proxy}{m.group(3)}{m.group(2)}',
         text,
     )
     # Root-relative paths /some/path in HTML attributes
     text = re.sub(
-        r'(href|src|action|data-src)=["\'](/(?!api/)[^"\']*)["\']',
-        lambda m: f'{m.group(1)}="{proxy}{m.group(2)}"',
+        r'(href|src|action|data-src)=(["\'])(/(?!api/)[^"\']*)\2',
+        lambda m: f'{m.group(1)}={m.group(2)}{proxy}{m.group(3)}{m.group(2)}',
         text,
     )
     # WebSocket URLs in JS
     text = re.sub(
-        rf'["\']wss?://{re.escape(dev_ip)}(/[^"\']*)["\']',
-        lambda m: f'"{proxy}/ws{m.group(1)}"',
+        rf'(["\'])wss?://{re.escape(dev_ip)}(/[^"\']*)\1',
+        lambda m: f'{m.group(1)}{proxy}/ws{m.group(2)}{m.group(1)}',
         text,
     )
     # JS strings with absolute paths for known KVM paths
@@ -364,7 +387,7 @@ async def kvm_proxy(
 
         fwd_headers = {
             k: v for k, v in request.headers.items()
-            if k.lower() not in ("host", "connection", "transfer-encoding", "cookie")
+            if k.lower() not in STRIP_REQ_HEADERS and not k.lower().startswith("x-forwarded-")
         }
         if device_id in _sessions:
             fwd_headers["Cookie"] = _sessions[device_id]
@@ -420,10 +443,7 @@ async def kvm_proxy(
                 text = content.decode("utf-8", errors="replace")
                 inject = ""
                 if "text/html" in ct:
-                    inject = _OVERRIDE_TMPL % {
-                        "kvm_ip": dev.ip,
-                        "proxy": f"/api/kvms/{device_id}/proxy",
-                    }
+                    inject = _override_script(dev.ip, f"/api/kvms/{device_id}/proxy")
                 text = _rewrite(text, device_id, dev.ip, inject_head=inject)
                 content = text.encode("utf-8")
                 resp_headers.pop("etag", None)

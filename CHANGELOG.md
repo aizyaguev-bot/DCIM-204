@@ -2,6 +2,130 @@
 
 ---
 
+## Unreleased — Remote PXE install
+
+### Added
+- **Remote install** for Operator and Admin accounts. Choose a computer from its
+  live KVM port label, reboot it, pick the network boot entry and the install
+  profile, and review the `inst.repo` / `inst.ks` host change before the
+  installer starts. Reboot and install each ask for the operator password.
+  If an install may already have started, that computer stays blocked until an
+  Admin acknowledges it. Leaving the page cancels a job that was never started,
+  so it does not keep the computer blocked.
+- With `PXE_DRIVER=raritan`, an allowlisted computer is driven through its
+  Raritan JavaScript console. That path stays unavailable until the console
+  browser and a screen reader are installed, and it does not send the install
+  key unless the edited line on screen matches the review.
+
+### Changed
+- With user accounts enabled, the 3D twin's lab data needs a signed-in session.
+  Without one, the twin shows "Sign in required" with a link to Lab Manager, so
+  a wall screen showing the twin must stay signed in (a Viewer account is enough).
+- With user accounts enabled, replacing all owners at once (`PUT /api/opt-owners`)
+  is Admin-only. Setting the owner of a single asset, which the app and the twin
+  use, is unchanged.
+
+### Fixed
+- Outlet power errors showed raw server output such as `409: {"detail": …}`.
+  They now show the server's message.
+- 3D twin: moving equipment could overwrite layout changes saved meanwhile in
+  another session, and a failed save could still say "saved in Lab Manager".
+  A move now starts from the latest saved layout and shows the server's message
+  when it fails.
+- 3D twin: text from the saved twin data and rack item IDs could run script in
+  the page. It is now always shown as plain text.
+- 3D twin: after a session expired, the twin kept showing "Live" with frozen
+  data. It now shows "Signed out", stops polling, and reconnects after sign-in.
+- 3D twin: a KVM that answers but fails to sign in was shown as active. It now
+  shows the sign-in error and appears under Attention.
+- 3D twin: owners of live Lab Manager equipment could not be changed in the
+  twin, and rack items showed no owner. The twin now shows and saves owners in
+  Lab Manager.
+- 3D twin: Power On and Cycle stayed available for outlets of a PDU in
+  maintenance, and power errors showed raw server output. They are now disabled
+  with the reason, and errors show the server's message.
+- 3D twin: Viewer accounts saw outlet power buttons, could change the rack
+  mapping locally, and saw a "Save to server" button that the server refuses.
+  These controls are now hidden for Viewers.
+- 3D twin: unsaved input in the editor was lost when live data refreshed, and
+  the kiosk Attention list jumped back to the top on every refresh.
+- KVM console: requests forwarded to the KVM no longer include Lab Manager's own
+  sign-in, CSRF or forwarding headers, and device values written into the
+  console page are encoded so they cannot run script.
+- A CSRF header with non-ASCII characters caused a server error. It is now
+  refused with 403.
+
+### Notes
+- Remote install stays off until `PXE_ENABLED` is set. The default driver is
+  simulated and does not open a KVM, switch a PDU outlet, or reboot a computer.
+- The live KVM regression tests in `backend/tests/test_kvm_regression.py` run
+  only when `DCIM_LIVE_KVM_TESTS=1` and `DCIM_TEST_BASE_URL` are set. They no
+  longer read `.env` or assume `localhost:8000`.
+
+---
+
+## v2.37.1 — 2026-10-14 — KVM console fix
+
+### Fixed
+- The KVM console opened as a white page. The proxy changed single quotes to
+  double quotes inside the KVM's own scripts, which broke jQuery. Rewritten
+  links now keep their original quotes.
+- With user accounts enabled, the console's live connection (WebSocket) was
+  always refused because `ws://` was compared with the browser's `http://`
+  origin. Same-site connections are accepted again; other sites are still
+  refused.
+- With user accounts enabled, the KVM web client's own requests were refused
+  for a missing CSRF header that it cannot send. Requests through the KVM
+  proxy now need an Operator session and a same-site `Origin` header instead.
+
+---
+
+## v2.37.0 — 2026-10-13 — PDU maintenance mode, KVM fixes and twin daily-tracking view
+
+### Added
+- **What's new** window: after an update, each browser shows once the changelog
+  sections added since the version it last saw, with a link to the full
+  Changelog tab.
+- Power tab **Maintenance** column. "Turn off all outlets" puts a PDU in
+  maintenance mode. It asks for a reason and the user's password, or the shared
+  Lab Manager password in legacy mode, and records which outlets were on.
+  "Restore power" switches exactly those outlets back on. Every shutdown,
+  restore and wrong-password attempt is kept in a maintenance log, and the last
+  15 entries are shown in the column. API: `GET /api/pdus/maintenance`,
+  `POST /api/pdus/{id}/maintenance/shutdown`, `POST /api/pdus/{id}/maintenance/restore`.
+- While a PDU is in maintenance, outlet on/cycle requests return 409 and are
+  disabled in the PDU card and the detail page. Changing its IP or kind, or
+  deleting it, also returns 409.
+- Wrong maintenance passwords are throttled separately from login
+  (10 failures per 5 minutes; 429 with `Retry-After`).
+- 3D twin: an **Attention** tab and a kiosk dock list leaks, unreachable PDUs
+  and KVMs, high temperature, high rack load, OPTs that are off, in an unknown
+  state or missing from the DCIM labels, auto-placed or unplaced items,
+  unmapped racks and equipment not scanned for over 30 days, sorted by
+  severity. Clicking an entry focuses its rack or item. Identity shows when the
+  device was last seen and how many trackers it has. Heat is off by default and
+  remembered per browser. Refreshes keep the panel scroll position and any
+  open edit.
+
+### Fixed
+- Restoring a PDU from maintenance only counts outlets that the PDU reports as
+  on. Outlets missing from the status reading stay on the restore list instead
+  of ending maintenance mode while still off.
+- KVM ports marked in use on LX II and other units without live port status
+  no longer lose the mark after two minutes. The mark stays until Mark free
+  or expiry.
+- A KVM that rejects the saved credentials now reports "Device API
+  authentication failed" instead of appearing online with generic ports, and
+  stops after the first refused sign-in.
+- 3D twin labels, search results and inventory rows escape device names.
+
+### Notes
+- Maintenance mode is not a physical lockout. Disconnect power physically
+  before hands-on work. Without accounts and without `LAB_MANAGER_PASSWORD`,
+  maintenance actions are disabled.
+
+---
+
 ## Unreleased — Unknown power readings and VM operations tools
 
 ### Added

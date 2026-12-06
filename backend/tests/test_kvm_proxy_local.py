@@ -78,7 +78,7 @@ async def test_html_rewrite_removes_compression_headers_and_keeps_device_cookie_
 def test_injected_websocket_urls_are_proxied_once_and_keep_subprotocols():
     node = shutil.which("node")
     assert node, "Node.js is needed to test the real injected browser script"
-    js = (proxy._OVERRIDE_TMPL % {"kvm_ip":"192.0.2.15","proxy":"/api/kvms/test/proxy"})
+    js = proxy._override_script("192.0.2.15","/api/kvms/test/proxy")
     js = js.removeprefix("<script>\n").removesuffix("</script>")
     harness = '''
 const calls=[];const location={protocol:'http:',host:'ftlab:8000',origin:'http://ftlab:8000',href:'http://ftlab:8000/api/kvms/test/proxy/jsclient/Client.asp'};
@@ -91,6 +91,19 @@ console.log(JSON.stringify(calls));
     result = subprocess.run([node,"-e",harness],capture_output=True,text=True,check=True,timeout=10)
     calls = json.loads(result.stdout)
     assert calls == [["ws://ftlab:8000/api/kvms/test/proxy/ws/stream?q=1",["binary"]]]*4
+
+
+def test_rewrite_keeps_quotes_so_scripts_stay_valid():
+    jquery = 'a.innerHTML="  <link/><table></table><a href=\'/a\'>a</a><input type=\'checkbox\'/>";var s=\'wss://192.0.2.15/x\';'
+    out = proxy._rewrite(jquery, "k1", "192.0.2.15")
+    assert out == ('a.innerHTML="  <link/><table></table><a href=\'/api/kvms/k1/proxy/a\'>a</a><input type=\'checkbox\'/>";'
+                   'var s=\'/api/kvms/k1/proxy/ws/x\';')
+    html = '<img src="/img/a.png"><a href=\'https://192.0.2.15/home.asp\'>h</a><script src="/api/x.js"></script>'
+    assert proxy._rewrite(html, "k1", "192.0.2.15") == (
+        '<img src="/api/kvms/k1/proxy/img/a.png"><a href=\'/api/kvms/k1/proxy/home.asp\'>h</a><script src="/api/x.js"></script>')
+    node = shutil.which("node")
+    assert node, "Node.js is needed to syntax-check the rewritten script"
+    subprocess.run([node, "-e", f"new Function({json.dumps(out)})"], check=True, capture_output=True, timeout=10)
 
 
 async def test_ws_relays_binary_and_text_and_cancels_when_client_disconnects(kvm, monkeypatch):

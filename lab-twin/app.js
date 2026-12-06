@@ -20,6 +20,12 @@
   const CABLE_COLORS = ['#d92b2b', '#d92b2b', '#1a1a1a', '#d92b2b', '#22c1a6', '#d92b2b', '#f4f4f5'];
   const EQUIP_LABEL = { switch: 'Switch', computer: 'Computer', patchpanel: 'Patch Panel', cable: 'Cable Mgmt', pdu: 'PDU', kvm: 'KVM', ups: 'UPS', blank: 'Blank Panel', other: 'Other' };
   const POLL_MS = 15000;
+  // attention list: severity:kind priority (computeAttention sorts by this, then by setup)
+  const SEVERITIES = ['crit', 'warn', 'info'];
+  const SEV_LABEL = { crit: 'Critical', warn: 'Warning', info: 'Info' };
+  const SEV_COLOR = { crit: '#f43f5e', warn: '#fbbf24', info: '#38bdf8' };
+  const ATTN_ORDER = ['crit:leak', 'crit:pdu-down', 'crit:load', 'crit:temp', 'warn:opt-off', 'warn:opt-unknown', 'warn:kvm-down', 'warn:kvm-error', 'warn:load', 'warn:temp', 'warn:unplaced', 'warn:unmapped-rack', 'warn:not-in-dcim', 'info:offline', 'info:stale', 'info:auto-u', 'info:mapping'];
+  const STALE_DAYS = 30, ATTN_TEMP_CRIT = 30, ATTN_TEMP_WARN = 27, ATTN_LOAD_CRIT = 0.95, ATTN_LOAD_WARN = 0.8;
 
   const LS = {
     get(k, d) { try { const v = JSON.parse(localStorage.getItem('twin.' + k)); return v == null ? d : v; } catch { return d; } },
@@ -37,7 +43,8 @@
     settings: LS.get('settings', { url: '', pass: '', poll: true }),
     live: { connected: false, devices: [], engineers: [], pdu: {}, kvm: {}, rackSlots: {}, rackOrder: {}, sw: {}, owners: {}, rackItems: {}, chillers: null, rackOverrides: {}, error: null, timer: null },
     labelMode: 'setups', wallsVisible: true, zonesVisible: true,
-    heat: LS.get('heat', true), embed: /[?&]embed=1/.test(location.search), editMode: false, kiosk: LS.get('kiosk', false) || /[?&]kiosk=1/.test(location.search), moveItem: null, lastInput: performance.now(),
+    attention: [], attnFilter: LS.get('attnFilter', 'all'), attnDockCollapsed: LS.get('attnDockCollapsed', false), attnDockAll: false, detailStale: false, detailEdited: false, labelHover: null,
+    heat: LS.get('heat', false), embed: /[?&]embed=1/.test(location.search), editMode: false, kiosk: LS.get('kiosk', false) || /[?&]kiosk=1/.test(location.search), moveItem: null, lastInput: performance.now(),
     model: null,              // computed effective model (setups, shelves, items)
     tween: null,
   };
@@ -118,6 +125,7 @@
   function resize() {
     const vp = $('#viewport'); const w = Math.max(1, vp.clientWidth), h = Math.max(1, vp.clientHeight);
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    placeAttnDock();
   }
   window.addEventListener('resize', () => { cancelNavigation(); resize(); });
   const viewportObserver = new ResizeObserver(resize); viewportObserver.observe($('#viewport'));
@@ -193,7 +201,7 @@
       if (low) m.material = mat('#cbb994', { rough: .8, opacity: .5, unique: true });
       wallsGroup.add(m); wallsGroup.add(edges(m, low ? '#f43f5e' : '#a8977a', low));
       const rec = reg({ id: dr.id, cat: 'structure', def: dr, group: m, meshes: [m], edges: [], status: 'active', conf: dr.confidence, zone: null, anchor: new THREE.Vector3(m.position.x, dr.height + 0.05, m.position.z) });
-      makeLabel(rec, 'item' + (low ? ' low' : ''), `${dr.id}<small>door${low ? ' — verify' : ''}</small>`);
+      makeLabel(rec, 'item' + (low ? ' low' : ''), `${esc(dr.id)}<small>door${low ? ' — verify' : ''}</small>`);
     });
     // windows
     (d.structure.windows || []).forEach(wn => {
@@ -203,7 +211,7 @@
                     : box(wn.width, wn.height, 0.1, glass, wn.pos[0] + wn.width / 2, wn.sill + wn.height / 2, wn.pos[1]);
       wallsGroup.add(m); wallsGroup.add(edges(m, '#7dd3fc', wn.confidence === 'low'));
       const rec = reg({ id: wn.id, cat: 'structure', def: wn, group: m, meshes: [m], edges: [], status: 'active', conf: wn.confidence, zone: null, anchor: new THREE.Vector3(m.position.x, wn.sill + wn.height + 0.05, m.position.z) });
-      makeLabel(rec, 'item', `${wn.id}<small>window</small>`);
+      makeLabel(rec, 'item', `${esc(wn.id)}<small>window</small>`);
     });
     // pillar
     (d.structure.pillars || []).forEach(p => {
@@ -211,14 +219,14 @@
       const m = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, H, 32), mat('#7c7c86', { opacity: .55, unique: true })); m.position.set(cx, H / 2, cz);
       wallsGroup.add(m);
       const rec = reg({ id: p.id, cat: 'structure', def: p, group: m, meshes: [m], edges: [], status: 'active', conf: p.confidence, zone: null, anchor: new THREE.Vector3(cx, H * 0.75, cz) });
-      makeLabel(rec, 'item', `${p.id}<small>column</small>`);
+      makeLabel(rec, 'item', `${esc(p.id)}<small>column</small>`);
     });
     // fixtures (E-stop)
     (d.structure.fixtures || []).forEach(f => {
       const m = box(0.06, 0.1, 0.1, mat('#ef4444', { emissive: '#ef4444', emissiveIntensity: .4 }), f.pos[0] + 0.04, f.height, f.pos[1]);
       wallsGroup.add(m);
       const rec = reg({ id: f.id, cat: 'structure', def: f, group: m, meshes: [m], edges: [], status: 'active', conf: f.confidence, zone: null, anchor: new THREE.Vector3(f.pos[0] + 0.1, f.height + 0.1, f.pos[1]) });
-      makeLabel(rec, 'item', `${f.id}<small>emergency stop</small>`);
+      makeLabel(rec, 'item', `${esc(f.id)}<small>emergency stop</small>`);
     });
     // ceiling lights
     (d.structure.ceilingLights || []).forEach(([x, z]) => {
@@ -231,7 +239,7 @@
       m.renderOrder = 1; zonesGroup.add(m);
       const e = setEdgeOp(edges(m, zn.color, zn.confidence === 'low'), .55); zonesGroup.add(e);
       const rec = reg({ id: zn.id, cat: 'zone', def: zn, group: m, meshes: [m], edges: [e], status: 'active', conf: zn.confidence, zone: zn.id, anchor: new THREE.Vector3((x1 + x2) / 2, 0.02, (z1 + z2) / 2) });
-      makeLabel(rec, 'zone', `<span style="color:${zn.color}">${zn.id}</span>`);
+      makeLabel(rec, 'zone', `<span style="color:${esc(zn.color)}">${esc(zn.id)}</span>`);
     });
   }
 
@@ -258,11 +266,18 @@
     const e = setEdgeOp(edges(env, col), .5); g.add(e); eds.push(e);
     staticGroup.add(g); g.updateMatrixWorld(true);
     const rec = reg({ id: su.id, cat: 'setup', def: su, group: g, meshes, edges: eds, status, conf: su.confidence, zone: su.zone, setup: su.id, anchor: localToWorld(g, 0, h + 0.12, 0), tpl });
-    makeLabel(rec, 'setup', `<span class="lp" style="background:${col}"></span>${su.id}<small>${dcimRackOf(su) || 'no DCIM rack'} · ${su.name.split('—')[0].trim()}</small>`);
-    // floating telemetry card (power / voltage / current / capacity / temp / humidity / leak) — filled by updateTelemetry()
+    makeLabel(rec, 'setup', `<span class="lp" style="background:${col}"></span>${esc(su.id)}<small>${esc(dcimRackOf(su) || 'no DCIM rack')} · ${esc(su.name.split('—')[0].trim())}</small><span class="lt"></span>`);
+    rec.labelTel = rec.label.querySelector('.lt');
+    rec.label.addEventListener('mouseenter', () => { S.labelHover = su.id; });
+    rec.label.addEventListener('mouseleave', () => { if (S.labelHover === su.id) S.labelHover = null; });
+    // full telemetry card (power / voltage / current / capacity / temp / humidity / leak) — filled by updateTelemetry();
+    // shown only for the selected / hovered rack or with Heat on (the compact kW · A line lives in the setup label)
     const tel = document.createElement('div'); tel.className = 'telem'; tel.dataset.id = su.id; tel.innerHTML = '<span class="t-muted">no live data</span>';
     tel.addEventListener('click', e => { e.stopPropagation(); select(su.id, { fly: true }); }); labelsLayer.appendChild(tel);
     rec.telem = tel; rec.telemAnchor = localToWorld(g, 0, h + 0.55, 0);
+    // attention badge on the rack front (DOM only, never pickable) — filled by renderAttention(), placed by updateLabels()
+    const attnEl = document.createElement('div'); attnEl.className = 'attn-badge'; attnEl.dataset.id = su.id; attnEl.setAttribute('aria-hidden', 'true'); attnEl.style.display = 'none'; labelsLayer.appendChild(attnEl);
+    rec.attnEl = attnEl; rec.attnN = 0; rec.attnAnchor = localToWorld(g, dd / 2 + 0.02, h - 0.18, 0);
     // heat-map patch under the rack + leak ring (hidden until live data / toggle)
     const patch = box(dd + 0.3, 0.012, w + 0.3, mat('#22c55e', { opacity: .45, unique: true, rough: 1, emissive: '#22c55e', emissiveIntensity: .35 }), 0, 0.012, 0); patch.visible = false; g.add(patch); rec.heatPatch = patch;
     const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(dd, w) * 0.55, Math.max(dd, w) * 0.62, 48), new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: .8, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false; g.add(ring); rec.leakRing = ring;
@@ -282,7 +297,7 @@
       const nextY = nextLv ? shelfLevels[nextLv - 1] : h - p; const sh0 = y + 0.01, sh1 = nextY - st - 0.01;
       const slot = box(dd - 2 * p - 0.02, Math.max(0.1, sh1 - sh0), w - 2 * p - 0.02, mat('#22d3ee', { opacity: .22, unique: true, emissive: '#22d3ee', emissiveIntensity: .5, rough: 1 }), 0, (sh0 + sh1) / 2, 0);
       slot.material.depthWrite = false; slot.visible = false; slot.userData.id = sh.id; slot.userData.slot = true; g.add(slot); S.pickables.push(slot); srec.slot = slot;
-      makeLabel(srec, 'shelf', `${sh.id}<small>L${sh.level}</small>`);
+      makeLabel(srec, 'shelf', `${esc(sh.id)}<small>L${esc(sh.level)}</small>`);
     });
     return rec;
   }
@@ -300,7 +315,7 @@
     const e = setEdgeOp(edges(env, col), .55); g.add(e);
     staticGroup.add(g); g.updateMatrixWorld(true);
     const rec = reg({ id: sd.id, cat: 'storage', def: sd, group: g, meshes, edges: [e], status, conf: sd.confidence, zone: sd.zone, anchor: localToWorld(g, 0, h + 0.12, 0), trayY, tpl });
-    makeLabel(rec, 'storage', `<span class="lp" style="background:${col}"></span>${sd.id}<small>${sd.name}</small>`);
+    makeLabel(rec, 'storage', `<span class="lp" style="background:${col}"></span>${esc(sd.id)}<small>${esc(sd.name)}</small>`);
     return rec;
   }
 
@@ -312,12 +327,12 @@
     const seam = box(0.005, h - 0.1, 0.01, mat('#3f3f46'), 0, h / 2, dd / 2 + 0.005); g.add(seam);
     staticGroup.add(g); g.updateMatrixWorld(true);
     const rec = reg({ id: sd.id, cat: 'storage', def: sd, group: g, meshes: [m], edges: [e], status, conf: sd.confidence, zone: sd.zone, anchor: localToWorld(g, 0, h + 0.12, 0) });
-    makeLabel(rec, 'storage', `<span class="lp" style="background:${col}"></span>${sd.id}<small>${sd.name}</small>`);
+    makeLabel(rec, 'storage', `<span class="lp" style="background:${col}"></span>${esc(sd.id)}<small>${esc(sd.name)}</small>`);
     return rec;
   }
 
   // ───────────────────────────────────────────────────────────── items
-  function buildItems() {
+  function buildItems(opts = {}) {
     // remove previous item recs
     for (const [id, r] of [...S.recs]) if (r.cat === 'item') { if (r.label) r.label.remove(); S.recs.delete(id); }
     S.pickables = S.pickables.filter(m => { const r = S.recs.get(m.userData.id); return !!r; });
@@ -466,11 +481,12 @@
       const rec = reg({ id: it.id, cat: 'item', def: it, item: it, group: g, meshes, edges: eds, status, conf: it.confidence, pconf, zone: it.zone || null, setup: it.setup || null, shelf: it.shelf || null, anchor });
       const sub = it.type === 'opt' ? (it.live?.inDcim ? `${String(it.live.state || 'unknown').toUpperCase()}${' · ' + (it.live.watts == null ? '\u2014' : Math.round(it.live.watts) + 'W')}${it.live.sw ? ' · ' + it.live.sw.switch + (it.live.sw.port ? '·' + it.live.sw.port : '') : ''}` : `outlet #${it.dcim?.outlet ?? '?'}`) : it.type === 'equip-switch' ? `switch under test${it.live?.u ? ' · U' + it.live.u : ''}` : (it.typeLabel || it.type);
       const named = it.type === 'opt' || it.type.startsWith('equip-');
-      makeLabel(rec, 'item' + (dashed ? ' low' : ''), `<span class="lp" style="background:${col}"></span>${named ? it.name : it.id}<small>${it.type === 'opt' ? it.id + ' · ' + sub : sub}</small>`);
+      makeLabel(rec, 'item' + (dashed ? ' low' : ''), `<span class="lp" style="background:${col}"></span>${esc(named ? it.name : it.id)}<small>${esc(it.type === 'opt' ? it.id + ' · ' + sub : sub)}</small>`);
     });
-    applyFilters(); updateTelemetry();
+    S.attention = computeAttention(S.model, S.live, S.recs);
+    applyFilters(); updateTelemetry(); renderAttention();
     if (S.selected && !S.recs.has(S.selected)) closeDetail();
-    else if (S.selected) select(S.selected, { keepCamera: true });
+    else if (S.selected) select(S.selected, { keepCamera: true, refresh: !!opts.refresh });
   }
 
   // ───────────────────────────────────────────────────────────── effective model (static JSON + overrides + live)
@@ -509,7 +525,7 @@
       });
       // KVM cross-reference
       const kvmIdx = {};
-      kvms.forEach(k => { Object.entries(k.labels || {}).forEach(([p, lbl]) => { const key = optKey(lbl); (kvmIdx[key] = kvmIdx[key] || []).push({ kvm: k.id, kvmName: k.name, port: parseInt(p, 10), status: live.kvm[k.id]?.ports?.find(x => x.number === parseInt(p, 10))?.status }); }); });
+      kvms.forEach(k => { Object.entries(k.labels || {}).forEach(([p, lbl]) => { const key = optKey(lbl); (kvmIdx[key] = kvmIdx[key] || []).push({ kvm: k.id, kvmName: k.name, port: parseInt(p, 10), status: live.kvm[k.id]?.error ? 'error' : live.kvm[k.id]?.ports?.find(x => x.number === parseInt(p, 10))?.status }); }); });
       // U assignment per rack (rack_slots first, then sequential like buildRackRows)
       const byRack = {}; [...servers.values()].forEach(s => { (byRack[s.rack] = byRack[s.rack] || []).push(s); });
       Object.entries(byRack).forEach(([rack, list]) => {
@@ -547,7 +563,8 @@
       // 3) rack_items (custom equipment: switches, patch panels …)
       Object.entries(live.rackItems || {}).forEach(([rack, list]) => (list || []).forEach(ci => {
         const sid = setupByRack[rack] || null; const id = 'LIVE-' + ci.id;
-        items.push({ id, name: ci.name, serial_number: ci.serial_number || '', barcode: ci.barcode || '', shelf_position: ci.shelf_position || '', category: 'item', type: 'equip-' + (ci.type || 'other'), typeLabel: (EQUIP_LABEL[ci.type] || 'Equipment') + ' (DCIM rack item)', setup: sid, shelf: sid && ci.u ? shelfForU(sid, ci.u) : null, zone: sid ? setups.find(x => x.id === sid)?.zone : null, status: 'active', confidence: 'high', placementConfidence: ci.u ? 'medium' : 'low', photos: [], notes: ci.notes || '', live: { rack, u: ci.u }, ...pickOv(id) });
+        const history = Array.isArray(ci.tracking_history) ? ci.tracking_history : []; const owner = live.owners?.['item:' + ci.id] || null;
+        items.push({ id, name: ci.name, serial_number: ci.serial_number || '', barcode: ci.barcode || '', shelf_position: ci.shelf_position || '', last_seen_at: ci.last_seen_at || null, tracking: { count: history.length, last: history[history.length - 1] || null }, category: 'item', type: 'equip-' + (ci.type || 'other'), typeLabel: (EQUIP_LABEL[ci.type] || 'Equipment') + ' (DCIM rack item)', setup: sid, shelf: sid && ci.u ? shelfForU(sid, ci.u) : null, zone: sid ? setups.find(x => x.id === sid)?.zone : null, status: 'active', confidence: 'high', placementConfidence: ci.u ? 'medium' : 'low', photos: [], notes: ci.notes || '', owner, live: { rack, u: ci.u, owner }, ...pickOv(id) });
       }));
       // 4) chillers from DCIM
       if (live.chillers?.units?.length) {
@@ -563,8 +580,9 @@
       it.effStatus = it.status || 'unknown';
       if (it.type === 'opt' && it.live?.inDcim) it.effStatus = it.live.state === 'on' ? 'active' : it.live.state === 'off' ? 'inactive' : (it.status || 'unknown');
       if (it.type === 'pdu' && it.live) it.effStatus = it.live.reachable === false ? 'inactive' : it.live.reachable ? 'active' : it.effStatus;
-      if (it.type === 'kvm' && it.live) it.effStatus = it.live.reachable === false ? 'inactive' : it.live.reachable ? 'active' : it.effStatus;
-      if (it.type === 'opt' && it.live && it.live.owner) it.owner = it.live.owner;
+      // reachable + error = the KVM answered but its sign-in / API failed: not usable, never "active"
+      if (it.type === 'kvm' && it.live) it.effStatus = it.live.reachable === false || it.live.status?.error ? 'inactive' : it.live.reachable ? 'active' : it.effStatus;
+      if (it.type === 'opt' && it.live?.inDcim) it.owner = it.live.owner || null;   // DCIM (AssetOwner) is the owner source for live OPTs
     });
     // Equipment next to the PC (switch under test, UPS, SSD box …) = Lab Manager "rack items". When connected, the live
     // rack items are authoritative: a JSON equipment record with the same name is replaced by the live one (no doubles).
@@ -582,6 +600,70 @@
     S.model = { setups, setupByRack, items, unmappedRacks, liveRacks };
   }
   function pickOv() { return {}; }
+
+  // ───────────────────────────────────────────────────────────── attention: what needs a person today
+  // Pure (no DOM, no S): model + live + recs (+ now) → [{ key, id|null, setup|null, severity, kind, text, hint }].
+  function computeAttention(model, live, recs, now = Date.now()) {
+    const out = []; if (!model) return out;
+    const add = (severity, kind, key, text, hint, id = null, setup = null) => out.push({ key: `${kind}:${key}`, id: id || null, setup: setup || null, severity, kind, text, hint: hint || '' });
+    const items = model.items || []; const connected = !!live?.connected;
+    const names = list => list.slice(0, 4).map(i => i.name || i.id).join(', ') + (list.length > 4 ? ` +${list.length - 4}` : '');
+    const bySetup = list => { const m = new Map(); list.forEach(i => { const k = i.setup || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(i); }); return m; };
+    const opts = items.filter(i => i.type === 'opt');
+    if (connected) {
+      items.filter(i => i.type === 'pdu' && i.live?.device).forEach(p => {
+        const dev = p.dcim?.deviceId || p.id; const st = p.live.status; const name = p.name || dev;
+        if (st?.leak_detected) add('crit', 'leak', dev, `Leak detected · ${name}`, 'חיישן הנזילה מתריע — בדקו מיד את הצ׳ילר והצנרת', p.id, p.setup);
+        if (p.live.reachable === false) {
+          const stuck = opts.filter(o => o.live?.inDcim && o.dcim?.pdu === dev && o.live.state !== 'on' && o.live.state !== 'off');
+          add('crit', 'pdu-down', dev, `${name} unreachable`, `${stuck.length ? stuck.length + ' מחשבי OPT במצב לא ידוע · ' : ''}בדקו רשת וחשמל של ה-PDU`, p.id, p.setup);
+        }
+        if (st?.reachable && st.temperature != null) {
+          if (st.temperature > ATTN_TEMP_CRIT) add('crit', 'temp', dev, `${name} ${st.temperature.toFixed(1)} °C`, `טמפרטורה מעל ${ATTN_TEMP_CRIT}°C — בדקו קירור`, p.id, p.setup);
+          else if (st.temperature > ATTN_TEMP_WARN) add('warn', 'temp', dev, `${name} ${st.temperature.toFixed(1)} °C`, `טמפרטורה מעל ${ATTN_TEMP_WARN}°C — מעקב אחר הקירור`, p.id, p.setup);
+        }
+      });
+      (model.setups || []).forEach(su => {
+        const t = rackTelemetry(su, live); if (!t || t.loading || t.cap == null) return;
+        const pct = Math.round(t.cap * 100), hint = `${t.amps.toFixed(1)} A מתוך ${RATED_AMPS * t.pduCount} A (הערכה) — שקלו להוריד עומס`;
+        if (t.cap >= ATTN_LOAD_CRIT) add('crit', 'load', su.id, `${su.id} power load ${pct}%`, hint, su.id, su.id);
+        else if (t.cap >= ATTN_LOAD_WARN) add('warn', 'load', su.id, `${su.id} power load ${pct}%`, hint, su.id, su.id);
+      });
+      opts.filter(o => o.live?.inDcim).forEach(o => {
+        const where = `שקע #${o.dcim?.outlet ?? '?'} · ${o.dcim?.pduName || o.dcim?.pdu || 'PDU'}`;
+        if (o.live.state === 'off') add('warn', 'opt-off', o.id, `${o.name} is off`, `${where} כבוי`, o.id, o.setup);
+        else if (o.live.state !== 'on' && live.pdu?.[o.dcim?.pdu]?.reachable === true) add('warn', 'opt-unknown', o.id, `${o.name} state unknown`, `${where} לא מדווח מצב`, o.id, o.setup);
+      });
+      items.filter(k => k.type === 'kvm' && k.live?.reachable === false).forEach(k => add('warn', 'kvm-down', k.dcim?.deviceId || k.id, `${k.name} unreachable`, 'קונסולת ה-KVM לא זמינה — בדקו רשת וחשמל', k.id, k.setup));
+      (live.devices || []).filter(d => d.kind === 'kvm' && live.kvm?.[d.id]?.reachable && live.kvm[d.id].error).forEach(d => {
+        const k = items.find(i => i.type === 'kvm' && i.dcim?.deviceId === d.id);
+        add('warn', 'kvm-error', d.id, `${k?.name || d.name || d.id} sign-in failed`, `ה-KVM עונה אבל ההתחברות אליו נכשלה: ${live.kvm[d.id].error} — בדקו את פרטי ההתחברות של ההתקן ב-Lab Manager`, k?.id, k?.setup || model.setupByRack?.[d.rack] || null);
+      });
+      bySetup(opts.filter(o => o.live && o.live.inDcim === false)).forEach((list, sid) => add('warn', 'not-in-dcim', sid || 'none', list.length === 1 ? `${list[0].name} not in DCIM labels` : `${list.length} OPTs not in DCIM labels`, `לא מופיעים בתוויות ה-PDU החיות: ${names(list)}`, list.length === 1 || !sid ? list[0].id : sid, sid));
+      items.filter(i => i.id.startsWith('LIVE-') && i.type.startsWith('equip-') && i.last_seen_at).forEach(i => {
+        const t = Date.parse(i.last_seen_at); if (!Number.isFinite(t)) return; const days = Math.floor((now - t) / 864e5);
+        if (days > STALE_DAYS) add('info', 'stale', i.id, `${i.name} not seen for ${days} days`, `סריקה אחרונה ${String(i.last_seen_at).slice(0, 10)} — סרקו את הברקוד כדי לאשר מיקום`, i.id, i.setup);
+      });
+      bySetup(opts.filter(o => o.live?.inDcim && o.setup && o.placementConfidence === 'low')).forEach((list, sid) => add('info', 'auto-u', sid, list.length === 1 ? `${list[0].name} auto-placed (no explicit U)` : `${list.length} OPTs auto-placed (no explicit U)`, `המדף נקבע לפי סדר ולא לפי rack_slots — אשרו מיקום עם Move: ${names(list)}`, list.length === 1 ? list[0].id : sid, sid));
+    } else {
+      if (live?.signedOut) add('info', 'offline', 'live', 'Signed out — sign in to resume live data', 'ההתחברות פגה או שבוצעה יציאה — התחברו מחדש ל-Lab Manager והנתונים החיים יחזרו אוטומטית');
+      else add('info', 'offline', 'live', 'Live data off — connect the backend', 'מוצגים רק נתונים סטטיים מ-lab-data.json (מצב, הספק וסריקות דורשים חיבור)');
+    }
+    // static checks (also offline)
+    [...(recs ? recs.values() : [])].filter(r => r.unplaced).forEach(r => add('warn', 'unplaced', r.id, `${r.def?.name || r.id} has no position`, 'אין מיקום בתלת ממד — מקמו במצב עריכה (Move) או ב-Lab Manager', r.id, r.setup));
+    (model.unmappedRacks || []).forEach(rack => add('warn', 'unmapped-rack', rack, `DCIM rack ${rack} has no physical setup`, 'שייכו אותו לארון בפאנל הארון (DCIM rack mapping) — ראו לשונית Unplaced'));
+    const lowMap = (model.setups || []).filter(s => s.dcimMappingConfidence === 'low');
+    if (lowMap.length) add('info', 'mapping', 'setups', lowMap.length === 1 ? `${lowMap[0].id} rack mapping unverified` : `${lowMap.length} rack mappings unverified`, `שיוך ארון פיזי ↔ Rack-0X לא אומת: ${lowMap.map(s => s.id).join(', ')}`, lowMap[0].id);
+    const rank = e => { const i = ATTN_ORDER.indexOf(e.severity + ':' + e.kind); return i < 0 ? ATTN_ORDER.length : i; };
+    return out.sort((a, b) => rank(a) - rank(b) || (a.setup ? 0 : 1) - (b.setup ? 0 : 1) || String(a.setup || '').localeCompare(String(b.setup || '')) || a.key.localeCompare(b.key));
+  }
+  function attnCounts(list) { const c = { crit: 0, warn: 0, info: 0 }; (list || []).forEach(e => { c[e.severity]++; }); return c; }
+  function worstSeverity(list) { return SEVERITIES.find(s => list.some(e => e.severity === s)) || null; }
+  function ago(ts, now = Date.now()) {
+    const t = Date.parse(ts); if (!Number.isFinite(t)) return '—'; const s = Math.max(0, (now - t) / 1000);
+    return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago';
+  }
+  function fmtTs(ts) { const d = new Date(ts); if (isNaN(d)) return String(ts); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
 
   // ───────────────────────────────────────────────────────────── filters / search
   function matchesQuery(rec, query) {
@@ -632,7 +714,7 @@
       const q = inp.value.trim(); S.filters.q = q; applyFilters();
       if (!q) { res.classList.add('hidden'); return; }
       const hits = [...S.recs.values()].filter(r => matchesQuery(r, q)).slice(0, 14);
-      res.innerHTML = hits.map(r => `<div class="sr" data-id="${r.id}"><span class="id">${r.id}</span><span class="nm">${esc(r.def.name || '')}</span><span class="cat">${r.cat}</span></div>`).join('') || '<div class="sr"><span class="nm muted">No matches</span></div>';
+      res.innerHTML = hits.map(r => `<div class="sr" data-id="${esc(r.id)}"><span class="id">${esc(r.id)}</span><span class="nm">${esc(r.def.name || '')}</span><span class="cat">${r.cat}</span></div>`).join('') || '<div class="sr"><span class="nm muted">No matches</span></div>';
       res.classList.remove('hidden');
       $$('.sr', res).forEach(el => el.onclick = () => { if (el.dataset.id) { select(el.dataset.id); res.classList.add('hidden'); } });
     });
@@ -646,33 +728,33 @@
   function dot(rec) { return `<span class="st ${rec.pconf === 'low' || rec.conf === 'low' ? 'low' : ''}" style="background:${STATUS_COLOR[rec.status]}"></span>`; }
   function renderTree() {
     const d = S.data; const el = $('#tree'); const open = LS.get('treeOpen', {});
-    const node = (rec, cls, extra = '', depth = 0) => `<div class="tn ${rec.filtered ? 'dim' : ''} ${S.selected === rec.id ? 'sel' : ''}" data-id="${rec.id}">${dot(rec)}<span class="id ${cls}">${rec.id}</span><span class="nm">${esc(rec.def.name || '')}</span>${extra}</div>`;
+    const node = (rec, cls, extra = '', depth = 0) => `<div class="tn ${rec.filtered ? 'dim' : ''} ${S.selected === rec.id ? 'sel' : ''}" data-id="${esc(rec.id)}">${dot(rec)}<span class="id ${cls}">${esc(rec.id)}</span><span class="nm">${esc(rec.def.name || '')}</span>${extra}</div>`;
     let html = '';
     d.zones.forEach(zn => {
-      html += `<div class="zone-h"><span class="sw" style="background:${zn.color}"></span>${zn.id} · ${esc(zn.name)}</div>`;
+      html += `<div class="zone-h"><span class="sw" style="background:${esc(zn.color)}"></span>${esc(zn.id)} · ${esc(zn.name)}</div>`;
       // setups in zone
       recsOf(r => r.cat === 'setup' && r.zone === zn.id).forEach(su => {
         const isOpen = open[su.id] !== false;
-        html += `<div class="tn grp ${isOpen ? 'open' : ''} ${su.filtered ? 'dim' : ''} ${S.selected === su.id ? 'sel' : ''}" data-id="${su.id}" data-grp="${su.id}"><span class="caret">▶</span>${dot(su)}<span class="id">${su.id}</span><span class="nm">${esc(su.def.name)}</span><span class="tag">${esc(dcimRackOf(su.def) || '—')}</span></div>`;
+        html += `<div class="tn grp ${isOpen ? 'open' : ''} ${su.filtered ? 'dim' : ''} ${S.selected === su.id ? 'sel' : ''}" data-id="${esc(su.id)}" data-grp="${esc(su.id)}"><span class="caret">▶</span>${dot(su)}<span class="id">${esc(su.id)}</span><span class="nm">${esc(su.def.name)}</span><span class="tag">${esc(dcimRackOf(su.def) || '—')}</span></div>`;
         if (isOpen) {
           html += `<div class="tgroup">`;
           recsOf(r => r.cat === 'shelf' && r.setup === su.id).sort((a, b) => b.level - a.level).forEach(sh => {
             const its = recsOf(r => r.cat === 'item' && r.shelf === sh.id);
-            html += `<div class="tn ${sh.filtered ? 'dim' : ''} ${S.selected === sh.id ? 'sel' : ''}" data-id="${sh.id}">${dot(sh)}<span class="id shelf">${sh.id}</span><span class="nm">L${sh.level}${its.length ? '' : ' · empty'}</span></div>`;
-            its.forEach(it => { const lv = it.item.live; const tag = it.item.type === 'opt' ? (lv?.inDcim ? `<span class="tag ${lv.state === 'on' ? 'on' : lv.state === 'off' ? 'offp' : ''}">${lv.state}</span>${lv.sw ? `<span class="tag sw">${esc(lv.sw.switch)}${lv.sw.port ? '·' + lv.sw.port : ''}</span>` : ''}` : `<span class="tag">#${it.item.dcim?.outlet ?? '?'}</span>`) : `<span class="tag">${esc(it.item.type)}</span>`; html += `<div class="tgroup">${node(it, 'item', tag)}</div>`; });
+            html += `<div class="tn ${sh.filtered ? 'dim' : ''} ${S.selected === sh.id ? 'sel' : ''}" data-id="${esc(sh.id)}">${dot(sh)}<span class="id shelf">${esc(sh.id)}</span><span class="nm">L${esc(sh.level)}${its.length ? '' : ' · empty'}</span></div>`;
+            its.forEach(it => { const lv = it.item.live; const tag = it.item.type === 'opt' ? (lv?.inDcim ? `<span class="tag ${lv.state === 'on' ? 'on' : lv.state === 'off' ? 'offp' : ''}">${lv.state}</span>${lv.sw ? `<span class="tag sw">${esc(lv.sw.switch)}${lv.sw.port ? '·' + esc(lv.sw.port) : ''}</span>` : ''}` : `<span class="tag">#${esc(it.item.dcim?.outlet ?? '?')}</span>`) : `<span class="tag">${esc(it.item.type)}</span>`; html += `<div class="tgroup">${node(it, 'item', tag)}</div>`; });
           });
           recsOf(r => r.cat === 'item' && r.setup === su.id && !r.shelf).forEach(it => { html += node(it, 'item', `<span class="tag">${esc(it.item.placement === 'side-mount' ? 'side · ' + (it.item.side || 'right') : it.item.type)}</span>`); });
           html += `</div>`;
         }
       });
       recsOf(r => r.cat === 'storage' && r.zone === zn.id).forEach(st => {
-        html += `<div class="tn ${st.filtered ? 'dim' : ''} ${S.selected === st.id ? 'sel' : ''}" data-id="${st.id}">${dot(st)}<span class="id" style="color:#c4b5fd">${st.id}</span><span class="nm">${esc(st.def.name)}</span></div>`;
-        recsOf(r => r.cat === 'item' && r.item?.storage === st.id).forEach(it => { html += `<div class="tgroup">${node(it, 'item', `<span class="tag">×${it.item.quantity || 1}</span>`)}</div>`; });
+        html += `<div class="tn ${st.filtered ? 'dim' : ''} ${S.selected === st.id ? 'sel' : ''}" data-id="${esc(st.id)}">${dot(st)}<span class="id" style="color:#c4b5fd">${esc(st.id)}</span><span class="nm">${esc(st.def.name)}</span></div>`;
+        recsOf(r => r.cat === 'item' && r.item?.storage === st.id).forEach(it => { html += `<div class="tgroup">${node(it, 'item', `<span class="tag">×${esc(it.item.quantity || 1)}</span>`)}</div>`; });
       });
       recsOf(r => r.cat === 'item' && r.zone === zn.id && !r.setup && !r.item?.storage && !r.unplaced).forEach(it => { html += node(it, 'item', `<span class="tag">${esc(it.item.type)}</span>`); });
     });
     html += `<div class="zone-h"><span class="sw" style="background:#52525b"></span>Structure</div>`;
-    recsOf(r => r.cat === 'structure').forEach(r => { html += node(r, 'item', `<span class="tag">${r.conf}</span>`); });
+    recsOf(r => r.cat === 'structure').forEach(r => { html += node(r, 'item', `<span class="tag">${esc(r.conf)}</span>`); });
     el.innerHTML = html;
     $$('.tn', el).forEach(n => n.onclick = e => {
       const id = n.dataset.id;
@@ -682,14 +764,14 @@
   }
   function renderInventory() {
     const el = $('#inv'); const rows = [...S.recs.values()].filter(r => r.cat !== 'zone').sort((a, b) => a.id.localeCompare(b.id));
-    el.innerHTML = `<div class="inv-row inv-h"><span>ID</span><span>Name</span><span style="text-align:right">Where</span></div>` + rows.map(r => `<div class="inv-row ${r.filtered ? 'dim' : ''}" data-id="${r.id}"><span class="id">${dot(r)} ${r.id}</span><span class="nm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.def.name || '')}</span><span class="loc">${r.shelf || r.setup || r.item?.storage || r.zone || (r.unplaced ? '—' : 'room')}</span></div>`).join('');
+    el.innerHTML = `<div class="inv-row inv-h"><span>ID</span><span>Name</span><span style="text-align:right">Where</span></div>` + rows.map(r => `<div class="inv-row ${r.filtered ? 'dim' : ''}" data-id="${esc(r.id)}"><span class="id">${dot(r)} ${esc(r.id)}</span><span class="nm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.def.name || '')}</span><span class="loc">${esc(r.shelf || r.setup || r.item?.storage || r.zone || (r.unplaced ? '—' : 'room'))}</span></div>`).join('');
     $$('.inv-row[data-id]', el).forEach(n => n.onclick = () => select(n.dataset.id));
   }
   function renderUnplaced() {
     const el = $('#unplaced'); const list = [...S.recs.values()].filter(r => r.unplaced); const m = S.model;
     let html = '';
     if (m.unmappedRacks.length) html += `<div class="zone-h">DCIM racks without a physical setup</div>` + m.unmappedRacks.map(r => `<div class="tn"><span class="st" style="background:#fbbf24"></span><span class="id">${esc(r)}</span><span class="nm muted">assign it to a SETUP via the setup panel</span></div>`).join('');
-    if (list.length) html += `<div class="zone-h">Items with no position</div>` + list.map(r => `<div class="tn" data-id="${r.id}">${dot(r)}<span class="id item">${r.id}</span><span class="nm">${esc(r.def.name)}</span><span class="tag">${esc(r.item.type)}</span></div>`).join('');
+    if (list.length) html += `<div class="zone-h">Items with no position</div>` + list.map(r => `<div class="tn" data-id="${esc(r.id)}">${dot(r)}<span class="id item">${esc(r.id)}</span><span class="nm">${esc(r.def.name)}</span><span class="tag">${esc(r.item.type)}</span></div>`).join('');
     if (!html) html = `<div class="muted small" style="padding:8px">Everything is placed.</div>`;
     el.innerHTML = html; $('#unplacedCount').textContent = list.length + m.unmappedRacks.length;
     $$('.tn[data-id]', el).forEach(n => n.onclick = () => select(n.dataset.id));
@@ -699,8 +781,9 @@
     const opts = items.filter(i => i.type === 'opt'); const on = opts.filter(i => i.live?.state === 'on').length; const off = opts.filter(i => i.live?.state === 'off').length;
     const low = recs.filter(r => r.conf === 'low' || r.pconf === 'low').length;
     let kw = 0, known = 0, partial = false, temps = []; S.live.devices.filter(d => d.kind === 'pdu').forEach(p => { const st = S.live.pdu[p.id]; if (st?.reachable && st.total_watts != null) { kw += st.total_watts; known++; } if (!st?.reachable || st.watts_complete !== true) partial = true; if (st?.temperature != null) temps.push(st.temperature); });
-    const live = S.live.connected;
+    const live = S.live.connected; const ac = attnCounts(S.attention);
     $('#stats').innerHTML = [
+      `<button type="button" class="st st-attn${ac.crit ? ' crit' : ac.warn ? ' warn' : ''}" id="stAttn" title="פתיחת רשימת הפריטים שדורשים טיפול">Attention ${ac.crit + ac.warn ? `${ac.crit ? `<b class="bad">${ac.crit}</b> crit` : ''}${ac.crit && ac.warn ? ' · ' : ''}${ac.warn ? `<b class="warn">${ac.warn}</b> warn` : ''}` : '<b class="nv">✓</b>'}${ac.info ? ` · <b>${ac.info}</b> info` : ''}</button>`,
       `<span class="st">Setups <b>${S.data.setups.length}</b></span>`,
       `<span class="st">Shelves <b>${S.data.shelves.length}</b></span>`,
       `<span class="st">OPTs <b class="nv">${opts.length}</b>${live ? ` <span>on <b class="nv">${on}</b> · off <b>${off}</b></span>` : ''}</span>`,
@@ -708,14 +791,104 @@
       `<span class="st">Low-confidence objects <b class="${low ? 'warn' : ''}">${low}</b></span>`,
       live ? `<span class="st">Floor draw <b class="nv">${known ? (kw / 1000).toFixed(2) + ' kW' + (partial ? ' (partial)' : '') : '\u2014'}</b></span>` : `<span class="st muted">connect the backend for live power / state</span>`,
       temps.length ? `<span class="st">Temp <b class="${Math.max(...temps) > 24 ? 'warn' : ''}">${Math.min(...temps).toFixed(0)}–${Math.max(...temps).toFixed(0)}°C</b></span>` : '',
-      S.model.unmappedRacks.length ? `<span class="st">Unmapped DCIM racks <b class="warn">${S.model.unmappedRacks.join(', ')}</b></span>` : '',
+      S.model.unmappedRacks.length ? `<span class="st">Unmapped DCIM racks <b class="warn">${esc(S.model.unmappedRacks.join(', '))}</b></span>` : '',
     ].join('');
+    $('#stAttn').onclick = () => { showTab('attn'); if (S.kiosk || S.attnDockCollapsed) { S.attnDockCollapsed = false; LS.set('attnDockCollapsed', false); renderAttention(); } };
+  }
+
+  // ───────────────────────────────────────────────────────────── attention: sidebar tab + floating dock + rack badges
+  function attnRow(e, i, compact) {
+    return `<div class="attn-row sev-${e.severity}${compact ? ' compact' : ''}" data-attn="${i}" role="button" tabindex="0"${compact && e.hint ? ` title="${esc(e.hint)}"` : ''}><span class="attn-dot"></span><span class="attn-txt">${esc(e.text)}${e.hint && !compact ? `<small dir="auto">${esc(e.hint)}</small>` : ''}</span>${e.setup ? `<span class="tag">${esc(e.setup)}</span>` : ''}</div>`;
+  }
+  function bindAttnRows(root) {
+    $$('[data-attn]', root).forEach(r => {
+      r.onclick = () => focusAttention(S.attention[+r.dataset.attn]);
+      r.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); focusAttention(S.attention[+r.dataset.attn]); } };
+    });
+  }
+  function placeAttnDock() {
+    const dock = $('#attnDock'), tb = $('.toolbar'); if (!dock || !tb) return;
+    dock.style.top = (tb.offsetTop + tb.offsetHeight + 8) + 'px';
+  }
+  function renderAttention() {
+    const list = S.attention || []; const c = attnCounts(list); const worst = worstSeverity(list);
+    const indexed = list.map((e, i) => [e, i]);
+    const el = $('#attn');
+    if (el) {
+      const f = ['all', ...SEVERITIES].includes(S.attnFilter) ? S.attnFilter : 'all';
+      let html = `<div class="attn-chips">${['all', ...SEVERITIES].map(s => `<button type="button" class="chip ${f === s ? 'on' : 'off'} ${s === 'all' ? '' : 'sev-' + s}" data-sev="${s}">${s === 'all' ? '' : '<span class="sw"></span>'}${s === 'all' ? 'All' : SEV_LABEL[s]} <b>${s === 'all' ? list.length : c[s]}</b></button>`).join('')}</div>`;
+      let rows = '';
+      SEVERITIES.filter(s => f === 'all' || f === s).forEach(s => {
+        const group = indexed.filter(([e]) => e.severity === s); if (!group.length) return;
+        rows += `<div class="zone-h sev-${s}"><span class="sw"></span>${SEV_LABEL[s]} · ${group.length}</div>` + group.map(([e, i]) => attnRow(e, i)).join('');
+      });
+      html += rows || `<div class="muted small" style="padding:8px">${list.length ? 'Nothing at this level.' : '✓ Nothing needs attention right now.'}</div>`;
+      el.innerHTML = html;
+      $$('[data-sev]', el).forEach(b => b.onclick = () => { S.attnFilter = b.dataset.sev; LS.set('attnFilter', S.attnFilter); renderAttention(); });
+      bindAttnRows(el);
+    }
+    const badge = $('#attnCount'); if (badge) { badge.textContent = list.length; badge.className = 'badge' + (worst ? ' sev-' + worst : ''); }
+    const dock = $('#attnDock');
+    if (dock) {
+      const collapsed = !!S.attnDockCollapsed; const shown = S.attnDockAll ? indexed : indexed.slice(0, 5);
+      const dockScroll = $('.attn-dock-b', dock)?.scrollTop || 0;
+      dock.className = 'attn-dock' + (collapsed ? ' collapsed' : '') + (worst ? ' sev-' + worst : '');
+      dock.innerHTML = `<button type="button" class="attn-dock-h" id="attnDockToggle" aria-expanded="${!collapsed}" title="${collapsed ? 'הצגת הרשימה' : 'קיפול הרשימה'}"><span class="caret">${collapsed ? '▸' : '▾'}</span>Attention<span class="attn-sum">${c.crit ? `<b class="bad">${c.crit}</b>` : ''}${c.warn ? `<b class="warn">${c.warn}</b>` : ''}${c.info ? `<b class="info">${c.info}</b>` : ''}${list.length ? '' : '<b class="ok">✓</b>'}</span></button>` +
+        (collapsed ? '' : `<div class="attn-dock-b">${shown.map(([e, i]) => attnRow(e, i, true)).join('') || '<div class="muted small attn-empty">✓ Nothing needs attention right now.</div>'}${list.length > 5 ? `<button type="button" class="attn-more" id="attnMore">${S.attnDockAll ? 'Show top 5' : `+${list.length - 5} more…`}</button>` : ''}</div>`);
+      const dockBody = $('.attn-dock-b', dock); if (dockBody) dockBody.scrollTop = dockScroll;
+      $('#attnDockToggle').onclick = () => { S.attnDockCollapsed = !S.attnDockCollapsed; LS.set('attnDockCollapsed', S.attnDockCollapsed); renderAttention(); };
+      const more = $('#attnMore'); if (more) more.onclick = () => { if (!S.kiosk && !S.attnDockAll) { showTab('attn'); return; } S.attnDockAll = !S.attnDockAll; renderAttention(); };
+      bindAttnRows(dock); placeAttnDock();
+    }
+    // per-rack 3D badges
+    const bySetup = new Map(); list.forEach(e => { if (e.setup) { if (!bySetup.has(e.setup)) bySetup.set(e.setup, []); bySetup.get(e.setup).push(e); } });
+    for (const rec of S.recs.values()) {
+      if (!rec.attnEl) continue;
+      const mine = bySetup.get(rec.id) || []; rec.attnN = mine.length;
+      if (!mine.length) { rec.attnEl.style.display = 'none'; continue; }
+      const w = worstSeverity(mine); rec.attnEl.className = 'attn-badge sev-' + w;
+      rec.attnEl.textContent = `${w === 'info' ? 'ⓘ' : '⚠'} ${mine.length}`;
+    }
+  }
+  function focusAttention(e) {
+    if (!e) return;
+    if (e.kind === 'offline') { $('#btnSettings').click(); return; }
+    if (e.id && S.recs.has(e.id)) { select(e.id, { fly: true }); return; }
+    showTab('unplaced');
+    if (S.kiosk) toast('The Unplaced list is in the sidebar — leave Screen mode (K) to see it');
+  }
+  function showTab(name) {
+    const tabs = $$('.tab').map(b => b.dataset.tab); if (!tabs.includes(name)) name = tabs[0];
+    $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    tabs.forEach(id => { const el = $('#' + id); if (el) el.classList.toggle('hidden', id !== name); });
+    LS.set('sideTab', name);
   }
 
   // ───────────────────────────────────────────────────────────── selection & detail panel
   function anchorOf(rec) { if (!rec.anchor) return null; return typeof rec.anchor === 'function' ? rec.anchor() : rec.anchor; }
+  // A live refresh must not throw away what the user is doing in the panel (typing, an open select, unsaved editor input, scroll position).
+  function detailBusy() {
+    const a = document.activeElement; const d = $('#detail');
+    return S.detailEdited || (!!a && a !== document.body && d.contains(a) && (S.editMode || a.matches('input, select, textarea')));
+  }
+  function renderPanel(rec, keepScroll) {
+    const body = $('#dBody'); const top = body.scrollTop;
+    S.detailStale = false; S.detailEdited = false;
+    if (S.editMode) renderEditor(rec); else renderDetail(rec);
+    if (keepScroll) body.scrollTop = top;
+  }
+  // Unsaved editor input stays until Save / another selection re-renders the panel, even after focus leaves it.
+  // Controls that apply immediately re-render first, so their (detached) target does not count.
+  ['input', 'change', 'click'].forEach(type => $('#dBody').addEventListener(type, e => {
+    if (e.target.isConnected && (type !== 'click' || e.target.closest('.chip-lg, [data-step]'))) S.detailEdited = true;
+  }));
+  $('#detail').addEventListener('focusout', () => setTimeout(() => {
+    if (!S.detailStale || detailBusy()) return;
+    const rec = S.recs.get(S.selected); if (rec) renderPanel(rec, true); else S.detailStale = false;
+  }, 250));
   function select(id, opts = {}) {
     const rec = S.recs.get(id); if (!rec) return;
+    const refresh = !!opts.refresh && S.selected === id;
     S.selected = id; $('#vFocus').disabled = !id;
     if (selectionHelper) { scene.remove(selectionHelper); selectionHelper = null; }
     if (rec.group) {
@@ -724,21 +897,22 @@
       if (!opts.keepCamera && opts.fly !== false) flyTo(rec);
     }
     $$('.lbl.sel').forEach(l => l.classList.remove('sel')); if (rec.label) rec.label.classList.add('sel');
-    if (S.editMode) renderEditor(rec); else renderDetail(rec); renderTree(); renderRackBar();
+    if (refresh && detailBusy()) S.detailStale = true; else renderPanel(rec, refresh);
+    renderTree(); renderRackBar();
     $('#detail').classList.remove('hidden'); resize();
   }
   function closeDetail() { S.selected = null; $('#vFocus').disabled = true; if (selectionHelper) { scene.remove(selectionHelper); selectionHelper = null; } $('#detail').classList.add('hidden'); $$('.lbl.sel').forEach(l => l.classList.remove('sel')); renderTree(); resize(); }
   $('#dClose').onclick = closeDetail;
   $('#dFocus').onclick = () => { const r = S.recs.get(S.selected); if (r) flyTo(r, true); };
 
-  function confPill(c) { return `<span class="pill conf-${c}"><span class="sw" style="background:currentColor"></span>${c}</span>`; }
+  function confPill(c) { return `<span class="pill conf-${esc(c)}"><span class="sw" style="background:currentColor"></span>${esc(c)}</span>`; }
   function statusPill(st) { return `<span class="pill" style="color:${STATUS_COLOR[st]};border-color:${STATUS_COLOR[st]}66;background:${STATUS_COLOR[st]}14"><span class="sw" style="background:${STATUS_COLOR[st]}"></span>${STATUS_LABEL[st]}</span>`; }
   const PHOTO_SRC = n => (window.LAB_PHOTOS && window.LAB_PHOTOS[n]) || `photos/photo-0${n}.jpg`;
   function photosHtml(list) {
     if (!list || !list.length) return `<div class="note muted">No photo shows this object directly (from DCIM data).</div>`;
-    return `<div class="photos">${list.map(n => `<a href="${PHOTO_SRC(n)}" target="_blank" title="${esc(S.data.meta.photoIndex[n] || '')}"><img src="${PHOTO_SRC(n)}" alt="photo ${n}"/><div class="pn">photo ${n}</div></a>`).join('')}</div>`;
+    return `<div class="photos">${list.map(n => `<a href="${esc(PHOTO_SRC(n))}" target="_blank" title="${esc(S.data.meta.photoIndex[n] || '')}"><img src="${esc(PHOTO_SRC(n))}" alt="photo ${esc(n)}"/><div class="pn">photo ${esc(n)}</div></a>`).join('')}</div>`;
   }
-  function link(id, text) { return `<a data-go="${id}">${esc(text || id)}</a>`; }
+  function link(id, text) { return `<a data-go="${esc(id)}">${esc(text || id)}</a>`; }
   function locationOf(rec) {
     const parts = [];
     if (rec.zone) { const z = S.data.zones.find(x => x.id === rec.zone); parts.push(link(rec.zone, z ? `${z.id} — ${z.name}` : rec.zone)); }
@@ -761,11 +935,13 @@
       ${it?.serial_number ? `<span class="k">SN</span><span class="v mono">${esc(it.serial_number)}</span>` : ''}
       ${it?.barcode ? `<span class="k">Barcode</span><span class="v mono">${esc(it.barcode)}</span>` : ''}
       ${it?.shelf_position ? `<span class="k">Shelf position</span><span class="v">${esc(it.shelf_position)}</span>` : ''}
+      ${it?.last_seen_at ? `<span class="k">Last seen</span><span class="v">${esc(ago(it.last_seen_at))} <span class="muted small mono">${esc(fmtTs(it.last_seen_at))}</span></span>` : it?.tracking ? `<span class="k">Last seen</span><span class="v muted">never scanned</span>` : ''}
+      ${it?.tracking?.count ? `<span class="k">Tracking</span><span class="v">${it.tracking.count} event${it.tracking.count === 1 ? '' : 's'}${it.tracking.last ? ` · last: ${esc(it.tracking.last.action || '?')}${it.tracking.last.at ? ' ' + esc(ago(it.tracking.last.at)) : ''}` : ''}</span>` : ''}
       <span class="k">Status</span><span class="v">${statusPill(rec.status)}${it?.live?.inDcim ? ` <span class="pill live-${it.live.state === 'on' ? 'on' : it.live.state === 'off' ? 'off' : 'unk'}">${it.live.state}${' · ' + (it.live.watts == null ? '\u2014' : Math.round(it.live.watts) + ' W')}</span>` : ''}</span>
       <span class="k">Confidence</span><span class="v">${confPill(rec.conf || 'medium')}${rec.pconf && rec.pconf !== rec.conf ? ` <span class="muted small">placement:</span> ${confPill(rec.pconf)}` : ''}${rec.cat === 'setup' && def.dcimMappingConfidence ? ` <span class="muted small">DCIM mapping:</span> ${confPill(ov(rec.id).dcimRack !== undefined ? 'medium' : def.dcimMappingConfidence)}` : ''}</span>
       <span class="k">Owner</span><span class="v">${esc(it?.owner || def.owner || '—')}${it?.live?.owner ? ' <span class="muted small">(DCIM)</span>' : ''}</span>
       <span class="k">Location</span><span class="v">${locationOf(rec)}</span>
-      ${rec.cat === 'setup' ? `<span class="k">Setup</span><span class="v mono">${rec.id}</span>` : rec.setup ? `<span class="k">Setup</span><span class="v mono">${link(rec.setup)}</span>` : ''}
+      ${rec.cat === 'setup' ? `<span class="k">Setup</span><span class="v mono">${esc(rec.id)}</span>` : rec.setup ? `<span class="k">Setup</span><span class="v mono">${link(rec.setup)}</span>` : ''}
     </div></div>`;
 
     // ── OPT controls
@@ -773,17 +949,18 @@
       const dc = it.dcim || {}; const live = S.live.connected;
       const kv = (dc.kvm || []);
       html += `<div class="sec"><div class="sec-h">Connections <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">${live ? 'live · DCIM' : 'from DCIM seed (static)'}</span></div><div class="kv">
-        <span class="k">PDU outlet</span><span class="v mono">${dc.pduName ? link(pduItemId(dc.pdu), dc.pduName) : '—'} · <b>#${dc.outlet ?? '?'}</b></span>
+        <span class="k">PDU outlet</span><span class="v mono">${dc.pduName ? link(pduItemId(dc.pdu), dc.pduName) : '—'} · <b>#${esc(dc.outlet ?? '?')}</b></span>
         <span class="k">KVM port</span><span class="v">${kv.length ? kv.map(k => `<span class="pill kvm-pill">${esc(k.kvmName)} · port ${k.port}${k.status ? ' · ' + k.status : ''}</span>`).join(' ') : '<span class="muted">none</span>'}</span>
         <span class="k">Network switch</span><span class="v">${it.live?.sw?.switch ? `<span class="pill sw-pill">${esc(it.live.sw.switch)}${it.live.sw.port ? ' · port ' + it.live.sw.port : ''}</span>` : `<span class="muted">${live ? 'not assigned in DCIM' : 'needs backend (switch_assignments.json is runtime data)'}</span>`}</span>
-        <span class="k">DCIM rack / U</span><span class="v mono">${it.live?.rack ? `${esc(it.live.rack)} · U${String(it.live.u).padStart(2, '0')}${it.placementConfidence === 'low' ? ' <span class="muted">(auto)</span>' : ''}` : (S.recs.get(rec.setup)?.def ? dcimRackOf(S.recs.get(rec.setup).def) : '—')}</span>
+        <span class="k">DCIM rack / U</span><span class="v mono">${it.live?.rack ? `${esc(it.live.rack)} · U${String(it.live.u).padStart(2, '0')}${it.placementConfidence === 'low' ? ' <span class="muted">(auto)</span>' : ''}` : (S.recs.get(rec.setup)?.def ? esc(dcimRackOf(S.recs.get(rec.setup).def)) : '—')}</span>
       </div></div>`;
       html += `<div class="sec"><div class="sec-h">Power control</div>
         <div class="ctl-row">
-          <button class="btn btn-on" data-pw="on" ${live ? '' : 'disabled'}>Power On</button>
+          <button class="btn btn-on" data-pw="on" ${live && !inMaintenance(dc.pdu) ? '' : 'disabled'}${inMaintenance(dc.pdu) ? ' title="PDU in maintenance mode"' : ''}>Power On</button>
           <button class="btn btn-off" data-pw="off" ${live ? '' : 'disabled'}>Power Off</button>
-          <button class="btn btn-cycle" data-pw="cycle" ${live ? '' : 'disabled'}>Cycle</button>
+          <button class="btn btn-cycle" data-pw="cycle" ${live && !inMaintenance(dc.pdu) ? '' : 'disabled'}${inMaintenance(dc.pdu) ? ' title="PDU in maintenance mode"' : ''}>Cycle</button>
         </div>
+        ${inMaintenance(dc.pdu) ? '<div class="note muted" style="margin-top:6px">This PDU is in maintenance mode: Power On and Cycle stay blocked until it is restored in Lab Manager.</div>' : ''}
         ${kv.length ? `<div class="ctl-row" style="margin-top:6px">${kv.map(k => `<button class="btn btn-kvm" data-kvm="${esc(k.kvm)}" data-port="${k.port}" ${live ? '' : 'disabled'}>Open KVM console · ${esc(k.kvmName)} p${k.port}</button>`).join('')}</div>` : ''}
         ${live ? '' : '<div class="note muted" style="margin-top:8px">Connect the Lab Manager backend (⚙ Backend) to enable outlet control and KVM console — exactly the same API calls as the DCIM UI.</div>'}
         ${it.unmappedRack ? `<div class="warn-box" style="margin-top:8px">This OPT lives in DCIM rack <b>${esc(it.live.rack)}</b> which is not mapped to a physical SETUP yet.</div>` : ''}
@@ -802,39 +979,43 @@
     // ── KVM
     if (it?.type === 'kvm') {
       const st = it.live?.status; const live = S.live.connected; const labels = it.dcim?.labels || it.live?.device?.labels || {}; const n = it.dcim?.ports || it.live?.device?.port_count || 8;
-      const ports = st?.ports?.length ? st.ports : Array.from({ length: n }, (_, i) => ({ number: i + 1, label: labels[String(i + 1)] || `Port ${i + 1}`, status: labels[String(i + 1)] ? 'idle' : 'empty' }));
-      html += `<div class="sec"><div class="sec-h">Ports <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">${live ? (st?.reachable === false ? '<span style="color:#fda4af">unreachable</span>' : 'click a port to open the console') : 'static labels'}</span></div>
-        <div class="ogrid ${n <= 8 ? 'k8' : ''}">${ports.map(p => `<div class="ocell ${p.status}${p.in_use ? ' hl' : ''}" data-kport="${p.number}" title="${esc(p.label)}"><span class="n">p${p.number}</span><span class="l">${isDefaultOutletLabel(p.label) ? '—' : esc(p.label)}</span>${p.in_use ? '<span class="w">IN USE</span>' : ''}</div>`).join('')}</div></div>`;
+      const failed = live && st?.reachable && st.error;   // answered, but sign-in / API failed: port states are unknown
+      const ports = st?.ports?.length && !failed ? st.ports : Array.from({ length: n }, (_, i) => ({ number: i + 1, label: labels[String(i + 1)] || `Port ${i + 1}`, status: failed ? 'unknown' : labels[String(i + 1)] ? 'idle' : 'empty' }));
+      html += `<div class="sec"><div class="sec-h">Ports <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">${live ? (st?.reachable === false ? '<span style="color:#fda4af">unreachable</span>' : failed ? '<span style="color:#fda4af">sign-in failed</span>' : 'click a port to open the console') : 'static labels'}</span></div>
+        <div class="ogrid ${n <= 8 ? 'k8' : ''}">${ports.map(p => `<div class="ocell ${p.status}${p.in_use ? ' hl' : ''}" data-kport="${p.number}" title="${esc(p.label)}"><span class="n">p${p.number}</span><span class="l">${isDefaultOutletLabel(p.label) ? '—' : esc(p.label)}</span>${p.in_use ? '<span class="w">IN USE</span>' : ''}</div>`).join('')}</div>${failed ? `<div class="err-box" style="margin-top:8px">⚠ ${esc(st.error)}</div>` : ''}</div>`;
     }
     // ── Setup: mapping + contents
     if (rec.cat === 'setup') {
       const racks = [...new Set([...(S.data.dcim?.pdus || []).map(p => p.rack), ...S.model.liveRacks])].filter(Boolean).sort();
       const cur = dcimRackOf(def) || '';
       html += `<div class="sec"><div class="sec-h">DCIM rack mapping</div><div class="edit-grid">
-        <span>Rack in DCIM</span><select id="dRack"><option value="">— none —</option>${racks.map(r => `<option value="${esc(r)}" ${r === cur ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+        <span>Rack in DCIM</span><select id="dRack" ${window.DCIM_CAN_OPERATE ? '' : 'disabled'}><option value="">— none —</option>${racks.map(r => `<option value="${esc(r)}" ${r === cur ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
       </div><div class="note muted" style="margin-top:6px">The photos do not show which physical rack is which DCIM rack. Change it here (saved in this browser) and use <b>Export JSON</b> to persist into lab-data.json.</div></div>`;
       const shelves = recsOf(r => r.cat === 'shelf' && r.setup === rec.id).sort((a, b) => b.level - a.level);
       html += `<div class="sec"><div class="sec-h">Shelves — what is on each level</div>` + shelves.map(sh => {
         const its = recsOf(r => r.cat === 'item' && r.shelf === sh.id);
-        return `<div class="srow" data-go="${sh.id}"><span class="stripe" style="background:${STATUS_COLOR[sh.status]}"></span><span class="lvl">L${sh.level}</span><span class="nm" style="font-weight:500;color:#d4d4d8">${sh.id}</span><span class="sub">${its.length ? its.map(i => esc(i.item.name)).join(', ') : 'empty'}</span></div>`;
+        return `<div class="srow" data-go="${esc(sh.id)}"><span class="stripe" style="background:${STATUS_COLOR[sh.status]}"></span><span class="lvl">L${esc(sh.level)}</span><span class="nm" style="font-weight:500;color:#d4d4d8">${esc(sh.id)}</span><span class="sub">${its.length ? its.map(i => esc(i.item.name)).join(', ') : 'empty'}</span></div>`;
       }).join('') + `</div>`;
       const bay = recsOf(r => r.cat === 'item' && r.setup === rec.id && !r.shelf);
-      if (bay.length) html += `<div class="sec"><div class="sec-h">Rack-level equipment</div>${bay.map(i => `<div class="srow" data-go="${i.id}"><span class="stripe" style="background:${STATUS_COLOR[i.status]}"></span><span class="nm">${esc(i.item.name)}</span><span class="sub">${esc(i.item.type)}</span></div>`).join('')}</div>`;
+      if (bay.length) html += `<div class="sec"><div class="sec-h">Rack-level equipment</div>${bay.map(i => `<div class="srow" data-go="${esc(i.id)}"><span class="stripe" style="background:${STATUS_COLOR[i.status]}"></span><span class="nm">${esc(i.item.name)}</span><span class="sub">${esc(i.item.type)}</span></div>`).join('')}</div>`;
     }
     // ── Shelf contents
     if (rec.cat === 'shelf') {
       const its = recsOf(r => r.cat === 'item' && r.shelf === rec.id);
-      html += `<div class="sec"><div class="sec-h">On this shelf</div>${its.length ? its.map(i => { const lv = i.item.live; return `<div class="srow" data-go="${i.id}"><span class="stripe" style="background:${STATUS_COLOR[i.status]}"></span><span class="nm">${esc(i.item.name)}</span><span class="sub">${i.item.type === 'opt' ? `#${i.item.dcim?.outlet ?? '?'}${lv?.sw ? ' · ' + esc(lv.sw.switch) + (lv.sw.port ? '·' + lv.sw.port : '') : ''}` : esc(i.item.type)}</span>${lv?.inDcim ? `<span class="stt ${lv.state === 'on' ? 'on' : lv.state === 'off' ? 'off' : 'unk'}">${lv.state}</span>` : ''}</div>`; }).join('') : '<div class="note muted">Nothing assigned to this shelf.</div>'}
+      html += `<div class="sec"><div class="sec-h">On this shelf</div>${its.length ? its.map(i => { const lv = i.item.live; return `<div class="srow" data-go="${esc(i.id)}"><span class="stripe" style="background:${STATUS_COLOR[i.status]}"></span><span class="nm">${esc(i.item.name)}</span><span class="sub">${i.item.type === 'opt' ? `#${esc(i.item.dcim?.outlet ?? '?')}${lv?.sw ? ' · ' + esc(lv.sw.switch) + (lv.sw.port ? '·' + esc(lv.sw.port) : '') : ''}` : esc(i.item.type)}</span>${lv?.inDcim ? `<span class="stt ${lv.state === 'on' ? 'on' : lv.state === 'off' ? 'off' : 'unk'}">${lv.state}</span>` : ''}</div>`; }).join('') : '<div class="note muted">Nothing assigned to this shelf.</div>'}
         <div class="note muted" style="margin-top:6px">Shelf → OPT assignment comes from DCIM <code>rack_slots</code> when connected; otherwise a provisional top-down fill by outlet number.</div></div>`;
     }
     // ── Storage contents
     if (rec.cat === 'storage') {
       const its = recsOf(r => r.cat === 'item' && r.item?.storage === rec.id);
-      if (its.length) html += `<div class="sec"><div class="sec-h">Contents</div>${its.map(i => `<div class="srow" data-go="${i.id}"><span class="stripe" style="background:${STATUS_COLOR[i.status]}"></span><span class="nm">${esc(i.item.name)}</span><span class="sub">×${i.item.quantity || 1}</span></div>`).join('')}</div>`;
+      if (its.length) html += `<div class="sec"><div class="sec-h">Contents</div>${its.map(i => `<div class="srow" data-go="${esc(i.id)}"><span class="stripe" style="background:${STATUS_COLOR[i.status]}"></span><span class="nm">${esc(i.item.name)}</span><span class="sub">×${esc(i.item.quantity || 1)}</span></div>`).join('')}</div>`;
     }
     // ── Edit (mutates lab-data.json in memory → Save to server / Download)
     const isLive = rec.id.startsWith('LIVE-');
-    if (rec.cat === 'item' && isLive) {
+    if (!S.editMode) {
+      const notes = (it?.notes || def.notes || '').trim();
+      if (notes) html += `<div class="sec"><div class="sec-h">Notes</div><div class="note">${esc(notes)}</div></div>`;
+    } else if (rec.cat === 'item' && isLive) {
       html += `<div class="sec"><div class="sec-h">Edit</div><div class="note muted">This object comes live from the DCIM backend (labels / rack items). Rename or move it in Lab Manager. To keep a physical record of it in the twin (photos, notes, exact shelf), add it to lab-data.json:</div>
         <div class="ctl-row" style="margin-top:8px"><button class="btn btn-xs" id="eMaterialize">+ Add a copy to lab-data.json</button></div></div>`;
     } else if (rec.cat === 'item') {
@@ -906,6 +1087,20 @@
     const known = people.some(p => p.name === current);
     return `<select id="eOwner" aria-label="Owner"><option value="">— ללא בעלים —</option>${current && !known ? `<option value="${esc(current)}" selected>${esc(current)} (קיים)</option>` : ''}${people.map(p => `<option value="${esc(p.name)}" ${p.name === current ? 'selected' : ''} ${!p.active ? 'disabled' : ''}>${esc(p.name)}${p.active ? '' : ' (לא פעיל)'}</option>`).join('')}</select>`;
   }
+  // Owners of live DCIM objects live in Lab Manager (AssetOwner): OPT key = label.trim().toLowerCase(), rack item key = item:<id>.
+  // `owner` in lab-data.json stays only for static items.
+  function dcimOwnerKey(it) {
+    if (!S.live.connected || !it) return null;
+    if (it.type === 'opt' && it.live?.inDcim && it.dcim?.optKey) return it.dcim.optKey;
+    if (it.id.startsWith('LIVE-') && it.type.startsWith('equip-')) return 'item:' + it.id.slice(5);
+    return null;
+  }
+  async function saveDcimOwner(key, name) {
+    const person = name ? S.live.engineers.find(p => p.name === name) : null;
+    if (name && !person) throw new Error('Choose an engineer from the list');
+    S.live.owners = await api('/api/opt-owners/' + encodeURIComponent(key), { method: 'PUT', body: JSON.stringify({ engineer_id: person ? person.id : null }) });
+    computeModel(); buildItems();
+  }
   function findDef(id) { const d = S.data; return d.setups.find(x => x.id === id) || d.shelves.find(x => x.id === id) || d.storage.find(x => x.id === id) || d.items.find(x => x.id === id) || null; }
   function patchDef(id, patch) { const def = findDef(id); if (!def) return false; Object.entries(patch).forEach(([k, v]) => { if (v === undefined) delete def[k]; else def[k] = v; }); markDirty(); return true; }
   function nextItemId() { let n = 0; S.data.items.forEach(i => { const m = /^ITEM-(\d+)$/.exec(i.id); if (m) n = Math.max(n, +m[1]); }); return 'ITEM-' + String(n + 1).padStart(4, '0'); }
@@ -926,7 +1121,8 @@
 
   function rebuildAll() {
     // setups/shelves colors follow overrides → rebuild static + items
-    for (const [id, r] of [...S.recs]) { if (r.label) r.label.remove(); if (r.telem) r.telem.remove(); S.recs.delete(id); }
+    for (const [id, r] of [...S.recs]) { if (r.label) r.label.remove(); if (r.telem) r.telem.remove(); if (r.attnEl) r.attnEl.remove(); S.recs.delete(id); }
+    S.labelHover = null;
     S.pickables = []; disposeGroup(staticGroup); disposeGroup(wallsGroup); disposeGroup(zonesGroup); disposeGroup(itemsGroup);
     buildStatic(); computeModel(); buildItems(); refreshLabelsStatic();
   }
@@ -942,19 +1138,42 @@
   const rackItemVersions = new WeakMap();
   async function api(path, opts = {}) {
     const base = (S.settings.url || '').replace(/\/$/, '');
-    const headers = { ...(opts.headers || {}) }; if (opts.body) headers['Content-Type'] = 'application/json'; if (S.settings.pass) headers.Authorization = 'Basic ' + btoa('x:' + S.settings.pass);
-    const r = await fetch(base + path, { ...opts, headers });
-    if (!r.ok) throw new Error(`${r.status} ${await r.text().catch(() => '')}`.trim());
-    if (r.status === 204) return null;
+    const { withEtag, ...init } = opts;
+    const headers = { ...(init.headers || {}) }; if (init.body) headers['Content-Type'] = 'application/json'; if (S.settings.pass) headers.Authorization = 'Basic ' + btoa('x:' + S.settings.pass);
+    const r = await fetch(base + path, { ...init, headers });
+    if (r.status === 401) signedOut();
+    if (!r.ok) {
+      // user-facing errors show the server's `detail`, not the raw "409 {json}" body
+      const text = await r.text().catch(() => ''); let detail = '';
+      try { const d = JSON.parse(text).detail; detail = typeof d === 'string' ? d : Array.isArray(d) ? d.map(x => x && x.msg).filter(Boolean).join('; ') : ''; } catch { /* not JSON */ }
+      throw Object.assign(new Error(detail || `${r.status} ${text}`.trim()), { status: r.status, detail });
+    }
+    if (r.status === 204) return withEtag ? { data: null, etag: r.headers.get('ETag') } : null;
     const data = await r.json();
     if (path === '/api/rack-items' && data && typeof data === 'object') rackItemVersions.set(data, r.headers.get('ETag'));
-    return data;
+    return withEtag ? { data, etag: r.headers.get('ETag') } : data;
+  }
+  // Lab Manager layout stores: fresh GET → apply only this edit → PUT with If-Match (only when the GET sent an ETag) → one retry on 409.
+  async function saveLayout(path, edit) {
+    for (let attempt = 1; ; attempt++) {
+      const { data, etag } = await api(path, { withEtag: true });
+      const next = edit(JSON.parse(JSON.stringify(data || {})));
+      try { await api(path, { method: 'PUT', headers: etag ? { 'If-Match': etag } : {}, body: JSON.stringify(next) }); return next; }
+      catch (e) { if (e.status !== 409 || attempt > 1) throw e; }
+    }
+  }
+  // after a failed Lab Manager move, show what the server actually stores
+  async function reloadLayout() {
+    const fresh = await Promise.all(['/api/rack-slots', '/api/rack-overrides', '/api/rack-positions', '/api/rack-items'].map(p => api(p).catch(() => null)));
+    ['rackSlots', 'rackOverrides', 'rackOrder', 'rackItems'].forEach((key, i) => { if (fresh[i]) S.live[key] = fresh[i]; });
   }
   const INVENTORY_PATHS = {
     devices: '/api/devices/', rackSlots: '/api/rack-slots', rackOrder: '/api/rack-positions',
     sw: '/api/switch-assignments', owners: '/api/opt-owners', rackItems: '/api/rack-items',
-    chillers: '/api/chillers', rackOverrides: '/api/rack-overrides', engineers: '/api/engineers',
+    chillers: '/api/chillers', rackOverrides: '/api/rack-overrides', engineers: '/api/engineers', maintenance: '/api/pdus/maintenance',
   };
+  // A PDU in maintenance mode refuses power on / cycle until it is restored in Lab Manager.
+  const inMaintenance = pduId => !!(S.live.connected && pduId && S.live.maintenance?.pdus?.[pduId]);
   async function readLiveInventory() {
     // Share the same inventory source on connection and every live refresh.
     // Failed requests must not clear previously loaded devices or placements.
@@ -972,10 +1191,11 @@
     S.live.connected = false;
     pill('connecting', 'Connecting…'); $('#sStatus').textContent = 'Connecting…';
     try {
+      await window.DCIM_ACCOUNT_REFRESH?.();   // a new sign-in has a new CSRF token and maybe another role
       const inventory = await readLiveInventory();
       if (session !== liveSession) return;
       if (!Array.isArray(inventory.devices)) throw new Error('Could not load devices');
-      Object.assign(S.live, inventory, { connected: true, error: null });
+      Object.assign(S.live, inventory, { connected: true, error: null, signedOut: false });
       const devices = S.live.devices;
       pill('online', `${window.LAB_DEMO ? 'DEMO (simulated)' : 'Live'} · ${devices.filter(d => d.kind === 'pdu').length} PDU · ${devices.filter(d => d.kind === 'kvm').length} KVM`);
       $('#sStatus').textContent = `Connected — ${devices.length} devices.`;
@@ -992,7 +1212,28 @@
       computeModel(); buildItems();
     }
   }
-  function disconnect() { ++liveSession; S.live.connected = false; if (S.live.timer) clearInterval(S.live.timer); S.live.timer = null; S.live.pdu = {}; S.live.kvm = {}; pill('offline', 'Offline · static data'); computeModel(); buildItems(); $('#sStatus').textContent = 'Disconnected.'; }
+  function disconnect() { ++liveSession; S.live.connected = false; S.live.signedOut = false; if (S.live.timer) clearInterval(S.live.timer); S.live.timer = null; S.live.pdu = {}; S.live.kvm = {}; pill('offline', 'Offline · static data'); computeModel(); buildItems(); $('#sStatus').textContent = 'Disconnected.'; }
+  // 401 = the session expired or the user signed out: never keep showing frozen data as "Live".
+  // Data polling stops; only the public auth status is checked until someone signs in again.
+  function signedOut() {
+    if (!S.live.signedOut) {
+      ++liveSession; S.live.signedOut = true; S.live.connected = false; S.live.pdu = {}; S.live.kvm = {};
+      if (S.live.timer) clearInterval(S.live.timer); S.live.timer = null;
+      pill('error', 'Signed out · sign in to resume'); $('#sStatus').textContent = 'Signed out — sign in to Lab Manager again; live data resumes automatically.';
+      toast('Signed out — live data paused until you sign in again', 'err');
+      computeModel(); buildItems();
+    }
+    if (!S.live.timer) S.live.timer = setInterval(resumeAfterSignIn, POLL_MS);
+  }
+  async function resumeAfterSignIn() {
+    if (!S.live.signedOut) return;
+    try {
+      const auth = await (await fetch((S.settings.url || '').replace(/\/$/, '') + '/api/auth/status', { cache: 'no-store' })).json();
+      if (S.live.signedOut && (auth.mode === 'legacy' || auth.user)) connect();
+    } catch { /* still unreachable */ }
+  }
+  window.addEventListener('focus', resumeAfterSignIn);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeAfterSignIn(); });
   async function refreshStatuses() {
     const session = liveSession;
     if (!S.live.connected || refreshInFlight === session) return;
@@ -1003,13 +1244,14 @@
       Object.assign(S.live, inventory);
       const pdus = S.live.devices.filter(d => d.kind === 'pdu'), kvms = S.live.devices.filter(d => d.kind === 'kvm');
       // Update inventory immediately; a slow PDU must not delay shelf/SN changes.
-      computeModel(); buildItems();
+      // refresh: keep the detail panel's scroll / an editor that has focus, never move the camera.
+      computeModel(); buildItems({ refresh: true });
       await Promise.all([
         ...pdus.map(p => api(`/api/pdus/${p.id}/status`).then(s => { if (session === liveSession) S.live.pdu[p.id] = s; }).catch(() => {})),
         ...kvms.map(k => api(`/api/kvms/${k.id}/status`).then(s => { if (session === liveSession) S.live.kvm[k.id] = s; }).catch(() => {})),
       ]);
       if (!S.live.connected || session !== liveSession) return;
-      computeModel(); buildItems();
+      computeModel(); buildItems({ refresh: true });
     } finally {
       if (refreshInFlight === session) refreshInFlight = null;
     }
@@ -1018,11 +1260,12 @@
     if (!window.DCIM_CAN_OPERATE) { toast('Viewer account: read only', 'err'); return; }
     if (window.DCIM_ACCOUNT_PREFS.confirm_power && ['off', 'cycle'].includes(action) && !confirm(`Power ${action} outlet ${outlet}?`)) return;
     if (!S.live.connected) { toast('Connect the backend first', 'err'); return; }
+    if (action !== 'off' && inMaintenance(pduId)) { toast('This PDU is in maintenance mode — restore it in Lab Manager first', 'err'); return; }
     const old = btn ? btn.innerHTML : null; if (btn) { btn.disabled = true; btn.innerHTML = `<span class="busy"></span> ${action}…`; }
     try {
       await api(`/api/pdus/${pduId}/outlets/${outlet}/power`, { method: 'POST', body: JSON.stringify({ action }) });
       toast(`Outlet #${outlet} → ${action}`, 'ok');
-      setTimeout(async () => { try { S.live.pdu[pduId] = await api(`/api/pdus/${pduId}/status`); computeModel(); buildItems(); } catch { /* ignore */ } }, 1500);
+      setTimeout(async () => { try { S.live.pdu[pduId] = await api(`/api/pdus/${pduId}/status`); computeModel(); buildItems({ refresh: true }); } catch { /* ignore */ } }, 1500);
     } catch (e) { toast('Power action failed: ' + e.message, 'err'); }
     finally { if (btn) { btn.disabled = false; btn.innerHTML = old; } }
   }
@@ -1037,10 +1280,12 @@
   let popEl = null;
   function outletMenu(e, pduItem, outlet) {
     if (popEl) popEl.remove();
+    if (!window.DCIM_CAN_OPERATE) { toast('Viewer account: read only', 'err'); return; }
     if (!S.live.connected) { toast('Connect the backend to control outlets', 'err'); return; }
     const r = e.currentTarget.getBoundingClientRect(); popEl = document.createElement('div'); popEl.className = 'pop';
     const lbl = pduItem.live?.status?.outlets?.find(o => o.number === outlet)?.label || pduItem.dcim?.labels?.[String(outlet)] || `Outlet ${outlet}`;
-    popEl.innerHTML = `<div class="pt">${esc(pduItem.name)} · #${outlet} · ${esc(lbl)}</div><button class="btn btn-on" data-a="on">Power On</button><button class="btn btn-off" data-a="off">Power Off</button><button class="btn btn-cycle" data-a="cycle">Power Cycle</button>`;
+    const maint = inMaintenance(pduItem.dcim?.deviceId) ? ' disabled title="PDU in maintenance mode"' : '';
+    popEl.innerHTML = `<div class="pt">${esc(pduItem.name)} · #${outlet} · ${esc(lbl)}${maint ? ' · maintenance' : ''}</div><button class="btn btn-on" data-a="on"${maint}>Power On</button><button class="btn btn-off" data-a="off">Power Off</button><button class="btn btn-cycle" data-a="cycle"${maint}>Power Cycle</button>`;
     const openUp = r.bottom > window.innerHeight / 2; popEl.style.left = Math.min(Math.max(r.left + r.width / 2 - 100, 8), window.innerWidth - 210) + 'px'; popEl.style.top = (openUp ? r.top - 130 : r.bottom + 4) + 'px';
     document.body.appendChild(popEl);
     $$('button', popEl).forEach(b => b.onclick = () => { outletAction(pduItem.dcim.deviceId, outlet, b.dataset.a, b); setTimeout(() => popEl && popEl.remove(), 400); });
@@ -1088,6 +1333,7 @@
   }
   // pan the whole view (camera + target together) along the floor, relative to where you look
   function panBy(dx, dz) {
+    markView(null);
     const fwd = controls.target.clone().sub(camera.position); fwd.y = 0; if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); fwd.normalize();
     const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
     const step = Math.max(0.35, camera.position.distanceTo(controls.target) * 0.25);
@@ -1116,9 +1362,14 @@
     top() { fitLab(true); },
     eye() { const { width: W, depth: D } = S.data.room; tweenCamera(new THREE.Vector3(WX(W / 2), 1.65, 0.35), new THREE.Vector3(WX(W / 2), 1.35, D * 0.7)); },
   };
-  function setView(name) { VIEWS[name](); $$('.tb').forEach(b => b.classList.remove('active')); $('#v' + name[0].toUpperCase() + name.slice(1)).classList.add('active'); }
+  // Only the preset the camera is actually in is highlighted; focus / orbit / zoom / pan leave every preset.
+  const VIEW_BTN = { orbit: '#vOrbit', top: '#vTop', eye: '#vEye' };
+  function markView(name) { S.view = VIEW_BTN[name] ? name : null; Object.entries(VIEW_BTN).forEach(([k, q]) => $(q).classList.toggle('active', k === S.view)); }
+  function setView(name) { VIEWS[name](); markView(name); }
+  controls.addEventListener('start', () => markView(null));
   function flyTo(rec, force) {
-    if (!rec.group) return; const b = new THREE.Box3(); rec.meshes.forEach(m => b.expandByObject(m)); if (b.isEmpty()) return;
+    if (!rec.group) return;
+    markView(null); const b = new THREE.Box3(); rec.meshes.forEach(m => b.expandByObject(m)); if (b.isEmpty()) return;
     const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()); let dist = Math.max(s.x, s.y, s.z) * 1.7 + 1.1;
     if (rec.cat === 'setup') { dist = 3.4; c.y = 1.25; } else if (rec.cat === 'shelf') { dist = 2.2; } else if (rec.cat === 'item' && rec.setup) { dist = Math.max(1.2, dist * 0.8); }
     let dir = camera.position.clone().sub(controls.target); if (dir.length() < 0.01) dir.set(-1, 1, -1); dir.normalize(); if (dir.y < 0.25) dir.y = 0.25; dir.normalize();
@@ -1128,13 +1379,15 @@
   }
   $('#vOrbit').onclick = () => setView('orbit'); $('#vTop').onclick = () => setView('top'); $('#vEye').onclick = () => setView('eye');
   $('#vReset').onclick = () => { cancelMove(); closeDetail(); setView('orbit'); };
-  $('#vFit').onclick = () => fitLab();
+  $('#vFit').onclick = () => setView('orbit');
   $('#vFocus').onclick = () => { const rec = S.recs.get(S.selected); if (rec) flyTo(rec, true); };
   $('#btnHome').onclick = () => setView('orbit');
-  $('#tWalls').onclick = () => { S.wallsVisible = !S.wallsVisible; wallsGroup.visible = S.wallsVisible; $('#tWalls').classList.toggle('active', !S.wallsVisible); $('#tWalls').textContent = S.wallsVisible ? 'Walls' : 'Walls hidden'; };
+  // toggles: highlighted = layer shown / feature on
+  $('#tWalls').onclick = () => { S.wallsVisible = !S.wallsVisible; wallsGroup.visible = S.wallsVisible; $('#tWalls').classList.toggle('active', S.wallsVisible); };
+  $('#tWalls').classList.toggle('active', S.wallsVisible);
   $('#tZones').onclick = () => { S.zonesVisible = !S.zonesVisible; zonesGroup.visible = S.zonesVisible; $('#tZones').classList.toggle('active', S.zonesVisible); };
   $('#tZones').classList.add('active');
-  function setLabelMode(mode, silent) { S.labelMode = mode; $('#tLabels').textContent = 'Labels: ' + { setups: 'setups', all: 'all', none: 'off' }[mode]; if (!silent) LS.set('labelMode', mode); }
+  function setLabelMode(mode, silent) { S.labelMode = mode; $('#tLabels').textContent = 'Labels: ' + { setups: 'setups', all: 'all', none: 'off' }[mode]; $('#tLabels').classList.toggle('active', mode !== 'none'); if (!silent) LS.set('labelMode', mode); }
   $('#tLabels').onclick = () => setLabelMode({ setups: 'all', all: 'none', none: 'setups' }[S.labelMode]);
   window.addEventListener('keydown', e => {
     if (e.target !== canvas && e.target !== document.body) return;
@@ -1215,9 +1468,18 @@
   const tmpV = new THREE.Vector3();
   function updateLabels() {
     const r = canvas.getBoundingClientRect(); const camPos = camera.position;
+    const hoverSetup = S.labelHover || (S.hover ? (S.recs.get(S.hover)?.cat === 'setup' ? S.hover : S.recs.get(S.hover)?.setup) : null);
     for (const rec of S.recs.values()) {
+      const ab = rec.attnEl;
+      if (ab) {
+        let vis = rec.attnN > 0 && !rec.filtered;
+        if (vis) { tmpV.copy(rec.attnAnchor).project(camera); vis = tmpV.z <= 1 && Math.abs(tmpV.x) <= 1.05 && Math.abs(tmpV.y) <= 1.05; }
+        if (!vis) ab.style.display = 'none';
+        else { ab.style.display = ''; ab.style.left = ((tmpV.x + 1) / 2 * r.width) + 'px'; ab.style.top = ((1 - tmpV.y) / 2 * r.height) + 'px'; }
+      }
       const el = rec.telem; if (!el) continue;
-      const show = !rec.filtered && S.labelMode !== 'none' && (S.live.connected || S.selected === rec.id);
+      const full = S.heat || S.selected === rec.id || hoverSetup === rec.id;
+      const show = full && !rec.filtered && S.labelMode !== 'none' && (S.live.connected || S.selected === rec.id);
       if (!show) { el.style.display = 'none'; continue; }
       tmpV.copy(rec.telemAnchor); const dist = tmpV.distanceTo(camPos); tmpV.project(camera);
       if (tmpV.z > 1 || Math.abs(tmpV.x) > 1.1 || Math.abs(tmpV.y) > 1.1) { el.style.display = 'none'; continue; }
@@ -1292,17 +1554,17 @@
     const u = shelfToU(sid, target.cat === 'shelf' ? target.id : null);
     if (kind === 'opt') {
       const key = mit.dcim.optKey;
-      const slots = JSON.parse(JSON.stringify(S.live.rackSlots || {})); const ov = { ...(S.live.rackOverrides || {}) }; const order = JSON.parse(JSON.stringify(S.live.rackOrder || {}));
-      Object.keys(slots).forEach(r => { if (slots[r] && key in slots[r]) delete slots[r][key]; });
-      (slots[rack] = slots[rack] || {})[key] = u;
       const pduRack = S.live.devices.find(d => d.id === mit.dcim.pdu)?.rack || null;
-      if (rack === pduRack) delete ov[key]; else ov[key] = rack;
-      Object.keys(order).forEach(r => { if (Array.isArray(order[r])) order[r] = order[r].filter(k => k !== key); });
-      (order[rack] = order[rack] || []).push(key);
-      await api('/api/rack-slots', { method: 'PUT', body: JSON.stringify(slots) });
-      await api('/api/rack-overrides', { method: 'PUT', body: JSON.stringify(ov) });
-      await api('/api/rack-positions', { method: 'PUT', body: JSON.stringify(order) }).catch(() => {});
-      S.live.rackSlots = slots; S.live.rackOverrides = ov; S.live.rackOrder = order;
+      // rack first: if a later store fails, the OPT is already in the right rack (auto U) instead of losing its old U
+      S.live.rackOverrides = await saveLayout('/api/rack-overrides', ov => { if (rack === pduRack) delete ov[key]; else ov[key] = rack; return ov; });
+      S.live.rackSlots = await saveLayout('/api/rack-slots', slots => {
+        Object.keys(slots).forEach(r => { if (slots[r] && key in slots[r]) delete slots[r][key]; });
+        (slots[rack] = slots[rack] || {})[key] = u; return slots;
+      });
+      S.live.rackOrder = await saveLayout('/api/rack-positions', order => {
+        Object.keys(order).forEach(r => { if (Array.isArray(order[r])) order[r] = order[r].filter(k => k !== key); });
+        (order[rack] = order[rack] || []).push(key); return order;
+      });
       return `${rack} · U${u}`;
     }
     // DCIM rack item (switch / patch panel …)
@@ -1325,7 +1587,7 @@
     if (kind) {
       toast(`Moving ${name} in Lab Manager…`);
       try { const where = await dcimMove(mit, kind, target); toast(`${name} → ${target.id} (${where} saved in Lab Manager)`, 'ok'); }
-      catch (e) { toast('Move failed: ' + e.message, 'err'); return; }
+      catch (e) { toast('Move failed: ' + e.message, 'err'); await reloadLayout(); computeModel(); buildItems(); return; }
     }
     if (def) {
       const patch = { setup: null, shelf: null, storage: undefined, placement: undefined, pos: undefined, side: undefined, placementConfidence: 'high' };
@@ -1350,6 +1612,7 @@
       html += `<div class="sec big"><div class="note">Live from Lab Manager (DCIM). Moving it here writes the rack / U slot back into Lab Manager.</div>
         <label class="lbl-lg">Where</label><div class="where"><span class="where-txt">${esc(loc)}</span></div>
         ${movesViaDcim(it) ? `<div class="row-lg"><button class="btn-lg btn-cyan" id="eMove">⇄ Move… (tap a shelf)</button></div>` : ''}
+        ${dcimOwnerKey(it) ? `<label class="lbl-lg">Owner (saved in Lab Manager)</label>${ownerPicker(it.owner)}` : ''}
         <button class="btn-lg" id="eMaterialize">＋ Add a physical record of it here</button></div>`;
     } else if (rec.cat === 'item') {
       const loc = it.shelf ? shelfName(it.shelf) : it.placement === 'side-mount' ? `${it.setup} · hung on the ${it.side || 'right'} side` : it.placement === 'bottom-bay' ? `${it.setup} · bottom bay` : it.placement === 'rack-strips' ? `${it.setup} · power strips` : it.storage ? it.storage : it.pos ? `free · x ${it.pos[0]} z ${it.pos[1]}` : 'not placed';
@@ -1364,10 +1627,10 @@
         <label class="lbl-lg">Type</label><select class="in-lg" id="eType">${['opt', 'kvm', 'pdu', 'chiller', 'equip-switch', 'equip-patchpanel', 'equip-ups', 'equip-other', 'spare-chassis', 'cart', 'ladder', 'toolbox', 'misc', 'other'].map(t => `<option value="${t}" ${it.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <label class="lbl-lg">Owner</label>${ownerPicker(it.owner)}
         <label class="lbl-lg">PDU · outlet</label>
-        <div class="row-lg"><select class="in-lg" id="ePdu" style="flex:2"><option value="">— no PDU —</option>${pdus.map(x => `<option value="${x.id}" ${it.dcim?.pdu === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-          <div class="stepper"><button data-step="-1">−</button><input id="eOutlet" type="number" min="1" max="48" value="${it.dcim?.outlet ?? ''}" placeholder="#" /><button data-step="1">＋</button></div></div>
+        <div class="row-lg"><select class="in-lg" id="ePdu" style="flex:2"><option value="">— no PDU —</option>${pdus.map(x => `<option value="${esc(x.id)}" ${it.dcim?.pdu === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+          <div class="stepper"><button data-step="-1">−</button><input id="eOutlet" type="number" min="1" max="48" value="${esc(it.dcim?.outlet ?? '')}" placeholder="#" /><button data-step="1">＋</button></div></div>
         <label class="lbl-lg">Notes</label><textarea class="in-lg" id="eNotes">${esc(it.notes || '')}</textarea>
-        <input type="hidden" id="eStatus" value="${it.status || 'unknown'}" />
+        <input type="hidden" id="eStatus" value="${esc(it.status || 'unknown')}" />
       </div>
       <div class="sec big actions">
         <button class="btn-lg btn-save" id="eSave">✓ Save</button>
@@ -1376,23 +1639,23 @@
       </div>`;
     } else if (rec.cat === 'shelf') {
       const its = recsOf(r => r.cat === 'item' && r.shelf === rec.id);
-      html += `<div class="sec big"><div class="lbl-lg">On ${rec.id} · level L${rec.level} · ${rec.setup}</div>
-        ${its.length ? its.map(i => `<div class="itm-lg"><span class="dot-lg" style="background:${STATUS_COLOR[i.status]}"></span><span class="itm-name">${esc(i.item.name)}<small>${esc(i.item.typeLabel || i.item.type)}${i.item.dcim?.outlet ? ' · outlet #' + i.item.dcim.outlet : ''}</small></span><button class="btn-lg sm" data-edit="${i.id}">Edit</button><button class="btn-lg sm btn-cyan" data-move="${i.id}">Move</button></div>`).join('') : '<div class="note">Shelf is empty.</div>'}
+      html += `<div class="sec big"><div class="lbl-lg">On ${esc(rec.id)} · level L${esc(rec.level)} · ${esc(rec.setup)}</div>
+        ${its.length ? its.map(i => `<div class="itm-lg"><span class="dot-lg" style="background:${STATUS_COLOR[i.status]}"></span><span class="itm-name">${esc(i.item.name)}<small>${esc(i.item.typeLabel || i.item.type)}${i.item.dcim?.outlet ? ' · outlet #' + esc(i.item.dcim.outlet) : ''}</small></span><button class="btn-lg sm" data-edit="${esc(i.id)}">Edit</button><button class="btn-lg sm btn-cyan" data-move="${esc(i.id)}">Move</button></div>`).join('') : '<div class="note">Shelf is empty.</div>'}
         <button class="btn-lg btn-save" id="eAddHere">＋ Add device on this shelf</button></div>
-        <div class="sec big"><label class="lbl-lg">Shelf status</label>${bigChips(def.status || 'unknown')}<input type="hidden" id="eStatus" value="${def.status || 'unknown'}"/><label class="lbl-lg">Notes</label><textarea class="in-lg" id="eNotes">${esc(def.notes || '')}</textarea><button class="btn-lg btn-save" id="eSave">✓ Save</button></div>`;
+        <div class="sec big"><label class="lbl-lg">Shelf status</label>${bigChips(def.status || 'unknown')}<input type="hidden" id="eStatus" value="${esc(def.status || 'unknown')}"/><label class="lbl-lg">Notes</label><textarea class="in-lg" id="eNotes">${esc(def.notes || '')}</textarea><button class="btn-lg btn-save" id="eSave">✓ Save</button></div>`;
     } else if (rec.cat === 'setup') {
       const racks = [...new Set([...(S.data.dcim?.pdus || []).map(p => p.rack), ...S.model.liveRacks])].filter(Boolean).sort(); const cur = def.dcimRack || '';
       const shelves = recsOf(r => r.cat === 'shelf' && r.setup === rec.id).sort((a, b) => b.level - a.level);
       html += `<div class="sec big"><label class="lbl-lg">Name</label><input class="in-lg" id="eName" value="${esc(def.name)}"/>
         <label class="lbl-lg">DCIM rack (which Rack-0X is this physically?)</label><select class="in-lg" id="dRack"><option value="">— none —</option>${racks.map(r => `<option value="${esc(r)}" ${r === cur ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
-        <label class="lbl-lg">Status</label>${bigChips(def.status || 'unknown')}<input type="hidden" id="eStatus" value="${def.status || 'unknown'}"/>
+        <label class="lbl-lg">Status</label>${bigChips(def.status || 'unknown')}<input type="hidden" id="eStatus" value="${esc(def.status || 'unknown')}"/>
         <label class="lbl-lg">Notes</label><textarea class="in-lg" id="eNotes">${esc(def.notes || '')}</textarea><button class="btn-lg btn-save" id="eSave">✓ Save</button></div>
-        <div class="sec big"><div class="lbl-lg">Shelves (tap to edit)</div>${shelves.map(sh => { const its = recsOf(r => r.cat === 'item' && r.shelf === sh.id); return `<div class="itm-lg" data-go="${sh.id}"><span class="lvl-lg">L${sh.level}</span><span class="itm-name">${its.length ? its.map(i => esc(i.item.name)).join(', ') : '<i>empty</i>'}<small>${sh.id}</small></span><span class="chev">›</span></div>`; }).join('')}
+        <div class="sec big"><div class="lbl-lg">Shelves (tap to edit)</div>${shelves.map(sh => { const its = recsOf(r => r.cat === 'item' && r.shelf === sh.id); return `<div class="itm-lg" data-go="${esc(sh.id)}"><span class="lvl-lg">L${esc(sh.level)}</span><span class="itm-name">${its.length ? its.map(i => esc(i.item.name)).join(', ') : '<i>empty</i>'}<small>${esc(sh.id)}</small></span><span class="chev">›</span></div>`; }).join('')}
         <button class="btn-lg" id="eAddBay">＋ Add rack-level item (bottom bay)</button></div>`;
     } else if (rec.cat === 'storage') {
       const its = recsOf(r => r.cat === 'item' && r.item?.storage === rec.id);
-      html += `<div class="sec big"><label class="lbl-lg">Name</label><input class="in-lg" id="eName" value="${esc(def.name)}"/><label class="lbl-lg">Status</label>${bigChips(def.status || 'unknown')}<input type="hidden" id="eStatus" value="${def.status || 'unknown'}"/><label class="lbl-lg">Notes</label><textarea class="in-lg" id="eNotes">${esc(def.notes || '')}</textarea><button class="btn-lg btn-save" id="eSave">✓ Save</button></div>
-        <div class="sec big"><div class="lbl-lg">Contents</div>${its.map(i => `<div class="itm-lg"><span class="dot-lg" style="background:${STATUS_COLOR[i.status]}"></span><span class="itm-name">${esc(i.item.name)}<small>×${i.item.quantity || 1}</small></span><button class="btn-lg sm" data-edit="${i.id}">Edit</button></div>`).join('') || '<div class="note">Empty.</div>'}<button class="btn-lg" id="eAddStore">＋ Add item here</button></div>`;
+      html += `<div class="sec big"><label class="lbl-lg">Name</label><input class="in-lg" id="eName" value="${esc(def.name)}"/><label class="lbl-lg">Status</label>${bigChips(def.status || 'unknown')}<input type="hidden" id="eStatus" value="${esc(def.status || 'unknown')}"/><label class="lbl-lg">Notes</label><textarea class="in-lg" id="eNotes">${esc(def.notes || '')}</textarea><button class="btn-lg btn-save" id="eSave">✓ Save</button></div>
+        <div class="sec big"><div class="lbl-lg">Contents</div>${its.map(i => `<div class="itm-lg"><span class="dot-lg" style="background:${STATUS_COLOR[i.status]}"></span><span class="itm-name">${esc(i.item.name)}<small>×${esc(i.item.quantity || 1)}</small></span><button class="btn-lg sm" data-edit="${esc(i.id)}">Edit</button></div>`).join('') || '<div class="note">Empty.</div>'}<button class="btn-lg" id="eAddStore">＋ Add item here</button></div>`;
     } else {
       html += `<div class="sec big"><div class="note">${esc(def.notes || 'Nothing editable here — tap a rack, shelf or device.')}</div></div>`;
     }
@@ -1404,19 +1667,22 @@
     $$('[data-move]', body).forEach(el => el.onclick = e => { e.stopPropagation(); startMove(el.dataset.move); });
     $$('[data-step]', body).forEach(b => b.onclick = () => { const i = $('#eOutlet'); i.value = Math.min(48, Math.max(1, (parseInt(i.value, 10) || 0) + parseInt(b.dataset.step, 10))); });
     const mv = $('#eMove'); if (mv) mv.onclick = () => startMove(rec.id);
+    const eo = $('#eOwner'); if (eo && isLive) eo.onchange = () => { const key = dcimOwnerKey(it); if (key) saveDcimOwner(key, eo.value.trim() || null).then(() => toast('Owner saved in Lab Manager', 'ok')).catch(e => { toast('Owner not saved: ' + e.message, 'err'); select(rec.id, { keepCamera: true }); }); };
     $$('[data-side]', body).forEach(b => b.onclick = () => { const v = b.dataset.side; const patch = v === 'bay' ? { shelf: null, placement: 'bottom-bay', side: undefined } : { shelf: null, placement: 'side-mount', side: v, mountHeight: it.mountHeight || 1.45 }; patchDef(rec.id, patch); rebuildAll(); select(rec.id, { keepCamera: true }); });
     const un = $('#eUnplace'); if (un) un.onclick = () => { patchDef(rec.id, { setup: null, shelf: null, placement: undefined, storage: undefined, pos: undefined }); rebuildAll(); select(rec.id, { keepCamera: true }); toast('Item unplaced — find it under Unplaced', 'ok'); };
     const dr = $('#dRack'); if (dr) dr.onchange = () => { patchDef(rec.id, { dcimRack: dr.value || null, dcimMappingConfidence: 'medium' }); rebuildAll(); select(rec.id, { keepCamera: true }); toast(`${rec.id} → ${dr.value || 'no DCIM rack'}`, 'ok'); };
     const sv = $('#eSave'); if (sv) sv.onclick = () => {
       const patch = { status: $('#eStatus').value, notes: $('#eNotes')?.value ?? def.notes };
       if ($('#eName')) patch.name = $('#eName').value.trim() || def.name;
+      const ownerKey = rec.cat === 'item' ? dcimOwnerKey(it) : null; const owner = $('#eOwner') ? $('#eOwner').value.trim() || null : null;
       if (rec.cat === 'item') {
-        patch.type = $('#eType').value; patch.owner = $('#eOwner').value.trim() || null;
+        patch.type = $('#eType').value; if (!ownerKey) patch.owner = owner;
         const pdu = $('#ePdu').value, outlet = parseInt($('#eOutlet').value, 10);
         if (pdu) { const pd = (S.data.dcim?.pdus || []).find(x => x.id === pdu); patch.dcim = { ...(it.dcim || {}), pdu, pduName: pd?.name, outlet: isNaN(outlet) ? undefined : outlet, optKey: optKey(patch.name) }; }
         else if (it.dcim) { const { pdu: _p, pduName: _n, outlet: _o, ...rest } = it.dcim; patch.dcim = Object.keys(rest).length ? rest : undefined; }
       }
       patchDef(rec.id, patch); rebuildAll(); select(rec.id, { keepCamera: true }); toast('Saved — press “Save to server” when done', 'ok');
+      if (ownerKey && owner !== (it.owner || null)) saveDcimOwner(ownerKey, owner).then(() => toast('Owner saved in Lab Manager', 'ok')).catch(e => toast('Owner not saved: ' + e.message, 'err'));
     };
     const rp = $('#eReplace'); if (rp) rp.onclick = () => {
       const name = prompt('Name of the NEW device (the old one is kept as “dismantled” history):', it.name); if (!name) return;
@@ -1439,13 +1705,13 @@
   function heatColor(t) { // 18°C blue → 22 green → 26 amber → 32+ red
     if (t == null) return '#52525b'; if (t <= 18) return '#3b82f6'; if (t <= 22) return '#22c55e'; if (t <= 26) return '#84cc16'; if (t <= 30) return '#f59e0b'; return '#ef4444';
   }
-  function rackTelemetry(su) {
-    const rack = su.dcimRack; if (!S.live.connected || !rack) return null;
-    const pdus = S.live.devices.filter(d => d.kind === 'pdu' && (d.rack === rack || (d.notes || '').split(',').map(x => x.trim()).includes('shared:' + rack)));
+  function rackTelemetry(su, live = S.live) {
+    const rack = su.dcimRack; if (!live.connected || !rack) return null;
+    const pdus = (live.devices || []).filter(d => d.kind === 'pdu' && (d.rack === rack || (d.notes || '').split(',').map(x => x.trim()).includes('shared:' + rack)));
     if (!pdus.length) return null;
     let watts = 0, amps = 0, volts = 0, n = 0, on = 0, total = 0, temp = null, hum = null, leak = false, reach = 0, any = false, known = 0, partial = false, ampsPartial = false, estimated = false;
     pdus.forEach(p => {
-      const st = S.live.pdu[p.id];
+      const st = (live.pdu || {})[p.id];
       if (!st) { partial = ampsPartial = true; return; }
       any = true;
       if (!st.reachable) { partial = ampsPartial = true; return; }
@@ -1472,9 +1738,11 @@
     for (const rec of S.recs.values()) {
       if (rec.cat !== 'setup' || !rec.telem) continue;
       const t = rackTelemetry(rec.def);
+      const lt = rec.labelTel;
       if (!t || t.loading || !t.reachable) {
         if (t) kwPartial = true;
         rec.telem.className = 'telem dim'; rec.telem.innerHTML = `<span class="t-muted">${!t ? (S.live.connected ? (rec.def.dcimRack ? 'no PDU' : 'unmapped') : '—') : t.loading ? '…' : 'PDU offline'}</span>`;
+        if (lt) { lt.className = 'lt' + (t && !t.loading ? ' off' : ' muted'); lt.textContent = !S.live.connected ? '' : !t ? (rec.def.dcimRack ? 'no PDU' : 'unmapped') : t.loading ? '…' : 'PDU offline'; }
         rec.heatPatch.visible = false; rec.leakRing.visible = false; continue;
       }
       if (t.watts != null) { kwTot += t.watts; kwKnown++; }
@@ -1485,6 +1753,11 @@
       const capPct = Math.round(t.cap * 100); const capCls = t.cap > .95 ? 'bad' : t.cap > .8 ? 'warn' : 'ok';
       rec.telem.className = 'telem' + (t.leak ? ' leak' : capCls === 'bad' ? ' bad' : capCls === 'warn' ? ' warn' : '');
       rec.telem.innerHTML = `<div class="t-row"><b class="t-kw">${t.watts == null ? '\u2014' : (t.watts / 1000).toFixed(2)}${t.partial ? ' (partial)' : ''}</b><span class="t-u">kW</span><span class="t-sep"></span><span class="t-v">${t.volts == null ? '\u2014' : t.volts.toFixed(0) + ' V'}</span><span class="t-sep"></span><span class="t-v">${t.amps == null ? '\u2014' : (t.estimated ? '~' : '') + t.amps.toFixed(1) + ' A' + (t.estimated ? ' (estimate)' : '')}</span>${t.leak ? '<span class="t-leak">LEAK</span>' : ''}</div><div class="t-cap ${capCls}" title="${t.cap == null ? 'unknown / partial' : capPct + '% (estimate)'} of ${RATED_AMPS * t.pduCount} A · ${t.on}/${t.total} outlets on"><i style="width:${Math.min(100, capPct)}%"></i></div>`;
+      if (lt) {
+        lt.className = 'lt' + (t.leak || capCls === 'bad' ? ' bad' : capCls === 'warn' ? ' warn' : '');
+        lt.title = `${t.partial ? 'partial reading — not every outlet reports watts · ' : ''}${t.cap == null ? 'load unknown' : capPct + '% of ' + RATED_AMPS * t.pduCount + ' A (estimate)'}`;
+        lt.innerHTML = `<b>${t.watts == null ? '\u2014' : (t.partial ? '≥' : '') + (t.watts / 1000).toFixed(2)}</b> kW · ${t.amps == null ? '\u2014' : (t.estimated ? '~' : '') + t.amps.toFixed(1)} A<i class="lt-bar"><i style="width:${t.cap == null ? 0 : Math.min(100, capPct)}%"></i></i>${t.leak ? '<span class="lt-leak">LEAK</span>' : ''}`;
+      }
       rec.heatPatch.visible = S.heat; rec.heatPatch.material.color.set(heatColor(t.temp)); rec.heatPatch.material.emissive.set(heatColor(t.temp));
       rec.leakRing.visible = !!t.leak;
     }
@@ -1497,27 +1770,34 @@
     env.innerHTML = `<div class="e-title">Lab environment <small>avg of ${tN || hN} sensor${(tN || hN) === 1 ? '' : 's'}</small></div>
       <div class="e-row"><span class="e-ic">🌡</span><b class="e-${tCls}">${tAvg == null ? '—' : tAvg.toFixed(1) + '°C'}</b>${tN > 1 ? `<small>${tMin.toFixed(1)}–${tMax.toFixed(1)}</small>` : ''}</div>
       <div class="e-row"><span class="e-ic">💧</span><b>${hAvg == null ? '—' : hAvg.toFixed(0) + '%'}</b><small>humidity</small></div>
-      <div class="e-row"><span class="e-ic">${leaks.length ? '⚠' : '●'}</span><b class="${leaks.length ? 'e-bad' : 'e-ok'}">${leaks.length ? 'LEAK · ' + leaks.join(', ') : 'no leaks'}</b></div>
+      <div class="e-row"><span class="e-ic">${leaks.length ? '⚠' : '●'}</span><b class="${leaks.length ? 'e-bad' : 'e-ok'}">${leaks.length ? 'LEAK · ' + esc(leaks.join(', ')) : 'no leaks'}</b></div>
       <div class="e-row e-foot"><small>${kwKnown ? (kwTot / 1000).toFixed(2) + ' kW total' + (kwPartial ? ' (partial)' : '') : '\u2014'}</small></div>`;
   }
-  $('#tHeat').onclick = () => { S.heat = !S.heat; $('#tHeat').classList.toggle('active', S.heat); updateTelemetry(); };
+  $('#tHeat').onclick = () => { S.heat = !S.heat; LS.set('heat', S.heat); $('#tHeat').classList.toggle('active', S.heat); updateTelemetry(); };
 
   // ───────────────────────────────────────────────────────────── quick-jump rack bar + zoom buttons
   function renderRackBar() {
     const bar = $('#rackBar'); if (!bar || !S.data) return;
-    bar.innerHTML = S.data.setups.map(su => `<button data-jump="${su.id}" class="${S.selected === su.id ? 'on' : ''}"><span><span class="rb-dot" style="background:${STATUS_COLOR[su.status || 'unknown']}"></span>${esc(su.dcimRack || su.id)}</span><small>${esc(su.name.split('—')[0].replace('Rack', '').trim())}</small></button>`).join('') +
-      S.data.storage.map(st => `<button data-jump="${st.id}" class="${S.selected === st.id ? 'on' : ''}"><span><span class="rb-dot" style="background:${STATUS_COLOR[st.status || 'unknown']}"></span>${st.id.replace('STORAGE-', 'ST-')}</span><small>${esc(st.name.split(' ').slice(0, 2).join(' '))}</small></button>`).join('');
+    // dot = worst attention severity of the rack; without issues: live PDU reachability, else the static status
+    const rackDot = su => {
+      const mine = (S.attention || []).filter(e => e.setup === su.id); const w = worstSeverity(mine);
+      if (w) return { color: SEV_COLOR[w], n: mine.length, w };
+      const t = S.live.connected ? rackTelemetry(su) : null;
+      return { color: t && !t.loading ? STATUS_COLOR[t.reachable ? 'active' : 'inactive'] : STATUS_COLOR[su.status || 'unknown'], n: 0, w: null };
+    };
+    bar.innerHTML = S.data.setups.map(su => { const d = rackDot(su); return `<button data-jump="${esc(su.id)}" class="${S.selected === su.id ? 'on' : ''}" title="${d.n ? `${d.n} item${d.n === 1 ? '' : 's'} need attention` : esc(su.id)}"><span><span class="rb-dot" style="background:${d.color}"></span>${esc(su.dcimRack || su.id)}${d.n ? `<span class="rb-n sev-${d.w}">${d.n}</span>` : ''}</span><small>${esc(su.name.split('—')[0].replace('Rack', '').trim())}</small></button>`; }).join('') +
+      S.data.storage.map(st => `<button data-jump="${esc(st.id)}" class="${S.selected === st.id ? 'on' : ''}"><span><span class="rb-dot" style="background:${STATUS_COLOR[st.status || 'unknown']}"></span>${esc(st.id.replace('STORAGE-', 'ST-'))}</span><small>${esc(st.name.split(' ').slice(0, 2).join(' '))}</small></button>`).join('');
     $$('[data-jump]', bar).forEach(b => b.onclick = () => select(b.dataset.jump, { fly: true }));
   }
-  function zoomBy(f) { const dir = camera.position.clone().sub(controls.target); const len = Math.min(controls.maxDistance, Math.max(controls.minDistance, dir.length() * f)); dir.setLength(len); tweenCamera(controls.target.clone().add(dir), controls.target.clone(), 250); }
-  function rotateBy(a) { const dir = camera.position.clone().sub(controls.target); dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), a); tweenCamera(controls.target.clone().add(dir), controls.target.clone(), 300); }
+  function zoomBy(f) { markView(null); const dir = camera.position.clone().sub(controls.target); const len = Math.min(controls.maxDistance, Math.max(controls.minDistance, dir.length() * f)); dir.setLength(len); tweenCamera(controls.target.clone().add(dir), controls.target.clone(), 250); }
+  function rotateBy(a) { markView(null); const dir = camera.position.clone().sub(controls.target); dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), a); tweenCamera(controls.target.clone().add(dir), controls.target.clone(), 300); }
   $('#zIn').onclick = () => zoomBy(0.7); $('#zOut').onclick = () => zoomBy(1.4); $('#zL').onclick = () => rotateBy(Math.PI / 8); $('#zR').onclick = () => rotateBy(-Math.PI / 8);
   $('#pL').onclick = () => panBy(-1, 0); $('#pR').onclick = () => panBy(1, 0); $('#pF').onclick = () => panBy(0, 1); $('#pB').onclick = () => panBy(0, -1);
   window.addEventListener('keydown', e => { if (e.target !== canvas && e.target !== document.body) return; const k = e.key; if (k === 'ArrowLeft') panBy(-1, 0); else if (k === 'ArrowRight') panBy(1, 0); else if (k === 'ArrowUp') panBy(0, 1); else if (k === 'ArrowDown') panBy(0, -1); else return; e.preventDefault(); });
 
   // ───────────────────────────────────────────────────────────── toasts / tabs
   function toast(msg, cls = '') { const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = msg; $('#toasts').appendChild(t); setTimeout(() => t.remove(), 3200); }
-  $$('.tab').forEach(b => b.onclick = () => { $$('.tab').forEach(x => x.classList.remove('active')); b.classList.add('active'); ['tree', 'inv', 'unplaced'].forEach(id => $('#' + id).classList.toggle('hidden', id !== b.dataset.tab)); });
+  $$('.tab').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
   // ───────────────────────────────────────────────────────────── boot
   function init(data) {
@@ -1535,16 +1815,23 @@
     resize(); controls.maxDistance = Math.max(25, Math.hypot(S.data.room.width, S.data.room.depth, S.data.room.height) * 5);
     camera.far = controls.maxDistance + 50; camera.updateProjectionMatrix();
     VIEWS.orbit(); camera.position.copy(S.tween.p1); controls.target.copy(S.tween.t1v); S.tween = null; controls.update();
-    previousCamera.copy(camera.position); previousTarget.copy(controls.target); $('#vOrbit').classList.add('active');
+    previousCamera.copy(camera.position); previousTarget.copy(controls.target); markView('orbit');
+    showTab(LS.get('sideTab', 'attn')); placeAttnDock();
     animate();
     const auto = S.settings.url || location.protocol.startsWith('http') || window.LAB_DEMO; // same-origin when served from the backend (LAB_DEMO = simulated backend in the preview bundle)
     if (S.settings.url) connect(); else if (auto) { api('/api/version').then(() => connect()).catch(() => {}); }
   }
   // debug handle (console): __twin.select('SETUP-003'), __twin.S.model.items …
-  window.__twin = { S, scene, camera, controls, select, setView, connect, disconnect, refreshStatuses, computeModel, buildItems, VIEWS, finishMove, startMove, resolveMoveTarget, pickAt, toggleEdit, toggleKiosk };
-  const boot = window.LAB_DATA ? Promise.resolve(window.LAB_DATA) : fetch('lab-data.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+  window.__twin = { S, scene, camera, controls, select, setView, connect, disconnect, refreshStatuses, computeModel, buildItems, VIEWS, finishMove, startMove, resolveMoveTarget, pickAt, toggleEdit, toggleKiosk, computeAttention, renderAttention, focusAttention, showTab };
+  const boot = window.LAB_DATA ? Promise.resolve(window.LAB_DATA) : fetch('lab-data.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw Object.assign(new Error(r.status), { status: r.status }); return r.json(); });
   Promise.all([boot, window.DCIM_ACCOUNT_READY]).then(([data]) => init(data)).catch(err => {
     console.warn('lab-data.json fetch failed:', err);
+    if (err.status === 401) {   // accounts mode: the inventory file is only served to a signed-in session
+      const fb = $('#loadFallback'); $('.modal-h', fb).textContent = 'Sign in required';
+      $('.modal-b', fb).innerHTML = '<p>The Digital Twin shows the lab inventory only to signed-in users.</p><p>Sign in to Lab Manager, then reload this page.</p><p><a class="btn btn-primary" href="/" target="_top">Open Lab Manager</a> <button class="btn" type="button" id="fbReload">Reload</button></p>';
+      $('#fbReload').onclick = () => location.reload();
+      fb.classList.remove('hidden'); pill('error', 'Signed out · sign in to view'); return;
+    }
     $('#loadFallback').classList.remove('hidden');
     $('#fileJson').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { $('#loadFallback').classList.add('hidden'); init(JSON.parse(t)); }).catch(er => toast('Invalid JSON: ' + er.message, 'err')); };
   });

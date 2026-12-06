@@ -1,0 +1,96 @@
+{
+  "project": "DCIM-204",
+  "agents": [
+    {
+      "id": "dcim-team-lead",
+      "name": "ראש צוות",
+      "role": "ניהול ותיאום",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "Project-wide coordination and integration"
+    },
+    {
+      "id": "dcim-architect",
+      "name": "ארכיטקט",
+      "role": "תכנון וחוזי API",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "backend/frontend/twin contracts"
+    },
+    {
+      "id": "dcim-backend",
+      "name": "מפתח שרת",
+      "role": "Python ו-FastAPI",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "backend/**"
+    },
+    {
+      "id": "dcim-frontend",
+      "name": "מפתח ממשק",
+      "role": "React ומסכים",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "frontend/**"
+    },
+    {
+      "id": "dcim-twin",
+      "name": "מפתח תלת־ממד",
+      "role": "Three.js ו-Digital Twin",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "lab-twin/**"
+    },
+    {
+      "id": "dcim-qa",
+      "name": "בודק איכות",
+      "role": "בדיקות וקבלת תוצאה",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "tests and assigned verification"
+    },
+    {
+      "id": "dcim-security",
+      "name": "בודק אבטחה",
+      "role": "הרשאות, סודות ו-Proxy",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "credential/auth/proxy/write paths"
+    },
+    {
+      "id": "dcim-ops",
+      "name": "מהנדס תפעול",
+      "role": "התקנה, שירות וניטור",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "scripts/** and docs/runbooks"
+    },
+    {
+      "id": "dcim-uxui",
+      "name": "מעצב UX/UI",
+      "role": "שימושיות, נגישות ועקביות ממשק",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "Rendered screens review; read-only unless assigned"
+    },
+    {
+      "id": "dcim-supervisor",
+      "name": "מפקח משימות",
+      "role": "פיקוח על בעלות, היקף ואיכות שינויים",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "Read-only supervision of active tasks"
+    },
+    {
+      "id": "dcim-ux-explorer",
+      "name": "חוקר חוויית משתמש",
+      "role": "הרצת האתר ואיתור באגים אמיתיים",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "Isolated preview fixture; read-only"
+    },
+    {
+      "id": "dcim-release",
+      "name": "סוכן שחרור",
+      "role": "דחיפה ל-GitHub ואימות ההתקנה ב-VM אחרי כל שינוי",
+      "provider": "מודל האב ב-Cursor / Claude Code",
+      "scope": "Release worktree, CHANGELOG.md, backend/version.txt, push; VM verification"
+    },
+    {
+      "id": "codex-reviewer",
+      "name": "Codex",
+      "role": "ביקורת עצמאית",
+      "provider": "Codex CLI",
+      "scope": "Read-only assigned briefs"
+    }
+  ]
+}

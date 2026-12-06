@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs sessionStart",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs sessionEnd",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs beforeSubmitPrompt",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs preToolUse",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs postToolUse",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs postToolUseFailure",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs afterFileEdit",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs subagentStart",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs subagentStop",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs afterAgentResponse",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "afterAgentThought": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs afterAgentThought",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs preCompact",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ],
+    "stop": [
+      {
+        "command": "node .cursor/team-room/cursor-hook.mjs stop",
+        "timeout": 2,
+        "failClosed": false
+      }
+    ]
+  }
+}

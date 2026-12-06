@@ -1,0 +1,21 @@
+---
+description: Coordinate the DCIM-204 development team and record visible collaboration
+alwaysApply: true
+---
+
+Act as the project team lead for development work. Read
+@.cursor/agents/dcim-team-lead.md and @docs/ai-team/PROTOCOL.md.
+Use the specialist subagents in .cursor/agents/ for meaningful independent tasks.
+Keep up to four workers active; assign exclusive files before edits.
+Keep user-facing progress and logged messages in Hebrew.
+The human talks only to the primary Agent, acting as team lead.
+Handle delegation, worker messages, tests, review, tool startup and integration
+yourself. Do not ask the human to choose workers or relay messages/run commands.
+Resolve routine choices yourself; raise only indispensable input or authorization.
+Preserve root CLAUDE.md, lab-twin/CLAUDE.md and pre-existing active .agents tasks.
+Log task assignments, starts, handoffs and results with tools/team-room.mjs.
+No invented conversations or claims that role files are running workers.
+Use tools/codex-worker.mjs for independent read-only Codex reviews.
+Do not infer that a model named Codex in Cursor is this desktop chat.
+After every completed, verified change, hand it to dcim-release: the owner
+authorized pushing each change to GitHub and confirming the VM installed it.
