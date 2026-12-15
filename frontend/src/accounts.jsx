@@ -210,7 +210,7 @@ function SignIn({ ended = null }) {
   const {accept,registration_enabled,setup_required} = useAccounts();
   const tv = onLabDisplay();
   const [signup,setSignup] = useState(false);
-  const [form,setForm] = useState(() => ({name:"",username:ended?.user?.username || "",password:"",confirm:"",remember:true}));
+  const [form,setForm] = useState(() => ({name:"",username:ended?.user?.username || "",password:"",confirm:"",remember:false}));
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const overlay = useRef(null);
@@ -229,6 +229,11 @@ function SignIn({ ended = null }) {
     return () => { observer.disconnect(); marked.forEach(node => node.removeAttribute("inert")); };
   }, []);
   const change = e => setForm({...form,[e.target.name]:e.target.type === "checkbox" ? e.target.checked : e.target.value});
+  function selectTab(create) {
+    if (create !== signup) setForm(f => ({...f, remember:false}));
+    setSignup(create);
+    setError("");
+  }
   async function submit(e) {
     e.preventDefault();setError("");
     if (signup && form.password !== form.confirm) return setError("Passwords do not match.");
@@ -243,18 +248,18 @@ function SignIn({ ended = null }) {
       : <h1 id="sign-in-title" className="text-xl font-bold text-white">Lab Manager</h1>}<p className="text-xs text-zinc-500 mt-1">Lab 204 · Yokneam · internal use only</p></div>
     {ended && <p role="alert" className="text-sm text-amber-300">{ENDED_TEXT[ended.reason] || ENDED_TEXT.ended}{tv ? "" : " Unsaved input on this page is kept if you sign in as the same user."}</p>}
     {setup_required ? <p role="alert">User accounts need initialization. A lab administrator must configure the initial admin on the VM.</p> : <>
-    {registration_enabled && <div className="auth-tabs" role="tablist"><button role="tab" aria-selected={!signup} onClick={()=>{setSignup(false);setError("");}}>Sign in</button><button role="tab" aria-selected={signup} onClick={()=>{setSignup(true);setError("");}}>Create account</button></div>}
+    {registration_enabled && <div className="auth-tabs" role="tablist"><button role="tab" aria-selected={!signup} onClick={()=>selectTab(false)}>Sign in</button><button role="tab" aria-selected={signup} onClick={()=>selectTab(true)}>Create account</button></div>}
     <form onSubmit={submit} className="account-fields">
       {signup && <label>Full name<input name="name" value={form.name} onChange={change} autoComplete="name" required maxLength={120}/></label>}
       <label>Username<input name="username" value={form.username} onChange={change} autoComplete="username" required maxLength={32} autoFocus={!ended?.user}/></label>
       <label>Password<input name="password" type="password" value={form.password} onChange={change} autoComplete={signup?"new-password":"current-password"} required minLength={signup?8:1} maxLength={256} autoFocus={!!ended?.user}/></label>
       {signup && <label>Confirm password<input name="confirm" type="password" value={form.confirm} onChange={change} autoComplete="new-password" required minLength={8} maxLength={256}/></label>}
-      <label className="account-check"><input name="remember" type="checkbox" checked={form.remember} onChange={change}/>Keep me signed in</label>
+      <label className="account-check"><input name="remember" type="checkbox" aria-describedby="remember-help" checked={form.remember} onChange={change}/>Keep me signed in</label>
       {error && <p role="alert" className="account-error">{error}</p>}
       <button className="account-primary" disabled={busy}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
-      <p className="text-xs text-zinc-600">{tv
-        ? form.remember ? "This TV stays signed in: the session lasts a year and renews itself while the display is on." : "This TV will be signed out after a few hours. Keep the box ticked for the wall display."
-        : form.remember ? "This browser stays signed in until you sign out. Clear the box on a shared computer." : "You will be signed out after a few hours."}</p>
+      <p id="remember-help" className="text-xs text-zinc-600">{tv
+        ? form.remember ? "This TV’s session renews while the display is in use. You or an administrator can end it." : "Tick this box to keep the wall display signed in."
+        : form.remember ? "Your session on this browser renews while in use. You or an administrator can end it. Clear this box on a shared computer." : "Your session will expire automatically. Leave this box unticked on a shared computer."}</p>
       <p className="text-xs text-zinc-600">{signup ? "New accounts start as Viewer. An admin can change your role." : "Forgot your password? Ask a lab admin to reset it in Admin → Users."}</p>
     </form></>}
   </div>;

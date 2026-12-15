@@ -74,6 +74,7 @@ const ALLOWED = [/^POST \/api\/auth\/(login|logout)$/, /^PATCH \/api\/users\/(vi
     return page;
   }
   async function signIn(page, username) {
+    assert.equal(await page.getByRole('checkbox', { name: 'Keep me signed in', exact: true }).isChecked(), false, 'each new sign-in requires opt-in');
     await page.getByLabel('Username', { exact: true }).fill(username);
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();

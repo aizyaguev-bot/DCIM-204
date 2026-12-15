@@ -666,9 +666,9 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
       assert.equal(await title.innerText(), "Lab display signed out — sign in with the lab's Viewer account");
       const px = await title.evaluate(e => parseFloat(getComputedStyle(e).fontSize));
       assert.ok(px >= 35, `TV sign-in title ${px}px`);
-      assert.equal(await page.locator('.auth-tv input[name="remember"]').isChecked(), true);
+      assert.equal(await page.getByRole('checkbox', { name: 'Keep me signed in', exact: true }).isChecked(), false);
       await page.screenshot({ path: path.join(shots, 'signed-out-1920x1080.png') });
-      checks.push(`signed out 1920: TV-scale sign-in (title ${px}px), Keep me signed in ticked`);
+      checks.push(`signed out 1920: TV-scale sign-in (title ${px}px), Keep me signed in unticked`);
       await context.unrouteAll({ behavior: "ignoreErrors" }); await context.close();
     }
 
