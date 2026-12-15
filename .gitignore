@@ -41,6 +41,8 @@ backend/pxe_screens/
 .pytest_cache/
 .pytest-tmp-*/
 frontend/src/.t1-test-temp/
+# scripts/verify-upgrade.mjs reports and artifacts (local evidence, not committed)
+.verify-upgrade/
 
 # Local development-team activity and Codex reports
 .team/
