@@ -60,14 +60,15 @@ def deployment(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, "git", local_git)
     monkeypatch.setattr(installer, "install_lock", lambda root: nullcontext())
     monkeypatch.setattr(installer, "service_pids", lambda root: [12345])
-    monkeypatch.setattr(installer, "port_occupied", lambda: False)
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: False)
     monkeypatch.setattr(installer, "stop_existing", lambda pid: events.append("stop"))
     monkeypatch.setattr(installer, "smoke_test", lambda *args: events.append("preflight"))
     class Process:
         def poll(self): return None
         def terminate(self): events.append("terminate child")
         def wait(self, **kwargs): return 0
-    def start(*args):
+    def start(root, python, log_path, *, address):
+        assert address == installer.backend_address(root)
         events.append("start")
         return Process()
     monkeypatch.setattr(installer, "start", start)
@@ -162,7 +163,7 @@ def test_shutdown_failure_recovers_only_after_old_process_exits(deployment, monk
 
 def test_port_still_occupied_prevents_update_and_duplicate_start(deployment, monkeypatch):
     target, commit, old, events = deployment
-    monkeypatch.setattr(installer, "port_occupied", lambda: True)
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: True)
     with pytest.raises(RuntimeError, match="still occupied"):
         installer.install(target, commit)
     assert git(target, "rev-parse", "HEAD") == old
@@ -183,6 +184,24 @@ def test_failed_startup_restores_previous_commit_and_version(deployment, monkeyp
     assert (target / "backend" / "version.txt").read_text() == "deployed-old\n"
     assert (target / "lab-twin" / "lab-data.json").read_text() == '{"source":"live edits"}'
     assert (target / "backend" / "lab_manager.db").read_bytes() == b"existing database"
+    assert events == ["preflight", "stop", "start", "terminate child", "start"]
+
+
+def test_private_upstream_used_for_install_and_rollback(deployment, monkeypatch):
+    target, commit, old, events = deployment
+    (target / ".env").write_text("LAB_MANAGER_BIND_HOST=127.0.0.1\nLAB_MANAGER_PORT=8001\n")
+    occupied, ready = [], []
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: occupied.append((host, port)) or False)
+    def readiness(port, process, **kwargs):
+        ready.append((kwargs["host"], port))
+        if kwargs.get("expected_version"):
+            raise RuntimeError("Simulated startup failure")
+    monkeypatch.setattr(installer, "wait_ready", readiness)
+    with pytest.raises(RuntimeError, match="startup failure"):
+        installer.install(target, commit)
+    assert git(target, "rev-parse", "HEAD") == old
+    assert occupied == [("127.0.0.1", 8001)] * 3
+    assert ready == [("127.0.0.1", 8001)] * 2
     assert events == ["preflight", "stop", "start", "terminate child", "start"]
 
 

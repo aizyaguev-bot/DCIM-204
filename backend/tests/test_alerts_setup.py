@@ -4,6 +4,7 @@ import json
 import os
 import smtplib
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -202,6 +203,23 @@ def test_verify_assessment_requires_a_healthy_worker():
     }
     assert alerts_setup.assess_overview(healthy, True) == []
     assert alerts_setup.assess_overview({**healthy, "service": "disabled"}, True)
+
+
+@pytest.mark.parametrize("port", [8000, 8001])
+def test_verify_uses_project_upstream(tmp_path, monkeypatch, port):
+    if port != 8000:
+        (tmp_path / ".env").write_text("LAB_MANAGER_BIND_HOST=127.0.0.1\nLAB_MANAGER_PORT=8001\n")
+    calls = []
+    def output(argv, **kwargs):
+        compile(argv[2], "<verify>", "exec")
+        assert 'base + "/api/monitoring"' in argv[2]
+        calls.append(json.loads(kwargs["input"]))
+        return json.dumps({"service": "running", "timezone": "Asia/Jerusalem",
+                           "email_alerts": {"enabled": True, "ready": True, "problems": [],
+                                            "minute_probes": False, "worker": "healthy", "pending": 0, "recent": []}})
+    monkeypatch.setattr(subprocess, "check_output", output)
+    assert alerts_setup.cmd_verify(tmp_path) == 0
+    assert calls == [{"host": "127.0.0.1", "port": port}]
 
 
 def test_simulation_passes(tmp_path):

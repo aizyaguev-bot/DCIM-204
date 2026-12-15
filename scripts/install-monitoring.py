@@ -17,6 +17,7 @@ project's backend if it does not exit after a normal shutdown request.
 import argparse
 from contextlib import closing, contextmanager
 from datetime import datetime
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -31,12 +32,14 @@ import sys
 import tarfile
 import tempfile
 import time
+from typing import NamedTuple
 import urllib.request
 from http.cookiejar import CookieJar
 
 REPOSITORY = "https://github.com/aizyaguev-bot/DCIM-204.git"
 LIVE_TRACKED = {"lab-twin/lab-data.json", "backend/version.txt"}
 FRONTEND_LOCK = "frontend/package-lock.json"
+PROXY_OPTIONS = ["--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
 
 # Backend Python dependencies of the reviewed tree (security review M6/M7). The step only ADDS
 # missing packages: the check reads the venv's metadata (REQUIREMENT_STATUS, never `pip install`),
@@ -130,11 +133,73 @@ for raw in open(sys.argv[1], encoding="utf-8").read().splitlines():
 print(json.dumps(result))
 '''
 
+
+# The reviewed installer can be downloaded and run alone, before the checkout is updated.
+class BackendAddress(NamedTuple):
+    host: str = "0.0.0.0"
+    port: int = 8000
+    configured: bool = False
+
+    @property
+    def probe_host(self):
+        return {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.host, self.host)
+
+    def health_input(self):
+        return json.dumps({"host": self.probe_host, "port": self.port})
+
+
+def backend_address(root):
+    """Read only the project file, without dotenv's environment interpolation or error logging."""
+    path = root / ".env"
+    address = BackendAddress()
+    try:
+        with path.open(encoding="utf-8-sig") as source:
+            from dotenv.parser import parse_stream
+            for binding in parse_stream(source):
+                if binding.error and re.match(r"\s*(?:export\s+)?'?(LAB_MANAGER_BIND_HOST|LAB_MANAGER_PORT)\b",
+                                              binding.original.string):
+                    raise RuntimeError("Malformed LAB_MANAGER_BIND_HOST or LAB_MANAGER_PORT in .env")
+                value = binding.value or ""
+                if binding.key == "LAB_MANAGER_BIND_HOST":
+                    try:
+                        host = ipaddress.ip_address(value)
+                        if "%" in value:  # scoped addresses are not bare IP literals
+                            raise ValueError
+                    except ValueError:
+                        raise RuntimeError("LAB_MANAGER_BIND_HOST in .env must be an IPv4 or IPv6 literal") from None
+                    address = address._replace(host=str(host), configured=True)
+                elif binding.key == "LAB_MANAGER_PORT":
+                    if not re.fullmatch(r"[0-9]{4,5}", value) or not 1024 <= int(value) <= 65535:
+                        raise RuntimeError("LAB_MANAGER_PORT in .env must be an integer from 1024 to 65535")
+                    address = address._replace(port=int(value), configured=True)
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise RuntimeError("Cannot read the project's .env symlink") from None
+    except (OSError, UnicodeError, ImportError):
+        raise RuntimeError("Cannot read the project's .env; check file access, UTF-8 and python-dotenv") from None
+    return address
+
+
 # Read credentials in the application environment without exposing them in argv,
 # stdout, shell history or logs. The only HTTP destination is the local backend.
 AUTHENTICATED_HEALTH = r'''
-import asyncio, base64, hashlib, json, secrets, time, urllib.request
+import asyncio, base64, hashlib, json, secrets, socket, sys, time, urllib.request
 from app.config import get_settings
+
+options = json.load(sys.stdin)
+host = options.get("host", "127.0.0.1")
+base = "http://" + ("[" + host + "]" if ":" in host else host) + ":" + str(options["port"])
+
+# A mistyped bind IP must not send a password or administrator cookie off this VM.
+if host not in ("127.0.0.1", "::1"):
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as local:
+        local.bind((host, 0))
+
+# Never send a local health check's credentials through a shell proxy or a redirect.
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirects())
 
 async def authenticated_health(check):
     settings = get_settings()
@@ -169,25 +234,22 @@ async def authenticated_health(check):
 
 MONITOR_HEALTH = AUTHENTICATED_HEALTH + r'''
 def check(headers, accounts):
-    request = urllib.request.Request("http://127.0.0.1:8000/api/monitoring", headers=headers)
-    with urllib.request.urlopen(request, timeout=5) as response:
+    request = urllib.request.Request(base + "/api/monitoring", headers=headers)
+    with opener.open(request, timeout=5) as response:
         data = json.load(response)
     return {**{key: data.get(key) for key in ("service", "timezone", "last_started_at", "error")}, "accounts_enabled": accounts}
 print(json.dumps(asyncio.run(authenticated_health(check))))
 '''
 
 READY_HEALTH = AUTHENTICATED_HEALTH + r'''
-import sys
-options = json.load(sys.stdin)
 def check(headers, accounts):
-    base = "http://127.0.0.1:" + str(options["port"])
     request = urllib.request.Request(base + "/api/version", headers=headers)
-    with urllib.request.urlopen(request, timeout=3) as response:
+    with opener.open(request, timeout=3) as response:
         version = json.load(response).get("version")
     if options.get("expected_version") is not None and version != options["expected_version"]:
         raise RuntimeError("Another application is answering on the selected port")
     request = urllib.request.Request(base + "/api/rack-items", headers=headers)
-    with urllib.request.urlopen(request, timeout=3) as response:
+    with opener.open(request, timeout=3) as response:
         if options.get("inventory") and not response.headers.get("ETag"):
             raise RuntimeError("The inventory update is not active")
         json.load(response)
@@ -216,13 +278,14 @@ print("Local ICMP and Israel timezone checks passed")
 '''
 
 
-def verify_monitoring(root, python, expected_accounts=None):
+def verify_monitoring(root, python, expected_accounts=None, address=None):
+    address = address or backend_address(root)
     last = "Monitoring has not started yet"
     for _ in range(20):
         try:
             data = json.loads(subprocess.check_output(
                 [str(python), "-c", MONITOR_HEALTH], cwd=root / "backend",
-                text=True, stderr=subprocess.PIPE, timeout=10,
+                input=address.health_input(), text=True, stderr=subprocess.PIPE, timeout=10,
             ))
             if expected_accounts is not None and data.get("accounts_enabled") != expected_accounts:
                 raise RuntimeError("The requested account mode is not active")
@@ -262,7 +325,9 @@ def safe_extract(archive, destination):
                     shutil.copyfileobj(incoming, out)
 
 
-def wait_ready(port, process=None, expected_version=None, inventory=False, root=None, python=None, env=None, expected_accounts=None):
+def wait_ready(port, process=None, expected_version=None, inventory=False, root=None, python=None, env=None,
+               expected_accounts=None, host="127.0.0.1"):
+    base = f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if process is not None and process.poll() is not None:
@@ -270,14 +335,15 @@ def wait_ready(port, process=None, expected_version=None, inventory=False, root=
         try:
             if root is not None:
                 subprocess.check_output([str(python), "-c", READY_HEALTH], cwd=root / "backend", env=env,
-                    input=json.dumps({"port":port, "expected_version":expected_version, "inventory":inventory, "expected_accounts":expected_accounts}),
+                    input=json.dumps({"host":host, "port":port, "expected_version":expected_version,
+                                      "inventory":inventory, "expected_accounts":expected_accounts}),
                     text=True, stderr=subprocess.PIPE, timeout=12)
                 return
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=1) as r:
+            with urllib.request.urlopen(base + "/api/version", timeout=1) as r:
                 version = json.load(r).get("version")
             if expected_version is not None and version != expected_version:
                 raise RuntimeError("Another application is answering on the selected port")
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/rack-items", timeout=1) as r:
+            with urllib.request.urlopen(base + "/api/rack-items", timeout=1) as r:
                 if inventory and not r.headers.get("ETag"):
                     raise RuntimeError("The inventory update is not active")
                 json.load(r)
@@ -287,11 +353,19 @@ def wait_ready(port, process=None, expected_version=None, inventory=False, root=
     raise RuntimeError("The backend did not become ready within 30 seconds")
 
 
-def start(root, python, log_path, port=8000, env=None):
+def start(root, python, log_path, port=8000, env=None, address=None):
+    if env is None:
+        address = address or backend_address(root)
+        host, port = address.host, address.port
+    else:
+        host = "127.0.0.1"  # preflight always uses its isolated, ephemeral port
+    argv = [str(python), "-m", "uvicorn", "app.main:app", "--host", host, "--port", str(port),
+            "--timeout-graceful-shutdown", "10"]
+    if env is None:
+        argv += PROXY_OPTIONS
     with log_path.open("ab") as log:
         return subprocess.Popen(
-            [str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1" if env else "0.0.0.0", "--port", str(port),
-             "--timeout-graceful-shutdown", "10"],
+            argv,
             cwd=root / "backend", stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             start_new_session=True, env=env,
         )
@@ -627,7 +701,8 @@ def add_missing_packages(root, requirements, python, backup):
     return added
 
 
-def service_pids(root, proc_root=Path("/proc")):
+def service_pids(root, proc_root=Path("/proc"), *, current_only=False):
+    port = str(backend_address(root).port)
     expected_cwd = (root / "backend").resolve()
     matches = []
     for proc in proc_root.iterdir():
@@ -639,7 +714,19 @@ def service_pids(root, proc_root=Path("/proc")):
             command = (proc / "cmdline").read_bytes().decode().strip("\0").split("\0")
             if "uvicorn" not in command or "app.main:app" not in command:
                 continue
-            if "--port" in command and command[command.index("--port") + 1] != "8000":
+            actual = "8000"  # uvicorn's default when --port is absent
+            for index, arg in enumerate(command):
+                if arg == "--port":
+                    actual = command[index + 1]
+                elif arg.startswith("--port="):
+                    actual = arg.partition("=")[2]
+            if actual != port and actual != "8000":
+                # A second port edit (including rollback) must not start a second
+                # scheduler or automatically stop an unrelated trial instance.
+                if command[-len(PROXY_OPTIONS):] == PROXY_OPTIONS:
+                    raise RuntimeError("A project backend is running on another port; check LAB_MANAGER_PORT before continuing")
+                continue
+            if current_only and actual != port:
                 continue
             matches.append(int(proc.name))
         except (OSError, IndexError):
@@ -662,10 +749,17 @@ def active_process(pid, proc_root=Path("/proc")):
     return None if state in {"Z", "X", "x"} else started
 
 
-def port_occupied(port=8000):
-    with socket.socket() as probe:
+def port_occupied(port=8000, host="127.0.0.1"):
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
         probe.settimeout(1)
-        return probe.connect_ex(("127.0.0.1", port)) == 0
+        return probe.connect_ex((host, port)) == 0
+
+
+def foreign_listener(root, address, pids):
+    if not port_occupied(address.port, address.probe_host):
+        return False
+    # During cutover a recognized PID may still own 8000, not the new port.
+    return not pids or (address.port != 8000 and pids[0] not in service_pids(root, current_only=True))
 
 
 def stop_existing(pid, *, force=False, root=None):
@@ -797,6 +891,7 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
     if not python.exists():
         raise RuntimeError("The existing backend/.venv/bin/python was not found")
     with install_lock(root):
+        address = backend_address(root)
         old = git(root, "rev-parse", "HEAD")
         if file_set(root, "diff", "--cached", "--name-only"):
             raise RuntimeError("There are staged changes. Commit or unstage them before installing.")
@@ -835,9 +930,8 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
         pids = service_pids(root)
         if len(pids) > 1:
             raise RuntimeError("Multiple matching backends found; choose the running service manually")
-        occupied = port_occupied()
-        if occupied and not pids:
-            raise RuntimeError("Port 8000 belongs to a process outside this project; it was left running")
+        if foreign_listener(root, address, pids):
+            raise RuntimeError(f"Port {address.port} belongs to a process outside this project; it was left running")
 
         backup = root / ".monitor-backups" / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + commit[:7])
         backup.mkdir(parents=True, mode=0o700)
@@ -864,6 +958,8 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
             if saved.read_bytes() != original or path.read_bytes() != original:
                 raise RuntimeError("The local lockfile changed during backup; installation stopped")
             print("Local npm lockfile saved to: " + str(saved), flush=True)
+        if backend_address(root) != address:
+            raise RuntimeError("The backend address in .env changed during preflight; the service was not stopped")
         print("Preflight passed. Saving the current inventory and updating…", flush=True)
         if finish_stuck_shutdown and pids:
             snapshot_before_shutdown(root, backup)
@@ -882,8 +978,8 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
                 else:
                     stop_existing(pids[0])
                 stopped = True
-            if port_occupied():
-                raise RuntimeError("Port 8000 is still occupied; no application files were changed")
+            if port_occupied(address.port, address.probe_host):
+                raise RuntimeError(f"Port {address.port} is still occupied; no application files were changed")
             runtime = [root / ".env", root / "backend" / "version.txt", root / "lab-twin" / "lab-data.json"]
             runtime += list((root / "backend").glob("*.json")) + list((root / "backend").glob("*.db*"))
             for path in runtime:
@@ -908,11 +1004,10 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
             if enable_accounts:
                 enable_account_mode(root, backup)
                 accounts_config_changed = True
-            new_process = start(root, python, root / "backend" / "server.log")
-            wait_ready(8000, new_process, expected_version=commit[:7], inventory=True, root=root, python=python,
-                       expected_accounts=True if enable_accounts else None)
-            if enable_accounts: verify_monitoring(root, python, expected_accounts=True)
-            else: verify_monitoring(root, python)
+            new_process = start(root, python, root / "backend" / "server.log", address=address)
+            wait_ready(address.port, new_process, expected_version=commit[:7], inventory=True, root=root, python=python,
+                       expected_accounts=True if enable_accounts else None, host=address.probe_host)
+            verify_monitoring(root, python, expected_accounts=True if enable_accounts else None, address=address)
         except Exception:
             if new_process is not None and new_process.poll() is None:
                 new_process.terminate()
@@ -934,9 +1029,9 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
             # in that case too, without starting a second server on an occupied port.
             if stop_attempted and not stopped:
                 stopped = active_process(pids[0]) is None
-            if stopped and not port_occupied():
-                previous = start(root, python, root / "backend" / "server.log")
-                wait_ready(8000, previous, root=root, python=python)
+            if stopped and not port_occupied(address.port, address.probe_host):
+                previous = start(root, python, root / "backend" / "server.log", address=address)
+                wait_ready(address.port, previous, root=root, python=python, host=address.probe_host)
             print("Update failed. Original source and live twin data restored. Backup: " + str(backup), file=sys.stderr)
             raise
         print("Installed " + commit[:7] + ". Inventory preserved. Backup: " + str(backup))

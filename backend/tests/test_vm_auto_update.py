@@ -4,7 +4,7 @@ No network, no real crontab, no real installer: the script's subprocess module, 
 downloads, the locks, the clock and the local backend probe are all substituted.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
@@ -161,12 +161,17 @@ def ctx(tmp_path, monkeypatch):
             monkeypatch.delenv(name, raising=False)
     fake = FakeSubprocess()
     clock = SimpleNamespace(now=T0)
-    backend = SimpleNamespace(answers=[True])
+    backend = SimpleNamespace(answers=[True], calls=[])
     lock = SimpleNamespace(held=False, status_held=None)
     stops, downloads = [], []
 
-    def answers():
-        return backend.answers.pop(0) if len(backend.answers) > 1 else backend.answers[0]
+    def connect(endpoint, timeout):
+        assert timeout == 2
+        backend.calls.append(endpoint)
+        up = backend.answers.pop(0) if len(backend.answers) > 1 else backend.answers[0]
+        if not up:
+            raise ConnectionRefusedError
+        return nullcontext()
 
     @contextmanager
     def fake_lock(directory, touch=True):
@@ -190,7 +195,7 @@ def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(vm, "owner_uid", lambda root: 1000)
     monkeypatch.setattr(vm, "free_bytes", lambda root: 50 * 1024 ** 3)
     monkeypatch.setattr(vm, "uptime_seconds", lambda: 3600.0)
-    monkeypatch.setattr(vm, "backend_answers", answers)
+    monkeypatch.setattr(vm.socket, "create_connection", connect)
     monkeypatch.setattr(vm, "run_lock", fake_lock)
     monkeypatch.setattr(vm, "lock_held", lambda directory: lock.status_held)
     monkeypatch.setattr(vm, "stop_group", lambda process: stops.append(process.pid) or True)
@@ -257,6 +262,7 @@ def test_commit_already_contained_in_head_installs_nothing(ctx, capsys):
 def test_new_commit_runs_the_commits_installer_with_the_runbook_arguments(ctx, capsys, accounts):
     ctx.fake.status = {"monitoring": {"service": "scheduled", "accounts_enabled": accounts}, "inventory": {}}
     assert main(ctx, "run") == 0
+    assert ctx.backend.calls == [("127.0.0.1", 8000)] * 2
     order = [argv[1] if argv[0] == "download" else argv[-1] for argv in ctx.fake.commands()
              if argv[0] == "download" or argv[1].endswith(("lab-service.py", "install-monitoring.py"))]
     assert order == ["install-monitoring.py", "lab-service.py", "--json", "--finish-stuck-shutdown"]
@@ -489,6 +495,40 @@ def test_success_needs_the_site_that_was_up_to_answer_again(ctx):
     ctx.backend.answers = [True]
     assert main(ctx, "run") == 0  # HEAD == NEW but unverified: the installer runs again and succeeds
     assert len(ctx.fake.installers()) == 2 and "failure" not in state(ctx)
+
+
+@pytest.mark.parametrize("bind,probe", [("127.0.0.1", "127.0.0.1"), ("::", "::1"), ("127.0.0.2", "127.0.0.2")])
+def test_updater_checks_private_listener_before_after_and_during_recovery(ctx, monkeypatch, bind, probe):
+    (ctx.root / ".env").write_text(f"LAB_MANAGER_BIND_HOST='{bind}'\nLAB_MANAGER_PORT=8001 # private\n")
+    monkeypatch.setenv("LAB_MANAGER_PORT", "8000")
+    # Even if an older status response reports the edge is up, the private backend must answer.
+    ctx.fake.status = {"port_8000_open": True, "monitoring": {"accounts_enabled": True}}
+    ctx.backend.answers = [True, False, False]
+    assert main(ctx, "run") == 1
+    assert ctx.backend.calls == [(probe, 8001)] * 3
+    assert state(ctx)["failure"]["result"] == "site-down"
+    assert state(ctx)["restart"]["after"] == "site-down"
+    assert "--enable-accounts" in ctx.fake.installers()[0][0]
+    assert ctx.downloads == [(NEW, "install-monitoring.py"), (NEW, "lab-service.py")]
+
+
+def test_invalid_port_blocks_install_and_update_without_logging_value(ctx, capsys):
+    (ctx.root / ".env").write_text("LAB_MANAGER_PORT=" + SECRET + "\n")
+    assert main(ctx, "install") == 1
+    assert main(ctx, "run") == 1
+    assert ctx.fake.crontab_writes == 0 and not ctx.backend.calls and not ctx.downloads
+    assert state(ctx)["last_result"] == "check-error"
+    captured = capsys.readouterr()
+    assert "LAB_MANAGER_PORT" in captured.err and "LAB_MANAGER_PORT" in captured.out
+    assert SECRET not in captured.err + captured.out + json.dumps(state(ctx))
+
+
+@pytest.mark.parametrize("name", ["LAB_MANAGER_PORT", "LAB_MANAGER_BIND_HOST"])
+def test_upstream_settings_in_shell_are_still_refused(ctx, monkeypatch, capsys, name):
+    monkeypatch.setenv(name, SECRET)
+    assert main(ctx, "install") == 1
+    error = capsys.readouterr().err
+    assert name in error and SECRET not in error and ctx.fake.crontab_writes == 0
 
 
 def test_attempt_marker_records_the_installer_identity_and_deadline(ctx):
@@ -1535,14 +1575,17 @@ def test_cron_log_rotates_above_one_mebibyte(tmp_path):
     assert not (tmp_path / "cron.log").exists() and (tmp_path / "cron.log.1").stat().st_size == vm.CRON_LOG_MAX + 1
 
 
-def test_local_probes_without_touching_the_real_backend_port():
+def test_local_probes_without_touching_the_real_backend_port(tmp_path):
     import socket
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen(1)
         port = server.getsockname()[1]
-        assert vm.backend_answers(port) is True
-    assert vm.backend_answers(port) is False
+        assert vm.backend_answers(port, root=tmp_path) is True
+        server.accept()[0].close()  # drain the single pending connection before probing again
+        (tmp_path / ".env").write_text(f"LAB_MANAGER_PORT={port}\n")
+        assert vm.backend_answers(root=tmp_path) is True
+    assert vm.backend_answers(root=tmp_path) is False
     uptime = vm.uptime_seconds()
     assert uptime is None if not sys.platform.startswith("linux") else uptime > 0
 

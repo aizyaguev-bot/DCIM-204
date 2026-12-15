@@ -94,6 +94,12 @@ backend/.venv/bin/python scripts/lab-service.py status
 
 `status` must show exactly one project PID. `install-boot` adds one managed `@reboot` line and exits without adding it when another boot mechanism already starts this project. `start` takes the installer lock, so a second trigger cannot launch a second backend.
 
+### Backend address (for the HTTPS edge)
+
+Only the project `.env` sets `LAB_MANAGER_BIND_HOST` (IPv4 or IPv6 literal, default `0.0.0.0`) and `LAB_MANAGER_PORT` (1024–65535, default `8000`). Do not export them. Leave both unset until the updated launcher and auto-updater are deployed and the HTTPS edge is installed and validated.
+
+At cutover, merge `.env.edge.example` into `.env` and restart the single backend. The edge proxies to `127.0.0.1:8001` and keeps public `8000` for its 308 redirect. Only `127.0.0.1` is trusted for forwarded headers. Check `status --json` for one PID and `upstream.open`; `port_8000_open` still checks the old listener, not backend health. Before reverting, stop the private backend, free port 8000 and restore the pre-cutover `.env` settings.
+
 ## 8. Compare inventory
 
 ```bash

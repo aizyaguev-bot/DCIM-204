@@ -530,17 +530,19 @@ def cmd_verify(root):
     spec = importlib.util.spec_from_file_location("monitoring_installer", Path(__file__).resolve().parent / "install-monitoring.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
+    address = tool.backend_address(root)
     snippet = tool.AUTHENTICATED_HEALTH + r'''
 def check(headers, accounts):
-    request = urllib.request.Request("http://127.0.0.1:8000/api/monitoring", headers=headers)
-    with urllib.request.urlopen(request, timeout=5) as response:
+    request = urllib.request.Request(base + "/api/monitoring", headers=headers)
+    with opener.open(request, timeout=5) as response:
         return json.load(response)
 print(json.dumps(asyncio.run(authenticated_health(check))))
 '''
     python = root / "backend" / ".venv" / "bin" / "python"
     import subprocess
     try:
-        data = json.loads(subprocess.check_output([str(python), "-c", snippet], cwd=root / "backend", text=True, stderr=subprocess.DEVNULL, timeout=15))
+        data = json.loads(subprocess.check_output([str(python), "-c", snippet], cwd=root / "backend",
+                          input=address.health_input(), text=True, stderr=subprocess.DEVNULL, timeout=15))
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
         print("Could not read the local monitoring overview")
         return 1

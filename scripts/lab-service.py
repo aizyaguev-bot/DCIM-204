@@ -300,13 +300,14 @@ def inventory_counts(root):
     return counts
 
 
-def _local_json(root, snippet):
+def _local_json(root, address, snippet):
     python = python_for(root)
     if not python.is_file():
         return None
     try:
         return json.loads(subprocess.check_output(
-            [str(python), "-c", snippet], cwd=root / "backend", text=True, stderr=subprocess.DEVNULL, timeout=12,
+            [str(python), "-c", snippet], cwd=root / "backend", input=address.health_input(),
+            text=True, stderr=subprocess.DEVNULL, timeout=12,
         ))
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -315,6 +316,7 @@ def _local_json(root, snippet):
 def collect_status(root):
     tool = installer()
     root = project_dir(root)
+    address = tool.backend_address(root)
     pids = []
     try:
         pids = tool.service_pids(root)
@@ -331,24 +333,24 @@ def collect_status(root):
         head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
     except (OSError, subprocess.CalledProcessError):
         head = None
-    monitoring = _local_json(root, tool.MONITOR_HEALTH)
-    alerts = _local_json(root, tool.AUTHENTICATED_HEALTH + r'''
+    monitoring = _local_json(root, address, tool.MONITOR_HEALTH)
+    alerts = _local_json(root, address, tool.AUTHENTICATED_HEALTH + r'''
 def check(headers, accounts):
-    request = urllib.request.Request("http://127.0.0.1:8000/api/monitoring", headers=headers)
-    with urllib.request.urlopen(request, timeout=5) as response:
+    request = urllib.request.Request(base + "/api/monitoring", headers=headers)
+    with opener.open(request, timeout=5) as response:
         data = json.load(response)
     alerts = data.get("email_alerts") or {}
     return {"email_alerts": {key: alerts.get(key) for key in ("enabled", "ready", "problems", "minute_probes", "power_rules", "worker", "pending", "recent")}}
 print(json.dumps(asyncio.run(authenticated_health(check))))
 ''')
-    version = _local_json(root, tool.AUTHENTICATED_HEALTH + r'''
+    version = _local_json(root, address, tool.AUTHENTICATED_HEALTH + r'''
 def check(headers, accounts):
-    request = urllib.request.Request("http://127.0.0.1:8000/api/version", headers=headers)
-    with urllib.request.urlopen(request, timeout=5) as response:
+    request = urllib.request.Request(base + "/api/version", headers=headers)
+    with opener.open(request, timeout=5) as response:
         return json.load(response)
 print(json.dumps(asyncio.run(authenticated_health(check))))
 ''')
-    return {
+    data = {
         "project": str(root),
         "pids": pids,
         "port_8000_open": tool.port_occupied(8000),
@@ -360,22 +362,30 @@ print(json.dumps(asyncio.run(authenticated_health(check))))
         "boot": boot,
         "inventory": inventory_counts(root),
     }
+    if address.configured:
+        # Keep the old key about 127.0.0.1:8000 even when that is the edge.
+        opened = data["port_8000_open"]
+        if (address.probe_host, address.port) != ("127.0.0.1", 8000):
+            opened = tool.port_occupied(address.port, address.probe_host)
+        data["upstream"] = {"host": address.probe_host, "port": address.port, "open": opened}
+    return data
 
 
-def _locked_start(root, tool):
+def _locked_start(root, tool, address=None):
+    address = address or tool.backend_address(root)
     pids = tool.service_pids(root)
     if pids:
         print(f"already running ({len(pids)} process)")
         return 0
-    if tool.port_occupied(8000):
-        print("port 8000 is held by another process")
+    if tool.port_occupied(address.port, address.probe_host):
+        print(f"port {address.port} is held by another process")
         return 1
     python = python_for(root)
     log_path = root / "backend" / "server.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    process = tool.start(root, python, log_path)
-    tool.wait_ready(8000, process=process, root=root, python=python)
-    tool.verify_monitoring(root, python)
+    process = tool.start(root, python, log_path, address=address)
+    tool.wait_ready(address.port, process=process, root=root, python=python, host=address.probe_host)
+    tool.verify_monitoring(root, python, address=address)
     print("started")
     return 0
 
@@ -407,11 +417,15 @@ def cmd_restart(root, finish_stuck_shutdown=False):
     tool = installer()
     try:
         with _guard(root, tool):
+            address = tool.backend_address(root)
             pids = tool.service_pids(root)
             if len(pids) > 1:
                 print("refusing to restart: more than one project backend is running")
                 return 1
             if len(pids) == 1:
+                if address.port != 8000 and tool.foreign_listener(root, address, pids):
+                    print(f"port {address.port} is held by another process")
+                    return 1
                 if finish_stuck_shutdown:
                     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                     backup = root / ".monitor-backups" / f"{stamp}-restart"
@@ -420,13 +434,14 @@ def cmd_restart(root, finish_stuck_shutdown=False):
                     tool.stop_existing(pids[0], force=True, root=root)
                 else:
                     tool.stop_existing(pids[0], force=False, root=root)
-            return _locked_start(root, tool)
+            return _locked_start(root, tool, address)
     except SystemExit as exc:
         return int(exc.code)
 
 
 def cmd_install_boot(root, replace=False):
     root = project_dir(root)
+    installer().backend_address(root)
     try:
         current = read_crontab()
     except RuntimeError as exc:
@@ -479,6 +494,8 @@ def cmd_status(root, as_json=False):
         print(f"project: {data['project']}")
         print(f"pids: {data['pids'] or 'none'}")
         print(f"port 8000 open: {data['port_8000_open']}")
+        if "upstream" in data:
+            print(f"upstream: {json.dumps(data['upstream'])}")
         print(f"version file: {data['version_file']}")
         print(f"api version: {data['api_version']}")
         print(f"git HEAD: {data['git_head']}")

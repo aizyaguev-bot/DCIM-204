@@ -1,6 +1,7 @@
 """Service control and boot registration without touching a running backend."""
 from contextlib import contextmanager
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -11,28 +12,33 @@ spec.loader.exec_module(lab_service)
 
 
 class Tool:
+    backend_address = staticmethod(lab_service.installer().backend_address)
+
     def __init__(self):
         self.pids = []
         self.port = False
         self.started = 0
         self.stopped = []
         self.lock_held = False
+        self.calls = []
 
     def service_pids(self, root):
         return list(self.pids)
 
-    def port_occupied(self, port=8000):
+    def port_occupied(self, port, host):
+        self.calls.append(("check", host, port))
         return self.port
 
-    def start(self, root, python, log_path, port=8000, env=None):
+    def start(self, root, python, log_path, *, address):
+        self.calls.append(("start", address.host, address.port))
         self.started += 1
         return object()
 
-    def wait_ready(self, *args, **kwargs):
-        return None
+    def wait_ready(self, port, **kwargs):
+        self.calls.append(("ready", kwargs["host"], port))
 
-    def verify_monitoring(self, root, python):
-        return None
+    def verify_monitoring(self, root, python, *, address):
+        self.calls.append(("monitor", address.probe_host, address.port))
 
     def stop_existing(self, pid, force=False, root=None):
         self.stopped.append((pid, force))
@@ -55,10 +61,70 @@ def tool(monkeypatch):
 
 
 def test_start_is_idempotent_when_already_running(tmp_path, tool, capsys):
+    (tmp_path / ".env").write_text("LAB_MANAGER_PORT=8001\n")
     tool.pids = [42]
     assert lab_service.cmd_start(tmp_path) == 0
     assert tool.started == 0
     assert "already running" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("host,probe,port", [
+    ("0.0.0.0", "127.0.0.1", 8000), ("127.0.0.1", "127.0.0.1", 8001), ("::", "::1", 8002),
+])
+def test_start_and_all_health_checks_agree(tmp_path, tool, host, probe, port):
+    if port != 8000:
+        (tmp_path / ".env").write_text(f"LAB_MANAGER_BIND_HOST={host}\nLAB_MANAGER_PORT={port}\n")
+    assert lab_service.cmd_start(tmp_path) == 0
+    assert tool.calls == [("check", probe, port), ("start", host, port),
+                          ("ready", probe, port), ("monitor", probe, port)]
+
+
+def test_bad_address_cannot_stop_running_service_or_register_boot(tmp_path, tool, monkeypatch):
+    (tmp_path / ".env").write_text("LAB_MANAGER_BIND_HOST=localhost\n")
+    tool.pids = [42]
+    monkeypatch.setattr(lab_service, "read_crontab", lambda: pytest.fail("unexpected crontab access"))
+    for command in (lab_service.cmd_start, lab_service.cmd_restart, lab_service.cmd_install_boot):
+        with pytest.raises(RuntimeError, match="LAB_MANAGER_BIND_HOST"):
+            command(tmp_path)
+    assert not tool.stopped and not tool.calls
+
+
+@pytest.mark.parametrize("port", [8000, 8001])
+def test_status_preserves_legacy_fields_and_probes_upstream(tmp_path, monkeypatch, capsys, port):
+    if port != 8000:
+        (tmp_path / ".env").write_text("LAB_MANAGER_BIND_HOST=127.0.0.1\nLAB_MANAGER_PORT=8001\n")
+    python = lab_service.python_for(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.touch()
+    tool = lab_service.installer()
+    opened, health = [], []
+    def occupied(port, host="127.0.0.1"):
+        opened.append((host, port))
+        return port == 8000  # edge up, backend down
+    def output(argv, **kwargs):
+        if argv[0] == "git":
+            return "test-head\n"
+        assert argv[:2] == [str(python), "-c"]
+        compile(argv[2], "<status>", "exec")
+        health.append(json.loads(kwargs["input"]))
+        return "{}"
+    monkeypatch.setattr(lab_service, "installer", lambda: tool)
+    monkeypatch.setattr(lab_service, "read_crontab", lambda: "")
+    monkeypatch.setattr(lab_service, "scan_other_boot", lambda root: [])
+    monkeypatch.setattr(lab_service.subprocess, "check_output", output)
+    monkeypatch.setattr(tool, "service_pids", lambda root: [])
+    monkeypatch.setattr(tool, "port_occupied", occupied)
+    assert lab_service.cmd_status(tmp_path, as_json=True) == 0
+    data = json.loads(capsys.readouterr().out)
+    if port == 8001:
+        assert data.pop("upstream") == {"host": "127.0.0.1", "port": 8001, "open": False}
+    assert data == {
+        "project": str(tmp_path.resolve()), "pids": [], "port_8000_open": True, "version_file": None,
+        "api_version": None, "git_head": "test-head", "monitoring": {}, "email_alerts": None,
+        "boot": {"installed": False, "foreign": []}, "inventory": {"tables": {}, "json": {}},
+    }
+    assert opened == [("127.0.0.1", p) for p in ([8000] if port == 8000 else [8000, 8001])]
+    assert health == [{"host": "127.0.0.1", "port": port}] * 3
 
 
 def test_start_waits_when_install_lock_is_held(tmp_path, tool, capsys):
@@ -68,17 +134,38 @@ def test_start_waits_when_install_lock_is_held(tmp_path, tool, capsys):
     assert "installation in progress" in capsys.readouterr().out
 
 
-def test_start_refuses_foreign_port(tmp_path, tool, capsys):
+@pytest.mark.parametrize("port", [8000, 8001])
+def test_start_refuses_foreign_port(tmp_path, tool, capsys, port):
+    if port != 8000:
+        (tmp_path / ".env").write_text("LAB_MANAGER_PORT=8001\n")
     tool.port = True
     assert lab_service.cmd_start(tmp_path) == 1
     assert tool.started == 0
-    assert "another process" in capsys.readouterr().out
+    assert capsys.readouterr().out == f"port {port} is held by another process\n"
 
 
 def test_restart_refuses_multiple_processes(tmp_path, tool):
     tool.pids = [1, 2]
     assert lab_service.cmd_restart(tmp_path) == 1
     assert tool.stopped == []
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_cutover_restart_checks_private_port_before_stopping_legacy_pid(tmp_path, tool, busy):
+    (tmp_path / ".env").write_text("LAB_MANAGER_BIND_HOST=127.0.0.1\nLAB_MANAGER_PORT=8001\n")
+    tool.pids = [42]
+    def occupied(root, address, pids):
+        assert (address.probe_host, address.port, pids) == ("127.0.0.1", 8001, [42])
+        return busy
+    def stop(pid, force, root):
+        assert pid == 42 and not force and tool.started == 0
+        tool.stopped.append(pid)
+        tool.pids.clear()
+    tool.foreign_listener = occupied
+    tool.stop_existing = stop
+    assert lab_service.cmd_restart(tmp_path) == (1 if busy else 0)
+    assert tool.stopped == ([] if busy else [42])
+    assert tool.started == (0 if busy else 1)
 
 
 def test_boot_line_is_idempotent_and_foreign_lines_block(tmp_path, monkeypatch):

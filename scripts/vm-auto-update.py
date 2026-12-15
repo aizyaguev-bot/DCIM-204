@@ -27,6 +27,7 @@ from collections import namedtuple
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -595,10 +596,42 @@ def uptime_seconds():
         return None
 
 
-def backend_answers(port=8000):
-    """True when something accepts connections on the backend port of this VM."""
+def backend_endpoint(root):
+    """Match the standalone installers without importing a checkout that may change under this run."""
+    path = root / ".env"
+    host, port = "0.0.0.0", 8000
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=2):
+        with path.open(encoding="utf-8-sig") as source:
+            from dotenv.parser import parse_stream  # no interpolation from the process environment
+            for binding in parse_stream(source):
+                if binding.error and re.match(r"\s*(?:export\s+)?'?(LAB_MANAGER_BIND_HOST|LAB_MANAGER_PORT)\b",
+                                              binding.original.string):
+                    raise UpdateError("Malformed LAB_MANAGER_BIND_HOST or LAB_MANAGER_PORT in .env")
+                value = binding.value or ""
+                if binding.key == "LAB_MANAGER_BIND_HOST":
+                    try:
+                        host = str(ipaddress.ip_address(value))
+                        if "%" in value:
+                            raise ValueError
+                    except ValueError:
+                        raise UpdateError("LAB_MANAGER_BIND_HOST in .env must be an IPv4 or IPv6 literal") from None
+                elif binding.key == "LAB_MANAGER_PORT":
+                    if not re.fullmatch(r"[0-9]{4,5}", value) or not 1024 <= int(value) <= 65535:
+                        raise UpdateError("LAB_MANAGER_PORT in .env must be an integer from 1024 to 65535")
+                    port = int(value)
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise UpdateError("Cannot read the project's .env symlink") from None
+    except (OSError, UnicodeError, ImportError):
+        raise UpdateError("Cannot read the project's .env; check file access, UTF-8 and python-dotenv") from None
+    return {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host), port
+
+
+def backend_answers(port=None, *, root=None):
+    """TCP only, against the private backend, never the compatibility redirect."""
+    host, configured_port = backend_endpoint(root if root is not None else ROOT)
+    try:
+        with socket.create_connection((host, configured_port if port is None else port), timeout=2):
             return True
     except OSError:
         return False
@@ -879,7 +912,7 @@ def restart_backend(root, saved):
 
 def recover_site(root, saved, state, commit, after, out):
     """After a failed, timed-out or killed attempt: restart the site if it ran before and nothing answers now."""
-    if backend_answers():
+    if backend_answers(root=root):
         return
     result = restart_backend(root, saved)
     state["restart"] = {"at": stamp(utcnow()), "after": after, "commit": commit, "result": result}
@@ -1165,10 +1198,10 @@ def locked_run(root, branch, directory, out):
         return 0
     try:
         env = installer_env(saved)
+        was_up = backend_answers(root=root)
     except UpdateError as exc:
         return check_error(str(exc))
 
-    was_up = backend_answers()
     # A site that ran before the first attempt for this commit (or that an attempt left down) must answer again.
     must_answer = was_up or (failure is not None and failure.get("needs_site") is True)
     name = now.strftime(FILE_STAMP) + "-" + target[:8]
@@ -1191,7 +1224,7 @@ def locked_run(root, branch, directory, out):
     survivors = []
     result = attempt_install(root, branch, target, directory, name, saved, env, started,
                              survived=lambda: survivors.append(True))
-    if result == "installed" and must_answer and not backend_answers():
+    if result == "installed" and must_answer and not backend_answers(root=root):
         result = "site-down"  # success also needs the site that was up before to answer again
 
     finished = utcnow()
@@ -1258,6 +1291,7 @@ def cmd_install(root, branch, out=None):
         if names:
             raise UpdateError("These application settings are set in the shell or the crontab, where the cron job "
                               "would not see them: " + ", ".join(names) + ". Move them into .env, then run install again.")
+        backend_endpoint(root)  # refuse invalid settings before registering the job
         environment, skipped = saved_environment()
         installer_env(environment)  # refuses before any change when git cannot take the settings
         lines = current.splitlines()

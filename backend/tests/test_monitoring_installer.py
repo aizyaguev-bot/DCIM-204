@@ -63,14 +63,15 @@ def deployment(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, "git", local_git)
     monkeypatch.setattr(installer, "install_lock", lambda root: nullcontext())
     monkeypatch.setattr(installer, "service_pids", lambda root: [12345])
-    monkeypatch.setattr(installer, "port_occupied", lambda: False)
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: False)
     monkeypatch.setattr(installer, "stop_existing", lambda pid: events.append("stop"))
     monkeypatch.setattr(installer, "smoke_test", lambda *args: events.append("preflight"))
     class Process:
         def poll(self): return None
         def terminate(self): events.append("terminate child")
         def wait(self, **kwargs): return 0
-    def start(*args):
+    def start(root, python, log_path, *, address):
+        assert address == installer.backend_address(root)
         events.append("start")
         return Process()
     monkeypatch.setattr(installer, "start", start)
@@ -127,6 +128,42 @@ def test_failed_startup_restores_previous_commit_and_version(deployment, monkeyp
     assert events == ["preflight", "stop", "start", "terminate child", "start"]
 
 
+def test_private_upstream_used_for_install_and_rollback(deployment, monkeypatch):
+    target, commit, old, events = deployment
+    (target / ".env").write_text("LAB_MANAGER_BIND_HOST=127.0.0.1\nLAB_MANAGER_PORT=8001\n")
+    occupied, ready = [], []
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: occupied.append((host, port)) or False)
+    def readiness(port, process, **kwargs):
+        ready.append((kwargs["host"], port))
+        if kwargs.get("expected_version"):
+            raise RuntimeError("Simulated startup failure")
+    monkeypatch.setattr(installer, "wait_ready", readiness)
+    with pytest.raises(RuntimeError, match="startup failure"):
+        installer.install(target, commit)
+    assert git(target, "rev-parse", "HEAD") == old
+    assert occupied == [("127.0.0.1", 8001)] * 3
+    assert ready == [("127.0.0.1", 8001)] * 2
+    assert events == ["preflight", "stop", "start", "terminate child", "start"]
+
+
+def test_busy_private_port_does_not_stop_legacy_backend(deployment, monkeypatch):
+    target, commit, old, events = deployment
+    (target / ".env").write_text("LAB_MANAGER_PORT=8001\n")
+    monkeypatch.setattr(installer, "service_pids", lambda root, current_only=False: [] if current_only else [12345])
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: port == 8001)
+    with pytest.raises(RuntimeError, match="Port 8001 belongs to a process outside this project"):
+        installer.install(target, commit)
+    assert git(target, "rev-parse", "HEAD") == old and not events
+
+
+def test_address_edited_during_preflight_leaves_old_backend_up(deployment, monkeypatch):
+    target, commit, old, events = deployment
+    monkeypatch.setattr(installer, "smoke_test", lambda *args: (target / ".env").write_text("LAB_MANAGER_PORT=8001\n"))
+    with pytest.raises(RuntimeError, match="changed during preflight"):
+        installer.install(target, commit)
+    assert git(target, "rev-parse", "HEAD") == old and not events
+
+
 def test_local_source_edits_abort_before_stopping_service(deployment):
     target, commit, old, events = deployment
     (target / "backend" / "app" / "main.py").write_text("# user work\n")
@@ -179,7 +216,7 @@ def test_integrated_release_fast_forwards_vm_and_preserves_both_features(diverge
 
 def test_monitor_health_failure_rolls_back_before_reporting_success(deployment, monkeypatch):
     target, commit, old, events = deployment
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise RuntimeError("Monitoring health check failed")
     monkeypatch.setattr(installer, "verify_monitoring", fail)
     with pytest.raises(RuntimeError, match="Monitoring health"):
@@ -202,7 +239,10 @@ def test_failed_preflight_keeps_live_application_running(deployment, monkeypatch
     assert events == []
 
 
-def test_health_check_uses_existing_python_without_password_in_arguments(tmp_path, monkeypatch):
+@pytest.mark.parametrize("host,port", [("0.0.0.0", 8000), ("127.0.0.1", 8001), ("::", 8002)])
+def test_health_check_uses_existing_python_without_password_in_arguments(tmp_path, monkeypatch, host, port):
+    if port != 8000:
+        (tmp_path / ".env").write_text(f"LAB_MANAGER_BIND_HOST={host}\nLAB_MANAGER_PORT={port}\n")
     seen = []
     def output(args, **kwargs):
         seen.append((args, kwargs))
@@ -212,6 +252,43 @@ def test_health_check_uses_existing_python_without_password_in_arguments(tmp_pat
     installer.verify_monitoring(tmp_path, interpreter)
     assert seen[0][0] == [str(interpreter), "-c", installer.MONITOR_HEALTH]
     assert seen[0][1]["cwd"] == tmp_path / "backend"
+    probe = "::1" if host == "::" else "127.0.0.1"
+    assert json.loads(seen[0][1]["input"]) == {"host": probe, "port": port}
+    installer.wait_ready(port, root=tmp_path, python=interpreter, host=probe)
+    assert seen[1][0] == [str(interpreter), "-c", installer.READY_HEALTH]
+    options = json.loads(seen[1][1]["input"])
+    assert (options["host"], options["port"]) == (probe, port)
+
+
+@pytest.mark.parametrize("bind,url", [("127.0.0.1", "http://127.0.0.1:8001"), ("::", "http://[::1]:8001")])
+def test_authenticated_snippets_use_direct_upstream_urls(monkeypatch, bind, url):
+    from io import BytesIO, StringIO
+    from types import SimpleNamespace
+    from app import config
+    seen = []
+    def respond(opener, request, **kwargs):
+        seen.append(request.full_url)
+        return BytesIO(b"{}")
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(lab_manager_password=""))
+    monkeypatch.setattr(installer.urllib.request.OpenerDirector, "open", respond)
+    for snippet in (installer.READY_HEALTH, installer.MONITOR_HEALTH):
+        monkeypatch.setattr(sys, "stdin", StringIO(installer.BackendAddress(bind, 8001).health_input()))
+        exec(snippet, {})
+    assert seen == [url + endpoint for endpoint in ("/api/version", "/api/rack-items", "/api/monitoring")]
+
+
+def test_nonlocal_bind_cannot_receive_authenticated_health_checks(monkeypatch):
+    from io import StringIO
+    from app import config
+    class NotLocal:
+        def bind(self, address):
+            assert address == ("192.0.2.1", 0)
+            raise OSError("not local")
+    monkeypatch.setattr(installer.socket, "socket", lambda family: nullcontext(NotLocal()))
+    monkeypatch.setattr(config, "get_settings", lambda: pytest.fail("unexpected credentials lookup"))
+    monkeypatch.setattr(sys, "stdin", StringIO(installer.BackendAddress("192.0.2.1", 8001).health_input()))
+    with pytest.raises(OSError, match="not local"):
+        exec(installer.MONITOR_HEALTH, {})
 
 
 @pytest.mark.parametrize("state,message", [
@@ -417,7 +494,7 @@ def test_shutdown_failure_recovers_only_after_old_process_exits(deployment, monk
 
 def test_port_still_occupied_prevents_update_and_duplicate_start(deployment, monkeypatch):
     target, commit, old, events = deployment
-    monkeypatch.setattr(installer, "port_occupied", lambda: True)
+    monkeypatch.setattr(installer, "port_occupied", lambda port, host: True)
     with pytest.raises(RuntimeError, match="still occupied"):
         installer.install(target, commit)
     assert git(target, "rev-parse", "HEAD") == old
@@ -542,7 +619,7 @@ def test_account_activation_preserves_credentials_and_private_backup(deployment,
     assert updated.startswith(original.split(b"ACCOUNTS_ENABLED")[0])
     assert updated.count(b"ACCOUNTS_ENABLED=") == 1
     assert updated.endswith(b"ACCOUNTS_ENABLED=true\r\n")
-    assert seen == [{"expected_accounts": True}]
+    assert seen == [{"expected_accounts": True, "address": installer.BackendAddress()}]
     assert list((target / ".monitor-backups").glob("*/runtime/.env"))[0].read_bytes() == original
     assert events == ["preflight", "stop", "start"]
 
