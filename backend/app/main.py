@@ -17,7 +17,7 @@ from .routers import devices, device_names, pdus, pdu_maintenance, kvms, kvm_pro
 from .routers import removed_servers, lab_delete
 from .ping_monitor import monitor_loop
 from .alerts import alert_loop
-from .accounts import AccountAccess, bootstrap_admin, router as accounts_router
+from .accounts import AccountAccess, bootstrap_admin, is_health_read, router as accounts_router
 from .assistant.router import router as assistant_router
 from .assistant.actions import runner as action_runner
 from .assistant.actions.router import router as assistant_actions_router
@@ -125,7 +125,7 @@ async def _basic_throttle(peer: str, valid: bool):
 
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if get_settings().accounts_enabled or request.url.path == "/api/auth/status":
+    if get_settings().accounts_enabled or is_health_read(request.scope) or request.url.path == "/api/auth/status":
         return await call_next(request)
     password = get_settings().lab_manager_password
     if not password:
@@ -185,6 +185,12 @@ app.include_router(accounts_router)
 from . import engineers
 app.include_router(engineers.router)
 app.include_router(changes.router)
+
+
+@app.get("/api/health")
+async def get_health():
+    """Process liveness only; never check the database or lab here."""
+    return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/version")
