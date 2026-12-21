@@ -200,6 +200,27 @@ async function visibleFocus(control) {
   }), `expected a visible focus indicator on ${control}`);
 }
 
+// Start immediately before the control, then require actual keyboard entry (not just programmatic focus).
+async function tabTo(page, control) {
+  await control.focus();
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await control.evaluate(el => el === document.activeElement), false);
+  await page.keyboard.press('Tab');
+  await visibleFocus(control);
+}
+
+async function scrollRight(t, page, region, label) {
+  const size = await region.evaluate(el => ({ width: el.clientWidth, content: el.scrollWidth, before: el.scrollLeft }));
+  assert.ok(size.content > size.width, `${label} must overflow`);
+  assert.equal(await region.evaluate(el => el === document.activeElement), true, `${label} receives Tab`);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+  const after = await region.evaluate(el => el.scrollLeft);
+  t.measure(label, { version: page.context().browser().version(), ...size, focused: true, after });
+  await page.screenshot({ path: t.artifact(`${label}.png`) });
+  assert.ok(after > size.before);
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
@@ -225,6 +246,14 @@ export default async function accessibility(t) {
             if (phase === 'before') before.set(id, findings);
             else {
               await details(t, page, key, origin, tab, state);
+              if (tab === 'power') {
+                assert.equal(findings.length, 0, `${key} serious/critical`);
+                if (state === 'populated' && width === 390) {
+                  const region = page.getByRole('region', { name: 'Amperage per PDU' });
+                  await tabTo(page, region);
+                  await scrollRight(t, page, region, 'Edge power table');
+                }
+              }
               if (['signin', 'power', 'dashboard', 'consoles'].includes(tab)) {
                 assert.equal(findings.filter(f => f.id === 'color-contrast').length, 0, key);
               }
