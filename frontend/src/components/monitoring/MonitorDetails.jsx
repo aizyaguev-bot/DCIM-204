@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAccounts } from "../../accounts";
 import { useLiveReload } from "../../api/useLiveReload";
+import { pollWhileVisible } from "../../api/visiblePolling";
 import { checkStrip } from "../../server/serverHistory.js";
 
 // GET / PUT / POST under /api/monitoring. Errors carry the server's detail and the HTTP status.
@@ -93,19 +94,14 @@ function useCheckHistory(targetId) {
   const [tick, setTick] = useState(0);
   const again = useCallback(() => setTick(n => n + 1), []);
   useLiveReload(["monitoring"], again);
-  useEffect(() => {
-    const controller = new AbortController();
-    let pending = false;
-    async function load() {
-      if (pending) return;
-      pending = true;
-      try { const rows = await monitorRequest(`/targets/${encodeURIComponent(targetId)}/history`, "GET", undefined, controller.signal); if (!controller.signal.aborted) { setHistory(rows); setError(""); } }
-      catch (e) { if (!controller.signal.aborted) setError(e.message); }
-      finally { pending = false; }
+  useEffect(() => pollWhileVisible(async signal => {
+    try {
+      const rows = await monitorRequest(`/targets/${encodeURIComponent(targetId)}/history`, "GET", undefined, signal);
+      if (!signal.aborted) { setHistory(rows); setError(""); }
+    } catch (e) {
+      if (!signal.aborted) setError(e.message);
     }
-    load(); const timer = setInterval(load, (preferences.refresh_seconds || 15) * 1000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [targetId, preferences.refresh_seconds, tick]);
+  }, (preferences.refresh_seconds || 15) * 1000), [targetId, preferences.refresh_seconds, tick]);
   return { history, error };
 }
 

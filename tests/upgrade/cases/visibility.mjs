@@ -239,7 +239,50 @@ export default async function visibility(t) {
       t.measure('registrations', { base, mounted, remounted: await active(page) });
     });
 
-  // Check history: coverage belongs with its polling owner.
+  await scenario('Check history pauses, accepts hidden live changes, retries and cleans up on close', 'monitoring',
+    async ({ page, reads, state, tick, changeSeconds, release }) => {
+      const base = await active(page);
+      const panel = page.locator('[data-monitor-details]');
+      const history = n => panel.getByText(`History ${n}`, { exact: true }).waitFor();
+      await row(page, 1).click();
+      await history(1);
+      const mounted = await active(page);
+      assert.deepEqual(mounted, { intervals: [...base.intervals, 5000], visibility: base.visibility + 1, focus: base.focus + 1 });
+      await hide(page);
+      for (let i = 0; i < 3; i++) await tick();
+      const hidden = reads.history - 1;
+      assert.equal(hidden, 0);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
+        { detail: { domains: ['monitoring'] } })));
+      await history(2);
+      await show(page);
+      await history(3);
+      const resume = reads.history - 2;
+      assert.equal(resume, 1);
+      state.failures.add('history');
+      await tick();
+      await panel.getByRole('alert').filter({ hasText: 'History could not refresh' }).waitFor();
+      state.failures.clear();
+      await tick();
+      await history(5);
+      assert.equal(await panel.getByRole('alert').count(), 0);
+      await changeSeconds(15);
+      await history(6);
+      assert.deepEqual(await active(page), { ...mounted, intervals: mounted.intervals.map(() => 15000) });
+      state.hold.add('history');
+      await tick();
+      await waitFor(() => reads.history === 7, 5000, 'history request not held');
+      await hide(page);
+      await show(page);
+      await page.getByRole('button', { name: 'Close server details' }).click();
+      await panel.waitFor({ state: 'detached' });
+      release();
+      await tick();
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(await active(page), { ...base, intervals: base.intervals.map(() => 15000) });
+      assert.equal(reads.history, 7);
+      t.measure('history', { hidden, resume, mounted, afterClose: await active(page), total: reads.history });
+    });
 
   // Device statuses and maintenance: coverage belongs with its polling owner.
 
