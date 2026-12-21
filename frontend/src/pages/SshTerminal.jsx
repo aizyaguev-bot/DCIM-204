@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { useAccounts } from "../accounts";
+import { useConfirm } from "../components/ConfirmDialog";
 import { useSshStatus } from "../components/SshButton";
 import {
   sshApi, terminalUrl, currentCsrf, authMessage, inputMessages, resizeMessage, parseServerMessage, safeLinkUrl, createOutputFlow,
@@ -37,6 +38,7 @@ function Notice({ text, onExit }) {
 }
 
 function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
+  const confirm = useConfirm();   // stable: the terminal's link handler below keeps the first one
   const status = useSshStatus();
   const server = status.data?.servers?.find(s => s?.key === serverKey) || null;
   const name = server?.name || serverKey;
@@ -137,7 +139,11 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
         allowNonHttpProtocols: false,
         activate: (event, text) => {
           const url = safeLinkUrl(text);
-          if (url && confirm(`Open this link from the terminal in a new tab?\n\n${url}`)) window.open(url, "_blank", "noopener,noreferrer");
+          if (!url) return;
+          // The tab opens inside the confirm click (onAccept), so the browser allows it.
+          confirm({ title: "Open this link from the terminal in a new tab?", action: "Open link", tone: "primary", targets: [url],
+            impact: "The link comes from the server's terminal output. It opens in a new tab that cannot reach this page.",
+            onAccept: () => { window.open(url, "_blank", "noopener,noreferrer"); } });
         },
       },
     });

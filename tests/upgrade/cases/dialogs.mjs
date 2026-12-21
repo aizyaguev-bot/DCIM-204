@@ -238,6 +238,8 @@ export default async function (t) {
     const inline = await page.getByRole('dialog', { name: 'KVM console', exact: true }).count();
     assert.equal(popups.length + inline, 1, 'exactly one console');
     if (popups.length) assert.equal(new URL(popups[0].url()).pathname, '/api/kvms/kvm1/autologin');
+    // Script clicks carry no user activation: a refused popup must still open the inline console.
+    t.note(`a script double click on Open anyway opened ${popups.length ? 'a popup' : 'the inline console (popup refused without user activation)'}`);
     await closeConsoles();
     await waitFor(() => writesSince(lab.requests, from, /ports\/1\/mark-free$/).length === 1, 15_000, 'the console did not free its port');
   });
@@ -253,6 +255,7 @@ export default async function (t) {
     await page.keyboard.press('Enter');
     await consoleOpened(from);
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
+    assert.equal(popups.length, 1, 'a real key press: the console popup opens inside the confirm activation, not inline');
     if (await confirmDialog(page).count()) await cancelWith(page, 'escape');
     await sleep(500);
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
@@ -793,5 +796,68 @@ export default async function (t) {
     await unitWindow.locator('h2', { hasText: 'Tray 53' }).waitFor();
     assert.notEqual(await notes.inputValue(), 'F9a unsaved note');
     assert.deepEqual(writesSince(lab.requests, from), [], 'opening the server saves nothing');
+  });
+
+  // ── SSH terminal (lazy chunk): a link in the terminal output asks before it opens ───────────────────────────────
+  // No SSH session exists: the page is told OPT11 is reachable (GET /api/ssh/status answered here) and its terminal
+  // socket is answered by this case (page.routeWebSocket, never connected to the fixture), which prints one OSC 8 link.
+  const linkUrl = `${origin}/?tab=changelog`;
+  const socket = { auth: 0, messages: 0 };
+  await page.route('**/api/ssh/status*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    enabled: true, installed: true, available: true, key_source: 'system', system_ssh: { available: true }, key_exists: false,
+    servers: [{ key: 'opt11', name: 'OPT11', host: 'opt11.test', approved_host: 'opt11.test', user: 'qa', allowed: true }] }) }));
+  await page.routeWebSocket(/\/api\/ssh\/opt11\/terminal$/, ws => {
+    ws.onMessage(message => {
+      socket.messages += 1;
+      if (!String(message).includes('"type":"auth"')) return;
+      socket.auth += 1;
+      ws.send(JSON.stringify({ type: 'status', state: 'connected' }));
+      ws.send(JSON.stringify({ type: 'output', data: `Fixture terminal. Docs: \x1b]8;;${linkUrl}\x07OPEN-DOCS\x1b]8;;\x07\r\n$ ` }));
+    });
+  });
+  await page.goto(`${origin}/?tab=ssh&server=opt11`);
+  const linkText = page.locator('.xterm-rows span').filter({ hasText: 'OPEN-DOCS' }).first();
+  await linkText.waitFor({ timeout: 30_000 });
+  assert.equal(socket.auth, 1, 'the terminal socket was answered by this case, not by the fixture');
+  // xterm finds a link when the pointer moves onto it: come from outside the link every time.
+  const clickLink = async () => {
+    const box = await linkText.boundingBox();
+    await page.mouse.move(box.x + box.width + 120, box.y + box.height * 3, { steps: 2 });
+    await page.mouse.move(box.x + 4, box.y + box.height / 2, { steps: 4 });
+    await sleep(300);
+    await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  };
+
+  await t.check('SSH link: a terminal link asks with its address; Cancel and Escape open nothing; the terminal gets the focus back', async () => {
+    const pages = lab.context.pages().length;
+    await clickLink();
+    const dialog = page.getByRole('alertdialog', { name: 'Open this link from the terminal in a new tab?' });
+    await dialog.waitFor();
+    const a11y = await accessible(dialog);
+    assert.ok(a11y.description.includes(linkUrl), 'the address is shown');
+    assert.match(a11y.description, /comes from the server's terminal output/);
+    assert.equal((await focused(page)).action, 'cancel');
+    await cancelWith(page, 'button');
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea')), true, 'focus back in the terminal');
+    await clickLink();
+    await cancelWith(page, 'escape');
+    await sleep(500);
+    assert.equal(lab.context.pages().length, pages, 'no tab opened');
+  });
+
+  await t.check('SSH link: Open link opens exactly one new tab at that address, also for a double click', async () => {
+    const pages = lab.context.pages().length;
+    const opened = lab.context.waitForEvent('page', { timeout: 15_000 }).catch(error => error);
+    await clickLink();
+    await confirmDialog(page).waitFor();
+    await sleep(ARMED_MS);
+    await confirmButton(page).dblclick();   // trusted input: the tab opens inside the click (user activation)
+    const tab = await opened;
+    assert.ok(!(tab instanceof Error), 'a tab opened');
+    await tab.waitForURL(url => url.href === linkUrl);
+    await sleep(1000);
+    assert.equal(lab.context.pages().length, pages + 1, 'exactly one tab');
+    assert.equal(await tab.evaluate(() => window.opener), null, 'noopener');
+    await tab.close();
   });
 }
