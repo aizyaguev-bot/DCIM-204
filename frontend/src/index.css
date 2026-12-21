@@ -2,6 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Colour tokens. tailwind.config.js keeps literal colours (opacity modifiers such as border-nv-400/70 need them); its key
+   for the same colour is listed.
+   token               value     Tailwind       used by
+   --lm-text-strong    #fff      zinc-100       the current and a hovered main tab
+   --lm-text-muted     #a7a7a7   zinc-400/500   main tabs; .equipment-serial
+   --lm-surface-hover  #111      -              a hovered main tab
+   --lm-accent         #76b900   nv-400         the current main tab's underline
+   --lm-accent-line    #3f6a14   -              the current main tab's top and side edges */
+:root { --lm-text-strong: #fff; --lm-text-muted: #a7a7a7; --lm-surface-hover: #111; --lm-accent: #76b900; --lm-accent-line: #3f6a14; }
+
 html, body, #root { height: 100%; }
 
 body {
@@ -174,9 +184,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .app-brand small { display: block; color: #a7a7a7; font-size: 11px; margin-top: 2px; }
 .app-tabs { display: flex; flex: 1; align-items: stretch; gap: 2px; height: 56px; min-width: 0; padding: 0; overflow-x: auto; scrollbar-width: none; border: 0; border-radius: 0; background: transparent; }
 .app-tabs button { display: flex; flex-shrink: 0; align-items: center; gap: 7px; height: auto; padding: 0 12px; white-space: nowrap;
-  border-width: 2px 0; border-style: solid none; border-color: transparent currentcolor; border-radius: 0; color: #a7a7a7; font-size: 14px; }
-.app-tabs button[aria-current="page"] { background: transparent; color: #fff; border-color: #3f6a14 #3f6a14 #76b900; font-weight: 700; }
-.app-tabs button:hover { color: #fff; background: #111; }
+  border-width: 2px 0; border-style: solid none; border-color: transparent currentcolor; border-radius: 0; color: var(--lm-text-muted); font-size: 14px; }
+.app-tabs button[aria-current="page"] { background: transparent; color: var(--lm-text-strong); border-color: var(--lm-accent-line) var(--lm-accent-line) var(--lm-accent); font-weight: 700; }
+.app-tabs button:hover { color: var(--lm-text-strong); background: var(--lm-surface-hover); }
 .app-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .edit-toggle, .account-menu-toggle { height: 32px; padding: 0 12px; background: transparent; color: #fff; }
 .edit-toggle.active { background: #76b900; color: #000; border-color: #76b900; }
@@ -568,7 +578,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .mid-text, .equipment-name.mid-text { display: inline-flex; min-width: 0; overflow: hidden; white-space: nowrap; }
 .mid-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .mid-tail { flex: 0 0 auto; white-space: pre; }
-.equipment-serial { display: block; font-size: 11px; color: #a7a7a7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.equipment-serial { display: block; font-size: 11px; color: var(--lm-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a cooling unit in a slot: the same lines as a unit (Name; P/N; S/N), its cooling colour on its inline-start edge */
 .cooling-chip[data-variant="slot"] { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: var(--f-line, 15px); align-content: center; gap: 0;
   max-width: none; width: 100%; height: 100%; min-height: 0; padding: 3px 7px 3px 5px; border-radius: 8px; border-inline-start: 3px solid #7dd3fc; text-align: start; }

@@ -809,4 +809,57 @@ export default async function styles(t) {
       assert.deepEqual(values, expected, `${probe}: ${JSON.stringify(values)}`);
     }
   });
+
+  // ── 2.3c: colour tokens ───────────────────────────────────────────────────────────────────────────────────────────
+  const COLOR_TOKENS = { '--lm-text-strong': '#fff', '--lm-text-muted': '#a7a7a7', '--lm-surface-hover': '#111', '--lm-accent': '#76b900', '--lm-accent-line': '#3f6a14' };
+  const COLOR_USES = {
+    '.app-tabs button': { color: 'var(--lm-text-muted)' },
+    '.app-tabs button[aria-current="page"]': { color: 'var(--lm-text-strong)', 'border-color': 'var(--lm-accent-line) var(--lm-accent-line) var(--lm-accent)' },
+    '.app-tabs button:hover': { color: 'var(--lm-text-strong)', background: 'var(--lm-surface-hover)' },
+    '.equipment-serial': { color: 'var(--lm-text-muted)' },
+  };
+  const tokenBlock = (source, pattern) => {
+    const match = [...source.matchAll(/\/\*((?:(?!\*\/)[\s\S])*)\*\/\s*:root\s*\{([^}]*)\}/g)].find(m => pattern.test(m[2]));
+    assert.ok(match, 'a documented :root token block');
+    const pairs = text => Object.fromEntries([...text.matchAll(/(--lm-[a-z-]+):?\s+([#\w]+)/g)].map(m => [m[1], m[2]]));
+    return { table: pairs(match[1]), declared: pairs(match[2]) };
+  };
+
+  await t.check('2.3c: the colour tokens are declared on :root with today\'s values and documented in the table above them', async () => {
+    const { table, declared } = tokenBlock(sourceOf(afterTree), /--lm-accent:/);
+    assert.deepEqual(declared, COLOR_TOKENS, ':root');
+    assert.deepEqual(table, COLOR_TOKENS, 'the comment table');
+    const live = await pages.after.evaluate(names => Object.fromEntries(names.map(name => [name, getComputedStyle(document.documentElement).getPropertyValue(name).trim()])), Object.keys(COLOR_TOKENS));
+    assert.deepEqual(live, COLOR_TOKENS, 'the tokens in the AFTER page');
+  });
+
+  await t.check('2.3c: the migrated rules use the colour tokens and no colour literal', async () => {
+    const uses = await pages.after.evaluate(([text, wanted]) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(text);
+      return Object.fromEntries(Object.entries(wanted).map(([selector, props]) => {
+        const rule = [...sheet.cssRules].find(r => r instanceof CSSStyleRule && r.selectorText === selector);
+        return [selector, rule ? { ...Object.fromEntries(Object.keys(props).map(name => [name, rule.style.getPropertyValue(name)])), literal: /#[0-9a-f]{3,8}\b|rgba?\(/i.test(rule.cssText) } : null];
+      }));
+    }, [sourceOf(afterTree), COLOR_USES]);
+    assert.deepEqual(uses, Object.fromEntries(Object.entries(COLOR_USES).map(([selector, props]) => [selector, { ...props, literal: false }])));
+  });
+
+  await t.check('2.3c: one step on a colour token changes the drawn tabs (the rules really use it)', async () => {
+    const page = pages.after;
+    await page.bringToFront();
+    await page.setViewportSize({ width: 1440, height: HEIGHT });
+    await visit(page, '/?tab=dashboard', () => page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor());
+    await page.mouse.move(0, HEIGHT - 1);
+    const plain = await settledShot(page, false), seen = {};
+    for (const [token, nudged] of [['--lm-accent', '#77b900'], ['--lm-text-muted', '#a8a8a8']]) {
+      await page.evaluate(([name, value]) => document.documentElement.style.setProperty(name, value), [token, nudged]);
+      seen[token] = compare(plain, await settledShot(page, false), `sensitivity${token}`).pixels;
+      await page.evaluate(name => document.documentElement.style.removeProperty(name), token);
+    }
+    const back = compare(plain, await settledShot(page, false)).pixels;
+    t.measure('2.3c sensitivity: differing pixels after one step on a token', { ...seen, restored: back });
+    for (const [token, pixels] of Object.entries(seen)) assert.ok(pixels > 0, `${token} is drawn`);
+    assert.equal(back, 0);
+  });
 }
