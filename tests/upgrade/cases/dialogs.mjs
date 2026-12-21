@@ -19,6 +19,9 @@ const WRITES = [
   /^POST \/api\/kvms\/kvm1\/ports\/[1-4]\/mark-(in-use|free)$/,
   /^POST \/api\/kvms\/kvm1\/mark-free$/,
   /^POST \/api\/pdus\/pdu[13]\/outlets\/[1-4]\/power$/,
+  /^POST \/api\/users$/,
+  /^(PATCH|DELETE) \/api\/users\/[\w-]+$/,
+  /^POST \/api\/users\/[\w-]+\/(end-sessions|reset-password)$/,
 ];
 // The failures this case simulates with page.route (the browser logs a failed response as a console error).
 const EXPECTED_CONSOLE = [/Failed to load resource: the server responded with a status of 502/];
@@ -102,6 +105,12 @@ async function rewriteJson(page, pattern, change) {
   await page.route(pattern, handler);
   return { served: () => served, undo: () => page.unroute(pattern, handler) };
 }
+
+// A JSON request through the page's own fetch (it adds the session's CSRF header): what another session does meanwhile.
+const pageFetch = (page, method, url, body) => page.evaluate(async ([method, url, body]) => {
+  const response = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}, [method, url, body]);
 
 // The page's own fetch (it carries the session's CSRF header): another session's IN USE mark, or its release.
 const kvmMark = (page, port, action, lease) => page.evaluate(async ([port, action, lease]) => {
@@ -506,5 +515,101 @@ export default async function (t) {
     await sleep(500);
     assert.equal(await confirmDialog(page).count(), 0, 'nothing to turn on: no question');
     assert.deepEqual(writesSince(lab.requests, from), []);
+  });
+
+  // ── Admin → Users: every account change asks and names the user (a fake user made for this case) ────────────────
+  const created = await pageFetch(page, 'POST', '/api/users', { name: 'QA Dialogs', username: 'qadialogs', role: 'Viewer', password: 'qa-dialogs-only-1' });
+  assert.equal(created.status, 201, 'the fixture user for the account checks');
+  const userId = created.body.id;
+  await page.goto(`${origin}/?tab=admin&section=users`);
+  const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'qadialogs', exact: true }) });
+  const roleSelect = page.getByLabel('Role for qadialogs', { exact: true });
+  await roleSelect.waitFor();
+  const userWrites = from => writesSince(lab.requests, from, /\/api\/users\//);
+
+  await t.check('Users: a role change asks with the user and the impact; Escape and Cancel keep the saved role and send nothing', async () => {
+    const from = lab.requests.length;
+    await roleSelect.focus();
+    await page.keyboard.press('ArrowUp');   // a stray arrow key on the focused select (Admin, Operator, Viewer)
+    const dialog = page.getByRole('alertdialog', { name: 'Change qadialogs from Viewer to Operator?' });
+    await dialog.waitFor();
+    const a11y = await accessible(dialog);
+    assert.match(a11y.description, /QA Dialogs \(qadialogs\) · Viewer · Active[\s\S]*Their sessions will end\./);
+    assert.equal(await roleSelect.inputValue(), 'Viewer', 'the select shows the saved role while it asks');
+    await keyboardCancels(page, roleSelect);
+    await roleSelect.selectOption('Admin');
+    await cancelWith(page, 'button');
+    await sleep(500);
+    assert.equal(await roleSelect.inputValue(), 'Viewer');
+    assert.deepEqual(userWrites(from), []);
+  });
+
+  await t.check('Users: a user another admin changed while the question is open is refused; the list shows the change', async () => {
+    await row.getByRole('button', { name: 'Disable', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Disable qadialogs?' }).waitFor();
+    assert.equal((await pageFetch(page, 'PATCH', `/api/users/${userId}`, { role: 'Operator' })).status, 200, 'another admin changes the role');
+    const from = lab.requests.length;
+    await accept(page);
+    const refusal = confirmDialog(page).getByRole('alert');
+    await refusal.waitFor();
+    assert.match(await refusal.innerText(), /^qadialogs was changed by someone else meanwhile \(now Operator, active\)\. Nothing was changed/);
+    await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await confirmDialog(page).waitFor({ state: 'detached' });
+    assert.deepEqual(userWrites(from), [], 'Disable was not sent');
+    assert.equal(await roleSelect.inputValue(), 'Operator', 'the list was read again');
+    await row.getByRole('cell', { name: 'Active', exact: true }).waitFor();
+  });
+
+  await t.check('Users: a confirmed role change and Disable / Enable are sent once each', async () => {
+    const from = lab.requests.length;
+    await roleSelect.selectOption('Viewer');
+    await page.getByRole('alertdialog', { name: 'Change qadialogs from Operator to Viewer?' }).waitFor();
+    await accept(page);
+    await waitFor(async () => (await roleSelect.inputValue()) === 'Viewer', 10_000, 'the role did not change');
+    await row.getByRole('button', { name: 'Disable', exact: true }).click();
+    await accept(page);
+    await row.getByRole('cell', { name: 'Disabled', exact: true }).waitFor();
+    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Enable qadialogs?' }).waitFor();
+    await accept(page);
+    await row.getByRole('cell', { name: 'Active', exact: true }).waitFor();
+    assert.deepEqual(userWrites(from), [`PATCH /api/users/${userId}`, `PATCH /api/users/${userId}`, `PATCH /api/users/${userId}`]);
+  });
+
+  await t.check('Users: End sessions is sent once for a double activation and reports its result (role=status)', async () => {
+    const from = lab.requests.length;
+    await row.getByRole('button', { name: 'End sessions', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'End every session of qadialogs?' }).waitFor();
+    await sleep(ARMED_MS);
+    await confirmButton(page).evaluate(button => { button.click(); button.click(); });
+    await page.getByRole('status').filter({ hasText: 'qadialogs: 0 sessions ended.' }).waitFor();
+    await sleep(500);
+    assert.deepEqual(userWrites(from), [`POST /api/users/${userId}/end-sessions`]);
+  });
+
+  await t.check('Users: Reset password asks, then shows the one-time password; Remove asks, Cancel keeps the user, OK removes it once', async () => {
+    let from = lab.requests.length;
+    await row.getByRole('button', { name: 'Reset password', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Reset the password for qadialogs?' }).waitFor();
+    await cancelWith(page, 'backdrop');
+    assert.deepEqual(userWrites(from), []);
+    await row.getByRole('button', { name: 'Reset password', exact: true }).click();
+    await accept(page);
+    const temporary = page.getByRole('dialog', { name: 'Temporary password' });
+    await temporary.waitFor();
+    assert.match(await temporary.locator('code').innerText(), /^\S{16,}$/);
+    await temporary.getByRole('button', { name: 'Done', exact: true }).click();
+    assert.deepEqual(userWrites(from), [`POST /api/users/${userId}/reset-password`]);
+    from = lab.requests.length;
+    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Remove qadialogs?' });
+    await dialog.waitFor();
+    assert.match((await accessible(dialog)).description, /The account is deleted and its sessions end; they can no longer sign in\./);
+    await cancelWith(page, 'enter');
+    assert.equal(await row.count(), 1);
+    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    await accept(page);
+    await row.waitFor({ state: 'detached' });
+    assert.deepEqual(userWrites(from), [`DELETE /api/users/${userId}`]);
   });
 }

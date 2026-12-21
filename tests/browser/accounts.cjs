@@ -44,10 +44,10 @@ const ALLOWED = [/^POST \/api\/auth\/(login|logout)$/, /^PATCH \/api\/users\/(vi
     });
     return context;
   }
-  // Every native dialog must be expected; each expectation answers exactly one dialog.
+  // Account changes ask in the app (ConfirmDialog); each expectation answers exactly one question and resolves to its
+  // text ("<question> <impact>", the words the browser confirm used to show). A native dialog is a failure.
   async function newPage(context, name) {
     const page = await context.newPage();
-    const answers = [];
     // DEBUG_ACCOUNTS=1 prints each tab's sign-in traffic and failed requests with timestamps.
     if (process.env.DEBUG_ACCOUNTS) {
       const at = () => ((Date.now() - started) / 1000).toFixed(2);
@@ -61,16 +61,16 @@ const ALLOWED = [/^POST \/api\/auth\/(login|logout)$/, /^PATCH \/api\/users\/(vi
     }
     page.on('pageerror', error => errors.push('pageerror: ' + error.message));
     page.on('request', request => { if (request.method() === 'PATCH') patches.push(new URL(request.url()).pathname); });
-    page.on('dialog', dialog => {
-      const next = answers.shift();
-      if (!next) { errors.push('unexpected dialog: ' + dialog.message()); return dialog.dismiss(); }
-      next.resolve(dialog.message());
-      return next.accept ? dialog.accept() : dialog.dismiss();
-    });
-    page.expectDialog = accept => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('expected a confirm dialog within 10 s')), 10000);
-      answers.push({ accept, resolve: message => { clearTimeout(timer); resolve(message); } });
-    });
+    page.on('dialog', dialog => { errors.push('unexpected native dialog: ' + dialog.message()); return dialog.dismiss(); });
+    page.expectDialog = async accept => {
+      const dialog = page.locator('[data-dialog="confirm"]');
+      await dialog.waitFor({ timeout: 10000 });
+      const message = `${(await dialog.locator('h2').innerText()).trim()} ${(await dialog.locator('[id$="-body"] p').last().innerText()).trim()}`;
+      if (accept) { await page.waitForTimeout(450); await dialog.locator('[data-action="confirm"]').click(); }
+      else await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+      return message;
+    };
     return page;
   }
   async function signIn(page, username) {

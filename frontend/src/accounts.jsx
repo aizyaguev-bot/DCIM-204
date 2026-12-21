@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import nvidiaLogo from "./assets/nvidia-logo.svg";
+import { useConfirm } from "./components/ConfirmDialog.jsx";
 
 const defaultPreferences = { start_page: "dashboard", refresh_seconds: 15, confirm_power: true, compact_racks: false };
 const legacy = { mode: "legacy", user: null, canOperate: true, canAdmin: true, preferences: defaultPreferences };
@@ -336,6 +337,15 @@ export function AccountSettings({forcePassword=false}) {
   </main>;
 }
 
+// The user a question showed against the list read again when it is answered: a refusal text, or null when unchanged.
+function userChanged(shown, list) {
+  const now = (Array.isArray(list) ? list : []).find(u => u.id === shown.id);
+  if (!now) return `${shown.username} is no longer a user. Nothing was changed.`;
+  if (now.username !== shown.username || now.role !== shown.role || now.enabled !== shown.enabled)
+    return `${shown.username} was changed by someone else meanwhile (now ${now.role}, ${now.enabled ? "active" : "disabled"}). Nothing was changed; close this and try again.`;
+  return null;
+}
+
 export function UsersView() {
   const {user,canAdmin} = useAccounts();
   const [users,setUsers] = useState(null);
@@ -345,25 +355,38 @@ export function UsersView() {
   const [temporary,setTemporary] = useState(null);
   const [notice,setNotice] = useState("");
   const [form,setForm] = useState({name:"",username:"",role:"Viewer",password:""});
+  const confirm = useConfirm();
   async function refresh(){setUsers(await accountRequest("/users"));}
   useEffect(()=>{if(canAdmin)refresh().catch(e=>setError(e.message));},[canAdmin]);
   if(!canAdmin) return <p role="alert" className="p-6">Only administrators can manage users.</p>;
   async function action(fn){setBusy(true);setError("");setNotice("");try{await fn();await refresh();}catch(e){setError(e.message);}finally{setBusy(false);}}
+  // Every account change asks in the app and names the user as shown; the list is read again before the answer counts, and
+  // a user another administrator changed or removed meanwhile is not touched.
+  const ask = (u,question) => confirm({...question, targets:[`${u.name} (${u.username}) · ${u.role} · ${u.enabled?"Active":"Disabled"}`],
+    revalidate: async()=>{const list=await accountRequest("/users");setUsers(list);return userChanged(u,list);}});
   // Signs the user out everywhere (a lost laptop, a replaced TV) without disabling the account or changing its password.
-  function endSessions(u){
-    if(!confirm(`End every session of ${u.username}? They are signed out on every browser and device and can sign in again with their password.`)) return;
+  async function endSessions(u){
+    if(!(await ask(u,{title:`End every session of ${u.username}?`,action:"End sessions",impact:"They are signed out on every browser and device and can sign in again with their password."}))) return;
     action(async()=>{const {ended}=await accountRequest(`/users/${u.id}/end-sessions`,"POST");setNotice(`${u.username}: ${ended} ${ended===1?"session":"sessions"} ended.`);});
   }
   // Each change ends the user's sessions, so a stray arrow key or click never applies it. On Cancel the controlled
   // select stays on the saved role.
-  function changeRole(u,role){
-    if(role===u.role || !confirm(`Change ${u.username} from ${u.role} to ${role}? Their sessions will end.`)) return;
+  async function changeRole(u,role){
+    if(role===u.role || !(await ask(u,{title:`Change ${u.username} from ${u.role} to ${role}?`,action:"Change role",tone:"primary",impact:"Their sessions will end."}))) return;
     action(()=>accountRequest(`/users/${u.id}`,"PATCH",{role}));
   }
-  function toggleEnabled(u){
-    const question = u.enabled ? `Disable ${u.username}? Their sessions will end and they cannot sign in until an administrator enables the account again.`
-      : `Enable ${u.username}? They can sign in again with their current password.`;
-    if(confirm(question)) action(()=>accountRequest(`/users/${u.id}`,"PATCH",{enabled:!u.enabled}));
+  async function toggleEnabled(u){
+    const question = u.enabled ? {title:`Disable ${u.username}?`,action:"Disable",impact:"Their sessions will end and they cannot sign in until an administrator enables the account again."}
+      : {title:`Enable ${u.username}?`,action:"Enable",tone:"primary",impact:"They can sign in again with their current password."};
+    if(await ask(u,question)) action(()=>accountRequest(`/users/${u.id}`,"PATCH",{enabled:!u.enabled}));
+  }
+  async function resetPassword(u){
+    if(await ask(u,{title:`Reset the password for ${u.username}?`,action:"Reset password",impact:"Their sessions will end."}))
+      action(async()=>setTemporary({username:u.username,...await accountRequest(`/users/${u.id}/reset-password`,"POST")}));
+  }
+  async function removeUser(u){
+    if(await ask(u,{title:`Remove ${u.username}?`,action:"Remove",impact:"The account is deleted and its sessions end; they can no longer sign in."}))
+      action(()=>accountRequest(`/users/${u.id}`,"DELETE"));
   }
   const formatTime = ts => ts ? new Date(ts*1000).toLocaleString() : "Never";
   return <main className="account-page max-w-none">
@@ -375,10 +398,10 @@ export function UsersView() {
       {users?.map(u=><tr key={u.id} className={!u.enabled?"opacity-60":""}><td className="font-semibold text-white">{u.name} {u.id===user.id&&<span className="text-zinc-500 font-normal">(you)</span>}</td><td className="font-mono">{u.username}</td>
         <td><select aria-label={`Role for ${u.username}`} value={u.role} disabled={busy||u.id===user.id} onChange={e=>changeRole(u,e.target.value)}>{["Admin","Operator","Viewer"].map(r=><option key={r}>{r}</option>)}</select></td>
         <td className={u.enabled?"text-nv-300":"text-zinc-500"}>{u.enabled?"Active":"Disabled"}</td><td>{formatTime(u.created_at)}</td><td>{formatTime(u.last_login_at)}</td>
-        <td><div className="flex gap-2"><button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>{if(confirm(`Reset the password for ${u.username}? Their sessions will end.`))action(async()=>setTemporary({username:u.username,...await accountRequest(`/users/${u.id}/reset-password`,"POST")}));}}>Reset password</button>
+        <td><div className="flex gap-2"><button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>resetPassword(u)}>Reset password</button>
           <button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>endSessions(u)} title="Sign this user out on every browser and device">End sessions</button>
           <button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>toggleEnabled(u)}>{u.enabled?"Disable":"Enable"}</button>
-          <button className="account-secondary text-rose-300" disabled={busy||u.id===user.id} onClick={()=>{if(confirm(`Remove ${u.username}?`))action(()=>accountRequest(`/users/${u.id}`,"DELETE"));}}>Remove</button></div></td>
+          <button className="account-secondary text-rose-300" disabled={busy||u.id===user.id} onClick={()=>removeUser(u)}>Remove</button></div></td>
       </tr>)}
     </tbody></table>{users===null && !error && <p className="p-4 text-zinc-500">Loading users…</p>}</div>
     {adding && <div className="account-modal"><form role="dialog" aria-modal="true" aria-label="Add user" className="auth-panel account-fields" onSubmit={e=>{e.preventDefault();action(async()=>{await accountRequest("/users","POST",form);setForm({name:"",username:"",role:"Viewer",password:""});setAdding(false);});}}>
