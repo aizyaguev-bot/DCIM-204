@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, Fragment, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { api, errorMessage } from "./api/client";
 import Header, { useTabStripCue } from "./components/Header";
 import StatsBar from "./components/StatsBar";
@@ -34,8 +34,9 @@ import SshAdmin from "./pages/SshAdmin";
 import { useRemovedServers } from "./removedServers.jsx";
 import { withoutRemovedDevice, withoutRemovedStatuses } from "./api/removedServers.js";
 import { TWIN_ENABLED, twinSrc, linkedTwinRef, isTwinRef, twinSelectMessage, twinRefToReplay, twinSelectedAddress, TWIN_SELECTED_MESSAGE, TWIN_DATA_CHANGED_MESSAGE, TWIN_HIDDEN_KEEP_MS } from "./twinLinks";
+import { lazyPart } from "./components/LazyPart";
 // The terminal page (and xterm) loads only when an SSH tab is opened.
-const SshTerminal = lazy(() => import("./pages/SshTerminal"));
+const SshTerminal = lazyPart(() => import("./pages/SshTerminal"), { label: "the terminal" });
 // The Admin menu (one place, R1): only these sections. Devices, Removed servers, PDU–KVM mapping, Locations and
 // Connections are the Manage tab now, and their old addresses land there (retiredAdminSearch).
 const ADMIN_SECTIONS = ["users", "engineers", "ssh", "assistant", "help"];
@@ -801,11 +802,7 @@ function LabManagerApp() {
       {view.kind === "dashboard" && mainTab === "admin" && adminPage === "assistant" && <AssistantKeyView />}
       {view.kind === "dashboard" && mainTab === "monitoring" && <MonitoringView />}
       {view.kind === "dashboard" && mainTab === "admin" && adminPage === "ssh" && <SshAdmin />}
-      {sshPage && (
-        <Suspense fallback={<main className="device-page"><p role="status" className="text-sm text-zinc-400">Loading the terminal…</p></main>}>
-          <SshTerminal serverKey={new URLSearchParams(location.search).get("server") || ""} onExit={() => goTo("inventory")} />
-        </Suspense>
-      )}
+      {sshPage && <SshTerminal serverKey={new URLSearchParams(location.search).get("server") || ""} onExit={() => goTo("inventory")} />}
 
       {twinFrameSrc && (
         <iframe ref={twinFrameRef} title="3D Digital Twin" src={twinFrameSrc} hidden={!twinShown} onLoad={twinFrameLoaded}
