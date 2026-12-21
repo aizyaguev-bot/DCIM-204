@@ -348,6 +348,30 @@ async function dashboard(t, page, origin) {
   t.measure('dashboard keyboard', 'Account menu, Add device, KVM and PDU Details and outlet menu: Tab, Enter/Space, Escape and return, no writes');
 }
 
+async function manage(t, page, origin) {
+  await openPage(page, origin, 'inventory', 1440);
+  await escapeMenu(page, page.locator('.manage-add > button'), 'Server…', 'Enter');
+  const row = page.locator('tr[data-uid="server:opt11"]');
+  const opener = row.locator('button.manage-name');
+  await escapeMenu(page, row.locator('.manage-dots'), 'Open', 'Space');
+  await openWindow(page, opener, 'Enter', 'server');
+  await page.getByLabel('Type', { exact: true }).selectOption('server');
+  await page.locator('table[data-list="servers"]').waitFor();
+  await openWindow(page, opener, 'Space', 'server');
+  await tabTo(page, page.locator('button.edit-toggle'));
+  await page.keyboard.press('Enter');
+  const owner = row.getByLabel('Owner for OPT11', { exact: true });
+  await tabTo(page, owner);
+  await page.keyboard.press('Escape');
+  const ssh = row.getByRole('button', { name: /^SSH to OPT11 unavailable/ });
+  await tabTo(page, ssh);
+  assert.equal(await ssh.getAttribute('aria-disabled'), 'true');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('[data-window]').count(), 0);
+  assert.equal(await page.locator('tr[tabindex], td[tabindex], .manage-rowmenu[tabindex]').count(), 0);
+  t.measure('manage keyboard', 'All/Servers name buttons open; menus Escape to toggle; owner and unavailable SSH do not open a row');
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
@@ -408,6 +432,7 @@ export default async function accessibility(t) {
     if (phase === 'after') for (const [title, run] of [
       ['Rack cells and keyboard alternative to the drag grip', rackRows],
       ['Dashboard menus, Add device and Details by keyboard', dashboard],
+      ['Manage: both tables, owner, SSH and menus by keyboard', manage],
     ]) {
       await t.check(title, async () => {
         const page = await lab.newPage();

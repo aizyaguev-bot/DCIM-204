@@ -79,7 +79,12 @@ function useMenu() {
   useEffect(() => {
     if (open == null) return undefined;
     const away = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(null); };
-    const key = e => { if (e.key === "Escape") { e.stopPropagation(); setOpen(null); } };
+    const key = e => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      if (ref.current?.contains(document.activeElement)) ref.current.querySelector('[aria-haspopup="menu"]')?.focus();
+      setOpen(null);
+    };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", key, true);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key, true); };
