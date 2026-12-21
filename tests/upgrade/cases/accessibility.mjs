@@ -1,0 +1,206 @@
+// Step 2.1 (F15/F16): same screens, data and axe rules before and after. No live accounts or lab writes.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
+import { launchIsolated } from '../lib/browser.mjs';
+import { buildFrontend } from '../lib/build.mjs';
+import { PREVIEW_PASSWORD, portFree, startPreview } from '../lib/preview.mjs';
+
+const BASE = '7d145e0ef38ae7049ba8a724e432baabf8c7cccc';
+const PORT = 47816;
+const TABS = { dashboard: 'Dashboard', racks: 'Racks', inventory: 'Manage', power: 'Power',
+  consoles: 'Consoles', monitoring: 'Ping Monitor' };
+const widths = [390, 1440];
+const severe = impact => impact === 'serious' || impact === 'critical';
+
+// Extract just the tracked build inputs. No stash, worktree registration, dependency downloads or frontend/dist.
+function baseline(t) {
+  const cwd = path.join(t.tmp, 'frontend');
+  const archive = path.join(t.tmp, 'before.tar');
+  const options = { cwd: t.root, timeout: 60_000, windowsHide: true };
+  execFileSync('git', ['archive', '--format=tar', '-o', archive, BASE, 'frontend', ':(exclude)frontend/dist'], options);
+  execFileSync('tar', ['-xf', archive, '-C', t.tmp], options);
+  const frontend = path.join(t.root, 'frontend');
+  const lock = dir => readFileSync(path.join(dir, 'package-lock.json'), 'utf8').replaceAll('\r\n', '\n');
+  assert.ok(lock(cwd) === lock(frontend), 'baseline needs the same pinned dependencies');
+  const modules = path.join(cwd, 'node_modules');
+  const dist = path.join(t.tmp, 'before');
+  symlinkSync(path.join(frontend, 'node_modules'), modules, 'junction');
+  try {
+    execFileSync(process.execPath, [path.join(modules, 'vite/bin/vite.js'), 'build', '--outDir', dist],
+      { ...options, cwd, timeout: 120_000, stdio: 'pipe' });
+  } finally { unlinkSync(modules); }
+  return dist;
+}
+
+async function get(context, origin, endpoint) {
+  const response = await context.request.get(`${origin}/api/${endpoint}`);
+  assert.equal(response.status(), 200, endpoint);
+  return response.json();
+}
+
+async function signIn(context, origin) {
+  const login = await context.request.post(`${origin}/api/auth/login`, {
+    data: { username: 'admin', password: PREVIEW_PASSWORD, remember: false },
+  });
+  assert.equal(login.status(), 200);
+  const overview = await get(context, origin, 'monitoring');
+  const [incident] = await get(context, origin, 'monitoring/incidents');
+  const sample = overview.targets.find(target => target.id === incident.target_id);
+  assert.ok(sample);
+  const locations = await get(context, origin, 'devices/locations');
+  const targets = Array.from({ length: 100 }, (_, i) => {
+    const name = `Fixture-${i + 1}`;
+    return { ...sample, id: name, name, inventory_name: name, host: name, server_key: null, pdu: [], kvm: [] };
+  });
+  return {
+    empty: {
+      'devices/': [], 'rack-items': {}, chillers: { units: [] }, 'twin-data': {},
+      'devices/locations': { ...locations, servers: [], racks: [], empty_ports: { pdu: [], kvm: [] } },
+      monitoring: { ...overview, service: 'scheduled', targets: [] }, 'monitoring/incidents': [],
+    },
+    hundred: {
+      monitoring: { ...overview, service: 'scheduled', targets },
+      'monitoring/incidents': [{ ...incident, target_id: targets[0].id, name: targets[0].name, host: targets[0].host }],
+    },
+  };
+}
+
+async function openPage(page, origin, tab, width, routes) {
+  page.setDefaultTimeout(10_000);
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+  for (const [endpoint, json] of Object.entries(routes || {})) {
+    await page.route(`${origin}/api/${endpoint}`, route => route.request().method() === 'GET'
+      ? route.fulfill({ json }) : route.fallback());
+  }
+  await page.goto(tab === 'signin' ? origin : `${origin}/?tab=${tab}`);
+  await page.waitForLoadState('networkidle');
+  if (tab === 'signin') await page.locator('input[name="remember"]').waitFor();
+  else {
+    const empty = !!routes?.['devices/'];
+    const ready = {
+      dashboard: '.device-count', inventory: '[data-page="manage"][aria-busy="false"]',
+      racks: empty ? '.racks-empty' : '.rack-card-name', power: empty ? 'text=No power data.' : '.pdu-outlet-cell',
+      consoles: empty ? 'text=No devices yet' : '.kvm-port-tile', monitoring: 'text=Ping failure & recovery log',
+    };
+    await page.locator(ready[tab]).first().waitFor();
+    if (empty && tab === 'inventory') await page.locator('.manage-empty').waitFor();
+    if (tab === 'monitoring') {
+      if (empty) await page.getByText('No failed ICMP checks recorded yet.').waitFor();
+      const count = await page.getByRole('button', { name: /^View history for / }).count();
+      if (routes) assert.equal(count, routes.monitoring.targets.length);
+      else assert.ok(count > 0);
+    }
+  }
+}
+
+async function scan(t, page, key) {
+  const { violations, testEngine } = await new AxeBuilder({ page }).options({ resultTypes: ['violations'] }).analyze();
+  const summary = violations.map(({ id, impact, nodes }) => ({ id, impact, count: nodes.length }));
+  t.measure(key, summary);
+  const findings = violations.filter(rule => severe(rule.impact)).flatMap(({ id, impact, nodes }) =>
+    nodes.map(({ target, failureSummary, html }) => ({ id, impact, target, failureSummary, html })));
+  writeFileSync(t.artifact(`${key}.json`), JSON.stringify({ testEngine, summary, findings }, null, 2));
+  await page.screenshot({ path: t.artifact(`${key}.png`), animations: 'disabled' });
+  return findings;
+}
+
+// Axe skips short strings like “—” and “0”. Measure them too, compositing translucent panels over the body.
+async function contrast(t, page, key, tab, state, after) {
+  const values = {};
+  async function check(label, locator) {
+    const ratios = await locator.evaluateAll(elements => elements.map(el => {
+      const rgb = css => css.match(/[\d.]+/g).map(Number);
+      const luminance = channels => channels.slice(0, 3).reduce((sum, channel, i) => {
+        const v = channel / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      const layers = [];
+      for (let node = el; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.opacity !== '1' || style.backgroundImage !== 'none') throw Error('unexpected compositing');
+        layers.unshift(rgb(style.backgroundColor));
+      }
+      const over = (base, [r, g, b, a = 1]) => [r, g, b].map((c, i) => a * c + (1 - a) * base[i]);
+      const bg = layers.reduce(over, [255, 255, 255]);
+      const front = luminance(over(bg, rgb(getComputedStyle(el).color)));
+      const back = luminance(bg);
+      return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+    }));
+    assert.ok(ratios.length, `missing ${label}`);
+    values[label] = +Math.min(...ratios).toFixed(3);
+    if (after) assert.ok(Math.min(...ratios) >= 4.5, `${label}: ${values[label]}:1`);
+  }
+  const exact = text => page.getByText(text, { exact: true });
+  if (tab === 'signin') {
+    await check('persistence', page.locator('.account-fields p').first());
+    await check('reset', page.getByText(/^Forgot your password/));
+    await page.getByRole('tab', { name: 'Create account' }).click();
+    await check('registration', page.getByText(/^New accounts start/));
+  }
+  if (tab === 'dashboard') await check('device count', page.locator('.device-count'));
+  if (tab === 'power' && state === 'empty') await check('no power', exact('No power data.'));
+  if (tab === 'power' && state === 'populated') {
+    await check('no watts', page.locator('main .space-y-3').getByText('—', { exact: true }));
+    await check('rated amps', exact('/ 16 A'));
+    await check('zero free', page.locator('tbody td:last-child span:first-child').filter({ hasText: /^0$/ }));
+    await check('outlet totals', exact('/ 4'));
+    await check('offline outlets', page.locator('.pdu-outlet-cell[data-state="unknown"]'));
+    await check('offline device', exact('Cannot reach device'));
+    await check('no maintenance', exact('No maintenance actions yet.'));
+  }
+  if (tab === 'consoles' && state === 'populated') {
+    await check('unmapped ports', page.locator('.kvm-port-tile').getByText('—', { exact: true }));
+    await check('port numbers', page.locator('.kvm-port-tile').getByText(/^P\d+$/));
+    await check('offline device', exact('Cannot reach device'));
+  }
+  if (Object.keys(values).length) t.measure(`${key} contrast minima`, values);
+}
+
+export default async function accessibility(t) {
+  t.measure('main tabs', TABS);
+  t.measure('baseline', BASE);
+  const before = new Map();
+  for (const phase of ['before', 'after']) {
+    const dist = phase === 'before' ? baseline(t) : buildFrontend(t).dir;
+    const { origin, stop } = await startPreview(t, { port: PORT, dist, label: `preview-${phase}`,
+      env: { DCIM_FIXTURE_ONE_PLACE: '1', ACCOUNTS_REGISTRATION_ENABLED: 'true', TEMP: t.tmp, TMP: t.tmp } });
+    const lab = await launchIsolated(t, { origin, allowWrites: [] });
+    let fixtures;
+    for (const state of ['signed-out', 'populated', 'empty', 'hundred']) {
+      if (state === 'populated') fixtures = await signIn(lab.context, origin);
+      const tabs = state === 'signed-out' ? ['signin'] : state === 'hundred' ? ['monitoring'] : Object.keys(TABS);
+      for (const tab of tabs) for (const width of widths) {
+        const id = `${tab}-${state}-${width}`;
+        const key = `${phase}-${id}`;
+        await t.check(key, async () => {
+          const page = await lab.newPage();
+          try {
+            await openPage(page, origin, tab, width, fixtures?.[state]);
+            const findings = await scan(t, page, key);
+            await contrast(t, page, key, tab, state, phase === 'after');
+            if (phase === 'before') before.set(id, findings);
+            else {
+              if (['signin', 'power', 'dashboard', 'consoles'].includes(tab)) {
+                assert.equal(findings.filter(f => f.id === 'color-contrast').length, 0, key);
+              }
+              assert.ok(before.has(id));
+              const existing = before.get(id).slice();
+              for (const finding of findings) {
+                const index = existing.findIndex(old => old.id === finding.id && old.impact === finding.impact &&
+                  JSON.stringify(old.target) === JSON.stringify(finding.target));
+                assert.ok(index !== -1, `new ${finding.impact} ${finding.id} on ${finding.target}`);
+                existing.splice(index, 1);
+              }
+            }
+          } finally { await page.close(); }
+        });
+      }
+    }
+    await lab.browser.close();
+    await stop();
+    assert.ok(await portFree(PORT), 'guarded preview stopped');
+  }
+}

@@ -50,7 +50,7 @@ export default function PduCard({ device, status, inMaintenance = false, onOpen,
             ))}
           </div>
         ) : (
-          <div className="text-xs text-zinc-600 text-center py-4">
+          <div className="text-xs text-zinc-500 text-center py-4">
             {{ offline: "Cannot reach device", unavailable: "Status unavailable" }[state] || "Loading outlets…"}
           </div>
         )}

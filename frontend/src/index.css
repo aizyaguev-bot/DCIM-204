@@ -68,7 +68,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .device-filter { height: 32px; padding: 0 14px; border: 1px solid #333333; border-radius: 2px; font-size: 13px; color: #ccc; }
 .device-filter.active { background: #fff; color: #000; font-weight: 700; }
 .device-rack-filter { height: 32px; padding: 0 8px; max-width: 180px; background: #161616; border: 1px solid #333333; border-radius: 2px; color: #fff; font-size: 13px; }
-.device-count { margin-left: auto; color: #777; font-size: 12px; }
+.device-count { margin-left: auto; color: #a7a7a7; font-size: 12px; }
 .device-add { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; background: #76b900; color: #000; font-size: 13px; font-weight: 700; border-radius: 2px; white-space: nowrap; }
 .device-add:hover { background: #88ce0c; }
 .device-add span { font-size: 16px; line-height: 1; }
@@ -192,10 +192,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .device-icon { background: #161616; border-color: #333; }
 .device-card-footer { border-color: #2a2a2a; }
 .device-card [role="img"], .rack-status::before, .server-led { box-shadow: none !important; }
-.pdu-outlet-cell { background: #0c0c0c; border-color: #313131; color: #757575; }
+.pdu-outlet-cell { background: #0c0c0c; border-color: #313131; color: #a7a7a7; }
 .pdu-outlet-cell[data-labelled="true"][data-state="on"] { background: #1c2a0a; border-color: #3c5c10; color: #fff; }
 .pdu-outlet-cell[data-labelled="true"][data-state="off"] { background: #1f1f1f; border-color: #4b4b4b; color: #a7a7a7; }
-.pdu-outlet-cell[data-labelled="false"][data-state="on"] { background: #0c0c0c; border-color: #313131; color: #757575; }
+.pdu-outlet-cell[data-labelled="false"][data-state="on"] { background: #0c0c0c; border-color: #313131; color: #a7a7a7; }
 .kvm-port-tile[data-mapped="true"] { background: #1c2a0a; border-color: #3c5c10; }
 .kvm-port-tile[data-active="true"] { box-shadow: none; }
 .kvm-port-tile span.text-nv-300 { color: #fff; }

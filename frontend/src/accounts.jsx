@@ -264,10 +264,10 @@ function SignIn({ ended = null }) {
       <label className="account-check"><input name="remember" type="checkbox" aria-describedby="remember-help" checked={form.remember} onChange={change}/>Keep me signed in</label>
       {error && <p role="alert" className="account-error">{error}</p>}
       <button className="account-primary" disabled={busy}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
-      <p id="remember-help" className="text-xs text-zinc-600">{tv
+      <p id="remember-help" className="text-xs text-zinc-500">{tv
         ? form.remember ? "This TV’s session renews while the display is in use. You or an administrator can end it." : "Tick this box to keep the wall display signed in."
         : form.remember ? "Your session on this browser renews while in use. You or an administrator can end it. Clear this box on a shared computer." : "Your session will expire automatically. Leave this box unticked on a shared computer."}</p>
-      <p className="text-xs text-zinc-600">{signup ? "New accounts start as Viewer. An admin can change your role." : "Forgot your password? Ask a lab admin to reset it in Admin → Users."}</p>
+      <p className="text-xs text-zinc-500">{signup ? "New accounts start as Viewer. An admin can change your role." : "Forgot your password? Ask a lab admin to reset it in Admin → Users."}</p>
     </form></>}
   </div>;
   if (!ended) return <div className={tv ? "auth-screen auth-tv" : "auth-screen"}>{panel}</div>;

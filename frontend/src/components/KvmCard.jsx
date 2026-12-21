@@ -49,7 +49,7 @@ export default function KvmCard({ device, status, onOpen, onPortClick, onMarkFre
             {ports.map(p => <PortThumb key={p.number} port={p} onClick={() => onPortClick(p)} />)}
           </div>
         ) : (
-          <div className="text-xs text-zinc-600 text-center py-4">
+          <div className="text-xs text-zinc-500 text-center py-4">
             {{ offline: "Cannot reach device", error: "Port list unavailable", unavailable: "Status unavailable" }[state] || "Loading ports…"}
           </div>
         )}
@@ -76,10 +76,10 @@ function PortThumb({ port, onClick }) {
             {port.label}
           </span>
         ) : (
-          <span className="text-zinc-600 text-[11px]">—</span>
+          <span className="text-zinc-500 text-[11px]">—</span>
         )}
       </div>
-      <span className="absolute bottom-[5px] left-[6px] text-[9px] font-mono text-zinc-600">P{port.number}</span>
+      <span className="absolute bottom-[5px] left-[6px] text-[9px] font-mono text-zinc-500">P{port.number}</span>
       {(port.in_use || occupied || active) && <span className="kvm-port-dot" data-in-use={!!port.in_use} />}
     </button>
   );

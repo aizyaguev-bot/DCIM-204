@@ -98,7 +98,7 @@ export default function MaintenanceColumn({ pdus, pduStatuses, maintenance, erro
           <h3 id="maintenance-log-heading" className="text-xs uppercase tracking-wider text-zinc-500">Recent maintenance activity</h3>
         </div>
         {log.length === 0 ? (
-          <div className="p-4 text-xs text-zinc-600 text-center">{maintenance ? "No maintenance actions yet." : "—"}</div>
+          <div className="p-4 text-xs text-zinc-500 text-center">{maintenance ? "No maintenance actions yet." : "—"}</div>
         ) : (
           <ol className="divide-y divide-zinc-800/70">
             {log.map((entry, i) => {
