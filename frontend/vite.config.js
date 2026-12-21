@@ -13,6 +13,7 @@ const backendUrl = process.env.DCIM_BACKEND_URL || "http://localhost:8000";
 export default defineConfig({
   define: {
     __BUILD_VERSION__: JSON.stringify(`${gitHash} · ${buildDate}`),
+    __BUILD_DATE__: JSON.stringify(buildDate),
   },
   plugins: [react()],
   server: {

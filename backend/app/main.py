@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from contextlib import asynccontextmanager
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 import pathlib
+import re
 
 from .database import init_db, AsyncSessionLocal, get_db
 from .models import Device
@@ -436,6 +437,17 @@ if FRONTEND_DIST.exists():
         @app.get("/twin/{rest:path}", include_in_schema=False)
         async def twin_switched_off(rest: str = ""):
             return RedirectResponse("/?tab=racks", status_code=307)
+
+    @app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+    def favicon():
+        # Follow the current Vite hash even if older assets are still on disk.
+        index = (FRONTEND_DIST / "index.html").read_text(encoding="utf-8")
+        match = re.search(r'href="/assets/(nvidia-mark-[\w-]+\.svg)"', index)
+        if match:
+            icon = FRONTEND_DIST / "assets" / match[1]
+            if icon.is_file():
+                return FileResponse(icon, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+        raise HTTPException(status_code=404, detail="Not found")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):

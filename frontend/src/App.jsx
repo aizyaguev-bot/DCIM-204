@@ -852,7 +852,7 @@ function LabManagerApp() {
         <p>Racks opens in view mode. Use Edit to rename assets, assign owners or rearrange shelves. Scan & Track supports equipment, shelf and whole-rack barcodes, including main storage.</p>
         <p>Ping Monitor runs on the backend: every 5 minutes from 07:00–20:00 and every 30 minutes overnight, using Israel time. It includes each server's PDU and KVM connections and email delivery status.</p>
         <p>Power load percentages are estimates using the existing 16 A rating assumption. Email thresholds use measured inlet values and separate configuration.</p>
-        <p>Access continues to use the VM's existing authentication. Version: <span className="font-mono">{version || "Unknown"}</span>.</p>
+        <p>Access continues to use the VM's existing authentication. Version: <span className="font-mono">{version || "Unknown"}</span> · <span className="whitespace-nowrap">UI build date: {__BUILD_DATE__}</span></p>
       </main>}
 
       </WindowBackdrop>
@@ -873,7 +873,7 @@ function LabManagerApp() {
 
       <WhatsNew version={version} onOpenChangelog={() => goTo("changelog")} />
       {!sshPage && assistantShown && <AssistantPanel context={{tab: mainTab, rack: mainTab === "racks" ? rackParam : null, detail: assistantDetail(windowTarget, devices)}} navigate={goTo} openDetail={openDetail} devices={devices} onOpenConsole={openKvmConsole} onDataChanged={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
-      {!sshPage && <footer className="app-footer"><span>Lab Manager · Raritan PX4 + KX III / LX II · Lab 204</span><span>Auto-refreshes every {preferences.refresh_seconds}s{version ? ` · ${version}` : ""}</span></footer>}
+      {!sshPage && <footer className="app-footer"><span>Lab Manager · Raritan PX4 + KX III / LX II · Lab 204</span><span>Auto-refreshes every {preferences.refresh_seconds}s{version ? ` · ${version}` : ""} · <span className="whitespace-nowrap">UI build date: {__BUILD_DATE__}</span></span></footer>}
     </div>
     </LabWindowProvider>
   );
