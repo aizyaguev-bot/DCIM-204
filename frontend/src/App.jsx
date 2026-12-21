@@ -7,6 +7,7 @@ import KvmCard from "./components/KvmCard";
 import InventoryRackCard from "./components/InventoryRackCard";
 import { loadRackItems, MAIN_STORAGE } from "./api/inventory";
 import { startChangeFeed } from "./api/changes";
+import { pollWhileVisible } from "./api/visiblePolling";
 import { useDataChanged } from "./api/useDataChanged";
 import { useLiveReload } from "./api/useLiveReload";
 import DcimView from "./pages/DcimView";
