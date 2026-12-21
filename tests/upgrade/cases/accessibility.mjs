@@ -221,6 +221,48 @@ async function scrollRight(t, page, region, label) {
   assert.ok(after > size.before);
 }
 
+const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+
+async function rackDialogs(t, page, origin, width) {
+  await page.goto(`${origin}/?tab=racks&rack=Rack-01`);
+  await button(page, 'All racks').waitFor();
+  const edit = page.locator('button.edit-toggle');
+  if (await edit.getAttribute('aria-pressed') !== 'true') {
+    await tabTo(page, edit);
+    await page.keyboard.press('Space');
+  }
+  for (const [label, name, last] of [['Equipment', 'Add Equipment — Rack-01', 'Cancel'],
+    ['Edit rack', 'Edit Rack-01', 'Save Changes']]) {
+    const opener = button(page, label);
+    const dialog = page.getByRole('dialog', { name, exact: true });
+    await tabTo(page, opener);
+    for (const key of ['Enter', 'Space']) {
+      await page.keyboard.press(key);
+      await dialog.waitFor();
+      assert.equal(await dialog.getAttribute('aria-modal'), 'true');
+      const first = button(dialog, 'Close');
+      await visibleFocus(first);
+      await page.keyboard.press('Shift+Tab');
+      await visibleFocus(button(dialog, last));
+      await page.keyboard.press('Tab');
+      await visibleFocus(first);
+      const count = await dialog.locator('button:enabled, input:enabled, select:enabled').count();
+      assert.ok(count >= 5);
+      for (let i = 0; i < count; i++) {
+        await page.keyboard.press('Tab');
+        await visibleFocus(dialog.locator(':focus'));
+      }
+      await visibleFocus(first);
+      if (key === 'Enter') await page.screenshot({ path: t.artifact(`dialog-${label}-${width}.png`) });
+      await page.keyboard.press(key === 'Enter' ? 'Escape' : 'Space');
+      await dialog.waitFor({ state: 'detached' });
+      await visibleFocus(opener);
+      t.measure(`${label} ${width} ${key}`, { initial: 'Close', focusStops: count, forwardAndReverseWrap: true,
+        closedBy: key === 'Enter' ? 'Escape' : 'Space on Close', focusReturned: true });
+    }
+  }
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
@@ -277,6 +319,16 @@ export default async function accessibility(t) {
           } finally { await page.close(); }
         });
       }
+    }
+    if (phase === 'after') for (const width of widths) {
+      await t.check(`Racks: keyboard and modal focus at ${width}px`, async () => {
+        const page = await lab.newPage();
+        page.setDefaultTimeout(8000);
+        try {
+          await page.setViewportSize({ width, height: 844 });
+          await rackDialogs(t, page, origin, width);
+        } finally { await page.close(); }
+      });
     }
     await lab.browser.close();
     await stop();

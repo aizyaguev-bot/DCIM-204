@@ -18,6 +18,7 @@ import { serverVisualState, rackSummary, maintenanceFor, withCoolingRows, compac
 import { STORAGE_SHELVES, floorsFor, placesWord, rackHasFloors, validFloor, setStorageRacks, storageRackNames } from "../components/racks/floors.js";
 import { normalizeChillers, groupChillers, updateChiller, placeChiller, addChiller, newChillerId, assertKeepsUnits, describePlace, coolingChange, undoCoolingChange, validShelf, validPlace, placeWord, sameDocument } from "../components/racks/chillers.js";
 import { BLOCK } from "../components/racks/serverPower.js";
+import useDialogFocus from "../components/racks/useDialogFocus.js";
 import ServerPowerControl from "../components/racks/ServerPowerControl.jsx";
 import CoolingUnitDialog from "../components/racks/CoolingUnitDialog.jsx";
 import { CoolingChip, CoolingStrip, CoolingPanel } from "../components/racks/CoolingUnits.jsx";
@@ -266,15 +267,6 @@ function CloseBtn({ onClose }) {
       {Icon.x}
     </button>
   );
-}
-
-// ─── ESC to close ─────────────────────────────────────────────────────────────
-function useEscClose(onClose) {
-  useEffect(() => {
-    const h = e => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
 }
 
 // ─── RACK SLOT ROWS ───────────────────────────────────────────────────────────
@@ -800,7 +792,8 @@ function StorageShelfSelect({ value, onChange, className, describedBy, label = "
 
 // ─── ADD EQUIPMENT MODAL ──────────────────────────────────────────────────────
 function AddEquipmentModal({ rackName, onClose, onSave, onScan = null }) {
-  useEscClose(onClose);
+  const panelRef = useRef(null);
+  useDialogFocus(panelRef, { onEscape: onClose });
   const [name,  setName]  = useState("");
   const [type,  setType]  = useState("switch");
   // A storage rack (Main storage, or a rack of type Storage) offers its shelves; a rack its U slots.
@@ -824,10 +817,11 @@ function AddEquipmentModal({ rackName, onClose, onSave, onScan = null }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/85"
       onClick={onClose}>
-      <div className="bg-zinc-900 border border-zinc-700/60 rounded-2xl shadow-2xl w-80 overflow-hidden"
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="add-equipment-title"
+        className="bg-zinc-900 border border-zinc-700/60 rounded-2xl shadow-2xl w-80 max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}>
         <div className="px-5 py-3.5 border-b border-zinc-800/60 flex items-center justify-between">
-          <span className="text-sm font-bold text-zinc-100">Add Equipment — {rackName}</span>
+          <span id="add-equipment-title" className="text-sm font-bold text-zinc-100">Add Equipment — {rackName}</span>
           <CloseBtn onClose={onClose}/>
         </div>
         <div className="px-5 py-4 space-y-3">
@@ -837,28 +831,28 @@ function AddEquipmentModal({ rackName, onClose, onSave, onScan = null }) {
           </div>}
           <div><SL>Name</SL>
             <input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()}
-              placeholder="e.g. SW-Lab-01"
-              className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-nv-400/50 placeholder:text-zinc-700"/>
+              placeholder="e.g. SW-Lab-01" aria-label="Name"
+              className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:border-nv-400/50 placeholder:text-zinc-500"/>
           </div>
           <div><SL>Type</SL>
-            <select value={type} onChange={e => setType(e.target.value)}
-              className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-nv-400/50">
+            <select value={type} onChange={e => setType(e.target.value)} aria-label="Type"
+              className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:border-nv-400/50">
               {Object.entries(ITEM_TYPES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
           </div>
           {storage ? <div><SL>Shelf</SL>
-            <StorageShelfSelect value={u} onChange={setU} className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-nv-400/50"/>
+            <StorageShelfSelect value={u} onChange={setU} className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:border-nv-400/50"/>
           </div> : <div><SL>U slot (0 = whole rack)</SL>
             <input type="number" min="0" max="42" step="1" value={u} onChange={e => setU(e.target.value)}
               onKeyDown={e => e.key === "Enter" && submit()}
               placeholder="e.g. 7" aria-label="U slot" aria-invalid={uError ? true : undefined} aria-describedby={uError ? "add-equipment-u-error" : undefined}
-              className={`w-full bg-zinc-800 border rounded-lg px-3 py-2 text-sm focus:outline-none placeholder:text-zinc-700 ${uError ? "border-rose-700 focus:border-rose-500" : "border-zinc-700/50 focus:border-nv-400/50"}`}/>
+              className={`w-full bg-zinc-800 border rounded-lg px-3 py-2 text-sm placeholder:text-zinc-500 ${uError ? "border-rose-700 focus:border-rose-500" : "border-zinc-700/50 focus:border-nv-400/50"}`}/>
             {uError && <div id="add-equipment-u-error" role="alert" className="mt-1 text-[11px] text-rose-400">{uError}</div>}
           </div>}
           <div><SL>Notes (optional)</SL>
             <input value={notes} onChange={e => setNotes(e.target.value)}
-              placeholder="e.g. 48-port 1G managed"
-              className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-nv-400/50 placeholder:text-zinc-700"/>
+              placeholder="e.g. 48-port 1G managed" aria-label="Notes (optional)"
+              className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:border-nv-400/50 placeholder:text-zinc-500"/>
           </div>
           <Notice tone="error" className="text-[11px] text-rose-400" data-notice-for="add-equipment">{saveError}</Notice>
         </div>
@@ -1043,13 +1037,14 @@ function RackDetailView({ r, rackSlots, switchAssignments, rackOrder, customItem
 }
 
 // ─── EDIT RACK MODAL ──────────────────────────────────────────────────────────
-const inputCls = "w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:border-nv-400/50 placeholder:text-zinc-700";
+const inputCls = "w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-200 focus:border-nv-400/50 placeholder:text-zinc-500";
 
 // Rename a rack and set its type: every device of the rack is saved with the new rack name, the type is the rack row's
 // model. PDUs and KVMs are changed in their own windows; a rack is added in Manage. Delete rack… (onDelete) opens the
 // one delete dialog, which previews what goes with the rack.
 function EditRackModal({ rackName, rackType, rackDevs, onClose, onSave, onDelete }) {
-  useEscClose(onClose);
+  const panelRef = useRef(null);
+  useDialogFocus(panelRef, { onEscape: onClose });
   const [name,   setName]   = useState(rackName);
   const [type,   setType]   = useState(rackType === "storage" ? "Storage" : "Compute");
   const [saving, setSaving] = useState(false);
@@ -1073,7 +1068,7 @@ function EditRackModal({ rackName, rackType, rackDevs, onClose, onSave, onDelete
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={`Edit ${rackName}`} data-dialog="edit-rack"
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-label={`Edit ${rackName}`} data-dialog="edit-rack"
         className="bg-zinc-950 border border-zinc-800/80 rounded-2xl shadow-2xl w-full max-w-sm max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800/50 sticky top-0 bg-zinc-950 z-10">
           <span className="text-sm font-bold text-zinc-100">Edit Rack — {rackName}</span>
