@@ -485,9 +485,10 @@ function EquipCell({ item, onSelect, lines = 3, owner = "", ownerFrom = null }) 
     item.shelf_position ? `Position ${item.shelf_position}` : ""].filter(Boolean).join(" · ");
   return <div className="equipment-cell unit-slot" data-type={ITEM_TYPES[item.type] ? item.type : "other"} data-item-id={item.id} data-lines={lines} data-match={matchKeys?.has(`e:${item.id}`) ? "" : undefined}
     data-owner={owner || undefined} data-owner-from={ownerFrom?.name || undefined}
-    onClick={() => onSelect?.(item)} role="button" tabIndex={0} aria-label={`View ${item.name}`} aria-describedby={ownerText ? ownerId : undefined} title={tip}
+    onClick={() => onSelect?.(item)} role="button" tabIndex={0} aria-describedby={ownerText ? ownerId : undefined} title={tip}
     onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelect?.(item); } }}>
-    {ownerText && <span id={ownerId} className="sr-only" dir="auto">{ownerText}</span>}
+    {ownerText && <span id={ownerId} hidden dir="auto">{ownerText}</span>}
+    <span className="sr-only">View</span>
     <span className="slot-line slot-name">
       {lines > 2 && <span className="slot-label">Name</span>}
       <InlineName value={item.name} className="equipment-name" mid/>

@@ -246,6 +246,14 @@ export default async function accessibility(t) {
             if (phase === 'before') before.set(id, findings);
             else {
               await details(t, page, key, origin, tab, state);
+              if (tab === 'racks') {
+                assert.equal(findings.length, 0, `${key} serious/critical`);
+                if (state === 'populated' && width === 1440) {
+                  const rack = page.locator('[data-rack-id="Rack-01"]');
+                  await rack.getByRole('button', { name: /View.*Switch 01.*P\/N.*S\/N.*TEST-001/ }).waitFor();
+                  await rack.getByRole('button', { name: /Cooling unit.*Cooling.*P\/N.*S\/N.*Rack-01/ }).waitFor();
+                }
+              }
               if (tab === 'power') {
                 assert.equal(findings.length, 0, `${key} serious/critical`);
                 if (state === 'populated' && width === 390) {

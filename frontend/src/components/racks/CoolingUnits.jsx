@@ -19,11 +19,13 @@ export function CoolingChip({ unit, variant = "shelf", onOpen, dragHandle = null
     className="cooling-chip" data-unit-id={unit.id} data-variant={variant} data-action={actionLabel ? "" : undefined}
     data-placed={placed ? "" : undefined} data-unassigned={unit.rack ? undefined : ""} data-match={highlighted ? "" : undefined}
     data-dragging={isDragging ? "" : undefined} data-draggable={dragHandle ? "" : undefined} data-lines={lines}
-    aria-label={label} title={`${unit.name} · ${describePlace(unit)}${actionLabel ? ` · ${actionLabel}` : ""}`}
+    aria-label={variant === "slot" ? undefined : label} title={`${unit.name} · ${describePlace(unit)}${actionLabel ? ` · ${actionLabel}` : ""}`}
     onClick={e => { e.stopPropagation(); onOpen?.(unit, e.currentTarget); }} onKeyDown={e => e.stopPropagation()}>
+    {variant === "slot" && <span className="sr-only">Cooling unit</span>}
     {variant === "slot"
       ? extra || <span className="slot-line slot-name"><span aria-hidden="true" className="cooling-glyph">❄</span><span dir="auto" className="cooling-name">{unit.name}</span></span>
       : <><span aria-hidden="true" className="cooling-glyph">❄</span><span dir="auto" className="cooling-name">{unit.name}</span></>}
+    {variant === "slot" && <span className="sr-only">{describePlace(unit)}</span>}
     {variant !== "shelf" && variant !== "slot" && <span className="cooling-where">{where}</span>}
   </button>;
 }

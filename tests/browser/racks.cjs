@@ -49,12 +49,12 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
   const dialogs=[];page.on('dialog',d=>{dialogs.push(d.message());d.accept().catch(()=>{});});
   const puts=[];page.on('request',r=>{if(r.method()==='PUT'&&r.url().endsWith('/api/rack-items'))puts.push(r.url());});
   const card=rack=>page.locator(`[data-rack-id="${rack}"]`);
-  const cell=name=>page.locator(`.equipment-cell[aria-label="View ${name}"]`);
+  const cell=name=>page.locator(`.equipment-cell:has(.equipment-name[title="${name}"])`);
   // A unit behind its floor's "+N units" chip (the floor template has one unit slot): open that list first.
   // The unit cell by its id (several units can share a product name), opening its floor's "+N" list when it is behind it.
   async function revealId(pg,id){const c=pg.locator(`.equipment-cell[data-item-id="${id}"]`).first();await c.waitFor({state:'attached'});
    if(!(await c.isVisible()))await pg.locator('.floor-more').filter({has:c}).first().locator('.floor-more-toggle').first().click();await c.waitFor();}
-  async function reveal(pg,name){const c=pg.locator(`.equipment-cell[aria-label="View ${name}"]`).first();await c.waitFor({state:'attached'});
+  async function reveal(pg,name){const c=pg.locator(`.equipment-cell:has(.equipment-name[title="${name}"])`).first();await c.waitFor({state:'attached'});
    if(!(await c.isVisible()))await pg.locator('.floor-more').filter({has:c}).first().locator('.floor-more-toggle').first().click();await c.waitFor();}
   await page.goto(origin+'/?tab=racks');
   await cell('B08 Switch').waitFor();
@@ -125,7 +125,7 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
   passed.push('RACK-2 U -1 / 43 / 1.5 / 99 shows an error and sends nothing');
 
   // ── RACK-3: equipment moved elsewhere shows up without a page reload ──
-  const shelf=(rack,u,name)=>card(rack).locator(`[data-u-slot="${u}"] .equipment-cell[aria-label="View ${name}"]`);
+  const shelf=(rack,u,name)=>card(rack).locator(`[data-u-slot="${u}"] .equipment-cell:has(.equipment-name[title="${name}"])`);
   await scan(`/${ITEM}/location`,{rack:'Rack-05',u:6,position:''});
   const t0=Date.now();await shelf('Rack-05',6,'B08 Switch').waitFor({timeout:20000});
   const pollMs=Date.now()-t0;
@@ -191,17 +191,17 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
    assert.deepEqual(await storage.locator('[data-u-slot] .shelf-index').evaluateAll(els=>els.slice(1,16).map(e=>e.title)),sixteen.slice(1).map(n=>`Shelf ${n}`));
    assert.equal(await storage.locator('[data-u-slot="3"] .server-cell[data-server="OPT72"]').count(),1);
    assert.equal(await storage.locator('[data-u-slot="1"] .server-cell[data-server="OPT63"]').count(),1);
-   assert.equal(await storage.locator('[data-u-slot="0"] .equipment-cell[aria-label="View Spare"]').count(),1);
+   assert.equal(await storage.locator('[data-u-slot="0"] .equipment-cell:has(.equipment-name[title="Spare"])').count(),1);
    // one list per shelf: servers and units together, never the rack's server | units columns
    assert.equal(await storage.locator('[data-units]').count(),0);
    assert.equal(await storage.locator('.floor-servers, .floor-units').count(),0);
-   assert.deepEqual(await storage.locator('[data-u-slot="3"][data-shelf-list] .shelf-list > [role="listitem"]').evaluateAll(els=>els.map(e=>e.querySelector('.server-cell')?.dataset.server||e.querySelector('.equipment-cell')?.getAttribute('aria-label'))),['OPT72'],'one slot per shelf: OPT72 in it');
+   assert.deepEqual(await storage.locator('[data-u-slot="3"][data-shelf-list] .shelf-list > [role="listitem"]').evaluateAll(els=>els.map(e=>e.querySelector('.server-cell')?.dataset.server||e.querySelector('.equipment-cell .equipment-name')?.title)),['OPT72'],'one slot per shelf: OPT72 in it');
    assert.equal(await storage.locator('[data-u-slot="3"] [data-floor-more="shelf"] > .floor-more-toggle').innerText(),'+1','the NIC beside it is behind +1');
-   assert.equal(await storage.locator('[data-u-slot="3"] [data-floor-more="shelf"] > .floor-more-list .equipment-cell[aria-label="View Shelf3 NIC"]').count(),1);
+   assert.equal(await storage.locator('[data-u-slot="3"] [data-floor-more="shelf"] > .floor-more-list .equipment-cell:has(.equipment-name[title="Shelf3 NIC"])').count(),1);
    assert.equal(await storage.locator('[data-floor-add]').count(),16,'one + per shelf 1-16');
    // old data above shelf 16 is not lost
    assert.equal(await storage.locator('.floors-other').innerText(),'Other · not on shelves 1–16');
-   assert.equal(await storage.locator('[data-u-slot="20"] .equipment-cell[aria-label="View Old U20"]').count(),1);
+   assert.equal(await storage.locator('[data-u-slot="20"] .equipment-cell:has(.equipment-name[title="Old U20"])').count(),1);
    passed.push('LOC-3 Main storage draws shelves 1-16 (empty ones keep their empty slot), one list per shelf (OPT72 + NIC on shelf 3), Spare as the whole unit, old u20 under Other');
    assert.equal(await storage.locator('.shelf-row[data-auto]').count(),1);
    assert.equal(await storage.locator('[data-u-slot="1"][data-auto]').count(),1);
@@ -244,7 +244,7 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
     const saved=Object.entries((await items()).data).flatMap(([rack,list])=>list.map(i=>({...i,rack}))).filter(i=>i.serial_number===code||i.barcode===code);
     assert.deepEqual(saved.map(i=>[i.rack,i.u,i.serial_number,i.name]),[['Storage-Main',7,code,'Switch']]);
     await dialog.getByRole('button',{name:'Done'}).click();await dialog.waitFor({state:'detached'});
-    await storage.locator(`[data-u-slot="7"][data-shelf-list] .equipment-cell[data-item-id="${saved[0].id}"][aria-label="View Switch"]`).waitFor();
+    await storage.locator(`[data-u-slot="7"][data-shelf-list] .equipment-cell[data-item-id="${saved[0].id}"]:has(.equipment-name[title="Switch"])`).waitFor();
     // The storage detail: the same 16 shelves, its table says Shelf N
     await storage.locator('.rack-card-name').click();await page.getByRole('button',{name:'All racks'}).waitFor();
     assert.equal(await page.locator('.rack-detail [data-rack-id="Storage-Main"] [data-u-slot]').count(),16);
@@ -395,7 +395,7 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
     assert.equal(await st.locator('[data-u-slot="5"] [data-floor-more="shelf"] > .floor-more-toggle').getAttribute('aria-label'),'3 more on shelf 5');
     assert.deepEqual(await st.locator('[data-u-slot="5"] .shelf-list > [role="listitem"] > .equipment-cell .slot-field[data-field="part_number"] .slot-value').allInnerTexts(),['PN-S1'],'name + P/N in the shelf slot');
     assert.deepEqual(await st.locator('[data-u-slot="5"] .shelf-list > [role="listitem"] > .equipment-cell .slot-label').allInnerTexts(),['P/N'],'a storage slot: the name has the whole first line (no type chip, no label)');
-    assert.equal(await st.locator('[data-u-slot="0"] .equipment-cell[aria-label="View Spare switch"]').count(),1,'the whole-storage row');
+    assert.equal(await st.locator('[data-u-slot="0"] .equipment-cell:has(.equipment-name[title="Spare switch"])').count(),1,'the whole-storage row');
     await st.locator('[data-floor-add="9"]').click();
     const scanDialog=tp.getByRole('dialog',{name:'Scan unit barcode'});await scanDialog.waitFor();
     assert.match(await scanDialog.innerText(),/Units go to Storage shelf · shelf 9\./);
@@ -575,7 +575,7 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
     let found=await withCode(A);
     assert.equal(found.length,1);
     assert.deepEqual([found[0].rack,found[0].u,found[0].type,found[0].name,found[0].serial_number],['Rack-02',floor,'switch','Quantum QM8700 switch',A]);
-    await op.locator(`[data-rack-id="Rack-02"] [data-u-slot="${floor}"] .equipment-cell[data-item-id="${found[0].id}"][aria-label="View Quantum QM8700 switch"]`).waitFor({state:'attached'});
+    await op.locator(`[data-rack-id="Rack-02"] [data-u-slot="${floor}"] .equipment-cell[data-item-id="${found[0].id}"]:has(.equipment-name[title="Quantum QM8700 switch"])`).waitFor({state:'attached'});
     assert.equal(await op.evaluate(()=>document.activeElement?.name),'unit-barcode','Focus stays in the scan field');
     passed.push(`SCAN-1 server window -> Units on this floor -> Scan barcode: GS1 serial added as a switch on OPT22 floor ${floor}, shown on the floor, focus kept`);
 
@@ -872,7 +872,7 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
     await vp.keyboard.press('Escape');await viewerUnit.waitFor({state:'detached'});
     // SCAN-13 in the unit panel: the scanned NIC reads as its product, with its serial and part number in their fields.
     const NIC_ID=(await withCode('MT2245X01234'))[0].id;
-    await vp.locator(`.equipment-cell[data-item-id="${NIC_ID}"][aria-label="View ConnectX-7 NIC"] .slot-field[data-field="part_number"]`).first().click();
+    await vp.locator(`.equipment-cell[data-item-id="${NIC_ID}"]:has(.equipment-name[title="ConnectX-7 NIC"]) .slot-field[data-field="part_number"]`).first().click();
     const nicUnit=vp.getByRole('dialog',{name:'ConnectX-7 NIC',exact:true});
     await nicUnit.waitFor();
     const nicText=await nicUnit.innerText();
@@ -894,7 +894,7 @@ const ITEM='ci-b08-rack1', SPARE='ci-b08-spare', NIC='ci-st16-nic', OLD='ci-st16
   await phone.getByRole('button',{name:'Equipment',exact:true}).waitFor();await phone.waitForTimeout(300);
   assert.equal(await width(),375,'Edit on');
   const inside=async locator=>{const b=await locator.boundingBox();assert.ok(b,'visible');assert.ok(b.x>=0&&b.x+b.width<=375,`${b.x}+${b.width} within 375`);};
-  await phone.locator('.equipment-cell[aria-label="View B08 Switch"] .slot-field[data-field="part_number"]').click();
+  await phone.locator('.equipment-cell:has(.equipment-name[title="B08 Switch"]) .slot-field[data-field="part_number"]').click();
   const phonePanel=phone.locator('[data-window="unit"]');
   await phonePanel.locator('[data-action="save-unit"]').waitFor();
   await inside(phonePanel.getByRole('button',{name:'Close',exact:true}));

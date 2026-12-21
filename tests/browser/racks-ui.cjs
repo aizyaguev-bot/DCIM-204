@@ -264,7 +264,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    await search.focus();await search.press('Escape');
    await p.waitForFunction(()=>document.querySelectorAll('.racks-grid > [data-rack-id]').length===9);
    await search.fill('Switch 04');
-   await p.locator('.equipment-cell[aria-label="View Switch 04"][data-match]').waitFor();
+   await p.locator('.equipment-cell:has(.equipment-name[title="Switch 04"])[data-match]').waitFor();
    await search.fill('צ׳ילר');
    await p.locator('#cooling-panel li[data-unit-id="ch-free"][data-match]').waitFor();
    await search.fill('Chiller-3');
@@ -641,7 +641,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    await p.keyboard.press('Escape');await details.waitFor({state:'detached'});
    await p.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='View OPT41',null,{timeout:5000});
    // Space opens an equipment cell: its unit window
-   await p.locator('.equipment-cell[aria-label="View Switch 04"]').focus();await p.keyboard.press(' ');
+   await p.locator('.equipment-cell:has(.equipment-name[title="Switch 04"])').focus();await p.keyboard.press(' ');
    const unitWin=p.locator('[data-window="unit"]');await unitWin.locator('h2.lab-window-name',{hasText:'Switch 04'}).waitFor();
    await p.keyboard.press('Escape');await unitWin.waitFor({state:'detached'});
    // an old link to a Racks unit (?item=<id>) opens its unit window; the address names the window instead
