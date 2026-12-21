@@ -157,6 +157,9 @@ async function contrast(t, page, key, tab, state, after) {
     await check('port numbers', page.locator('.kvm-port-tile').getByText(/^P\d+$/));
     await check('offline device', exact('Cannot reach device'));
   }
+  if (tab === 'monitoring' && state === 'hundred') {
+    await check('unreported rack and RTT', page.locator('tbody td').filter({ hasText: /^—$/ }));
+  }
   if (Object.keys(values).length) t.measure(`${key} contrast minima`, values);
 }
 
@@ -215,10 +218,12 @@ async function scrollRight(t, page, region, label) {
   assert.equal(await region.evaluate(el => el === document.activeElement), true, `${label} receives Tab`);
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+  await page.waitForTimeout(400); // record the resting position after smooth keyboard scrolling
   const after = await region.evaluate(el => el.scrollLeft);
   t.measure(label, { version: page.context().browser().version(), ...size, focused: true, after });
   await page.screenshot({ path: t.artifact(`${label}.png`) });
   assert.ok(after > size.before);
+  return after;
 }
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -372,10 +377,30 @@ async function manage(t, page, origin) {
   t.measure('manage keyboard', 'All/Servers name buttons open; menus Escape to toggle; owner and unavailable SSH do not open a row');
 }
 
+// No focus() on the scrollers and no artificial tabindex. Axe does not infer a browser's native tab stops.
+async function emptyTables(t, page, engine) {
+  const servers = page.locator('section').filter({ has: page.getByLabel('Filter server status') });
+  const log = page.locator('section').filter({ hasText: 'Ping failure & recovery log' });
+  const moves = {};
+  for (const [name, previous, section] of [
+    ['incident log', log.getByRole('link', { name: 'Export CSV' }), log],
+    ['servers', page.getByLabel('Filter server status'), servers],
+  ]) {
+    const region = section.locator('.overflow-x-auto');
+    await previous.focus();
+    await page.keyboard.press('Tab');
+    await visibleFocus(region);
+    moves[name] = await scrollRight(t, page, region, `${engine} blank ${name}`);
+  }
+  return moves;
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
   const before = new Map();
+  const scrolling = {};
+  let flagged = [];
   for (const phase of ['before', 'after']) {
     const dist = phase === 'before' ? baseline(t) : buildFrontend(t).dir;
     const { origin, stop } = await startPreview(t, { port: PORT, dist, label: `preview-${phase}`,
@@ -397,6 +422,10 @@ export default async function accessibility(t) {
             if (phase === 'before') before.set(id, findings);
             else {
               await details(t, page, key, origin, tab, state);
+              if (tab === 'monitoring' && state === 'empty' && width === 390) {
+                flagged = findings.filter(f => f.id === 'scrollable-region-focusable').map(f => f.target);
+                scrolling.msedge = await emptyTables(t, page, 'msedge');
+              }
               if (tab === 'racks') {
                 assert.equal(findings.length, 0, `${key} serious/critical`);
                 if (state === 'populated' && width === 1440) {
@@ -450,6 +479,20 @@ export default async function accessibility(t) {
       });
     }
     await lab.browser.close();
+    if (phase === 'after') await t.check('Firefox: Tab then ArrowRight on both blank Ping Monitor tables', async () => {
+      const firefox = await launchIsolated(t, { engine: 'firefox', origin, allowWrites: [] });
+      try {
+        const { empty } = await signIn(firefox.context, origin);
+        const page = await firefox.newPage();
+        await openPage(page, origin, 'monitoring', 390, empty);
+        scrolling.firefox = await emptyTables(t, page, 'firefox');
+        assert.ok(scrolling.msedge);
+        if (flagged.length) {
+          t.measure('scrollable-region-focusable exception', { page: 'Ping Monitor empty 390px', flagged, scrolling });
+          t.note('Axe flags the empty tables. In Edge and Firefox at 390px, Tab from Filter server status or Export CSV focuses the next scroller; ArrowRight increases scrollLeft. No rule or target is excluded.');
+        }
+      } finally { await firefox.browser.close(); }
+    });
     await stop();
     assert.ok(await portFree(PORT), 'guarded preview stopped');
   }
