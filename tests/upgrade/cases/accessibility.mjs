@@ -308,6 +308,46 @@ async function rackRows(t, page, origin) {
   t.measure('rack keyboard', 'Enter/Space → unit; unavailable SSH inert; server → Move to / Swap with → Escape twice, focus restored');
 }
 
+async function escapeMenu(page, toggle, item, key) {
+  await tabTo(page, toggle);
+  await page.keyboard.press(key);
+  await page.keyboard.press('Tab');
+  await visibleFocus(page.getByRole('menuitem', { name: item, exact: true }));
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'detached' });
+  await visibleFocus(toggle);
+}
+
+async function dashboard(t, page, origin) {
+  await openPage(page, origin, 'dashboard', 1440);
+  await escapeMenu(page, page.locator('.account-menu-toggle'), 'Account settings', 'Enter');
+  const add = page.locator('button.device-add');
+  await tabTo(page, add);
+  await page.keyboard.press('Space');
+  const dialog = page.getByRole('dialog', { name: 'Add device' });
+  await dialog.getByLabel('Display name').waitFor();
+  assert.ok(await dialog.getByLabel('Display name').evaluate(el => el === document.activeElement));
+  await button(dialog, 'Close').focus();
+  await page.keyboard.press('Shift+Tab');
+  await visibleFocus(button(dialog, 'Add device'));
+  await page.keyboard.press('Tab');
+  await visibleFocus(button(dialog, 'Close'));
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await visibleFocus(add);
+  await openWindow(page, button(page, 'Details → KVM 01'), 'Space', 'kvm');
+  await openWindow(page, button(page, 'Details → PDU 01'), 'Enter', 'pdu');
+  const outlet = page.locator('section[aria-label="PDU 01"] .pdu-outlet-cell').first();
+  await tabTo(page, outlet);
+  await page.keyboard.press('Enter');
+  await visibleFocus(page.getByRole('menuitem', { name: 'Power cycle' }));
+  await page.keyboard.press('ArrowDown');
+  await visibleFocus(page.getByRole('menuitem', { name: 'Turn off' }));
+  await page.keyboard.press('Escape');
+  await visibleFocus(outlet);
+  t.measure('dashboard keyboard', 'Account menu, Add device, KVM and PDU Details and outlet menu: Tab, Enter/Space, Escape and return, no writes');
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
@@ -365,10 +405,15 @@ export default async function accessibility(t) {
         });
       }
     }
-    if (phase === 'after') await t.check('Rack cells and keyboard alternative to the drag grip', async () => {
-      const page = await lab.newPage();
-      try { await rackRows(t, page, origin); } finally { await page.close(); }
-    });
+    if (phase === 'after') for (const [title, run] of [
+      ['Rack cells and keyboard alternative to the drag grip', rackRows],
+      ['Dashboard menus, Add device and Details by keyboard', dashboard],
+    ]) {
+      await t.check(title, async () => {
+        const page = await lab.newPage();
+        try { await run(t, page, origin); } finally { await page.close(); }
+      });
+    }
     if (phase === 'after') for (const width of widths) {
       await t.check(`Racks: keyboard and modal focus at ${width}px`, async () => {
         const page = await lab.newPage();

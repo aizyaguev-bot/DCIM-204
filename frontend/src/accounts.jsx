@@ -279,11 +279,21 @@ export function UserMenu({onAccount,onUsers}) {
   const {mode,user,canAdmin,logout} = useAccounts();
   const [open,setOpen] = useState(false);
   const [error,setError] = useState("");
-  useEffect(()=>{const close=e=>{if(e.key==="Escape")setOpen(false);};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[]);
+  const toggleRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = e => {
+      if (e.key !== "Escape") return;
+      if (toggleRef.current?.parentElement.contains(document.activeElement)) toggleRef.current.focus();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
   if(mode!=="accounts" || !user) return null;
   const go = fn => {setOpen(false);fn();};
   return <div className="account-menu-anchor">
-    <button className="account-menu-toggle" onClick={()=>setOpen(!open)} aria-haspopup="menu" aria-expanded={open}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></svg>{user.name} <span>{user.role}</span></button>
+    <button ref={toggleRef} className="account-menu-toggle" onClick={()=>setOpen(!open)} aria-haspopup="menu" aria-expanded={open}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></svg>{user.name} <span>{user.role}</span></button>
     {open && <><div className="fixed inset-0 z-30" onClick={()=>setOpen(false)}/><div role="menu" className="account-menu">
       <div className="px-3 py-2 border-b border-zinc-800"><strong className="block text-white">{user.name}</strong><span className="text-xs text-zinc-500">{user.username} · {user.role}</span></div>
       <button role="menuitem" onClick={()=>go(onAccount)}>Account settings</button>
