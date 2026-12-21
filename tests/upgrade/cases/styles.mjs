@@ -113,6 +113,60 @@ function listFiles(dir, prefix = '') {
   });
 }
 
+// Two builds differ only in CSS when their emitted files pair one-to-one by name apart from the hash, and once every
+// hashed name in the AFTER files is replaced by its BEFORE partner, every JavaScript file and index.html is byte-identical
+// (a file that kept its name must be identical as it is). CSS files pair up too, but their content may differ.
+// Vite's manifest keys cannot pair them: a shared chunk's key is its hashed file name. Returns the renamed pairs.
+const HASH = /-[A-Za-z0-9_-]{8}(\.[A-Za-z0-9]+)$/;
+const stemOf = file => file.replace(HASH, '$1');
+const isText = file => /\.(m?js|html)$/.test(file);
+function sameApartFromCss(beforeBuild, afterBuild) {
+  const list = build => build.files.map(f => f.path.slice(1));
+  const read = (build, file) => readFileSync(path.join(build.dir, file));
+  const was = list(beforeBuild), now = list(afterBuild);
+  // Every hashed base name in a text replaced by its stem: only to tell apart files that share a stem.
+  const stems = files => {
+    const names = files.map(file => path.posix.basename(file)).filter(name => HASH.test(name)).sort((a, b) => b.length - a.length);
+    const pattern = names.length ? new RegExp(names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : null;
+    return text => (pattern ? text.replace(pattern, name => stemOf(name)) : text);
+  };
+  const looseBefore = stems(was), looseAfter = stems(now);
+  const pairs = new Map();   // AFTER file → BEFORE file
+  const groups = new Set([...was, ...now].map(stemOf));
+  for (const stem of groups) {
+    const a = now.filter(file => stemOf(file) === stem), b = was.filter(file => stemOf(file) === stem);
+    assert.equal(a.length, b.length, `${stem}: ${b.length} file(s) before, ${a.length} after`);
+    const left = b.filter(file => !a.includes(file));
+    for (const file of a.filter(file => b.includes(file))) pairs.set(file, file);
+    for (const file of a.filter(file => !b.includes(file))) {
+      const match = left.length === 1 ? left : left.filter(other => isText(file)
+        && looseAfter(read(afterBuild, file).toString('utf8')) === looseBefore(read(beforeBuild, other).toString('utf8')));
+      assert.equal(match.length, 1, `${file}: one BEFORE partner (${match.join(', ') || 'none'})`);
+      pairs.set(file, match[0]);
+      left.splice(left.indexOf(match[0]), 1);
+    }
+  }
+  assert.equal(new Set(pairs.values()).size, pairs.size, 'one-to-one');
+  // All AFTER names replaced by their partners in one pass (a name may be another file's partner).
+  const renamed = [...pairs].filter(([a, b]) => a !== b);
+  const names = new Map(renamed.map(([a, b]) => [path.posix.basename(a), path.posix.basename(b)]));
+  const pattern = names.size ? new RegExp([...names.keys()].sort((x, y) => y.length - x.length)
+    .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : null;
+  const rename = text => (pattern ? text.replace(pattern, name => names.get(name)) : text);
+  for (const [file, partner] of pairs) {
+    if (file.endsWith('.css')) continue;
+    const a = read(afterBuild, file), b = read(beforeBuild, partner);
+    if (file === partner) assert.ok(a.equals(b), `${file} kept its name and is byte-identical`);
+    else {
+      assert.ok(isText(file), `${file} was renamed (${partner}) but is not JavaScript`);
+      assert.ok(rename(a.toString('utf8')) === b.toString('utf8'), `${file} is identical to ${partner} apart from hashed names`);
+    }
+  }
+  assert.ok(rename(afterBuild.html) === beforeBuild.html, 'index.html is identical apart from hashed names');
+  const unchanged = [...pairs].filter(([a, b]) => a === b).length;
+  return { renamed, unchanged: `${unchanged} / ${renamed.length}` };
+}
+
 const countImportant = css => (css.match(/!\s*important/gi) || []).length;
 const sourceOf = tree => readFileSync(path.join(tree, 'src', 'index.css'), 'utf8');
 const cssText = build => build.files.filter(f => f.path.endsWith('.css')).map(f => readFileSync(path.join(build.dir, f.path), 'utf8')).join('\n');
@@ -526,25 +580,8 @@ export default async function styles(t) {
   const afterBuild = viteBuild(afterTree);
 
   await t.check('the builds differ only in CSS: the same JavaScript and index.html apart from hashed file names', async () => {
-    // Vite folds a chunk's CSS into its file name hash, and chunks name each other: map AFTER names to BEFORE names
-    // through the two manifests (same source keys), then every other file must be byte-identical.
-    const names = new Map();
-    for (const [key, entry] of Object.entries(afterBuild.manifest)) {
-      const was = beforeBuild.manifest[key];
-      assert.ok(was, `${key} is in both manifests`);
-      for (const field of ['file', 'css', 'assets']) [entry[field] ?? []].flat().forEach((file, i) => names.set(file, [was[field] ?? []].flat()[i]));
-    }
-    const renamed = [...names].filter(([now, was]) => now !== was);
-    // Chunks import each other by relative path ("./index-<hash>.js"): replace the hashed base names.
-    const rename = text => renamed.reduce((out, [now, was]) => out.split(path.posix.basename(now)).join(path.posix.basename(was)), text);
-    const files = build => build.files.filter(f => !f.path.endsWith('.css')).map(f => f.path.slice(1));
-    assert.deepEqual(files(afterBuild).map(file => names.get(file) ?? file).sort(), files(beforeBuild).sort(), 'the same emitted files');
-    for (const file of files(afterBuild)) {
-      const now = readFileSync(path.join(afterBuild.dir, file)), was = readFileSync(path.join(beforeBuild.dir, names.get(file) ?? file));
-      const same = file.endsWith('.js') ? rename(now.toString('utf8')) === was.toString('utf8') : now.equals(was);
-      assert.ok(same, `${file} is identical to ${names.get(file) ?? file} apart from hashed names`);
-    }
-    assert.equal(rename(afterBuild.html), beforeBuild.html, 'index.html');
+    const { renamed, unchanged } = sameApartFromCss(beforeBuild, afterBuild);
+    t.measure('emitted files: unchanged / renamed by the CSS hash', unchanged);
     t.measure('renamed by the CSS hash', renamed.map(([now, was]) => `${was} → ${now}`));
     t.measure('css', {
       before: beforeBuild.files.filter(f => f.path.endsWith('.css')).map(f => `${f.path} ${f.bytes} B (gzip ${f.gzip9})`),
