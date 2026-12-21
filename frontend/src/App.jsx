@@ -496,16 +496,15 @@ function LabManagerApp() {
     return () => clearInterval(timer);
   }, [preferences.refresh_seconds]);
 
+  const statusReads = useRef(new Map());
   useEffect(() => {
     if (devices.length === 0) return;
-    const refresh = () => {
-      pdus.forEach(p => loadPduStatus(p.id));
-      kvms.forEach(k => loadKvmStatus(k.id));
-      if (pdus.length) loadMaintenance();
-    };
-    refresh();
-    const t = setInterval(refresh, preferences.refresh_seconds * 1000);
-    return () => clearInterval(t);
+    const reads = [
+      ...pdus.map(p => signal => loadPduStatus(p.id, { signal })),
+      ...kvms.map(k => signal => loadKvmStatus(k.id, { signal })),
+    ];
+    if (pdus.length) reads.push(loadMaintenance);
+    return pollWhileVisible(reads, preferences.refresh_seconds * 1000);
   }, [devices, preferences.refresh_seconds]);
 
   // Returns the fetched list, or undefined when the request failed.
@@ -528,35 +527,46 @@ function LabManagerApp() {
     }
   }
 
-  async function loadPduStatus(id) {
-    try {
-      const status = await api.getPduStatus(id);
-      setPduStatuses(s => ({ ...s, [id]: status }));
-      setLastUpdated(new Date());
-    } catch (e) { setPduStatuses(s => ({...s, [id]: {device_id:id, requestFailed:true, outlets:[], error:errorMessage(e)}})); }
+  async function loadPduStatus(id, options) {
+    return loadDeviceStatus(id, api.getPduStatus, setPduStatuses, "outlets", options?.signal);
   }
 
-  async function loadMaintenance() {
+  async function loadKvmStatus(id, options) {
+    return loadDeviceStatus(id, api.getKvmStatus, setKvmStatuses, "ports", options?.signal);
+  }
+
+  // Action / live refreshes have no poll signal. Never let a slow poll overwrite their result.
+  async function loadDeviceStatus(id, read, setStatuses, list, signal) {
+    const pending = statusReads.current;
+    if (signal && pending.has(id) && !pending.get(id).signal?.aborted) return;
+    const token = { signal };
+    pending.set(id, token);
+    const current = () => !signal?.aborted && pending.get(id) === token;
+    try {
+      const status = await read(id, { signal });
+      if (!current()) return;
+      setStatuses(s => ({ ...s, [id]: status }));
+      setLastUpdated(new Date());
+    } catch (e) {
+      if (current()) setStatuses(s => ({ ...s, [id]: { device_id: id, requestFailed: true, [list]: [], error: errorMessage(e) } }));
+    } finally {
+      if (pending.get(id) === token) pending.delete(id);
+    }
+  }
+
+  async function loadMaintenance(signal) {
     const seq = ++maintenanceSeq.current;
     try {
-      const data = await api.maintenanceList();
-      if (seq !== maintenanceSeq.current) return;
+      const data = await api.maintenanceList({ signal });
+      if (signal?.aborted || seq !== maintenanceSeq.current) return;
       // protection / protected (outlet numbers per PDU): Racks blocks Off of a protected outlet before anything is sent.
       setMaintenance({ password_mode: data?.password_mode || "unavailable", pdus: data?.pdus || {}, log: data?.log || [],
         protection: typeof data?.protection === "string" ? data.protection : null,
         protected: data?.protected && typeof data.protected === "object" ? data.protected : {} });
       setMaintenanceError("");
     } catch (e) {
-      if (seq === maintenanceSeq.current) setMaintenanceError(e.detail || (e.status ? `HTTP ${e.status}` : e.message));
+      if (!signal?.aborted && seq === maintenanceSeq.current) setMaintenanceError(e.detail || (e.status ? `HTTP ${e.status}` : e.message));
     }
-  }
-
-  async function loadKvmStatus(id) {
-    try {
-      const status = await api.getKvmStatus(id);
-      setKvmStatuses(s => ({ ...s, [id]: status }));
-      setLastUpdated(new Date());
-    } catch (e) { setKvmStatuses(s => ({...s, [id]: {device_id:id, requestFailed:true, ports:[], error:errorMessage(e)}})); }
   }
 
   async function handleRenameOpt(oldName, newName) {

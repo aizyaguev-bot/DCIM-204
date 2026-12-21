@@ -284,7 +284,68 @@ export default async function visibility(t) {
       t.measure('history', { hidden, resume, mounted, afterClose: await active(page), total: reads.history });
     });
 
-  // Device statuses and maintenance: coverage belongs with its polling owner.
+  await scenario('All device statuses and maintenance pause, resume once and recover after a failed poll', 'dashboard',
+    async ({ page, reads, state, tick, changeSeconds }) => {
+      const base = await active(page);
+      const counts = n => ({ pdu1: n, pdu2: n, kvm: n, maintenance: n });
+      const statuses = () => Object.fromEntries(Object.keys(counts()).map(key => [key, reads[key]]));
+      const power = n => page.getByText(`${n}.00 kW`, { exact: true }).waitFor();
+      const consolePort = n => page.getByText(`Port ${n}-1`, { exact: true }).waitFor();
+      await power(1);
+      await consolePort(1);
+      await hide(page);
+      for (let i = 0; i < 3; i++) await tick();
+      const delta = () => Object.fromEntries(Object.entries(statuses()).map(([key, count]) => [key, count - 1]));
+      const hidden = delta();
+      assert.deepEqual(hidden, counts(0));
+      await show(page);
+      await power(2);
+      await consolePort(2);
+      await page.clock.fastForward(4999);
+      const resume = delta();
+      assert.deepEqual(resume, counts(1));
+      state.failures.add('pdu1');
+      await page.clock.fastForward(1);
+      await page.getByText('Status unavailable', { exact: true }).first().waitFor();
+      await consolePort(3);
+      state.failures.clear();
+      await tick();
+      await power(4);
+      await consolePort(4);
+      assert.deepEqual(statuses(), counts(4));
+      await changeSeconds(15);
+      await power(5);
+      await consolePort(5);
+      assert.deepEqual(await active(page), { ...base, intervals: [15000, 15000, 15000] });
+      await tick();
+      await consolePort(6);
+      await power(6);
+      assert.deepEqual(statuses(), counts(6));
+      t.measure('deviceReads', { hidden, resume, total: statuses() });
+    });
+
+  await scenario('A slow PDU does not block others or overwrite a hidden live refresh', 'dashboard',
+    async ({ page, reads, state, tick, release }) => {
+      state.hold.add('pdu1');
+      await tick();
+      await page.getByText('Port 2-1', { exact: true }).waitFor();
+      await tick();
+      await page.getByText('Port 3-1', { exact: true }).waitFor();
+      assert.equal(reads.pdu1, 2);
+      assert.equal(reads.pdu2, 3);
+      assert.equal(reads.maintenance, 3);
+      await hide(page);
+      state.hold.clear();
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
+        { detail: { domains: ['power'] } })));
+      await page.getByText('3.00 kW', { exact: true }).waitFor();
+      release();
+      assert.equal(await (await state.held.response()).finished(), null);
+      await tick();
+      assert.equal(await page.getByText('3.00 kW', { exact: true }).count(), 1);
+      assert.equal(reads.pdu1, 3);
+      t.measure('slowDevice', reads);
+    });
 
   // Dashboard storage: coverage belongs with its polling owner.
 
