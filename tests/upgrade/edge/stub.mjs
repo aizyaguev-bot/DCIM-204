@@ -21,6 +21,40 @@ function seen(request, bodyBytes) {
   };
 }
 
+const html = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
+const attribute = value => String(value).replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`);
+
+// A mock shell through the edge: script from the origin, a data: image, a WebSocket echo, a blob: download, and the
+// two kinds of same-origin child documents (a KVM client reached through a redirect, the 3D twin). The children run
+// an inline script, which the shell policy would block: they must not get it. /framer is a page on another origin.
+const MOCK_PAGES = {
+  '/mock-shell': { body: html('Mock shell', [
+    '<h1>Mock shell</h1>',
+    `<img id="logo" alt="logo" width="10" height="10" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E">`,
+    '<button id="download" type="button">Download CSV</button>',
+    '<iframe name="kvm" title="KVM console viewer" src="/api/kvms/kvm1/autologin?port=1"></iframe>',
+    '<iframe name="twin" title="3D twin" src="/twin/index.html?embed=1"></iframe>',
+    '<script src="/mock-shell.js"></script>',
+  ].join('')) },
+  '/mock-shell.js': { type: 'text/javascript; charset=utf-8', body: [
+    'window.__mock = { ws: "pending" };',
+    'const socket = new WebSocket(`wss://${location.host}/ws`);',
+    'socket.onmessage = event => { const text = String(event.data);',
+    '  if (text.includes(\'"hello"\')) socket.send("mock shell echo"); else { window.__mock.ws = text; socket.close(); } };',
+    'socket.onerror = () => { window.__mock.ws = "error"; };',
+    'document.getElementById("download").addEventListener("click", () => {',
+    '  const url = URL.createObjectURL(new Blob(["server,rack\\nOPT11,Rack-01\\n"], { type: "text/csv" }));',
+    '  const anchor = document.createElement("a"); anchor.href = url; anchor.download = "mock.csv";',
+    '  document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); });',
+  ].join('\n') },
+  '/api/kvms/kvm1/autologin': { status: 302, headers: { location: '/api/kvms/kvm1/proxy/~r2/jsclient/Client.asp' } },
+  '/api/kvms/kvm1/proxy/~r2/jsclient/Client.asp': { body: html('KVM client', '<h1>Mock KVM client</h1><script>document.title = "KVM client ran its inline script";</script>') },
+  '/twin/index.html': { body: html('3D twin', '<h1>Mock twin</h1><script>document.title = "Twin ran its inline script";</script>') },
+  '/plain-page': { body: html('Plain page', '<h1>Plain page on the framer origin</h1>') },
+  '/framer': { body: url => html('Framer', url.searchParams.getAll('src')
+    .map((src, index) => `<iframe name="f${index}" width="300" height="150" src="${attribute(src)}"></iframe>`).join('')) },
+};
+
 export async function startStub(t, { port }) {
   const { WebSocketServer } = require('ws');
   if (!(await portFree(port))) throw new Error(`stub port ${port} is in use; the fixture port is fixed`);
@@ -55,6 +89,12 @@ export async function startStub(t, { port }) {
       if (kind === 'cookie') headers['set-cookie'] = 'fixture_session=1; Path=/; HttpOnly';
       response.writeHead(kind === 'boom' ? 500 : 200, headers);
       response.end(kind === 'page' ? `<!doctype html><title>fallback</title>${'<p>x</p>'.repeat(300)}` : `/* ${name} */\n${'x;'.repeat(3000)}`);
+      return;
+    }
+    const page = MOCK_PAGES[url.pathname];
+    if (page) {
+      response.writeHead(page.status ?? 200, { 'content-type': page.type ?? 'text/html; charset=utf-8', 'cache-control': 'no-store', ...page.headers });
+      response.end(typeof page.body === 'function' ? page.body(url) : page.body ?? '');
       return;
     }
     if (url.pathname === '/slow') await sleep(Math.min(Number(url.searchParams.get('ms')) || 0, 120_000));

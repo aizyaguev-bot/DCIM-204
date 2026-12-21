@@ -17,7 +17,7 @@ Run as `aizyaguev` on `yokbvdiprd955` unless a step says otherwise. Write the an
 | What | How to check | Needed |
 | --- | --- | --- |
 | No web server or proxy runs yet | `ss -ltnp`; `systemctl list-units --type=service \| grep -E 'nginx\|caddy\|haproxy\|httpd\|apache'`; `ps -eo pid,user,args \| grep -E '[n]ginx\|[c]addy\|[h]aproxy\|[h]ttpd'` | only uvicorn, on `0.0.0.0:8000` |
-| nginx with headers-more | `nginx -V 2>&1 \| head -n 3`; Debian/Ubuntu: `apt-cache policy nginx libnginx-mod-http-headers-more-filter`; RHEL family: `dnf search headers-more`; or the OpenResty packages (headers-more built in) | nginx 1.19.5 or newer (`-e`); headers-more for the later Server-header step |
+| nginx with headers-more | `nginx -V 2>&1 \| head -n 3`; Debian/Ubuntu: `apt-cache policy nginx libnginx-mod-http-headers-more-filter`; RHEL family: `dnf search headers-more`; or the OpenResty packages (headers-more built in) | nginx 1.19.5 or newer (`-e`) with headers-more (required: the configuration removes `Server` with it; distro nginx renders with `--load-module <path to ngx_http_headers_more_filter_module.so>`) |
 | Privileges for ports 443 and 80 | `sudo -n true && echo sudo`; `sysctl net.ipv4.ip_unprivileged_port_start`; `getcap "$(command -v nginx)"` | root, or `CAP_NET_BIND_SERVICE`, or the no-root variant below |
 | Firewall | host: `sudo firewall-cmd --list-all` or `sudo nft list ruleset`; the network ACL between the client networks and the VM: ask its owner | 443 (and 80) open from every client network before the window |
 | IPv6 | `ip -6 addr show scope global` | none: render with `--listen 0.0.0.0` only |
@@ -215,6 +215,47 @@ grep " \"GET $ASSET\" " "$EDGE_HOME/logs/access.log" | tail -n 1                
 ```
 
 Rollback: point `$EDGE_HOME/conf` back at the previous validated folder (or render the previous release's `deploy/edge` with its `scripts/edge-config.py`), validate and reload. The app then serves `/assets/` again, as before. Files that browsers cached as immutable stay correct, because a fingerprinted name never changes content. To stop syncing, remove `LAB_MANAGER_EDGE_ASSETS` from `.env`; the retained folder can then be deleted.
+
+## 8b. Security headers and the shell policy
+
+On every answer the edge removes `Server` (headers-more `more_clear_headers Server;`, in `lab-manager.conf`): successes, redirects (308, the 497 redirect), errors (400, 404, 502). Hiding only the version is not enough. Distro nginx needs the module loaded: render with `--load-module /usr/lib/nginx/modules/ngx_http_headers_more_filter_module.so` (Debian/Ubuntu path; check yours). OpenResty has it built in. Without the module the configuration does not validate, so a missing module can never ship by accident.
+
+Path-scoped headers (`lab-manager-locations.conf`):
+
+| Answers | Headers |
+| --- | --- |
+| The shell: the app page, the API, everything else (`location /`) | `Referrer-Policy: strict-origin-when-cross-origin`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` (always enforced), plus the shell policy below, report-only or enforced |
+| KVM web client: `/api/kvms/<id>/autologin`, `/api/kvms/<id>/proxy/...` | `Referrer-Policy`, `X-Frame-Options: SAMEORIGIN`, `Content-Security-Policy: frame-ancestors 'self'`: only the shell can frame it. No `nosniff`: the KVM firmware decides its content types and no real KVM was available to show that it is safe. No shell policy. |
+| 3D twin `/twin/` (iframed with `?embed=1` when `TWIN_ENABLED`) | as the KVM client, plus `nosniff` (the app serves its files with correct types) |
+| `/assets/` | `Referrer-Policy`, `nosniff`, and the caching of section 8a |
+
+The shell policy (beyond `frame-ancestors`), defined once as `$lab_manager_csp` in `lab-manager.conf`:
+
+```text
+default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'none'; frame-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+
+It has two exceptions, each needed by the current build:
+- `img-src data:`: the NVIDIA logo is inlined as an SVG `data:` URL.
+- `style-src-elem 'unsafe-inline'`: xterm in the SSH terminal chunk writes `<style>` elements with per-terminal rules (their content differs per terminal, so no hash can cover them). The location labels' print `<style>` is one too.
+
+Style attributes stay `'self'`: React sets styles through the CSSOM, which the policy allows. `blob:` CSV downloads need no source, because downloads are not governed by CSP. Same-origin WebSockets match `connect-src 'self'`. There is no `unsafe-eval` and no wildcard.
+
+Reporting stays internal. The policy names no report endpoint: violations show in the browser console (and as `securitypolicyviolation` events in the verification). Nothing is sent anywhere.
+
+Rollout:
+1. Shipped stage: `report-only`. Shell framing is denied from the start.
+2. Watch the browser console on every route with real devices: a live SSH session, the KVM console through the real KVM client, the twin if it is switched on, display TVs. The verification fixture found no violation on sign-in, every main tab, Admin, the location labels, an SSH terminal rendering colored output, a CSV download, the inline KVM console, the twin frame and display mode, with the policy report-only and enforced (Firefox; Microsoft Edge for tabs, labels, SSH and display).
+3. Enforce:
+
+   ```bash
+   backend/.venv/bin/python scripts/edge-config.py csp --conf-dir "$EDGE_HOME/conf" enforce
+   nginx -t -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log" && \
+     nginx -s reload -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log"
+   curl --cacert "$CA" -sS -D - -o /dev/null "$EDGE/"   # Content-Security-Policy carries the full policy; no Server line
+   ```
+
+Rollback: switch the affected directive back to the last passing policy. Here that is `edge-config.py csp ... report-only`, or an edited `$lab_manager_csp` in a newly rendered folder. Validate, then reload. Shell framing protection (`frame-ancestors 'none'`, `X-Frame-Options: DENY`) and TLS stay in every stage. Never remove them to fix a policy problem.
 
 ## 9. Rollback
 

@@ -24,6 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "deploy" / "edge"
 MANIFEST = "edge-config.json"
 HSTS_STAGES = ("off", "stage1", "stage2", "clear")
+CSP_STAGES = ("report-only", "enforce")
+# A staged setting: the active file (an include) is a copy of <folder>/<stage>.conf.
+STAGED = {"hsts": ("lab-manager-hsts.conf", HSTS_STAGES), "csp": ("lab-manager-csp.conf", CSP_STAGES)}
 # Rendered file -> template (".in" templates have placeholders; the others are copied as they are).
 FILES = {
     "nginx.conf": "nginx.conf.in",
@@ -32,7 +35,10 @@ FILES = {
     "lab-manager-proxy.conf": "lab-manager-proxy.conf.in",
     "lab-manager-assets.conf": "lab-manager-assets.conf",
     "lab-manager-headers.conf": "lab-manager-headers.conf",
-    **{f"hsts/{stage}.conf": f"hsts/{stage}.conf" for stage in HSTS_STAGES},
+    "lab-manager-nosniff.conf": "lab-manager-nosniff.conf",
+    "lab-manager-shell-headers.conf": "lab-manager-shell-headers.conf",
+    "lab-manager-frame-headers.conf": "lab-manager-frame-headers.conf",
+    **{f"{kind}/{stage}.conf": f"{kind}/{stage}.conf" for kind, (_, stages) in STAGED.items() for stage in stages},
 }
 PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -185,36 +191,42 @@ def cmd_render(args):
         templates[template] = sha256(raw)
         text = raw.decode("utf-8").replace("\r\n", "\n")
         rendered[name] = (render_text(text, values, template) if template.endswith(".in") else text).encode("utf-8")
-    rendered["lab-manager-hsts.conf"] = rendered[f"hsts/{args.hsts}.conf"]
+    for kind, (active, _) in STAGED.items():
+        rendered[active] = rendered[f"{kind}/{getattr(args, kind)}.conf"]
     for directory in (values["prefix"], values["log_dir"]):
         Path(directory).mkdir(mode=0o750, parents=True, exist_ok=True)
     if not args.assets_root:   # nothing retained yet: every /assets/ request goes to the app
         Path(values["assets_root"], "assets").mkdir(mode=0o755, parents=True, exist_ok=True)
     for name, data in rendered.items():
         write_atomic(out / name, data)
-    manifest = {"generator": "scripts/edge-config.py", "values": values, "hsts": args.hsts, "templates": templates,
-                "files": {name: sha256(data) for name, data in sorted(rendered.items())}}
+    manifest = {"generator": "scripts/edge-config.py", "values": values, "hsts": args.hsts, "csp": args.csp,
+                "templates": templates, "files": {name: sha256(data) for name, data in sorted(rendered.items())}}
     write_atomic(out / MANIFEST, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     conf = f"{values['conf_dir']}/nginx.conf"
-    print(f"rendered {len(rendered)} files into {out} for https://{values['canonical']}/ (HSTS {args.hsts})")
+    print(f"rendered {len(rendered)} files into {out} for https://{values['canonical']}/ (HSTS {args.hsts}, CSP {args.csp})")
     print(f"validate: nginx -t -p {values['prefix']} -c {conf}")
     return 0
 
 
-def cmd_hsts(args):
+def cmd_stage(args):
+    """Switches a staged setting (HSTS or CSP) of a rendered folder: the active include becomes a copy of the stage."""
+    active, _ = STAGED[args.command]
     conf_dir = Path(config_path(args.conf_dir, "--conf-dir"))
     manifest_path = conf_dir / MANIFEST
     if not manifest_path.is_file():
         raise ConfigError(f"{conf_dir} was not rendered by scripts/edge-config.py ({MANIFEST} is missing)")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    data = (conf_dir / "hsts" / f"{args.stage}.conf").read_bytes()
-    write_atomic(conf_dir / "lab-manager-hsts.conf", data)
-    manifest["hsts"] = args.stage
-    manifest["files"]["lab-manager-hsts.conf"] = sha256(data)
+    source = conf_dir / args.command / f"{args.stage}.conf"
+    if not source.is_file():
+        raise ConfigError(f"{source} is missing: render this folder again with the current scripts/edge-config.py")
+    data = source.read_bytes()
+    write_atomic(conf_dir / active, data)
+    manifest[args.command] = args.stage
+    manifest["files"][active] = sha256(data)
     write_atomic(manifest_path, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     values = manifest["values"]
     conf = f"{values['conf_dir']}/nginx.conf"
-    print(f"HSTS {args.stage} written to {conf_dir / 'lab-manager-hsts.conf'}; it applies after a validated reload:")
+    print(f"{args.command.upper()} {args.stage} written to {conf_dir / active}; it applies after a validated reload:")
     print(f"  nginx -t -p {values['prefix']} -c {conf} && nginx -s reload -p {values['prefix']} -c {conf}")
     return 0
 
@@ -242,13 +254,16 @@ def main(argv=None):
     render.add_argument("--worker-user", help="unprivileged worker user when nginx starts as root")
     render.add_argument("--load-module", action="append", default=[], help="dynamic module (.so), e.g. headers-more")
     render.add_argument("--hsts", choices=HSTS_STAGES, default="off")
+    render.add_argument("--csp", choices=CSP_STAGES, default="report-only",
+                        help="the shell policy beyond frame-ancestors (always enforced): report-only or enforce")
     render.add_argument("--replace", action="store_true", help="overwrite a folder this tool rendered before")
-    hsts = sub.add_parser("hsts", help="switch the HSTS stage of a rendered configuration")
-    hsts.add_argument("--conf-dir", required=True)
-    hsts.add_argument("stage", choices=HSTS_STAGES)
+    for kind, (_, stages) in STAGED.items():
+        stage = sub.add_parser(kind, help=f"switch the {kind.upper()} stage of a rendered configuration")
+        stage.add_argument("--conf-dir", required=True)
+        stage.add_argument("stage", choices=stages)
     args = parser.parse_args(argv)
     try:
-        return cmd_render(args) if args.command == "render" else cmd_hsts(args)
+        return cmd_render(args) if args.command == "render" else cmd_stage(args)
     except ConfigError as error:
         print(f"edge-config: {error}", file=sys.stderr)
         return 2

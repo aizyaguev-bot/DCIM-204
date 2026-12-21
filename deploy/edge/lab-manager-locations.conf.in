@@ -2,8 +2,32 @@
 # includes lab-manager-headers.conf (nginx drops inherited add_header directives in a location that has its own).
 # Rendered by scripts/edge-config.py from deploy/edge/lab-manager-locations.conf.in.
 
+# The shell: the app page, the API and everything else the app answers.
 location / {
     include lab-manager-headers.conf;
+    include lab-manager-shell-headers.conf;
+    include lab-manager-proxy.conf;
+}
+
+# Same-origin documents the shell embeds: the KVM web client (autologin, then the proxied client and its
+# WebSocket) and the 3D twin (/twin/index.html?embed=1 when TWIN_ENABLED). Only this origin may frame them.
+location ~ "^/api/kvms/[^/]+/(?:autologin$|proxy/)" {
+    include lab-manager-headers.conf;
+    include lab-manager-frame-headers.conf;
+    include lab-manager-proxy.conf;
+}
+
+location /twin/ {
+    include lab-manager-headers.conf;
+    include lab-manager-frame-headers.conf;
+    include lab-manager-nosniff.conf;
+    include lab-manager-proxy.conf;
+}
+
+location = /twin {
+    include lab-manager-headers.conf;
+    include lab-manager-frame-headers.conf;
+    include lab-manager-nosniff.conf;
     include lab-manager-proxy.conf;
 }
 
@@ -12,6 +36,7 @@ location / {
 # locations compress or cache (lab-manager-assets.conf).
 location /assets/ {
     include lab-manager-headers.conf;
+    include lab-manager-nosniff.conf;
     include lab-manager-assets.conf;
     root {{assets_root}};
     try_files $uri @lab_manager_assets_app;
@@ -41,6 +66,7 @@ location /assets/ {
 
 location @lab_manager_assets_app {
     include lab-manager-headers.conf;
+    include lab-manager-nosniff.conf;
     include lab-manager-assets.conf;
     include lab-manager-proxy.conf;
 }

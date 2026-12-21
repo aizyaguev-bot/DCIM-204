@@ -6,6 +6,9 @@
 # proxied: no request sent over plain HTTP, to an IP literal or to another name reaches the app.
 
 server_tokens off;
+# No Server header on any answer (success, redirect, error), from the app or from nginx. headers-more: built into
+# OpenResty; distro nginx loads it with --load-module. Without the module this configuration does not validate.
+more_clear_headers Server;
 
 # Request headers as large as uvicorn accepts (h11: 16 KiB), and header names with underscores kept, as the app sees
 # them today. The edge itself sets every forwarding header the upstream trusts (lab-manager-proxy.conf).
@@ -47,6 +50,15 @@ map $uri $lab_manager_fingerprinted {
 map "$status:$lab_manager_fingerprinted:$upstream_http_set_cookie:$sent_http_content_type" $lab_manager_asset_cache_control {
     "~^(?:200|304):1::(?!text/html)" "public, max-age=31536000, immutable";
     default "";
+}
+
+# The shell's Content-Security-Policy, sent report-only or enforced by lab-manager-csp.conf (a copy of
+# csp/report-only.conf or csp/enforce.conf). Framing of the shell is denied either way (lab-manager-shell-headers.conf).
+# Exceptions, each needed by the build: img-src data: (the NVIDIA logo is inlined as an SVG data: URL);
+# style-src-elem 'unsafe-inline' (the SSH terminal's xterm writes <style> elements with per-terminal rules, which no
+# hash can cover; the print style of the location labels is one too). Style attributes stay 'self' (style-src).
+map $host $lab_manager_csp {
+    default "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'none'; frame-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 }
 
 #if http_port

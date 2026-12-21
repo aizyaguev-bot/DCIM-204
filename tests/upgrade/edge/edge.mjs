@@ -163,6 +163,17 @@ function forceKill(pid) {
   }
 }
 
+// Edges still running when this process exits, even through a crash: their nginx trees are killed synchronously.
+const running = new Map();
+process.on('exit', () => {
+  for (const [pid, edge] of running) {
+    forceKill(pid);
+    try {
+      for (const left of edgeProcesses(edge, pid)) forceKill(left);
+    } catch { /* best effort while exiting */ }
+  }
+});
+
 function connects(port) {
   return new Promise(resolve => {
     const socket = net.connect({ host: '127.0.0.1', port });
@@ -188,12 +199,14 @@ export async function startEdge(t, nginx, edge) {
     cwd: edge.prefix, stdio: ['ignore', out, out], windowsHide: true, detached: !WIN,
   });
   let exited = null;
+  running.set(child.pid, edge);
   child.on('exit', code => { exited = code ?? 'signal'; });
   child.on('error', error => { exited = `spawn error: ${error.message}`; });
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
+    running.delete(child.pid);
     try {
       if (exited === null) {
         run(nginx.nginx, ['-s', 'stop', ...nginxArgs(edge)], { timeout: 30_000 });
