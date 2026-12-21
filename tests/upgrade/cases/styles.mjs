@@ -778,4 +778,35 @@ export default async function styles(t) {
       }
     }
   });
+
+  // ── 2.3b: the .equipment-serial base rules ────────────────────────────────────────────────────────────────────────
+  // No component renders the class today; the selector stays for anything that still uses it, so a probe stands in.
+  await t.check('2.3b: .equipment-serial keeps one block (and its share of the monospace group) with each property declared once', async () => {
+    const [was, is] = await Promise.all([beforeTree, afterTree].map(tree => pages.after.evaluate(baseRules, [sourceOf(tree), ['.equipment-serial']])));
+    const serial = '.equipment-serial';
+    t.measure('2.3b .equipment-serial base rules: before → after',
+      `${was[serial].rules} rule(s), ${was[serial].repeated.length} longhand(s) declared twice → ${is[serial].rules} rule(s), ${is[serial].repeated.length}`);
+    assert.equal(is[serial].rules, 2, 'the font-family group it shares with .rack-meta and .shelf-index, and its own block');
+    assert.deepEqual(is[serial].repeated, [], 'no property declared twice');
+  });
+
+  await t.check('2.3b: an .equipment-serial element has the same computed style in both builds, alone and in a unit slot', async () => {
+    const html = '<span data-probe="alone" class="equipment-serial">S/N TEST-005</span>'
+      + '<div class="rack-card"><div class="rack-shelves"><div class="equipment-cell unit-slot" data-type="switch">'
+      + '<span data-probe="in a unit slot" class="equipment-serial">S/N TEST-005</span></div></div></div>';
+    const expected = { display: 'block', 'font-family': '"JetBrains Mono", Consolas, monospace', 'font-size': '11px', color: 'rgb(167, 167, 167)',
+      'overflow-x': 'hidden', 'overflow-y': 'hidden', 'text-overflow': 'ellipsis', 'text-wrap-mode': 'nowrap', 'white-space-collapse': 'collapse' };
+    const read = {};
+    for (const side of ['before', 'after']) {
+      await pages[side].setViewportSize({ width: 1440, height: HEIGHT });
+      await visit(pages[side], '/?tab=dashboard', page => page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor());
+      read[side] = await pages[side].evaluate(probeStyles, html);
+    }
+    for (const probe of ['alone', 'in a unit slot']) {
+      const differing = Object.keys(read.before[probe]).filter(name => read.before[probe][name] !== read.after[probe][name]);
+      assert.deepEqual(differing, [], `${probe}: every computed property is the same`);
+      const values = Object.fromEntries(Object.keys(expected).map(name => [name, read.after[probe][name]]));
+      assert.deepEqual(values, expected, `${probe}: ${JSON.stringify(values)}`);
+    }
+  });
 }

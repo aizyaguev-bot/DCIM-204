@@ -138,7 +138,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .equipment-cell[data-type="ups"] { color: #86efac; background: #0f1c10; border-color: #26502a; }
 .equipment-type { display: block; font-size: 9px; text-transform: uppercase; letter-spacing: .08em; opacity: .65; }
 .equipment-name { display: block; font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.equipment-serial { display: block; font-size: 9px; color: #7a8a8f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1100px) {
   .app-header { flex-wrap: wrap; }
   .app-tabs { flex-basis: 100%; }
@@ -205,7 +204,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .server-cell, .equipment-cell, .equipment-cell[data-type="switch"], .equipment-cell[data-type="ups"] { background: #1f1f1f; border-color: #4b4b4b; color: #fff; }
 .server-cell.on { background: #1c2a0a; border-color: #3c5c10; }
 .owner-pill { color: #ccc; background: #222; border-color: #4b4b4b; }
-.equipment-serial { color: #a7a7a7; }
 .page-intro { padding: 24px 24px 0; }
 .page-intro h1 { font-size: 24px; line-height: 1.2; font-weight: 700; color: #fff; }
 .page-intro p { color: #a7a7a7; font-size: 14px; margin-top: 6px; }
@@ -358,7 +356,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .shelf-row[data-cooling-only] .shelf-cooling { min-height: 44px; }
 .equipment-cell { flex: 1 1 140px; }
 .equipment-type { font-size: 11px; opacity: 1; color: inherit; }
-.equipment-serial { font-size: 11px; }
 .server-cell[data-match], .equipment-cell[data-match], .cooling-chip[data-match], #cooling-panel li[data-match] { outline: 2px solid #9fe040; outline-offset: -2px; }
 
 /* server row */
