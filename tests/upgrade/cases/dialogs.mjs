@@ -5,6 +5,7 @@
 // Every write the app may send is listed in WRITES; any other write is aborted and fails the case, and so does any
 // native dialog. Failures and changed states are simulated with page.route (nothing reaches the fixture then).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchIsolated } from '../lib/browser.mjs';
@@ -28,6 +29,31 @@ const WRITES = [
 // The failures this case simulates with page.route (the browser logs a failed response as a console error).
 const EXPECTED_CONSOLE = [/Failed to load resource: the server responded with a status of (409|502)/];
 const FIXTURE_FAILURE = { status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'Fixture: the PDU did not answer' }) };
+
+// The shipped release before this step (v2.47.1): its committed frontend/dist is the baseline of the bundle scan.
+const BASELINE = 'f279ca474d2661d679de2a7d24b00a8bb33df542';
+// The one native call left in emitted code is vendored: xterm.js OscLinkProvider.defaultActivate, which xterm uses only for
+// a terminal without a linkHandler. pages/SshTerminal.jsx always sets one, so it never runs; it is pinned by its text.
+const XTERM_FALLBACK = /^confirm\(`Do you want to navigate to \$\{/;
+
+// Native confirm()/alert() calls in minified JavaScript: window. / globalThis. / self. / top. / parent. / frames. (also ?.
+// and ["…"]) and bare calls that are neither a property (x.confirm) nor a declaration (function confirm(…), confirm(e){…}).
+function nativeCalls(source) {
+  const member = /\b(?:window|globalThis|self|top|parent|frames)\s*(?:\??\.\s*|\[\s*["'`])(confirm|alert)\b(?:["'`]\s*\])?\s*(?:\?\.\s*)?\(/g;
+  const bare = /(?<![\w$.\]"'`])(confirm|alert)\s*(?:\?\.\s*)?\(/g;
+  const found = [];
+  for (const [kind, pattern] of [['member', member], ['bare', bare]]) {
+    for (const match of source.matchAll(pattern)) {
+      const at = match.index + match[0].indexOf(match[1]);
+      const text = source.slice(at, at + 120);
+      if (kind === 'bare' && (/(?:function|async|get|set)\s*\*?\s*$/.test(source.slice(Math.max(0, at - 16), at))
+        || /^(confirm|alert)\s*\([\w$,\s={}[\].]*\)\s*\{/.test(text))) continue;
+      found.push({ name: match[1], kind, text: text.slice(0, 70) });
+    }
+  }
+  return found;
+}
+const gitShow = (root, spec) => execFileSync('git', ['show', spec], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
 const confirmDialog = page => page.locator('[data-dialog="confirm"]');
 const confirmButton = page => confirmDialog(page).locator('[data-action="confirm"]');
@@ -123,6 +149,41 @@ const kvmMark = (page, port, action, lease) => page.evaluate(async ([port, actio
 
 export default async function (t) {
   const build = buildFrontend(t);
+
+  await t.check('bundle scan: the scanner finds every native confirm()/alert() of the v2.47.1 entry (baseline, measured)', async () => {
+    const html = gitShow(t.root, `${BASELINE}:frontend/dist/index.html`);
+    const entry = /<script\b[^>]*\btype="module"[^>]*\bsrc="\/([^"]+)"/.exec(html)?.[1];
+    assert.ok(entry, 'the baseline index.html names its entry script');
+    const source = gitShow(t.root, `${BASELINE}:frontend/dist/${entry}`);
+    const plain = { confirm: source.split('confirm(').length - 1, alert: source.split('alert(').length - 1 };
+    const calls = nativeCalls(source);
+    const scanned = { confirm: calls.filter(c => c.name === 'confirm').length, alert: calls.filter(c => c.name === 'alert').length };
+    t.measure('baseline v2.47.1 entry', { file: `/${entry}`, 'confirm(': plain.confirm, 'alert(': plain.alert, scanned });
+    assert.deepEqual(scanned, plain, 'every confirm( / alert( of the old entry is a native call the scanner finds');
+    assert.ok(plain.confirm > 0 && plain.alert > 0, 'the baseline had native dialogs to find');
+  });
+
+  await t.check('bundle scan: no emitted JavaScript file calls native confirm() or alert() (xterm.js fallback pinned)', async () => {
+    const files = build.files.filter(file => file.path.endsWith('.js'));
+    assert.ok(files.length >= 2, 'the entry and the lazy terminal chunk');
+    const perFile = {}, offending = [], vendored = [];
+    for (const file of files) {
+      const calls = nativeCalls(readFileSync(path.join(build.dir, file.path), 'utf8'));
+      const xterm = calls.filter(c => XTERM_FALLBACK.test(c.text));
+      const app = calls.filter(c => !XTERM_FALLBACK.test(c.text));
+      perFile[file.path] = { confirm: app.filter(c => c.name === 'confirm').length, alert: app.filter(c => c.name === 'alert').length,
+        xtermFallback: xterm.length };
+      offending.push(...app.map(c => `${file.path}: ${c.text}`));
+      vendored.push(...xterm.map(c => `${file.path}: ${c.text}`));
+    }
+    t.measure('native calls per emitted file', perFile);
+    assert.deepEqual(offending, [], 'no native confirm()/alert() call');
+    assert.equal(vendored.length, 1, `exactly the one known xterm.js fallback: ${vendored.join(' | ')}`);
+    assert.ok(!vendored[0].includes(build.entry), 'it is in the lazy terminal chunk, not the entry');
+    const terminal = readFileSync(path.join(t.root, 'frontend', 'src', 'pages', 'SshTerminal.jsx'), 'utf8');
+    assert.match(terminal, /linkHandler: \{\s*allowNonHttpProtocols: false,\s*activate:/, 'the terminal always sets a linkHandler, so xterm never uses its fallback');
+    t.note('xterm.js keeps its own confirm() for terminals without a linkHandler (OscLinkProvider.defaultActivate); it is vendored and unreachable here');
+  });
   const preview = await startPreview(t, { port: PORT, dist: build.dir, env: { DCIM_FIXTURE_ONE_PLACE: '1' } });
   const origin = preview.origin;
   const lab = await launchIsolated(t, { origin, allowWrites: WRITES, expectConsole: EXPECTED_CONSOLE });
