@@ -167,21 +167,20 @@ const NOTE=(server,storage=false)=>`From ${server}, the server on this ${storage
   const editSync=Math.round((Date.now()-t2)/1000);
   assert.equal(await notes.inputValue(),'unsaved note','the unsaved edit is kept');
   assert.deepEqual(await ownerOf(RACK,u1,TRAY),[D,S1]);
-  // "Open <server>" with an unsaved edit asks first: Cancel keeps the unit window and the edit; OK opens the server.
-  const asked=[];
-  page.removeAllListeners('dialog');
-  page.on('dialog',d=>{asked.push(d.message());(asked.length===1?d.dismiss():d.accept()).catch(()=>{});});
+  // "Open <server>" with an unsaved edit asks first (in the app): Cancel keeps the unit window and the edit; OK opens the server.
+  const question=page.locator('[data-dialog="confirm"]');
   await openServer.click();
-  await page.waitForTimeout(300);
-  assert.deepEqual(asked,[`Discard your unsaved changes to ${TRAY_NAME} and open ${S1}?`]);
+  await question.waitFor();
+  assert.equal(await question.locator('h2').innerText(),`Discard your unsaved changes to ${TRAY_NAME} and open ${S1}?`);
+  await question.getByRole('button',{name:'Cancel',exact:true}).click();
+  await question.waitFor({state:'detached'});
   assert.equal(await notes.inputValue(),'unsaved note','Cancel keeps the unit window and its unsaved edit');
   await openServer.click();
+  await question.waitFor();await page.waitForTimeout(450);
+  await question.locator('[data-action="confirm"]').click();
   const sw=page.locator('[data-window="server"]');
   await sw.locator('h2',{hasText:S1}).waitFor();
   await uw.waitFor({state:'detached'});
-  assert.equal(asked.length,2,'OK on the second ask opened the server');
-  page.removeAllListeners('dialog');
-  page.on('dialog',d=>{errors.push('native dialog: '+d.message());d.dismiss().catch(()=>{});});
   const serverOwner=sw.getByLabel(`Owner for ${S1}`,{exact:true});
   await serverOwner.waitFor();
   const t1=Date.now();

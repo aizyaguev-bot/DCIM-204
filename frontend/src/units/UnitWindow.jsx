@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { accountRequest } from "../accounts.jsx";
 import { OwnerSelect } from "../engineers.jsx";
 import { MAIN_STORAGE } from "../api/inventory.js";
+import { useConfirm } from "../components/ConfirmDialog.jsx";
 import useDialogFocus from "../components/racks/useDialogFocus.js";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import { floorsFor, rackHasFloors, validFloor } from "../components/racks/floors.js";
@@ -111,12 +112,20 @@ function MoveUnitDialog({ item, rack, data, act, onClose }) {
 }
 
 function OwnerBlock({ item, rack, owner, server, can, act, data, dirtyRef }) {
+  const confirm = useConfirm();
+  const serverRef = useRef(server);   // the floor's server now (live sync), for a question that is still open
+  serverRef.current = server;
   const storage = !rackHasFloors(rack);
   if (server) return <div data-unit-owner="derived">
     <p dir="auto"><strong data-owner-value="">{owner || "No owner"}</strong></p>
     <p className="lab-window-muted mt-1" id="unit-owner-from" dir="auto">{ownerFromText(server, storage)}{can.operate ? " Change it on the server." : ""}</p>
-    <button type="button" className="lab-window-link mt-1" data-action="open-owner-server" onClick={() => {
-      if (dirtyRef?.current && !window.confirm(`Discard your unsaved changes to ${item.name || item.id} and open ${server.name}?`)) return;
+    <button type="button" className="lab-window-link mt-1" data-action="open-owner-server" onClick={async () => {
+      const name = item.name || item.id;
+      if (dirtyRef?.current && !(await confirm({ title: `Discard your unsaved changes to ${name} and open ${server.name}?`,
+        action: "Discard and open", targets: [`${name}: unsaved changes`, `Opens ${server.name}`],
+        impact: `Your unsaved changes to ${name} are lost.`,
+        revalidate: () => (serverRef.current?.key === server.key ? null
+          : `The server on this floor changed meanwhile. Nothing was discarded; close this and look at the unit again.`) }))) return;
       act.openServer(server.key);
     }}>Open <bdi>{server.name}</bdi></button>
   </div>;

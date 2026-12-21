@@ -744,4 +744,54 @@ export default async function (t) {
     await sleep(500);
     assert.deepEqual(pxeWrites(from), [`POST /api/pxe/jobs/${id}/cancel`]);
   });
+
+  // ── Unit window: Open <server> with unsaved unit edits (Tray 53 is on OPT53's floor in the one-place fixture) ─────
+  await page.goto(`${origin}/?tab=racks&open=unit:u-tray53`);
+  const unitWindow = page.locator('[data-window="unit"]');
+  await unitWindow.locator('h2', { hasText: 'Tray 53' }).waitFor();
+  const openOwner = unitWindow.locator('[data-action="open-owner-server"]');
+  await openOwner.waitFor();
+  const ownerServer = (await openOwner.innerText()).replace(/^Open\s+/, '').trim();
+  const serverWindow = page.locator('[data-window="server"]');
+  const notes = unitWindow.locator('#unit-form-notes');
+
+  await t.check('Unit window: without unsaved edits Open <server> opens it at once; closing it returns to the unit', async () => {
+    const from = lab.requests.length;
+    await openOwner.click();
+    await serverWindow.locator('h2', { hasText: ownerServer }).waitFor();
+    assert.equal(await confirmDialog(page).count(), 0, 'nothing to lose: no question');
+    await page.keyboard.press('Escape');
+    await unitWindow.locator('h2', { hasText: 'Tray 53' }).waitFor();
+    assert.deepEqual(writesSince(lab.requests, from), []);
+  });
+
+  await t.check('Unit window: with unsaved edits Open <server> asks and names both; keyboard and Cancel keep the window and the edit', async () => {
+    const from = lab.requests.length;
+    await notes.fill('F9a unsaved note');
+    await openOwner.click();
+    const dialog = page.getByRole('alertdialog', { name: `Discard your unsaved changes to Tray 53 and open ${ownerServer}?` });
+    await dialog.waitFor();
+    const a11y = await accessible(dialog);
+    assert.match(a11y.description, new RegExp(`Tray 53: unsaved changes[\\s\\S]*Opens ${ownerServer}[\\s\\S]*Your unsaved changes to Tray 53 are lost\\.`));
+    await keyboardCancels(page, openOwner);
+    await openOwner.click();
+    await cancelWith(page, 'button');
+    assert.equal(await notes.inputValue(), 'F9a unsaved note', 'the unsaved edit is kept');
+    assert.equal(await serverWindow.count(), 0);
+    assert.deepEqual(writesSince(lab.requests, from), []);
+  });
+
+  await t.check('Unit window: Discard and open opens the server once and saves nothing; the discarded edit is not brought back', async () => {
+    const from = lab.requests.length;
+    await openOwner.click();
+    await confirmDialog(page).waitFor();
+    await sleep(ARMED_MS);
+    await confirmButton(page).evaluate(button => { button.click(); button.click(); });
+    await serverWindow.locator('h2', { hasText: ownerServer }).waitFor();
+    await unitWindow.waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await unitWindow.locator('h2', { hasText: 'Tray 53' }).waitFor();
+    assert.notEqual(await notes.inputValue(), 'F9a unsaved note');
+    assert.deepEqual(writesSince(lab.requests, from), [], 'opening the server saves nothing');
+  });
 }
