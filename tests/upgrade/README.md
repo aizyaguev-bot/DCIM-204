@@ -21,6 +21,10 @@ python -m venv .venv
 - Application fixtures are `tests/browser/preview-server.py` (real routes, temporary SQLite/JSON data, fake or
   forbidden drivers, no production schedulers), started through `fixture/isolated_preview.py`, which blocks
   non-loopback connects, datagrams, DNS lookups and network tools and refuses to run next to a `.env`.
+  Before serving, the wrapper replaces ICMP probes (including the round's default probe) with a fixed 1.2 ms
+  reply and makes SSH targets unresolved, including the status read triggered by opening a server window.
+  These fakes never use the network or a subprocess. Monitoring stays disabled; mock `/api/monitoring/check`
+  in cases testing the queued response. The egress guard remains active for all other attempts.
 - Browsers (`lib/browser.mjs`) allow one fixed loopback origin; everything else is aborted, has no DNS and points
   at a dead proxy. Service workers are blocked.
 - A case fails on a failed check, no checks, a skip, a missing fixture, unexpected network traffic, WebSocket or
