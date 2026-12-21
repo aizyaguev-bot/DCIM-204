@@ -17,8 +17,6 @@ import { describeBuild } from '../lib/build.mjs';
 import { MissingFixture, sleep } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
 
-// The step's base: integration base 951cb1b + 2.1 accessibility (wt/styles started here).
-const BASE = '3ea8905eeecf38159bba66170d29f7a1cbe07f07';
 const AFTER_PORT = 47818;
 const BEFORE_PORT = 47820;
 const WIDTHS = [390, 640, 768, 1024, 1440, 1536];
@@ -497,8 +495,18 @@ const STATES = [
 ];
 
 // ── the case ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// The step's base is the commit that added this case: its frontend is everything before step 2.3's CSS commits, in any
+// clone of the branch.
+function stepBase(root) {
+  const added = gitText(root, ['log', '--diff-filter=A', '--format=%H', '-n', '1', 'HEAD', '--', 'tests/upgrade/cases/styles.mjs'])
+    .toString('utf8').trim();
+  if (!added) throw new MissingFixture('the commit that added tests/upgrade/cases/styles.mjs (the step 2.3 base)');
+  return added;
+}
+
 export default async function styles(t) {
   const { pixelmatch, PNG } = await imageTools();
+  const BASE = stepBase(t.root);
   const head = gitText(t.root, ['rev-parse', 'HEAD']).toString('utf8').trim();
   const dirty = gitText(t.root, ['status', '--porcelain', '--', 'frontend']).toString('utf8').split('\n').filter(Boolean);
   t.measure('compared', { before: BASE, after: `${head}${dirty.length ? ` + ${dirty.length} uncommitted frontend path(s)` : ''}` });
