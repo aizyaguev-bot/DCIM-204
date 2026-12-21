@@ -9,25 +9,28 @@ Two changes, each in its own agreed window:
 
 ## 1. Release content (reviewed commits by step)
 
-Final SHAs are filled in by the release owner from the reviewed branch. Until then each row names its step.
+Branch `upgrade/safe-lab-manager`, on top of v2.47.1 (`f279ca4`). Commits in history order; each step can be reverted on its own unless noted.
 
 | Step | What it changes | Commits |
 | --- | --- | --- |
-| Verification harness | `scripts/verify-upgrade.mjs`, `tests/upgrade` (loopback fixtures, network-free probes, Lighthouse tooling, rollback rehearsal). No runtime effect. | `<SHA…>` |
-| Launcher | `.env` `LAB_MANAGER_BIND_HOST` / `LAB_MANAGER_PORT` (defaults `0.0.0.0` / `8000`: unchanged), uvicorn `--proxy-headers --forwarded-allow-ips 127.0.0.1`, upstream probes, `.env.edge.example` | `<SHA>` |
-| 0.1 HTTPS edge | `deploy/edge`, `scripts/edge-config.py`, `docs/https-edge.md`. Inactive until B. | `<SHA>` |
-| 0.2 Compression, caching, asset retention | edge `/assets/` rules, `scripts/edge-assets.py`, opt-in installer hook (`LAB_MANAGER_EDGE_ASSETS`, unset = nothing changes) | `<SHA>` |
-| 0.3 Security headers and CSP | Server removed, shell framing denied, CSP enforced by default (report-only = rollback stage). Inactive until B. | `<SHA>`, `<SHA>` |
-| 1.1 Deliberate persistent sign-in | "Keep me signed in" starts unchecked | `<SHA>` |
-| 1.2 Monitoring feedback | Ping Monitor feedback corrections | `<SHA>` |
-| 1.3 Health check | `GET /api/health`: exactly `{"status":"ok"}`, `Cache-Control: no-store`, public for that GET only | `<SHA>` |
-| 1.4 In-app confirmations | risky actions confirm in the app, results inline | `<SHA…>` |
-| 1.5 Code splitting | about 56 KB gzip of JavaScript before sign-in; each page loads when first opened | `<SHA…>` |
-| 1.6 Tab identity and build date | Lab Manager tab icon; UI build date (UTC) in Help & About and the footer | `<SHA>` |
-| 2.1 Accessibility | focus, names, contrast | `<SHA…>` |
-| 2.2 Hidden-tab polling | hidden tabs pause polling, refresh when shown | `<SHA…>` |
-| 2.3 CSS consolidation | to be added | `<SHA…>` |
-| Release | v2.48.0, CHANGELOG, rebuilt `frontend/dist` | `<RELEASE_SHA>` |
+| Verification harness | `scripts/verify-upgrade.mjs`, `tests/upgrade` (loopback fixtures, network-free probes, Lighthouse tooling, rollback rehearsal). No runtime effect. | `7d145e0`, `8cae176`, `146909d`, `d5573ea`, `6727ef4`, `8a9748e`, `ff62664`, `df03309`, `3a9c55e` |
+| Launcher | `.env` `LAB_MANAGER_BIND_HOST` / `LAB_MANAGER_PORT` (defaults `0.0.0.0` / `8000`: unchanged), uvicorn `--proxy-headers --forwarded-allow-ips 127.0.0.1`, upstream probes, `.env.edge.example` | `856e32f` |
+| 0.1 HTTPS edge | `deploy/edge`, `scripts/edge-config.py`, `docs/https-edge.md`. Inactive until B. | `09cf8db` |
+| 0.2 Compression, caching, asset retention | edge `/assets/` rules, `scripts/edge-assets.py`, opt-in installer hook (`LAB_MANAGER_EDGE_ASSETS`, unset = nothing changes) | `bf9d65a` |
+| 0.3 Security headers and CSP | Server removed, shell framing denied, CSP enforced by default (report-only = rollback stage). Inactive until B. | `92cc619`, `c4a2bc7` |
+| 1.1 Deliberate persistent sign-in | "Keep me signed in" starts unchecked | `c476944` |
+| 1.2 Monitoring feedback | Ping Monitor feedback corrections | `f542cdf` |
+| 1.3 Health check | `GET /api/health`: exactly `{"status":"ok"}`, `Cache-Control: no-store`, public for that GET only | `70c2276`, `2925468` |
+| 1.4 In-app confirmations | risky actions confirm in the app, results inline; one commit per caller group, the first adds the shared dialog the others use | `9774f80`, `c40d353`, `47615f7`, `e37b291`, `412d9bc`, `97bb7c7`, `0a289c5`, `4573c1c`, `3b6b982`, `a36175e` |
+| 1.6 Tab identity and build date | Lab Manager tab icon; UI build date (UTC) in Help & About and the footer | `ef1a5e4` |
+| 2.2 Hidden-tab polling | hidden tabs pause polling, refresh when shown; the first commit adds the shared helper, each later commit is one polling owner | `170c812`, `f3ef0ab`, `b0e9309`, `86c423b`, `6d9e5ae` |
+| 1.5 Code splitting | about 56 KB gzip of JavaScript before sign-in; each page loads when first opened; the first commit adds the helper the others use | `920cf23`, `60106c2`, `71a959a`, `cd12c5b` |
+| 2.1 Accessibility | focus, names, contrast | `3a14fae`, `f36ff04`, `14639a5`, `3f2f1de`, `0ea82ec`, `81bbb4b`, `4f96ca1`, `c22afd8`, `6a303bc`, `fab6f2b`, `ffc808a`, `b9308d2` |
+| 2.3 CSS consolidation | one rule per selector in the tab strip and serial line, documented colour tokens and stacking scale, no visual change | `cf942ed` (check), `970f658`, `cf0a842`, `8daa80c`, `d2a7640` |
+| Change plan | this document | `86ec7a2` and the commit that adds this table |
+| Release | v2.48.0, CHANGELOG, rebuilt `frontend/dist`; the head of the branch and the commit to install (`<RELEASE_SHA>` below) | branch head |
+
+Rollback branch `rollback/v2.47.1-app`: one prepared commit on top of the release (section 9).
 
 The database schema is unchanged since v2.47.1 (`backend/app/models.py` and `database.py` untouched). The backend changes are the public `/api/health` route and the favicon route.
 
@@ -187,14 +190,18 @@ Optional after B: asset retention (`docs/https-edge.md` section 8a, `LAB_MANAGER
 
 **Application (after A or B).** The installer and the automatic updates only move forward: the VM's commit must be contained in the commit being installed. Installing `f279ca4` again is therefore refused.
 
-The rollback is a prepared, reviewed restore commit on top of the release. It brings back the v2.47.1 application and keeps the launcher, installer and edge files; after B those are required, because the v2.47.1 launcher would bind `0.0.0.0:8000`, which the edge holds. Prepare it off the live service before window A, and push it to a branch the VM does not watch:
+The rollback is a prepared, reviewed restore commit on top of the release. It brings back the v2.47.1 application and keeps the launcher, installer and edge files; after B those are required, because the v2.47.1 launcher would bind `0.0.0.0:8000`, which the edge holds. It is already prepared off the live service as the single commit of branch `rollback/v2.47.1-app` on top of `<RELEASE_SHA>`. It was made, and can be reproduced for review, like this:
 
 ```bash
 git switch -c rollback/v2.47.1-app <RELEASE_SHA>
-git checkout f279ca474d2661d679de2a7d24b00a8bb33df542 -- backend/app frontend/src frontend/dist
+git rm -r -q backend/app frontend
+git checkout f279ca474d2661d679de2a7d24b00a8bb33df542 -- backend/app frontend backend/tests/test_accounts.py backend/tests/test_gap_accounts.py tests/browser CHANGELOG.md backend/version.txt
+git rm -q backend/tests/health_fakes.py backend/tests/test_favicon.py backend/tests/test_health.py
 git commit -m "Roll back the application to v2.47.1; keep the launcher, installer and edge files"
-git push origin rollback/v2.47.1-app
+git diff --stat f279ca474d2661d679de2a7d24b00a8bb33df542 HEAD -- backend/app frontend backend/tests/test_accounts.py backend/tests/test_gap_accounts.py tests/browser CHANGELOG.md backend/version.txt   # prints nothing
 ```
+
+`frontend/dist/index.html` keeps v2.47.1's original CRLF bytes, so `git diff --check` reports them; they are what the VM serves today. The `tests/upgrade` cases of the rolled-back features fail on this commit by design. With approval, push the branch to GitHub before window A (`git push origin rollback/v2.47.1-app`); the VM does not watch it.
 
 To roll back, in a window after the drain checks:
 1. Remove the automatic-update job if it is installed.
