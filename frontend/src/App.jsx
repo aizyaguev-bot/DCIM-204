@@ -10,13 +10,14 @@ import { startChangeFeed } from "./api/changes";
 import { pollWhileVisible } from "./api/visiblePolling";
 import { useDataChanged } from "./api/useDataChanged";
 import { useLiveReload } from "./api/useLiveReload";
-import DcimView from "./pages/DcimView";
-import ManageView from "./pages/ManageView";
+// Each page loads when it is first shown (components/LazyPart.jsx): a labelled status meanwhile, Try again if it fails.
+const DcimView = lazyPart(() => import("./pages/DcimView"), { label: ({ section }) => ({ racks: "Racks", power: "Power", changelog: "the changelog" })[section] || "this page" });
+const ManageView = lazyPart(() => import("./pages/ManageView"), { label: "Manage" });
 import { LabWindowProvider, WindowBackdrop } from "./window/LabWindowProvider";
 import { assistantDetail, twinOpenRequest } from "./window/windowUrl";
-import AssistantKeyView from "./pages/AssistantKeyView";
-import ScanView from "./pages/ScanView";
-import MonitoringView from "./pages/MonitoringView";
+const AssistantKeyView = lazyPart(() => import("./pages/AssistantKeyView"), { label: "the AI assistant settings" });
+const ScanView = lazyPart(() => import("./pages/ScanView"), { label: "Scan & Track" });
+const MonitoringView = lazyPart(() => import("./pages/MonitoringView"), { label: "Ping Monitor" });
 import AddDeviceDialog from "./devices/AddDeviceDialog";
 import { useConfirm } from "./components/ConfirmDialog";
 import { outletQuestion } from "./outletConfirm.js";
@@ -26,11 +27,12 @@ import InlineKvmConsole from "./components/InlineKvmConsole";
 import MaintenanceColumn, { maintenanceStateFor } from "./components/MaintenanceColumn";
 import MaintenanceDialog from "./components/MaintenanceDialog";
 import WhatsNew from "./components/WhatsNew";
-import RemoteInstallView from "./pages/RemoteInstallView";
+const RemoteInstallView = lazyPart(() => import("./pages/RemoteInstallView"), { label: "Remote install" });
 import { pxeApi, errorText as pxeErrorText } from "./api/pxe";
-import AssistantPanel from "./components/assistant/AssistantPanel";
+// The floating assistant: nothing visible while it loads (a status for screen readers only).
+const AssistantPanel = lazyPart(() => import("./components/assistant/AssistantPanel"), { label: "the lab assistant", look: "quiet" });
 import useAssistantUseful from "./components/assistant/useAssistantUseful";
-import SshAdmin from "./pages/SshAdmin";
+const SshAdmin = lazyPart(() => import("./pages/SshAdmin"), { label: "the SSH settings" });
 import { useRemovedServers } from "./removedServers.jsx";
 import { withoutRemovedDevice, withoutRemovedStatuses } from "./api/removedServers.js";
 import { TWIN_ENABLED, twinSrc, linkedTwinRef, isTwinRef, twinSelectMessage, twinRefToReplay, twinSelectedAddress, TWIN_SELECTED_MESSAGE, TWIN_DATA_CHANGED_MESSAGE, TWIN_HIDDEN_KEEP_MS } from "./twinLinks";
@@ -71,7 +73,7 @@ function leaveRetiredAdminPage() {
   if (next != null) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
 }
 import { dashboardStats } from "./dashboardStats";
-import LabDisplay from "./pages/LabDisplay";
+const LabDisplay = lazyPart(() => import("./pages/LabDisplay"), { label: "the lab display", look: "screen" });
 
 function LabManagerApp() {
   const { mode: accountMode, canOperate, canAdmin, preferences } = useAccounts();

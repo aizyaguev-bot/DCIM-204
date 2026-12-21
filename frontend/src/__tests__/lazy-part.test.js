@@ -101,6 +101,31 @@ test("before sign-in only the session machinery, the sign-in form and the confir
   assert.doesNotMatch(accounts, /^export function (AccountSettings|UsersView)\b/m);
 });
 
+test("the signed-in app keeps the dashboard, consoles and windows; each page loads when first shown", () => {
+  const pages = ["pages/DcimView.jsx", "pages/ManageView.jsx", "pages/ScanView.jsx", "pages/MonitoringView.jsx", "pages/RemoteInstallView.jsx",
+    "pages/SshAdmin.jsx", "pages/AssistantKeyView.jsx", "components/assistant/AssistantPanel.jsx", "pages/LabDisplay.jsx", "labDisplay.js",
+    "pages/SshTerminal.jsx", "pages/AccountPages.jsx", "pages/EngineersView.jsx"];
+  const shell = staticClosure("AuthenticatedApp.jsx");
+  assert.deepEqual(pages.filter(file => shell.includes(file)), [], "no page is imported by the signed-in app's import declarations");
+  for (const kept of ["App.jsx", "components/Header.jsx", "components/PduCard.jsx", "components/KvmCard.jsx", "components/StatsBar.jsx",
+    "window/LabWindowProvider.jsx", "components/MaintenanceDialog.jsx", "components/WhatsNew.jsx", "components/InlineKvmConsole.jsx"]) {
+    assert.ok(shell.includes(kept), `${kept} stays with the signed-in app`);
+  }
+  const app = read("../App.jsx");
+  for (const [name, path] of [["DcimView", "./pages/DcimView"], ["ManageView", "./pages/ManageView"], ["AssistantKeyView", "./pages/AssistantKeyView"],
+    ["ScanView", "./pages/ScanView"], ["MonitoringView", "./pages/MonitoringView"], ["RemoteInstallView", "./pages/RemoteInstallView"],
+    ["AssistantPanel", "./components/assistant/AssistantPanel"], ["SshAdmin", "./pages/SshAdmin"], ["LabDisplay", "./pages/LabDisplay"]]) {
+    assert.ok(app.includes(`const ${name} = lazyPart(() => import("${path}"), {`), `${name} is a lazy part`);
+    assert.ok(!app.includes(`import ${name} from`), `${name} is not imported statically`);
+  }
+  assert.match(app, /const LabDisplay = lazyPart\(\(\) => import\("\.\/pages\/LabDisplay"\), \{ label: "the lab display", look: "screen" \}\);/);
+  assert.match(app, /return display \? <LabDisplay \/> : <LabManagerApp \/>;/, "the display alone for ?tab=display, as before");
+  assert.match(app, /look: "quiet" \}\);/, "the floating assistant shows no loading text");
+  assert.match(app, /import \{ useAccounts, AccountSettings, UsersView \} from "\.\/accounts";/);
+  assert.match(read("../engineers.jsx"), /export const EngineersView = lazyPart\(\(\) => import\("\.\/pages\/EngineersView\.jsx"\), \{label: "Engineers", name: "EngineersView"\}\);/);
+  assert.match(app, /import \{ EngineersView \} from "\.\/engineers";/);
+});
+
 test("App: the terminal page is a lazy part with its own boundary; no bare lazy import is left", () => {
   const app = read("../App.jsx");
   assert.match(app, /const SshTerminal = lazyPart\(\(\) => import\("\.\/pages\/SshTerminal"\), \{ label: "the terminal" \}\);/);

@@ -238,7 +238,7 @@ test("a shared ?tab=assistant link opens Admin -> AI assistant on load", () => {
 });
 
 test("the AI assistant sub-tab is listed for Admins only and renders the key page", () => {
-  assert.match(appSource, /import AssistantKeyView from "\.\/pages\/AssistantKeyView";/);
+  assert.match(appSource, /const AssistantKeyView = lazyPart\(\(\) => import\("\.\/pages\/AssistantKeyView"\), \{ label: "the AI assistant settings" \}\);/);
   assert.match(appSource, /\.\.\.\(canAdmin\s*\?\s*\[\["assistant",\s*"AI assistant"\]\]\s*:\s*\[\]\)/);
   // adminPage: the section shown, from the role's menu (one place, R1).
   assert.match(appSource, /adminPage === "assistant" && <AssistantKeyView \/>/);
