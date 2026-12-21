@@ -87,6 +87,9 @@ async function openPage(page, origin, tab, width, routes) {
       consoles: empty ? 'text=No devices yet' : '.kvm-port-tile', monitoring: 'text=Ping failure & recovery log',
     };
     await page.locator(ready[tab]).first().waitFor();
+    if (['dashboard', 'power', 'consoles'].includes(tab)) {
+      assert.equal((await page.locator('.device-card').count()) === 0, empty, `${tab}: device fixture`);
+    }
     if (empty && tab === 'inventory') await page.locator('.manage-empty').waitFor();
     if (tab === 'monitoring') {
       if (empty) await page.getByText('No failed ICMP checks recorded yet.').waitFor();
@@ -146,6 +149,7 @@ async function contrast(t, page, key, tab, state, after) {
         const v = channel / 255;
         return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
       }, 0);
+      if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') throw Error('hidden contrast target');
       const layers = [];
       for (let node = el; node; node = node.parentElement) {
         const style = getComputedStyle(node);
@@ -227,7 +231,8 @@ async function visibleFocus(control) {
     const style = getComputedStyle(el);
     return el.matches(':focus-visible') && el.getClientRects().length &&
       ((parseFloat(style.outlineWidth) > 0 && style.outlineColor !== 'rgba(0, 0, 0, 0)') ||
-        style.boxShadow !== 'none' || style.textDecorationLine === 'underline');
+        style.boxShadow !== 'none' || style.textDecorationLine === 'underline' ||
+        (el.matches('select') && parseFloat(style.borderWidth) > 0 && style.borderColor === 'rgb(118, 185, 0)'));
   }), `expected a visible focus indicator on ${control}`);
 }
 
@@ -378,7 +383,11 @@ async function dashboard(t, page, origin) {
   await visibleFocus(page.getByRole('menuitem', { name: 'Turn off' }));
   await page.keyboard.press('Escape');
   await visibleFocus(outlet);
-  t.measure('dashboard keyboard', 'Account menu, Add device, KVM and PDU Details and outlet menu: Tab, Enter/Space, Escape and return, no writes');
+  await tabTo(page, button(page, 'Details → Storage rack'));
+  await page.keyboard.press('Enter');
+  await button(page, 'All racks').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('rack'), 'Storage shelf');
+  t.measure('dashboard keyboard', 'Account menu, Add device, KVM and PDU Details and outlet menu: Tab, Enter/Space, Escape and return. Storage Details opens its rack. No writes.');
 }
 
 async function manage(t, page, origin) {
@@ -393,7 +402,7 @@ async function manage(t, page, origin) {
   await openWindow(page, opener, 'Space', 'server');
   await tabTo(page, page.locator('button.edit-toggle'));
   await page.keyboard.press('Enter');
-  const owner = row.getByLabel('Owner for OPT11', { exact: true });
+  const owner = row.getByLabel('Owner for OPT11', { exact: true }).and(page.locator('select:enabled'));
   await tabTo(page, owner);
   await page.keyboard.press('Escape');
   const ssh = row.getByRole('button', { name: /^SSH to OPT11 unavailable/ });
@@ -434,6 +443,7 @@ export default async function accessibility(t) {
     const { origin, stop } = await startPreview(t, { port: PORT, dist, label: `preview-${phase}`,
       env: { DCIM_FIXTURE_ONE_PLACE: '1', ACCOUNTS_REGISTRATION_ENABLED: 'true', TEMP: t.tmp, TMP: t.tmp } });
     const lab = await launchIsolated(t, { origin, allowWrites: [] });
+    t.measure(`${phase} Edge`, lab.browser.version());
     let fixtures;
     for (const state of ['signed-out', 'populated', 'empty', 'hundred']) {
       if (state === 'populated') fixtures = await signIn(lab.context, origin);
