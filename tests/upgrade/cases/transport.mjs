@@ -126,8 +126,10 @@ export default async function (t) {
       assert.deepEqual(edge.manifest.templates, committed, `${edge.label}: template hashes`);
       const { server_name: name, canonical, upstream_port: upstream } = edge.manifest.values;
       const site = readFileSync(path.join(edge.confDir, 'lab-manager.conf'), 'utf8');
+      assert.doesNotMatch(site, /include lab-manager-proxy\.conf;/, 'servers proxy only through lab-manager-locations.conf');
+      assert.match(readFileSync(path.join(edge.confDir, 'lab-manager-locations.conf'), 'utf8'), /include lab-manager-proxy\.conf;/);
       const servers = site.split(/^server \{$/m).slice(1);
-      const proxying = servers.filter(server => server.includes('include lab-manager-proxy.conf;'));
+      const proxying = servers.filter(server => server.includes('include lab-manager-locations.conf;'));
       assert.equal(proxying.length, 1, `${edge.label}: one proxying server`);
       assert.match(proxying[0], new RegExp(`server_name ${name.replaceAll('.', '\\.')};`));
       for (const server of servers.filter(server => !proxying.includes(server))) {

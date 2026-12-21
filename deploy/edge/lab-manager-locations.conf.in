@@ -1,0 +1,46 @@
+# Lab Manager HTTPS edge: the locations of the canonical origin, included by its server block. Every location
+# includes lab-manager-headers.conf (nginx drops inherited add_header directives in a location that has its own).
+# Rendered by scripts/edge-config.py from deploy/edge/lab-manager-locations.conf.in.
+
+location / {
+    include lab-manager-headers.conf;
+    include lab-manager-proxy.conf;
+}
+
+# Front-end files. The retained copy comes first ({{assets_root}}/assets, kept by scripts/edge-assets.py with the
+# files of earlier releases, for open tabs and rollback); anything not there comes from the app. Only these
+# locations compress or cache (lab-manager-assets.conf).
+location /assets/ {
+    include lab-manager-headers.conf;
+    include lab-manager-assets.conf;
+    root {{assets_root}};
+    try_files $uri @lab_manager_assets_app;
+    # Retained files come with a .gz made once at the highest level (identical bytes when decoded).
+    gzip_static on;
+    types {
+        text/javascript js mjs;
+        text/css css;
+        application/json json map;
+        image/svg+xml svg;
+        image/png png;
+        image/jpeg jpg jpeg;
+        image/gif gif;
+        image/webp webp;
+        image/avif avif;
+        image/x-icon ico;
+        font/woff woff;
+        font/woff2 woff2;
+        font/ttf ttf;
+        font/otf otf;
+        application/wasm wasm;
+    }
+    default_type application/octet-stream;
+    charset utf-8;
+    charset_types text/css text/javascript application/json image/svg+xml;
+}
+
+location @lab_manager_assets_app {
+    include lab-manager-headers.conf;
+    include lab-manager-assets.conf;
+    include lab-manager-proxy.conf;
+}

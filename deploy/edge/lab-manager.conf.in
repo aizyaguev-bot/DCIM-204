@@ -38,6 +38,17 @@ map $http_upgrade $lab_manager_connection {
     ''      close;
 }
 
+# Immutable caching only for content-fingerprinted files under /assets/ (name-HASH.ext, as Vite names them; the same
+# pattern as scripts/edge-assets.py), only on 200 and 304, never with a Set-Cookie and never for an HTML answer.
+map $uri $lab_manager_fingerprinted {
+    "~^/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(?:js|mjs|css|map|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm)$" 1;
+    default 0;
+}
+map "$status:$lab_manager_fingerprinted:$upstream_http_set_cookie:$sent_http_content_type" $lab_manager_asset_cache_control {
+    "~^(?:200|304):1::(?!text/html)" "public, max-age=31536000, immutable";
+    default "";
+}
+
 #if http_port
 # Port {{http_port}}: plain HTTP, redirect only.
 server {
@@ -79,11 +90,5 @@ server {
     # Redirects from the app keep the Location it sent (relative ones stay relative).
     absolute_redirect off;
 
-    # Every location of this server includes lab-manager-headers.conf (HSTS stage, later the security headers) and
-    # lab-manager-proxy.conf. Fingerprinted /assets/ files get their own location here (compression and immutable
-    # caching), with both includes.
-    location / {
-        include lab-manager-headers.conf;
-        include lab-manager-proxy.conf;
-    }
+    include lab-manager-locations.conf;
 }

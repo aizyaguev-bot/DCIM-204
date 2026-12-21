@@ -178,6 +178,44 @@ curl --cacert "$CA" -sSI "$EDGE/" | grep -i strict-transport-security
 - `clear` (`max-age=0`) withdraws a cached policy. It only works when served over trusted HTTPS on this host and the browser receives it, so keep serving it at least as long as the max-age that was served.
 - A later render keeps the current stage only with `--hsts <stage>`; check `edge-config.json` in the configuration folder.
 
+## 8a. Compression, caching and retained front-end files
+
+The edge compresses and caches only `/assets/` (public, content-fingerprinted front-end files). Pages, API answers and anything with a session are neither compressed nor cached by it.
+
+- gzip for JavaScript, CSS, JSON, source maps and SVG under `/assets/`, with `Vary: Accept-Encoding`. A client without `Accept-Encoding: gzip` gets the original bytes. Answers that the app already compressed are not compressed again.
+- `Cache-Control: public, max-age=31536000, immutable` only for a fingerprinted name (`name-HASH.ext`, as Vite writes them) answered `200` or `304`, without `Set-Cookie`, and not as HTML. A `404`, an error or an HTML fallback never gets it.
+- The app page keeps its own `Cache-Control: no-cache, no-store, must-revalidate`.
+- Retained files: the edge serves `/assets/` from `<assets root>/assets` first and asks the app for anything not there. The folder keeps the files of earlier releases, so a tab opened before an update can still load its lazy chunks, and a rollback finds its files. Files are copied by `scripts/edge-assets.py` and never overwritten: an existing name with other content is reported (exit 3) and left alone. Each retained JavaScript and CSS file gets a `.gz` made once at the highest gzip level.
+
+Setup (after the cutover; nothing changes until `LAB_MANAGER_EDGE_ASSETS` is set):
+
+```bash
+sudo install -d -o aizyaguev -m 755 /srv/lab-manager-edge/retained      # variant B: ~/lab-manager-edge/retained
+backend/.venv/bin/python scripts/edge-config.py render $COMMON --legacy-port 8000 --assets-root /srv/lab-manager-edge/retained \
+  --hsts <current stage> --out "$EDGE_HOME/conf.assets"
+backend/.venv/bin/python scripts/edge-assets.py sync --root /srv/lab-manager-edge/retained --dist frontend/dist --release "$(git rev-parse --short=7 HEAD)"
+backend/.venv/bin/python scripts/edge-assets.py verify --root /srv/lab-manager-edge/retained --dist frontend/dist
+ln -sfn conf.assets "$EDGE_HOME/conf"; nginx -t -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log" && \
+  nginx -s reload -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log"
+echo "LAB_MANAGER_EDGE_ASSETS=/srv/lab-manager-edge/retained" >> .env   # see .env.edge.example
+```
+
+From then on every successful install (by hand or automatic) runs `edge-assets.py sync` and `prune` for the installed release. A failure there only prints a warning: the site is already running, and the edge serves new files from the app. A wrong value (relative, or inside the project) stops the install before the service is touched.
+
+Prune policy: a retained file is deleted only when it is older than 30 days and none of the newest 20 release records lists it. Nothing is pruned while no release is recorded. Preview it with `scripts/edge-assets.py prune --root <dir> --dry-run`.
+
+Verify:
+
+```bash
+ASSET=$(curl --cacert "$CA" -sS "$EDGE/" | grep -o '/assets/index-[^"]*\.js' | head -n 1)
+curl --cacert "$CA" -sS -H "Accept-Encoding: gzip" -D - -o /dev/null "$EDGE$ASSET"   # 200, Content-Encoding: gzip, Vary, Cache-Control: ... immutable
+curl --cacert "$CA" -sS -D - -o /dev/null "$EDGE$ASSET"                               # 200, original size, no Content-Encoding
+curl --cacert "$CA" -sS -D - -o /dev/null "$EDGE/"                                    # cache-control: no-cache, no-store, must-revalidate
+grep " \"GET $ASSET\" " "$EDGE_HOME/logs/access.log" | tail -n 1                       # upstream=-/- : served from the retained copy
+```
+
+Rollback: point `$EDGE_HOME/conf` back at the previous validated folder (or render the previous release's `deploy/edge` with its `scripts/edge-config.py`), validate and reload. The app then serves `/assets/` again, as before. Files that browsers cached as immutable stay correct, because a fingerprinted name never changes content. To stop syncing, remove `LAB_MANAGER_EDGE_ASSETS` from `.env`; the retained folder can then be deleted.
+
 ## 9. Rollback
 
 Rehearse it before the window, and abort the cutover if it cannot be rehearsed.
@@ -200,4 +238,5 @@ Why the configuration looks like this:
 - No body-size limit (`client_max_body_size 0`) and no buffering in either direction: uvicorn alone had neither, and answers reach the browser as the app writes them. Request headers up to 16 KiB and underscores in header names, as uvicorn accepts.
 - `X-Forwarded-For` is replaced by the peer address (the sign-in throttles count per client), and `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Real-IP` from clients are dropped.
 - The access log has no query strings, cookies or credentials. `upstream=-` marks a request the app never saw.
-- Later steps hook in without restructuring: per-response headers go in `lab-manager-headers.conf` (included in every location of the canonical server), and fingerprinted `/assets/` get their own location in the canonical server with the same two includes. Distro nginx loads headers-more with `--load-module`; OpenResty has it built in.
+- The canonical server's locations live in `lab-manager-locations.conf`. Every location includes `lab-manager-headers.conf`. `/assets/` adds `lab-manager-assets.conf` (compression and caching) and the retained folder. Distro nginx loads headers-more with `--load-module`; OpenResty has it built in.
+- Measurement (fixture only): `node tests/upgrade/edge/measure.mjs --upstream-port <preview port>` adds a plain-HTTP loopback listener (`http://127.0.0.1:47939`) with the same locations, so `tests/upgrade/lighthouse.mjs --target-origin` can measure without trusting the test CA. It is written into fixture files next to a rendered configuration and is never part of a production render.

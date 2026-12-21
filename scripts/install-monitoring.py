@@ -180,6 +180,50 @@ def backend_address(root):
     return address
 
 
+def edge_assets_dir(root):
+    """LAB_MANAGER_EDGE_ASSETS in .env: the folder of retained front-end files the HTTPS edge serves first (opt-in;
+    unset or empty: nothing happens). An absolute path outside the project."""
+    path = root / ".env"
+    value = None
+    try:
+        with path.open(encoding="utf-8-sig") as source:
+            from dotenv.parser import parse_stream
+            for binding in parse_stream(source):
+                if binding.error and re.match(r"\s*(?:export\s+)?'?LAB_MANAGER_EDGE_ASSETS\b", binding.original.string):
+                    raise RuntimeError("Malformed LAB_MANAGER_EDGE_ASSETS in .env")
+                if binding.key == "LAB_MANAGER_EDGE_ASSETS":
+                    value = (binding.value or "").strip()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, ImportError):
+        raise RuntimeError("Cannot read the project's .env; check file access, UTF-8 and python-dotenv") from None
+    if not value:
+        return None
+    directory = Path(value)
+    if not directory.is_absolute() or ".." in directory.parts:
+        raise RuntimeError("LAB_MANAGER_EDGE_ASSETS in .env must be an absolute path")
+    if directory.resolve() == root.resolve() or root.resolve() in directory.resolve().parents:
+        raise RuntimeError("LAB_MANAGER_EDGE_ASSETS in .env must be outside the project")
+    return directory
+
+
+def sync_edge_assets(root, python, directory, commit):
+    """Adds the installed release's front-end files to the edge's retained folder, then prunes it. Returns a problem
+    description, or None. Never fatal: the site is already running, and the edge serves missing files from the app."""
+    script = root / "scripts" / "edge-assets.py"
+    if not script.is_file():
+        return "this release has no scripts/edge-assets.py"
+    for command in (["sync", "--root", str(directory), "--dist", str(root / "frontend" / "dist"), "--release", commit[:7]],
+                    ["prune", "--root", str(directory)]):
+        try:
+            result = subprocess.run([str(python), str(script), *command], capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"edge-assets.py {command[0]}: {error.__class__.__name__}"
+        if result.returncode != 0:
+            return f"edge-assets.py {command[0]} exited {result.returncode}: {output_tail(result.stderr or result.stdout)}"
+    return None
+
+
 # Read credentials in the application environment without exposing them in argv,
 # stdout, shell history or logs. The only HTTP destination is the local backend.
 AUTHENTICATED_HEALTH = r'''
@@ -892,6 +936,7 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
         raise RuntimeError("The existing backend/.venv/bin/python was not found")
     with install_lock(root):
         address = backend_address(root)
+        edge_assets = edge_assets_dir(root)
         old = git(root, "rev-parse", "HEAD")
         if file_set(root, "diff", "--cached", "--name-only"):
             raise RuntimeError("There are staged changes. Commit or unstage them before installing.")
@@ -1044,6 +1089,13 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
         print("Ping Monitor: every 5 minutes 07:00-20:00; every 30 minutes overnight; Asia/Jerusalem.")
         print("Check imported server names/IPs in Ping Monitor. DNS and lab reachability need verification there.")
         print("The backend is running in the background. VM boot startup remains unchanged.")
+        if edge_assets:
+            problem = sync_edge_assets(root, python, edge_assets, commit)
+            if problem:
+                print("Edge assets not updated (the site is running; the edge serves new files from the app): " + problem,
+                      file=sys.stderr)
+            else:
+                print("Edge assets retained in " + str(edge_assets))
 
 
 def main():

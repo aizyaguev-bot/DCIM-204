@@ -28,7 +28,9 @@ HSTS_STAGES = ("off", "stage1", "stage2", "clear")
 FILES = {
     "nginx.conf": "nginx.conf.in",
     "lab-manager.conf": "lab-manager.conf.in",
+    "lab-manager-locations.conf": "lab-manager-locations.conf.in",
     "lab-manager-proxy.conf": "lab-manager-proxy.conf.in",
+    "lab-manager-assets.conf": "lab-manager-assets.conf",
     "lab-manager-headers.conf": "lab-manager-headers.conf",
     **{f"hsts/{stage}.conf": f"hsts/{stage}.conf" for stage in HSTS_STAGES},
 }
@@ -115,6 +117,7 @@ def values_from(args):
         "prefix": prefix,
         "conf_dir": config_path(args.out, "--out") if args.out else f"{prefix}/conf",
         "log_dir": config_path(args.log_dir, "--log-dir") if args.log_dir else f"{prefix}/logs",
+        "assets_root": config_path(args.assets_root, "--assets-root") if args.assets_root else f"{prefix}/retained",
         "worker_processes": args.worker_processes,
         "worker_user": args.worker_user,
         "load_modules": modules,
@@ -185,6 +188,8 @@ def cmd_render(args):
     rendered["lab-manager-hsts.conf"] = rendered[f"hsts/{args.hsts}.conf"]
     for directory in (values["prefix"], values["log_dir"]):
         Path(directory).mkdir(mode=0o750, parents=True, exist_ok=True)
+    if not args.assets_root:   # nothing retained yet: every /assets/ request goes to the app
+        Path(values["assets_root"], "assets").mkdir(mode=0o755, parents=True, exist_ok=True)
     for name, data in rendered.items():
         write_atomic(out / name, data)
     manifest = {"generator": "scripts/edge-config.py", "values": values, "hsts": args.hsts, "templates": templates,
@@ -231,6 +236,8 @@ def main(argv=None):
     render.add_argument("--prefix", required=True, help="nginx prefix: pid and temporary files")
     render.add_argument("--out", help="configuration folder (default <prefix>/conf)")
     render.add_argument("--log-dir", help="log folder (default <prefix>/logs)")
+    render.add_argument("--assets-root", help="retained front-end files, served first for /assets/ (LAB_MANAGER_EDGE_ASSETS, "
+                                              "kept by scripts/edge-assets.py; default <prefix>/retained, empty)")
     render.add_argument("--worker-processes", default="auto")
     render.add_argument("--worker-user", help="unprivileged worker user when nginx starts as root")
     render.add_argument("--load-module", action="append", default=[], help="dynamic module (.so), e.g. headers-more")

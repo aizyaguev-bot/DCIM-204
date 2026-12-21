@@ -27,6 +27,11 @@ isolated preview. Firefox trusts that CA through an enterprise policy (`PLAYWRIG
 name with `network.dns.localDomains`; certificate checks stay on everywhere. Cleanup runs `nginx -s stop`, kills the
 process tree and fails the case if an nginx process or a listener on the fixture ports is left.
 
+Measurement listener (test-only): `node tests/upgrade/edge/measure.mjs --upstream-port <preview port> [--port 47939]
+[--minutes 30]` renders the same templates plus a plain-HTTP loopback listener with the production locations, for
+`lighthouse.mjs run --port <preview port> --target-origin http://127.0.0.1:47939`. It stops on Ctrl+C or after
+`--minutes` and leaves nothing running. Writes through it are refused as cross-origin; sign in at the preview.
+
 ## Isolation
 
 - The runner process may only open loopback connections (`lib/egress-guard.mjs`).

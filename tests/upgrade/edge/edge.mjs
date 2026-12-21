@@ -68,11 +68,11 @@ export function edgeConfig(args) {
 
 /** Renders the production templates with the given values into <t.tmp>/<label>. */
 export function renderEdge(t, { label, serverName = EDGE_NAME, listen = ['127.0.0.1'], httpsPort, legacyPort, httpPort,
-  upstreamPort, pki, workerProcesses = '1', extra = [] }) {
+  upstreamPort, pki, workerProcesses = '1', assetsRoot = null, extra = [] }) {
   const prefix = path.join(edgeTmp(t), label);
   const args = ['render', '--prefix', prefix, '--server-name', serverName, ...listen.flatMap(address => ['--listen', address]),
     '--https-port', String(httpsPort), ...(legacyPort ? ['--legacy-port', String(legacyPort)] : ['--no-legacy-port']),
-    ...(httpPort ? ['--http-port', String(httpPort)] : []),
+    ...(httpPort ? ['--http-port', String(httpPort)] : []), ...(assetsRoot ? ['--assets-root', assetsRoot] : []),
     '--upstream-port', String(upstreamPort), '--cert', pki.cert, '--key', pki.key, '--worker-processes', workerProcesses, ...extra];
   const result = edgeConfig(args);
   if (result.status !== 0) throw new Error(`edge-config.py render failed: ${result.output}`);
@@ -82,6 +82,37 @@ export function renderEdge(t, { label, serverName = EDGE_NAME, listen = ['127.0.
     accessLog: path.join(prefix, 'logs', 'access.log'), ports: [httpsPort, legacyPort, httpPort].filter(Boolean),
     manifest: JSON.parse(readFileSync(path.join(confDir, 'edge-config.json'), 'utf8')), rendered: result.output,
   };
+}
+
+/**
+ * TEST-ONLY: adds a plain-HTTP loopback listener that includes the production locations (lab-manager-locations.conf:
+ * the same proxy, asset and header snippets) in front of the same upstream, so Lighthouse or Microsoft Edge can measure
+ * the after-state without trusting the test CA. It lives in fixture files next to the rendered configuration and is
+ * never part of a production render. Writes through it are refused by the app as cross-origin (it still says https
+ * upstream); sign in at the upstream and send the cookie, as tests/upgrade/lighthouse.mjs does.
+ */
+export function withMeasurementListener(edge, port) {
+  writeFileSync(path.join(edge.confDir, 'fixture-measurement.conf'), [
+    '# TEST-ONLY (tests/upgrade/edge/edge.mjs): plain HTTP on loopback with the production locations. Never in production.',
+    'server {',
+    `    listen 127.0.0.1:${port};`,
+    '    server_name _;',
+    '    client_max_body_size 0;',
+    '    absolute_redirect off;',
+    '    include lab-manager-locations.conf;',
+    '}',
+    '',
+  ].join('\n'));
+  const main = readFileSync(edge.conf, 'utf8');
+  if (!main.includes('    include lab-manager.conf;\n')) throw new Error('the rendered nginx.conf has no http include to extend');
+  const conf = path.join(edge.confDir, 'fixture-nginx.conf');
+  writeFileSync(conf, '# TEST-ONLY: the rendered nginx.conf plus the measurement listener.\n' +
+    main.replace('    include lab-manager.conf;\n', '    include lab-manager.conf;\n    include fixture-measurement.conf;\n'));
+  return { ...edge, conf, ports: [...edge.ports, port], measurement: `http://127.0.0.1:${port}` };
+}
+
+export function edgeAssets(args) {
+  return run(pythonPath(), [path.join(ROOT, 'scripts', 'edge-assets.py'), ...args]);
 }
 
 const nginxArgs = edge => ['-p', edge.prefix, '-c', edge.conf, '-e', edge.errorLog];
@@ -315,6 +346,28 @@ export function listeners(low, high) {
     rows.push({ address: match[1].replace(/^\[|\]$/g, ''), port: Number(match[2]), pid: user ? Number(user[2]) : null, process: user ? user[1] : '' });
   }
   return { tool: 'ss -ltnp', rows };
+}
+
+/** Registers (call it first) a cleanup that runs last: no nginx of this case and no listener on its ports may be left. */
+export function deferFinalSweep(t, low = 47900, high = 47949) {
+  t.defer(async () => {
+    const leftovers = nginxUnder(edgeTmp(t));
+    const busy = listeners(low, high).rows;
+    if (leftovers.length || busy.length) {
+      throw new Error(`after cleanup: nginx [${leftovers.join(', ')}], listeners [${busy.map(row => `${row.address}:${row.port} ${row.process}`).join(', ')}]`);
+    }
+  });
+}
+
+/** How the edge answered the last request for `uri` (its access log): '-/-' = never proxied, else upstream/status. */
+export async function servedBy(edge, uri, before) {
+  const lines = () => readFileSync(edge.accessLog, 'utf8').split(/\r?\n/).filter(line => line.includes(` "GET ${uri}" `));
+  const found = await waitFor(() => (lines().length > before ? lines() : null), 5000, `no access log line for ${uri}`);
+  return found.at(-1).match(/upstream=(\S+)$/)[1];
+}
+
+export function logCount(edge, uri) {
+  return readFileSync(edge.accessLog, 'utf8').split(/\r?\n/).filter(line => line.includes(` "GET ${uri}" `)).length;
 }
 
 export function writeArtifact(t, name, text) {

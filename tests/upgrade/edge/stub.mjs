@@ -46,6 +46,17 @@ export async function startStub(t, { port }) {
       response.end();
       return;
     }
+    if (url.pathname.startsWith('/assets/')) {
+      // Answers under asset names that must never become immutable (a cookie, an HTML fallback, an error), next
+      // to plain ones that must.
+      const name = url.pathname.slice('/assets/'.length);
+      const kind = name.split('-')[0];
+      const headers = { 'content-type': kind === 'page' ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' };
+      if (kind === 'cookie') headers['set-cookie'] = 'fixture_session=1; Path=/; HttpOnly';
+      response.writeHead(kind === 'boom' ? 500 : 200, headers);
+      response.end(kind === 'page' ? `<!doctype html><title>fallback</title>${'<p>x</p>'.repeat(300)}` : `/* ${name} */\n${'x;'.repeat(3000)}`);
+      return;
+    }
     if (url.pathname === '/slow') await sleep(Math.min(Number(url.searchParams.get('ms')) || 0, 120_000));
     if (url.pathname === '/relative-redirect') {
       response.writeHead(307, { location: '/after?x=1' });
