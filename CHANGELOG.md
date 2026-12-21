@@ -2,6 +2,43 @@
 
 ---
 
+## v2.48.0 — 2026-12-21 — Confirmations in the app, a faster first load, an HTTPS edge ready to switch on
+
+### Changed
+- **Sign-in:** "Keep me signed in" now starts unticked on every sign-in form, including the lab
+  display. Tick it to stay signed in on that browser: the session renews while it is used until you
+  sign out or an administrator ends it. A wall TV needs the box ticked when it signs in. Sessions
+  that already exist are not affected.
+- **Confirmations in the app instead of browser pop-ups:** outlet On, Off and Cycle, Turn on all
+  outlets, opening a console on a port marked IN USE, Mark KVM free, remote install Cancel,
+  Acknowledge and Take over, user administration, discarding unsaved unit edits and links in the SSH
+  terminal. Cancel is the default; the question checks the current state again before anything is
+  sent and does nothing if it changed. **Turn on all outlets** asks you to type the PDU's name.
+  Results and errors now appear next to the action.
+- **Faster first load:** the sign-in screen downloads about 56 KB of script instead of about
+  400 KB, and every page loads the first time it is opened. If a page cannot load (for example after
+  an update), it says so and offers Try again and Reload page; nothing is sent again by itself.
+- **Ping Monitor:** a failed first load shows one clear message instead of two "Loading…" lines that
+  never ended, and the "Check queued" note uses your refresh interval.
+- **Hidden browser tabs** stop polling Ping Monitor, server history, device status and dashboard
+  storage, and refresh once when they are shown again.
+
+### Added
+- A **tab icon**, and the **UI build date** (UTC) next to the version in Help & About and the footer.
+- **GET /api/health** for monitoring: `{"status":"ok"}` while the server process runs, without
+  sign-in, database or device access.
+- **HTTPS edge, prepared but not active:** nginx configuration, a private backend address
+  (`LAB_MANAGER_BIND_HOST` / `LAB_MANAGER_PORT` in `.env`, unchanged by default), compression and
+  long-term caching of versioned files, security headers and a content security policy. Nothing
+  changes until the planned cutover (`docs/https-edge.md`, `docs/upgrade-v2.48.0.md`).
+
+### Fixed
+- **Accessibility:** readable contrast for sign-in help, device counts and power readings;
+  "Details for <device>" names; keyboard focus stays inside Add Equipment and Edit Rack and returns
+  to where it started; Escape returns focus in the account and Manage menus.
+
+---
+
 ## v2.47.1 — 2026-11-26 — Outlet switches in the PDU window always ask; no lost unit edits
 
 ### Fixed
