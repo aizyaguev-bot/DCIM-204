@@ -155,7 +155,89 @@ export default async function visibility(t) {
     });
   }
 
-  // Ping Monitor: coverage belongs with its polling owner.
+  await scenario('Three hidden ticks skip both reads; one resume, visible failure and retry', 'monitoring',
+    async ({ page, reads, state, tick }) => {
+      await row(page, 1).waitFor();
+      await hide(page);
+      for (let i = 0; i < 3; i++) await tick();
+      t.measure('hidden', { monitor: reads.monitor - 1, incidents: reads.incidents - 1 });
+      assert.deepEqual(reads, { monitor: 1, incidents: 1 });
+      await show(page);
+      await row(page, 2).waitFor();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page.clock.fastForward(4999);
+      assert.deepEqual(reads, { monitor: 2, incidents: 2 });
+      t.measure('resume', { monitor: reads.monitor - 1, incidents: reads.incidents - 1 });
+      state.failures.add('incidents');
+      await page.clock.fastForward(1);
+      const alert = page.getByRole('main').getByRole('alert').filter({ hasText: 'Fixture unavailable' });
+      await alert.waitFor();
+      await row(page, 2).waitFor();
+      state.failures.clear();
+      await tick();
+      await row(page, 4).waitFor();
+      await alert.waitFor({ state: 'detached' });
+      assert.deepEqual(reads, { monitor: 4, incidents: 4 });
+      t.measure('afterRetry', reads);
+    });
+
+  await scenario('Check all now and live changes still refresh while hidden', 'monitoring',
+    async ({ page, state, reads }) => {
+      await hide(page);
+      await page.getByRole('button', { name: 'Check all now', exact: true }).click();
+      await row(page, 2).waitFor();
+      assert.equal(state.posts, 1);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
+        { detail: { domains: ['monitoring'] } })));
+      await row(page, 3).waitFor();
+      assert.deepEqual(reads, { monitor: 3, incidents: 3 });
+      t.measure('explicitWhileHidden', { posts: state.posts, ...reads });
+    });
+
+  await scenario('Busy polls never overlap; only the return to visible queues a follow-up', 'monitoring',
+    async ({ page, state, reads, tick, release }) => {
+      state.hold = new Set(['monitor', 'incidents']);
+      await tick();
+      await waitFor(() => reads.monitor === 2 && reads.incidents === 2, 5000, 'poll not held');
+      await hide(page);
+      await show(page);
+      await tick();
+      await tick();
+      assert.deepEqual(reads, { monitor: 2, incidents: 2 });
+      state.hold.clear();
+      release();
+      await row(page, 3).waitFor();
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(reads, { monitor: 3, incidents: 3 });
+      t.measure('coalesced', reads);
+    });
+
+  await scenario('Navigation and a live refresh preference replace timers and listeners', 'consoles',
+    async ({ page, reads, changeSeconds, tick }) => {
+      const base = await active(page);
+      assert.deepEqual(base.intervals, [5000, 5000]); // device list + device statuses
+      await nav(page, 'Ping Monitor');
+      await row(page, 1).waitFor();
+      const mounted = await active(page);
+      assert.deepEqual(mounted, { intervals: [5000, 5000, 5000], visibility: base.visibility + 1, focus: base.focus + 1 });
+      await changeSeconds(15);
+      await row(page, 2).waitFor();
+      assert.deepEqual(await active(page), { ...mounted, intervals: [15000, 15000, 15000] });
+      await page.clock.fastForward(14999);
+      assert.equal(reads.monitor, 2);
+      await page.clock.fastForward(1);
+      await row(page, 3).waitFor();
+      await nav(page, 'Consoles');
+      await page.getByRole('heading', { name: 'Remote consoles' }).waitFor();
+      await changeSeconds(5);
+      await tick();
+      assert.deepEqual(await active(page), base);
+      assert.deepEqual(reads, { monitor: 3, incidents: 3 });
+      await nav(page, 'Ping Monitor');
+      await row(page, 4).waitFor();
+      assert.deepEqual(await active(page), mounted);
+      t.measure('registrations', { base, mounted, remounted: await active(page) });
+    });
 
   // Check history: coverage belongs with its polling owner.
 

@@ -3,6 +3,7 @@ import {useAccounts} from "../accounts";
 import { useRemovedServers } from "../removedServers.jsx";
 import { withoutRemovedTargets } from "../api/removedServers.js";
 import { useLiveReload } from "../api/useLiveReload";
+import { pollWhileVisible } from "../api/visiblePolling";
 import { isPlaceholderMonitor } from "../labDisplay.js";
 import { useLabWindow } from "../window/labWindowContext.js";
 import MonitorDetails, { Connections, StatusBadge as Badge, elapsed, lastKnown, monitorRequest as request, when } from "../components/monitoring/MonitorDetails.jsx";
@@ -67,12 +68,22 @@ export default function MonitoringView() {
   const openerRef = useRef(null);
   const searchRef = useRef(null);
   const latestRefresh = useRef(0);
+  const manualReads = useRef(0);
 
   async function refresh(signal) {
-    // Polls and post-save refreshes overlap; only the most recently started one may update the page.
+    // Explicit refreshes may supersede a poll, never the other way round.
+    if (signal && manualReads.current) return;
+    if (!signal) manualReads.current++;
     const id = ++latestRefresh.current;
-    const [next, events] = await Promise.all([request("", "GET", undefined, signal), request("/incidents", "GET", undefined, signal)]);
-    if (!signal?.aborted && id === latestRefresh.current) { setData(next); setIncidents(events); setError(""); }
+    try {
+      const [next, events] = await Promise.all([request("", "GET", undefined, signal), request("/incidents", "GET", undefined, signal)]);
+      if (!signal?.aborted && id === latestRefresh.current) { setData(next); setIncidents(events); setError(""); }
+    } catch (e) {
+      if (!signal) throw e; // Keep the caller's form / action error handling.
+      if (!signal.aborted && id === latestRefresh.current) setError(e.message);
+    } finally {
+      if (!signal) manualReads.current--;
+    }
   }
 
   // A server's monitor (server_key) opens the server window on Activity (the monitor, its settings and its history);
@@ -101,19 +112,7 @@ export default function MonitoringView() {
     }
     panel.querySelector("[data-panel-heading]")?.focus({ preventScroll: true });
   }, [reveal]);
-  useEffect(() => {
-    const controller = new AbortController();
-    let pending = false;
-    async function load() {
-      if (pending) return;
-      pending = true;
-      try { await refresh(controller.signal); }
-      catch (e) { if (!controller.signal.aborted) setError(e.message); }
-      finally { pending = false; }
-    }
-    load(); const timer = setInterval(load, preferences.refresh_seconds * 1000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [preferences.refresh_seconds]);
+  useEffect(() => pollWhileVisible(refresh, preferences.refresh_seconds * 1000), [preferences.refresh_seconds]);
 
   // Live sync: a server moved, swapped, renamed or relabelled anywhere, or a monitor changed, shows here at once (the Rack
   // column follows the rack layout). An open settings form keeps what is typed in it (TargetSettings).
