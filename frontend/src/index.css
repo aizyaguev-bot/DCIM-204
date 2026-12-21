@@ -12,6 +12,25 @@
    --lm-accent-line    #3f6a14   -              the current main tab's top and side edges */
 :root { --lm-text-strong: #fff; --lm-text-muted: #a7a7a7; --lm-surface-hover: #111; --lm-accent: #76b900; --lm-accent-line: #3f6a14; }
 
+/* Stacking scale, lowest first. The tokens are the layers this file sets; the rows in brackets are layers set in JSX
+   (Tailwind classes), window/window.css and lab/manage.css, listed for their place in the order. Equal values tie: the
+   later element in the page is drawn on top.
+   layer                value  used by
+   --lm-z-raised            1  a "+N" chip over its unit slot (manage.css: sticky table headings)
+   --lm-z-sticky           20  the sticky Racks toolbar; a rack's shelves while their "+N" list is open
+   --lm-z-popover          30  the "+N" list (Tailwind z-30: the account menu's click-away layer)
+   --lm-z-menu             40  the account menu (manage.css menus; Tailwind z-40: the outlet menu's click-away layer)
+   [z-[45]]                45  the assistant panel (manage.css: the bulk action bar)
+   [z-50]                  50  dialogs; the outlet menu
+   [z-[55]]                55  lab windows
+   --lm-z-display          60  the lab display and its narrow-screen notice (Tailwind z-[60]: dialogs over a lab window;
+                               window.css lifts .fixed.inset-0.z-50 to 60 while a lab window is open)
+   [z-[65]]                65  the KVM console
+   --lm-z-toast            70  the undo toast (window.css: lab toasts)
+   --lm-z-modal            80  account modals: Add user, Temporary password
+   [z-[1000]]            1000  the sign-in screen */
+:root { --lm-z-raised: 1; --lm-z-sticky: 20; --lm-z-popover: 30; --lm-z-menu: 40; --lm-z-display: 60; --lm-z-toast: 70; --lm-z-modal: 80; }
+
 html, body, #root { height: 100%; }
 
 body {
@@ -38,7 +57,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-menu-anchor { position: relative; flex-shrink: 0; }
 .account-menu-toggle { height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid #333333; background: #161616; color: #fff; border-radius: 2px; font-size: 12px; }
 .account-menu-toggle span { color: #a7a7a7; }
-.account-menu { position: absolute; left: 0; top: 44px; width: 230px; display: flex; flex-direction: column; padding: 6px; background: #222222; border: 1px solid #333333; border-radius: 2px; box-shadow: none; z-index: 40; }
+.account-menu { position: absolute; left: 0; top: 44px; width: 230px; display: flex; flex-direction: column; padding: 6px; background: #222222; border: 1px solid #333333; border-radius: 2px; box-shadow: none; z-index: var(--lm-z-menu); }
 .account-menu > button { height: 36px; padding: 0 10px; font-size: 13px; text-align: left; border-radius: 2px; }
 .account-menu > button:hover { background: #222; }
 .account-page { padding: 24px 16px; width: 100%; max-width: 1000px; }
@@ -48,7 +67,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-card header h2 { color: #fff; font-weight: 700; }
 .account-card header p { color: #a7a7a7; font-size: 12px; margin-top: 2px; }
 .account-card > .account-fields { padding: 16px; }
-.account-modal { position: fixed; inset: 0; z-index: 80; background: #000a; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
+.account-modal { position: fixed; inset: 0; z-index: var(--lm-z-modal); background: #000a; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
 .account-modal .auth-panel { max-height: calc(100vh - 32px); overflow-y: auto; }
 .user-kpis { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; margin-bottom: 20px; }
 .user-kpis > div { padding: 14px 16px; border: 1px solid #333333; border-radius: 2px; background: #161616; }
@@ -258,7 +277,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .is-flash { animation: racks-flash 1.2s ease-out; }
 
 /* toolbar */
-.racks-toolbar { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: 8px; margin: 0 -16px 16px; padding: 10px 16px; background: #0c0c0c; border-bottom: 1px solid #2a2a2a; }
+.racks-toolbar { position: sticky; top: 0; z-index: var(--lm-z-sticky); display: flex; flex-direction: column; gap: 8px; margin: 0 -16px 16px; padding: 10px 16px; background: #0c0c0c; border-bottom: 1px solid #2a2a2a; }
 .racks-toolbar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .racks-toolbar-wrap { flex-wrap: wrap; row-gap: 8px; }
 .racks-search { display: flex; align-items: center; gap: 8px; flex: 0 1 380px; min-width: 0; height: 36px; padding: 0 10px; background: #161616; border: 1px solid #333; border-radius: 2px; color: #a7a7a7; }
@@ -588,7 +607,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* The "+N" chip of a full floor or shelf: small, at the end of the last slot's first line (that line leaves it room),
    so the last slot still shows its unit. */
 .floor-unit[data-more], .shelf-list-item[data-more] { position: relative; }
-.floor-unit[data-more] > .floor-more, .shelf-list-item[data-more] > .floor-more { position: absolute; top: 4px; inset-inline-end: 4px; z-index: 1;
+.floor-unit[data-more] > .floor-more, .shelf-list-item[data-more] > .floor-more { position: absolute; top: 4px; inset-inline-end: 4px; z-index: var(--lm-z-raised);
   height: var(--f-line, 15px); }
 .floor-unit[data-more] > .floor-more > .floor-more-toggle, .shelf-list-item[data-more] > .floor-more > .floor-more-toggle { min-width: 24px; max-width: 44px;
   padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 1; }
@@ -601,7 +620,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .floor-more-toggle:focus-visible { outline: 2px solid #9fe040; outline-offset: 1px; }
 .floor-more-toggle[aria-expanded="true"] { border-color: #38bdf8; }
 .floor-more-toggle[data-match] { outline: 2px solid #9fe040; outline-offset: -2px; }
-.floor-more-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; display: flex; flex-direction: column; gap: 4px; width: max(100%, 260px); max-width: min(360px, 90vw);
+.floor-more-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--lm-z-popover); display: flex; flex-direction: column; gap: 4px; width: max(100%, 260px); max-width: min(360px, 90vw);
   max-height: 320px; padding: 6px; overflow-y: auto; border: 1px solid #52525b; border-radius: 8px; background: #18181b; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); --f-line: 15px; --f-row1: 32px; --f-row2: 16px; }
 .floor-more-list[hidden] { display: none; }
 .floor-more-item { display: flex; flex: 0 0 auto; min-width: 0; height: calc(3 * var(--f-line) + 8px); }
@@ -609,7 +628,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .floor-more-item:has(> .server-cell[data-variant="floor"]), .floor-more-item:has(> .unit-sortable) { height: calc(var(--f-row1) + var(--f-row2) + 10px); }
 .floor-more-item > .unit-sortable > .server-cell { height: 100%; }
 /* An open "+N" list is drawn over the cards below it. */
-.rack-shelves:has(.floor-more[data-open]) { position: relative; z-index: 20; }
+.rack-shelves:has(.floor-more[data-open]) { position: relative; z-index: var(--lm-z-sticky); }
 /* A card without a reading keeps the load bar's place, so the floors of the cards in a grid row line up. */
 .rack-load-none { background: transparent; }
 
@@ -836,7 +855,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .detail-item-id-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: "JetBrains Mono", Consolas, monospace; color: #e4e4e7; }
 
 /* toast and Edit banner */
-.toast-region { position: fixed; left: 50%; bottom: 16px; z-index: 70; width: min(480px, calc(100vw - 32px)); transform: translateX(-50%); pointer-events: none; }
+.toast-region { position: fixed; left: 50%; bottom: 16px; z-index: var(--lm-z-toast); width: min(480px, calc(100vw - 32px)); transform: translateX(-50%); pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #4b4b4b; border-left: 3px solid #76b900; border-radius: 2px; background: #222; color: #fff; font-size: 13px; box-shadow: 0 8px 24px #000a; pointer-events: auto; }
 .toast[data-tone="error"] { border-left-color: #fe3f3f; }
 .toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -927,7 +946,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .lab-display {
   --ld-bg: #000000; --ld-panel: #111111; --ld-card: #181818; --ld-line: #2e2e2e;
   --ld-text: #ffffff; --ld-muted: #b3b3b3; --ld-ok: #5ab4ff; --ld-warn: #ffb52e; --ld-alarm: #ff4f4f; --ld-maint: #c9a7ff; --ld-idle: #a7a7a7;
-  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; gap: .7em;
+  position: fixed; inset: 0; z-index: var(--lm-z-display); display: flex; flex-direction: column; gap: .7em;
   /* Burn-in care: the page moves the layout by --ld-shift-x / -y (0-4 px, every 5 min) inside a constant total padding. */
   padding: calc(.8em + var(--ld-shift-y, 0px)) calc(1.1em + 4px - var(--ld-shift-x, 0px)) calc(.7em + 4px - var(--ld-shift-y, 0px)) calc(1.1em + var(--ld-shift-x, 0px));
   overflow: hidden; background: var(--ld-bg); color: var(--ld-text); line-height: 1.2; font-variant-numeric: tabular-nums;
@@ -1094,7 +1113,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .ld-strip li span { min-width: 0; font-size: 2em; color: var(--ld-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ld-inuse li span { color: var(--ld-muted); }
 /* phones, small windows and portrait screens get a notice instead of the TV layout */
-.lab-display-narrow { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: #000; color: #fff; text-align: center; }
+.lab-display-narrow { position: fixed; inset: 0; z-index: var(--lm-z-display); display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: #000; color: #fff; text-align: center; }
 .lab-display-narrow p { max-width: 26em; font-size: 20px; font-weight: 700; line-height: 1.45; }
 .lab-display-narrow a { color: #5ab4ff; text-decoration: underline; }
 /* the sign-in box over the lab display: TV scale, readable from the door */

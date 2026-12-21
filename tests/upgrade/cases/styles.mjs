@@ -862,4 +862,78 @@ export default async function styles(t) {
     for (const [token, pixels] of Object.entries(seen)) assert.ok(pixels > 0, `${token} is drawn`);
     assert.equal(back, 0);
   });
+
+  // ── 2.3d: stacking scale ──────────────────────────────────────────────────────────────────────────────────────────
+  const STACK_TOKENS = { '--lm-z-raised': '1', '--lm-z-sticky': '20', '--lm-z-popover': '30', '--lm-z-menu': '40', '--lm-z-display': '60', '--lm-z-toast': '70', '--lm-z-modal': '80' };
+  // One probe per layer index.css sets, with its z-index today.
+  const LAYERS = {
+    'account menu': ['<div data-probe="account menu" class="account-menu"></div>', '40'],
+    'account modal': ['<div data-probe="account modal" class="account-modal"></div>', '80'],
+    'racks toolbar': ['<div data-probe="racks toolbar" class="racks-toolbar"></div>', '20'],
+    '+N chip': ['<div class="floor-unit" data-more><div data-probe="+N chip" class="floor-more"></div></div>', '1'],
+    '+N list': ['<div data-probe="+N list" class="floor-more-list"></div>', '30'],
+    'shelves with an open +N list': ['<div data-probe="shelves with an open +N list" class="rack-shelves"><div class="floor-more" data-open></div></div>', '20'],
+    'toast region': ['<div data-probe="toast region" class="toast-region"></div>', '70'],
+    'lab display': ['<div data-probe="lab display" class="lab-display"></div>', '60'],
+    'lab display notice': ['<div data-probe="lab display notice" class="lab-display-narrow"></div>', '60'],
+  };
+
+  await t.check('2.3d: the stacking tokens are declared with today\'s values, documented, and every z-index in index.css uses one', async () => {
+    const { table, declared } = tokenBlock(sourceOf(afterTree), /--lm-z-/);
+    assert.deepEqual(declared, STACK_TOKENS, ':root');
+    assert.deepEqual(table, STACK_TOKENS, 'the comment table');
+    const zIndexes = text => pages.after.evaluate(source => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(source);
+      const out = [];
+      const walk = (rules, context) => {
+        for (const rule of rules) {
+          if (rule instanceof CSSStyleRule && rule.style.getPropertyValue('z-index')) out.push([`${context}${rule.selectorText}`, rule.style.getPropertyValue('z-index')]);
+          else if (rule.cssRules && !(rule instanceof CSSKeyframesRule)) walk(rule.cssRules, `@${rule.conditionText ?? ''} `);
+        }
+      };
+      walk(sheet.cssRules, '');
+      return out;
+    }, text);
+    const [was, is] = await Promise.all([zIndexes(sourceOf(beforeTree)), zIndexes(sourceOf(afterTree))]);
+    t.measure('2.3d z-index declarations in index.css: before → after', Object.fromEntries(is.map(([selector, value], i) => [selector, `${was[i]?.[1]} → ${value}`])));
+    assert.deepEqual(is.map(([selector]) => selector), was.map(([selector]) => selector), 'the same rules set a z-index');
+    for (const [i, [selector, value]] of is.entries()) {
+      const token = /^var\((--lm-z-[a-z]+)\)$/.exec(value)?.[1];
+      assert.ok(token in STACK_TOKENS, `${selector}: ${value} is a stacking token`);
+      assert.equal(STACK_TOKENS[token], was[i][1], `${selector}: ${token} is the value it had`);
+    }
+  });
+
+  await t.check('2.3d: every layer index.css sets has the same computed style and z-index in both builds', async () => {
+    const html = Object.values(LAYERS).map(([markup]) => markup).join('');
+    const read = {};
+    for (const side of ['before', 'after']) {
+      await pages[side].setViewportSize({ width: 1440, height: HEIGHT });
+      await visit(pages[side], '/?tab=dashboard', page => page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor());
+      read[side] = await pages[side].evaluate(probeStyles, html);
+    }
+    for (const [layer, [, z]] of Object.entries(LAYERS)) {
+      const differing = Object.keys(read.before[layer]).filter(name => read.before[layer][name] !== read.after[layer][name]);
+      assert.deepEqual(differing, [], `${layer}: every computed property is the same`);
+      assert.equal(read.after[layer]['z-index'], z, `${layer}: z-index`);
+    }
+    t.measure('2.3d computed z-index per layer', Object.fromEntries(Object.keys(LAYERS).map(layer => [layer, read.after[layer]['z-index']])));
+  });
+
+  await t.check('2.3d: the account menu is on top because of its token (--lm-z-menu: 0 puts its click-away layer over it)', async () => {
+    const page = pages.after;
+    await page.bringToFront();
+    await page.setViewportSize({ width: 1440, height: HEIGHT });
+    await STATES.find(state => state.name === 'account-menu').open(page);
+    const on = await page.evaluate(hitTest, ['.account-menu']);
+    await page.evaluate(() => document.documentElement.style.setProperty('--lm-z-menu', '0'));
+    const lowered = await page.evaluate(hitTest, ['.account-menu']);
+    await page.evaluate(() => document.documentElement.style.removeProperty('--lm-z-menu'));
+    const restored = await page.evaluate(hitTest, ['.account-menu']);
+    t.measure('2.3d sensitivity: what is on top of the account menu', { token: on.hit, '--lm-z-menu: 0': lowered.hit, restored: restored.hit });
+    assert.equal(on.inside, true);
+    assert.equal(lowered.inside, false, 'with the token at 0 the menu is under its click-away layer');
+    assert.equal(restored.inside, true);
+  });
 }
