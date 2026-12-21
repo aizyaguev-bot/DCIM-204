@@ -445,19 +445,23 @@ function LabManagerApp() {
   const refreshRackItems = useRef(null);   // the dashboard's storage cards: reload their units now (live sync)
   useEffect(() => {
     if (mainTab !== "dashboard" || inventoryRacks.length === 0) return;
-    let active = true;
-    const refresh = async () => {
+    let latest = 0, pending = false;
+    const refresh = async signal => {
+      if (signal && pending) return; // A live inventory change can supersede a poll.
+      const id = ++latest;
+      pending = true;
       try {
         const items = await loadRackItems();
-        if (active) { setRackItems(items); setRackItemsError(""); }
+        if (id === latest) { setRackItems(items); setRackItemsError(""); }
       } catch (error) {
-        if (active) { setRackItems(null); setRackItemsError(error.message); }
+        if (id === latest) { setRackItems(null); setRackItemsError(error.message); }
+      } finally {
+        if (id === latest) pending = false;
       }
     };
-    refresh();
     refreshRackItems.current = refresh;
-    const timer = setInterval(refresh, preferences.refresh_seconds * 1000);
-    return () => { active = false; clearInterval(timer); if (refreshRackItems.current === refresh) refreshRackItems.current = null; };
+    const stop = pollWhileVisible(refresh, preferences.refresh_seconds * 1000);
+    return () => { latest++; stop(); if (refreshRackItems.current === refresh) refreshRackItems.current = null; };
   }, [mainTab, inventoryRacks, preferences.refresh_seconds]);
 
   // Live sync (the owner's rule, 2026-11-10): a change saved anywhere (another browser, the 3D twin, Locations, Scan &

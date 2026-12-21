@@ -347,7 +347,52 @@ export default async function visibility(t) {
       t.measure('slowDevice', reads);
     });
 
-  // Dashboard storage: coverage belongs with its polling owner.
+  await scenario('Dashboard storage pauses, receives live changes and drops old reads on navigation', 'dashboard',
+    async ({ page, state, reads, changeSeconds, tick, release }) => {
+      const card = page.locator('[data-inventory-rack="Storage shelf"]');
+      const item = n => card.getByText(`Spare ${n}`, { exact: true }).waitFor();
+      await item(1);
+      const mounted = await active(page);
+      assert.deepEqual(mounted.intervals, [5000, 5000, 5000]);
+      await hide(page);
+      for (let i = 0; i < 3; i++) await tick();
+      const hidden = reads.storage - 1;
+      assert.equal(hidden, 0);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
+        { detail: { domains: ['inventory'] } })));
+      await item(2);
+      await show(page);
+      await item(3);
+      const resume = reads.storage - 2;
+      assert.equal(resume, 1);
+      state.failures.add('storage');
+      await tick();
+      await card.getByRole('alert').waitFor();
+      state.failures.clear();
+      await tick();
+      await item(5);
+      await changeSeconds(15);
+      await item(6);
+      assert.deepEqual(await active(page), { ...mounted, intervals: [15000, 15000, 15000] });
+      state.hold.add('storage');
+      await tick();
+      await waitFor(() => reads.storage === 7, 5000, 'storage poll not held');
+      await nav(page, 'Consoles');
+      await card.waitFor({ state: 'detached' });
+      await tick();
+      const away = await active(page);
+      assert.deepEqual(away, { intervals: [15000, 15000], visibility: mounted.visibility - 1, focus: mounted.focus - 1 });
+      assert.equal(reads.storage, 7);
+      state.hold.clear();
+      await nav(page, 'Dashboard');
+      await item(8);
+      release();
+      assert.equal(await (await state.held.response()).finished(), null);
+      await page.clock.runFor(100);
+      assert.equal(await card.getByText('Spare 8', { exact: true }).count(), 1);
+      assert.deepEqual(await active(page), { ...mounted, intervals: [15000, 15000, 15000] });
+      t.measure('storage', { hidden, resume, mounted, away, total: reads.storage });
+    });
 
   await scenario('Visible wall display stays live across two 15-second cycles', 'display',
     async ({ page, reads }) => {
