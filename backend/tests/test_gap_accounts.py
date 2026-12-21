@@ -117,6 +117,8 @@ CONVERSATION = "0123456789abcdef" * 2
 PUBLIC = "Public"
 ROUTE_ROLES = {
     "GET /api/version": PUBLIC, "GET /api/auth/status": PUBLIC, "POST /api/auth/login": PUBLIC, "POST /api/auth/register": PUBLIC,
+    # Liveness probe: only the literal GET (accounts.is_health_read), before any session handling.
+    "GET /api/health": PUBLIC,
     # Own account: every signed-in role.
     "POST /api/auth/logout": "Viewer", "GET /api/me": "Viewer", "PUT /api/me": "Viewer", "PUT /api/me/password": "Viewer",
     "PUT /api/me/preferences": "Viewer",
@@ -222,7 +224,8 @@ def main_api_routes():
 def test_every_api_route_in_main_has_its_reviewed_role():
     def effective(method, template):
         path = concrete(template).rstrip("/")   # as the middleware sees it
-        if path in accounts.PUBLIC or (method == "GET" and path == "/api/version"):
+        probe = {"type": "http", "method": method, "path": path, "raw_path": path.encode()}
+        if path in accounts.PUBLIC or (method == "GET" and path == "/api/version") or accounts.is_health_read(probe):
             return PUBLIC
         return accounts.required_role(path, "GET" if method == "WEBSOCKET" else method)
 
