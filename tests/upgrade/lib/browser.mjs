@@ -72,8 +72,8 @@ export async function launchIsolated(t, {
   const browser = engine === 'firefox'
     ? await firefox.launch({ headless: true, ...launchOptions, firefoxUserPrefs: { ...FIREFOX_ISOLATION, ...launchOptions.firefoxUserPrefs } })
     : await chromium.launch({
-      headless: true, channel: engine === 'chromium' ? undefined : engine,
-      args: [...CHROMIUM_ISOLATION, ...(launchOptions.args ?? [])], ...launchOptions,
+      headless: true, channel: engine === 'chromium' ? undefined : engine, ...launchOptions,
+      args: [...CHROMIUM_ISOLATION, ...(launchOptions.args ?? [])],
     });
   t.defer(() => browser.close());
   const context = await browser.newContext({ viewport, serviceWorkers: 'block', ...contextOptions });
