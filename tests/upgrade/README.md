@@ -11,9 +11,21 @@ npm --prefix tests/upgrade ci
 npx --prefix tests/upgrade playwright install firefox   # second engine; Microsoft Edge is the system browser
 python -m venv .venv
 .venv/Scripts/python -m pip install -r backend/requirements.txt -r backend/requirements-test.txt   # .venv/bin/python on Linux
+.venv/Scripts/python tests/upgrade/edge/provision.py   # nginx for the transport case (below)
 ```
 
 `VERIFY_PYTHON` may point at another virtualenv with the same pinned requirements.
+
+## Edge fixture (transport case)
+
+`edge/provision.py` downloads the pinned OpenResty win64 zip (`edge/openresty.json`: version and SHA-256) once into
+`%LOCALAPPDATA%\dcim-verify`; each run checks the SHA-256 again and extracts nginx into the case's temporary folder.
+On Linux it uses nginx from PATH. A missing binary is a missing fixture. The case renders `deploy/edge` with
+`scripts/edge-config.py` (loopback values, the name `lab-manager.test`, ports 47900-47949), signs a temporary test CA
+(`edge/pki.py`, Python `cryptography`; the CA key is never written), and runs it in front of `edge/stub.mjs` and the
+isolated preview. Firefox trusts that CA through an enterprise policy (`PLAYWRIGHT_FIREFOX_POLICIES_JSON`) and maps the
+name with `network.dns.localDomains`; certificate checks stay on everywhere. Cleanup runs `nginx -s stop`, kills the
+process tree and fails the case if an nginx process or a listener on the fixture ports is left.
 
 ## Isolation
 

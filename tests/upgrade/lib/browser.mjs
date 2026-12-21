@@ -59,6 +59,7 @@ function loopbackOrigin(value) {
  * allowWrites: optional regexes for "METHOD /path" lines; any other write is aborted and recorded.
  * expectConsole: regexes for console/page errors the case provokes on purpose.
  * onDialog: handler for native dialogs; without it a native dialog is dismissed and recorded.
+ * launchOptions.firefoxUserPrefs are added to the Firefox isolation prefs (a case may name its loopback fixture host).
  */
 export async function launchIsolated(t, {
   engine = 'msedge', origin, allowOrigins = [], viewport = { width: 1440, height: 1000 },
@@ -69,7 +70,7 @@ export async function launchIsolated(t, {
   const allowed = new Set([origin, ...allowOrigins].map(loopbackOrigin));
   const { chromium, firefox } = playwright();
   const browser = engine === 'firefox'
-    ? await firefox.launch({ headless: true, firefoxUserPrefs: FIREFOX_ISOLATION, ...launchOptions })
+    ? await firefox.launch({ headless: true, ...launchOptions, firefoxUserPrefs: { ...FIREFOX_ISOLATION, ...launchOptions.firefoxUserPrefs } })
     : await chromium.launch({
       headless: true, channel: engine === 'chromium' ? undefined : engine,
       args: [...CHROMIUM_ISOLATION, ...(launchOptions.args ?? [])], ...launchOptions,

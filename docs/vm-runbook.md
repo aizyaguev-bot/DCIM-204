@@ -4,6 +4,8 @@ Run these commands on `yokbvdiprd955` as `aizyaguev`, from `~/DCIM-204`, with th
 
 `<COMMIT>` is the full 40-character SHA of the reviewed revision being installed. The site stays `http://ftlab.nvidia.com:8000/`.
 
+Moving the site behind the HTTPS edge (nginx on 443, port 8000 only redirecting) is a separate planned cutover: [docs/https-edge.md](https-edge.md).
+
 ## 1. Pre-checks
 
 The installed tree may not contain `scripts/lab-service.py` yet, so the pre-check uses the copy pinned to `<COMMIT>`:

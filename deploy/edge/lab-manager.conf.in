@@ -1,0 +1,89 @@
+# Lab Manager HTTPS edge (http context): one canonical origin, https://{{canonical}}/, in front of the private
+# upstream http://127.0.0.1:{{upstream_port}} (uvicorn with --proxy-headers --forwarded-allow-ips 127.0.0.1).
+# Rendered by scripts/edge-config.py from deploy/edge/lab-manager.conf.in. See docs/https-edge.md.
+#
+# Every other address only redirects (308, method and body kept) to that fixed origin, never to $host, and is never
+# proxied: no request sent over plain HTTP, to an IP literal or to another name reaches the app.
+
+server_tokens off;
+
+# Request headers as large as uvicorn accepts (h11: 16 KiB), and header names with underscores kept, as the app sees
+# them today. The edge itself sets every forwarding header the upstream trusts (lab-manager-proxy.conf).
+large_client_header_buffers 4 16k;
+underscores_in_headers on;
+
+client_body_temp_path {{prefix}}/client_body_temp;
+proxy_temp_path {{prefix}}/proxy_temp;
+fastcgi_temp_path {{prefix}}/fastcgi_temp;
+uwsgi_temp_path {{prefix}}/uwsgi_temp;
+scgi_temp_path {{prefix}}/scgi_temp;
+
+# No query strings, cookies, credentials or referrers in the log; upstream=- marks a request the app never saw.
+log_format lab_manager_edge '$remote_addr [$time_iso8601] $server_port "$request_method $uri" $status '
+                            '$body_bytes_sent $request_time upstream=$upstream_addr/$upstream_status';
+access_log {{log_dir}}/access.log lab_manager_edge;
+
+# One internal-CA certificate (SAN DNS:{{server_name}}) for every TLS listener.
+ssl_certificate {{cert}};
+ssl_certificate_key {{key}};
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+ssl_prefer_server_ciphers off;
+ssl_session_cache shared:lab_manager_tls:10m;
+ssl_session_timeout 1d;
+ssl_session_tickets off;
+
+map $http_upgrade $lab_manager_connection {
+    default upgrade;
+    ''      close;
+}
+
+#if http_port
+# Port {{http_port}}: plain HTTP, redirect only.
+server {
+    listen {{addr}}:{{http_port}} default_server;
+    server_name _;
+    return 308 https://{{canonical}}$request_uri;
+}
+#endif
+
+#if legacy_port
+# Port {{legacy_port}}, the old http://{{server_name}}:{{legacy_port}}/ address. It speaks TLS with the same certificate,
+# because a browser that cached HSTS upgrades http://{{server_name}}:{{legacy_port}}/ to https:// on the same port; a
+# plain HTTP request to this TLS port is nginx error 497, answered with the same redirect. (Left out only for the
+# front door staged before the cutover, while the old backend still holds this port.)
+server {
+    listen {{addr}}:{{legacy_port}} ssl default_server;
+    server_name _;
+    error_page 497 =308 https://{{canonical}}$request_uri;
+    return 308 https://{{canonical}}$request_uri;
+}
+#endif
+
+# Port {{https_port}} for any other Host or SNI (IP literals, short names, aliases): redirect only.
+server {
+    listen {{addr}}:{{https_port}} ssl default_server;
+    server_name _;
+    error_page 497 =308 https://{{canonical}}$request_uri;
+    return 308 https://{{canonical}}$request_uri;
+}
+
+# The canonical origin: the only server that reaches the app.
+server {
+    listen {{addr}}:{{https_port}} ssl;
+    server_name {{server_name}};
+    error_page 497 =308 https://{{canonical}}$request_uri;
+
+    # No request body limit (uvicorn has none today).
+    client_max_body_size 0;
+    # Redirects from the app keep the Location it sent (relative ones stay relative).
+    absolute_redirect off;
+
+    # Every location of this server includes lab-manager-headers.conf (HSTS stage, later the security headers) and
+    # lab-manager-proxy.conf. Fingerprinted /assets/ files get their own location here (compression and immutable
+    # caching), with both includes.
+    location / {
+        include lab-manager-headers.conf;
+        include lab-manager-proxy.conf;
+    }
+}

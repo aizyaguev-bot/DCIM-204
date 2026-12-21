@@ -1,0 +1,44 @@
+# Lab Manager HTTPS edge: how the canonical origin reaches the private upstream. Included in every location of the
+# canonical server. Rendered by scripts/edge-config.py from deploy/edge/lab-manager-proxy.conf.in.
+
+# No URI part: the request line (path and query string) passes exactly as the client sent it.
+proxy_pass http://127.0.0.1:{{upstream_port}};
+proxy_http_version 1.1;
+
+# The app's CSRF check compares the browser's Origin with this Host (port included) and scheme, and its sign-in and
+# password throttles count per client address: keep the Host exactly as sent, say https, and give the peer address,
+# replacing anything a client sent in these headers.
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-Proto https;
+proxy_set_header X-Forwarded-For $remote_addr;
+# The edge is the only source of forwarding information.
+proxy_set_header Forwarded "";
+proxy_set_header X-Forwarded-Host "";
+proxy_set_header X-Forwarded-Port "";
+proxy_set_header X-Real-IP "";
+
+# WebSockets: browser SSH terminal and KVM consoles.
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection $lab_manager_connection;
+
+# Bytes pass as they arrive in both directions, as with uvicorn alone: nothing is spooled to disk or held back, and
+# streamed or slow answers (assistant, PDU reads) reach the browser as the app writes them.
+proxy_buffering off;
+proxy_request_buffering off;
+# Room for large upstream response headers (default: one memory page, too small for some KVM proxy answers);
+# proxy_buffers grows with it because nginx requires it (they are not used while buffering is off).
+proxy_buffer_size 16k;
+proxy_buffers 8 16k;
+
+# The app ends its own long-lived work (SSH: idle 1800 s and at most 3600 s by default, both configurable; assistant
+# up to 600 s; PDU reads about 45 s; KVM consoles while in use). The edge must never be what cuts them, so its
+# inactivity limits are a day; they only clear connections that are dead.
+proxy_connect_timeout 10s;
+proxy_read_timeout 1d;
+proxy_send_timeout 1d;
+send_timeout 1d;
+
+# One attempt per request: never replay a request (power actions are not idempotent).
+proxy_next_upstream off;
+# Location headers that name the upstream address become relative; the app's own redirects are left as sent.
+proxy_redirect default;
