@@ -1,11 +1,12 @@
 // Step 0.2 "Compress and cache the right assets": gzip and immutable caching for fingerprinted /assets/ files only,
 // retained files of earlier releases served first (scripts/edge-assets.py), everything else as before. The production
 // templates (deploy/edge) run with loopback values in front of the isolated app and a stub upstream; every HTTPS
-// client validates the test CA for lab-manager.test. Ports 47900-47949.
+// client validates the test CA for lab-manager.test. Release A is v2.47.1 as the VM serves it (its committed bundle and
+// backend, exact blobs from git); release B is this checkout (backend, frontend built from source). Ports 47900-47949.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
@@ -13,6 +14,7 @@ import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend, describeBuild } from '../lib/build.mjs';
 import { ROOT, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, pythonPath, startPreview } from '../lib/preview.mjs';
+import { RELEASE_V2_47_1, extractRelease } from '../lib/release.mjs';
 import {
   EDGE_NAME, NULL_DEVICE, curl, deferFinalSweep, edgeAssets, edgeTmp, findCurl, logCount, makePki,
   nginxBinary, renderEdge, request, servedBy, startEdge, validate, withMeasurementListener, writeArtifact,
@@ -28,7 +30,23 @@ const BASELINE = { 'index-Otr-UkS9.js': 1_322_212, 'index-HWePCS1b.css': 151_075
 const GZIP_BUDGET = 480_000;
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const HTML_POLICY = 'no-cache, no-store, must-revalidate';
-const ACCEPTED_REVISION = '09b3334';   // step 0.1, the edge before these asset rules
+const ACCEPTED_REVISION = '09cf8db';   // step 0.1 on this branch, the edge before these asset rules
+
+// Content types of /assets/ files by extension: the edge's types block for retained files, with charset=utf-8 where
+// its charset_types adds it; the app (the fallback) adds a charset to text types only.
+const TYPES = { js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', json: 'application/json',
+  map: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  avif: 'image/avif', ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', wasm: 'application/wasm' };
+const EDGE_CHARSET = new Set(['text/css', 'text/javascript', 'application/json', 'image/svg+xml']);
+// Retained files with these extensions get a level-9 .gz from edge-assets.py (served by gzip_static).
+const COMPRESSIBLE = /\.(js|mjs|css|map|json|svg)$/;
+
+function expectedType(uri, via) {
+  const type = TYPES[uri.split('.').pop()];
+  assert.ok(type, `${uri}: an asset type the edge does not declare`);
+  const charset = via === '-/-' ? EDGE_CHARSET.has(type) : type.startsWith('text/');
+  return charset ? `${type}; charset=utf-8` : type;
+}
 
 const secure = port => `https://${EDGE_NAME}:${port}`;
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -46,26 +64,6 @@ function withDb(file, fn) {
 
 function decoded(response) {
   return response.headers['content-encoding'] === 'gzip' ? gunzipSync(response.body) : response.body;
-}
-
-/** A second release: every asset renamed to a new fingerprint and changed, with all references rewritten. */
-function releaseB(t, build) {
-  const dir = path.join(edgeTmp(t), 'dist-b');
-  cpSync(build.dir, dir, { recursive: true });
-  const assets = path.join(dir, 'assets');
-  const names = readdirSync(assets);
-  const renamed = Object.fromEntries(names.map(name => {
-    const [, stem, ext] = name.match(/^(.*)-[A-Za-z0-9_-]{8}(\.[a-z0-9]+)$/);
-    return [name, `${stem}-${createHash('sha256').update(`release-b:${name}`).digest('base64url').slice(0, 8)}${ext}`];
-  }));
-  const rewrite = text => Object.entries(renamed).reduce((out, [from, to]) => out.replaceAll(from, to), text);
-  for (const name of names) {
-    const marker = name.endsWith('.css') ? '\n/* fixture release B */\n' : '\n// fixture release B\n';
-    writeFileSync(path.join(assets, renamed[name]), rewrite(readFileSync(path.join(assets, name), 'utf8')) + marker);
-    rmSync(path.join(assets, name));
-  }
-  writeFileSync(path.join(dir, 'index.html'), rewrite(readFileSync(path.join(dir, 'index.html'), 'utf8')));
-  return { ...describeBuild(dir), renamed };
 }
 
 /** deploy/edge and scripts/edge-config.py as accepted in step 0.1, for the rollback check. */
@@ -90,11 +88,16 @@ export default async function (t) {
   const ca = pki.caPem;
   const curlTool = findCurl();
   const retained = path.join(edgeTmp(t), 'retained');
-  const build = buildFrontend(t);
+  // Release A: v2.47.1's committed frontend/dist and backend; extractRelease checks every asset against its git blob.
+  const releaseA = extractRelease(RELEASE_V2_47_1, path.join(edgeTmp(t), 'release-a'));
+  const build = describeBuild(releaseA.dist);
   const ASSET = build.entry;
   const files = Object.fromEntries(build.files.map(file => [file.path, readFileSync(path.join(build.dir, file.path))]));
   const lazy = build.files.map(file => file.path).filter(name => /\/SshTerminal-[^/]+\.(js|css)$/.test(name));
-  t.measure('build', build.files.map(file => `${file.path} ${file.bytes} B (gzip -9: ${file.gzip9} B)`));
+  t.measure('release_a', build.files.map(file => `${file.path} ${file.bytes} B (gzip -9: ${file.gzip9} B)`));
+  const buildB = buildFrontend(t);
+  const filesB = Object.fromEntries(buildB.files.map(file => [file.path, readFileSync(path.join(buildB.dir, file.path))]));
+  t.measure('release_b', buildB.files.map(file => `${file.path} ${file.bytes} B`));
 
   const stubConf = renderEdge(t, { label: 'edge-stub', ...STUB_EDGE, upstreamPort: STUB_PORT, pki });
   const appConf = withMeasurementListener(renderEdge(t, { label: 'edge-app', ...APP_EDGE, upstreamPort: APP_PORT, pki, assetsRoot: retained }), MEASURE_PORT);
@@ -113,14 +116,20 @@ export default async function (t) {
     assert.match(readFileSync(appConf.conf, 'utf8'), /include fixture-measurement\.conf;/);
   });
 
-  await t.check('the baseline build is the committed front end: index-Otr-UkS9.js 1,322,212 B and index-HWePCS1b.css 151,075 B (1,473,287 B)', async () => {
-    for (const [name, bytes] of Object.entries(BASELINE)) assert.equal(files[`/assets/${name}`]?.length, bytes, name);
+  await t.check('the baseline is v2.47.1\'s committed bundle from git (exact blobs): index-Otr-UkS9.js 1,322,212 B and index-HWePCS1b.css 151,075 B (1,473,287 B)', async () => {
+    for (const [name, bytes] of Object.entries(BASELINE)) {
+      const blob = spawnSync('git', ['cat-file', 'blob', `${RELEASE_V2_47_1}:frontend/dist/assets/${name}`], { cwd: ROOT, timeout: 30_000, maxBuffer: 64 << 20 });
+      assert.equal(blob.status, 0, String(blob.stderr));
+      assert.ok(blob.stdout.equals(files[`/assets/${name}`]), `${name}: the git blob's bytes`);
+      assert.equal(files[`/assets/${name}`].length, bytes, name);
+    }
     assert.equal(ASSET, '/assets/index-Otr-UkS9.js');
+    assert.ok(!filesB[ASSET], 'release B is another build');
   });
 
   const stub = await startStub(t, { port: STUB_PORT });
   const stubEdge = await startEdge(t, nginx, stubConf);
-  let preview = await startPreview(t, { port: APP_PORT, accounts: true, dist: build.dir });
+  let preview = await startPreview(t, { port: APP_PORT, accounts: true, dist: releaseA.dist, root: releaseA.root, label: 'preview-release-a' });
   const dataDir = await waitFor(() => readFileSync(preview.logFile, 'utf8').match(/^ISOLATED_PREVIEW_DATA=(.+)$/m)?.[1].trim(), 15_000, 'no preview data folder');
   const appEdge = await startEdge(t, nginx, appConf);
   validator.stub = validate(nginx, stubEdge).output;
@@ -135,11 +144,12 @@ export default async function (t) {
   };
   const gzipTotals = {};
 
-  const assertAsset = (response, original, label, { encoded = true } = {}) => {
+  // A gzip request: compressible files are encoded (their .gz when retained, the on-the-fly filter from the app).
+  const assertAsset = (response, original, { uri, via, label = uri, encoded = COMPRESSIBLE.test(uri) }) => {
     assert.equal(response.status, 200, `${label}: ${response.status}`);
     assert.equal(response.headers['cache-control'], IMMUTABLE, `${label}: Cache-Control`);
-    assert.match(response.headers.vary ?? '', /Accept-Encoding/i, `${label}: Vary`);
-    assert.match(response.headers['content-type'], /\.css\b/.test(label) ? /^text\/css; charset=utf-8$/ : /^text\/javascript; charset=utf-8$/, `${label}: Content-Type`);
+    if (COMPRESSIBLE.test(uri)) assert.match(response.headers.vary ?? '', /Accept-Encoding/i, `${label}: Vary`);
+    assert.equal(response.headers['content-type'], expectedType(uri, via), `${label}: Content-Type`);
     assert.equal(response.headers['content-encoding'], encoded ? 'gzip' : undefined, `${label}: Content-Encoding`);
     assert.ok(decoded(response).equals(original), `${label}: the decoded bytes are the file`);
     assert.equal(response.headers['set-cookie'], undefined);
@@ -148,8 +158,9 @@ export default async function (t) {
   await t.check('before any sync, fingerprinted files come from the app with on-the-fly gzip that decodes exactly, Vary, the right types and immutable caching', async () => {
     let total = 0;
     for (const name of Object.keys(BASELINE)) {
-      const { response, via } = await fetchAsset(EDGE, `/assets/${name}`, gzip);
-      assertAsset(response, files[`/assets/${name}`], name);
+      const uri = `/assets/${name}`;
+      const { response, via } = await fetchAsset(EDGE, uri, gzip);
+      assertAsset(response, files[uri], { uri, via });
       assert.equal(via, `127.0.0.1:${APP_PORT}/200`, 'served by the app');
       total += response.body.length;
     }
@@ -170,12 +181,12 @@ export default async function (t) {
     for (const name of Object.keys(BASELINE)) {
       const uri = `/assets/${name}`;
       const { response, via } = await fetchAsset(EDGE, uri, gzip);
-      assertAsset(response, files[uri], name);
+      assertAsset(response, files[uri], { uri, via });
       assert.equal(via, '-/-', 'served from the retained copy');
       assert.equal(Number(response.headers['content-length']), response.body.length);
       total += response.body.length;
       const identity = await fetchAsset(EDGE, uri);
-      assertAsset(identity.response, files[uri], `${name} (identity)`, { encoded: false });
+      assertAsset(identity.response, files[uri], { uri, via: identity.via, label: `${name} (identity)`, encoded: false });
       assert.equal(Number(identity.response.headers['content-length']), BASELINE[name]);
       const again = await request(`${EDGE}${uri}`, { ca, headers: { ...gzip, 'if-none-match': response.headers.etag } });
       assert.deepEqual([again.status, again.headers['cache-control'], again.body.length], [304, IMMUTABLE, 0], `${name}: 304`);
@@ -189,7 +200,7 @@ export default async function (t) {
     assert.equal(lazy.length, 2, `lazy chunks: ${lazy}`);
     for (const uri of lazy) {
       const { response, via } = await fetchAsset(EDGE, uri, gzip);
-      assertAsset(response, files[uri], uri);
+      assertAsset(response, files[uri], { uri, via });
       assert.equal(via, '-/-');
     }
   });
@@ -287,25 +298,29 @@ export default async function (t) {
     }
   });
 
-  const buildB = releaseB(t, build);
-  const filesB = Object.fromEntries(buildB.files.map(file => [file.path, readFileSync(path.join(buildB.dir, file.path))]));
-  await t.check('after a release switch (app on release B, sync B) release A\'s entry and lazy chunk are still served from the retained copy while the app itself no longer has them; B is served too', async () => {
+  await t.check('after a release switch (app on release B = this checkout, sync B) release A\'s entry and lazy chunks are still served from the retained copy, the ones B no longer has included; every B file is served with its type', async () => {
     await preview.stop();
     preview = await startPreview(t, { port: APP_PORT, accounts: true, dist: buildB.dir, label: 'preview-release-b' });
     const sync = edgeAssets(['sync', '--root', retained, '--dist', buildB.dir, '--release', 'release-b']);
     assert.equal(sync.status, 0, sync.output);
+    assert.deepEqual(JSON.parse(sync.stdout).conflicts, [], 'a name both releases use has the same bytes in both');
     const page = await request(`${EDGE}/`, { ca });
     assert.ok(page.text.includes(buildB.entry) && !page.text.includes(ASSET), 'the app page is release B');
+    let onlyInA = 0;
     for (const uri of [ASSET, ...lazy]) {
       const direct = await request(`http://127.0.0.1:${APP_PORT}${uri}`);
-      assert.equal(direct.status, 404, `${uri}: the app (release B) no longer has it`);
+      // B keeps a file of A only under the same name with the same bytes (fingerprints); otherwise the app has lost it.
+      assert.equal(direct.status, filesB[uri] ? 200 : 404, `${uri}: the app (release B) ${filesB[uri] ? 'shares it' : 'no longer has it'}`);
+      if (!filesB[uri]) onlyInA += 1;
       const { response, via } = await fetchAsset(EDGE, uri, gzip);
-      assertAsset(response, files[uri], `${uri} (release A)`);
+      assertAsset(response, files[uri], { uri, via, label: `${uri} (release A)` });
       assert.equal(via, '-/-');
     }
+    assert.ok(!filesB[ASSET] && onlyInA >= 2, `A's entry and its SSH chunk exist only in the retained copy (${onlyInA} files)`);
     for (const uri of Object.keys(filesB)) {
-      const { response } = await fetchAsset(EDGE, uri, gzip);
-      assertAsset(response, filesB[uri], `${uri} (release B)`);
+      const { response, via } = await fetchAsset(EDGE, uri, gzip);
+      assertAsset(response, filesB[uri], { uri, via, label: `${uri} (release B)` });
+      assert.equal(via, '-/-', `${uri}: served from the retained copy after the sync`);
     }
     const verify = edgeAssets(['verify', '--root', retained, '--dist', buildB.dir]);
     assert.equal(verify.status, 0, verify.output);

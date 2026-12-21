@@ -534,7 +534,7 @@ export default async function (t) {
     await first.close();
   });
 
-  await t.check('Firefox over the TLS edge: the lab display (?tab=display) shows the TV sign-in with "Keep me signed in" ticked, keeps the Viewer for a year and loads', async () => {
+  await t.check('Firefox over the TLS edge: the lab display (?tab=display) shows the TV sign-in with "Keep me signed in" unticked (an opt-in, step 1.1); ticked, it keeps the Viewer for a year and loads', async () => {
     const tv = await browser.newPage();
     tv.setDefaultTimeout(30_000);
     await tv.setViewportSize({ width: 1920, height: 1080 });
@@ -542,7 +542,11 @@ export default async function (t) {
     const title = tv.locator('.auth-tv #sign-in-title');
     await title.waitFor();
     assert.equal(await title.innerText(), "Lab display signed out — sign in with the lab's Viewer account");
-    assert.equal(await tv.locator('.auth-tv input[name="remember"]').isChecked(), true);
+    const remember = tv.locator('.auth-tv input[name="remember"]');
+    assert.equal(await remember.isChecked(), false, 'the box starts unticked on the TV too');
+    assert.equal(await tv.locator('#remember-help').innerText(), 'Tick this box to keep the wall display signed in.');
+    await remember.check();
+    assert.equal(await tv.locator('#remember-help').innerText(), 'This TV’s session renews while the display is in use. You or an administrator can end it.');
     await fillSignIn(tv, 'viewer', true);
     await tv.locator('.lab-display[data-loaded="true"]').waitFor({ timeout: 45_000 });
     assert.equal(new URL(tv.url()).searchParams.get('tab'), 'display');
