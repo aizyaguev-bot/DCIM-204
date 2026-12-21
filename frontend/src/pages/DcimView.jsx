@@ -6,6 +6,7 @@ import { loadLayout, saveLayout } from "../api/layout";
 import { useLiveReload } from "../api/useLiveReload.js";
 import { splitSections, sectionHeading, versionOf } from "../api/changelog";
 import { SectionBody, plain } from "../components/WhatsNew";
+import Notice from "../components/Notice";
 import {useAccounts, accountRequest} from "../accounts";
 import {OwnerSelect, useEngineers} from "../engineers";
 import SshButton, { useSshStatus } from "../components/SshButton";
@@ -806,14 +807,16 @@ function AddEquipmentModal({ rackName, onClose, onSave, onScan = null }) {
   const [u,     setU]     = useState(storage ? "0" : "");
   const [notes, setNotes] = useState("");
   const [busy,  setBusy]  = useState(false);
+  const [saveError, setSaveError] = useState("");   // why the last Add was refused (the list may have been reloaded)
   const slot = parseUSlot(u);
   const uError = u.trim() !== "" && slot === null ? U_SLOT_ERROR : "";
 
   async function submit() {
     if (!name.trim() || slot === null || busy) return;
     setBusy(true);
+    setSaveError("");
     try { await onSave({ id: genId(), name: name.trim(), type, u: slot, notes: notes.trim() }); }
-    catch { /* the save already told the user why */ }
+    catch (e) { setSaveError(e?.message || String(e)); }
     finally { setBusy(false); }
   }
 
@@ -856,6 +859,7 @@ function AddEquipmentModal({ rackName, onClose, onSave, onScan = null }) {
               placeholder="e.g. 48-port 1G managed"
               className="w-full bg-zinc-800 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-nv-400/50 placeholder:text-zinc-700"/>
           </div>
+          <Notice tone="error" className="text-[11px] text-rose-400" data-notice-for="add-equipment">{saveError}</Notice>
         </div>
         <div className="px-5 pb-4 flex gap-2">
           <button onClick={onClose} className="flex-1 py-2 text-sm text-zinc-500 border border-zinc-700/40 rounded-lg hover:text-zinc-300 transition">Cancel</button>
@@ -1874,11 +1878,11 @@ export default function DcimView({devices,pduStatuses,kvmStatuses,onOutletAction
     showToast(<><bdi>{change.name}</bdi> {!change.after.rack ? "has no rack now" : stayed ? `renamed; it stays in ${describePlace(change.after)}` : `moved to ${describePlace(change.after)}`}.</>, "ok", () => undoCooling(change));
   }, [showToast, undoCooling]);
 
-  // inventory.js reports a rejected equipment save; a stale list is replaced by the reloaded one.
-  const saveItems = useCallback((updated, options) => live.during(async () => {
+  // A rejected equipment save rejects with its reason (the caller shows it); a stale list is replaced by the reloaded one.
+  const saveItems = useCallback(updated => live.during(async () => {
     itemsSeq.current++;
     try {
-      const saved = await saveRackItems(updated, customItems, options);
+      const saved = await saveRackItems(updated, customItems);
       setCustomItems(saved);
       return saved;
     } catch (e) {

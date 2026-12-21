@@ -35,7 +35,7 @@ function serve(t, replies) {
   return calls;
 }
 
-// saveRackItems reports through window.alert (older equipment dialogs do not render errors themselves).
+// saveRackItems never alerts: a refused save rejects with its reason and the caller shows it. Records any alert.
 function alerts(t) {
   const shown = [];
   globalThis.window = { alert: message => shown.push(message) };
@@ -199,7 +199,7 @@ test("inventory: equipment edits based on a list that was not loaded here are re
     assert.match(error?.message, /Reload DCIM before editing equipment/);
     assert.equal(error.reloaded, undefined);
   }
-  assert.equal(shown.length, 2);
+  assert.deepEqual(shown, [], "the caller shows the reason; the helper never alerts");
   assert.deepEqual(calls.map(c => c.method), ["GET"]);
 });
 
@@ -222,7 +222,7 @@ test("inventory: a 428 also reloads the list; when the reload fails the server's
   assert.equal(second.status, 409);
   assert.equal(second.reloaded, null);
   assert.equal(second.message, conflict);
-  assert.deepEqual(shown, [first.message, conflict]);
+  assert.deepEqual(shown, []);
   assert.deepEqual(calls.map(c => `${c.method} ${c.headers["If-Match"] ?? ""}`.trim()), ["GET", 'PUT "v1"', "GET", 'PUT "v2"', "GET"]);
 });
 
@@ -242,7 +242,7 @@ test("inventory: each accepted equipment save hands its revision to the next edi
   assert.equal(denied.status, 403);
   assert.equal(denied.message, "CSRF check failed");
   assert.equal("reloaded" in denied, false);
-  assert.deepEqual(shown, ["CSRF check failed"]);
+  assert.deepEqual(shown, []);
   assert.deepEqual(calls.map(c => `${c.method} ${c.headers["If-Match"] ?? ""}`.trim()), ["GET", 'PUT "v1"', 'PUT "v2"', 'PUT "v3"']);
 });
 

@@ -62,8 +62,8 @@ test("an equipment save rejected as stale reloads the list, explains it, and the
   const error = await saveRackItems({ "Rack-01": [] }, loaded).then(() => null, e => e);
   assert.equal(error?.status, 409);
   assert.deepEqual(error.reloaded, fresh);
-  assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /reloaded/i);
+  assert.match(error.message, /reloaded/i, "the caller shows this next to the save");
+  assert.deepEqual(alerts, [], "the helper never alerts");
 
   await saveRackItems(fresh, error.reloaded);
   assert.deepEqual(requests.map(r => `${r.method} ${r.ifMatch ?? ""}`.trim()), ["GET", 'PUT "v1"', "GET", 'PUT "v2"']);
@@ -130,12 +130,11 @@ test("a serial number or MAC address taken by another unit is reported as that, 
   assert.equal(mac.message, "This MAC address already belongs to another item.");
   assert.equal(mac.reloaded, undefined, "nothing changed elsewhere, so the list is not reloaded");
   assert.equal(duplicateField(mac), "mac");
-  assert.deepEqual(alerts, ["This MAC address already belongs to another item."]);
-  // The equipment panel shows it at the field itself instead of an alert.
-  const serial = await saveRackItems({ "Rack-03": [list["Rack-03"][0], { ...list["Rack-03"][1], serial_number: "alpha-1" }] }, loaded, { alertDuplicates: false }).then(() => null, e => e);
+  // The callers show the reason (the equipment panel at the field itself); the helper never alerts.
+  const serial = await saveRackItems({ "Rack-03": [list["Rack-03"][0], { ...list["Rack-03"][1], serial_number: "alpha-1" }] }, loaded).then(() => null, e => e);
   assert.equal(duplicateField(serial), "serial_number");
   assert.match(serial.message, /barcode or serial number already belongs/);
-  assert.equal(alerts.length, 1);
+  assert.deepEqual(alerts, []);
   assert.equal(duplicateField(new Error("Equipment changed in another session.")), "");
   // The revision is still current: the next save uses it.
   await saveRackItems(list, loaded);

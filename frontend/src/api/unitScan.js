@@ -79,7 +79,7 @@ async function markAsSwitch(before, after, filled) {
     if (!current || !isGenericUnit({ ...current, serial_number: "" }) || current.serial_number !== filled.serial_number) return { item: after };
     const renamed = String(current.name || "").trim().toLowerCase() === GENERIC_UNIT_NAME.toLowerCase();
     const next = { ...current, type: "switch", ...(renamed ? { name: unitTypeLabel("switch") } : {}) };
-    const saved = await saveRackItems({ ...items, [rack]: items[rack].map(i => (i.id === current.id ? next : i)) }, items, { alert: false, alertDuplicates: false });
+    const saved = await saveRackItems({ ...items, [rack]: items[rack].map(i => (i.id === current.id ? next : i)) }, items);
     const stored = saved?.[rack]?.find(i => i.id === current.id);
     return stored ? { item: { ...stored, rack }, retyped: { type: current.type || "other", name: current.name } } : { item: after };
   } catch {
@@ -215,7 +215,7 @@ export async function undoScannedUnit(result) {
     const history = item.tracking_history || [];
     const untouched = untouchedSinceScan(item, rack, result) && history.length === 1 && history[0].action === "registered";
     if (!untouched) throw failure(CHANGED);
-    return saveRackItems({ ...items, [rack]: items[rack].filter(i => i.id !== id) }, items, { alert: false });
+    return saveRackItems({ ...items, [rack]: items[rack].filter(i => i.id !== id) }, items);
   }
   const filled = filledFields(result);
   if (filled.length) {
@@ -234,7 +234,7 @@ export async function undoScannedUnit(result) {
       next[rack] = items[rack].filter(i => i.id !== id);
       next[result.before.rack] = [...(items[result.before.rack] || []), restored];
     }
-    return saveRackItems(next, items, { alert: false });
+    return saveRackItems(next, items);
   }
   const { data, revision } = await loadInventory(id);
   const current = data.matches.find(m => m.id === id);

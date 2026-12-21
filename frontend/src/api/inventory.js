@@ -45,7 +45,9 @@ export function duplicateField(error) {
   return /MAC address/.test(error.message) ? "mac" : "serial_number";
 }
 
-export async function saveRackItems(updated, previous, { alert = true, alertDuplicates = true } = {}) {
+// Never shows anything itself: a refused save rejects with the reason in error.message (and error.duplicate or
+// error.reloaded), and the caller shows it next to what was saved.
+export async function saveRackItems(updated, previous) {
   try {
     const revision = versions.get(previous);
     if (!revision) throw new Error("Reload DCIM before editing equipment.");
@@ -60,7 +62,6 @@ export async function saveRackItems(updated, previous, { alert = true, alertDupl
     // A duplicate barcode, serial or MAC keeps the server's reason and the list as it is: the revision is still current.
     if (error.status === 409 && DUPLICATE_IDENTITY.test(error.message)) {
       error.duplicate = true;
-      if (alert && alertDuplicates) window.alert(error.message);
       throw error;
     }
     // A stale revision would fail every later save too; callers apply error.reloaded instead.
@@ -68,8 +69,6 @@ export async function saveRackItems(updated, previous, { alert = true, alertDupl
       error.reloaded = await loadRackItems().catch(() => null);
       if (error.reloaded) error.message = "Equipment changed in another session. The equipment list was reloaded; review it and try again.";
     }
-    // Older equipment dialogs do not render server errors themselves; callers that show the error pass alert: false.
-    if (alert) window.alert(error.message);
     throw error;
   }
 }

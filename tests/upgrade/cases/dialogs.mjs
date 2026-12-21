@@ -905,4 +905,54 @@ export default async function (t) {
     await addDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await addDialog.waitFor({ state: 'detached' });
   });
+
+  // ── Racks › + Equipment: a refused equipment save is shown in the dialog (the save is answered here) ─────────────
+  await page.goto(`${origin}/?tab=racks&rack=Rack-01`);
+  await page.getByRole('button', { name: 'All racks' }).waitFor();
+  if (await page.locator('button.edit-toggle').getAttribute('aria-pressed') !== 'true') await page.locator('button.edit-toggle').click();
+  const equipmentModal = page.locator('div.fixed.inset-0.z-50').filter({ hasText: 'Add Equipment — Rack-01' });
+  const equipmentNotice = equipmentModal.locator('[data-notice-for="add-equipment"][role="alert"]');
+  const refuseSave = async (detail, run) => {
+    let refused = 0;
+    const handler = route => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      refused += 1;
+      return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail }) });
+    };
+    await page.route('**/api/rack-items', handler);
+    try { await run(); } finally { await page.unroute('**/api/rack-items', handler); }
+    return refused;
+  };
+
+  await t.check('Add Equipment: a taken barcode or serial is shown in the dialog (role=alert), not in a browser alert; the dialog stays', async () => {
+    const from = lab.requests.length;
+    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+    await equipmentModal.waitFor();
+    await equipmentModal.locator('input[placeholder="e.g. SW-Lab-01"]').fill('F9A switch');
+    await equipmentModal.locator('input[aria-label="U slot"]').fill('4');
+    const refused = await refuseSave('This barcode or serial number already belongs to another item.', async () => {
+      await equipmentModal.getByRole('button', { name: 'Add', exact: true }).click();
+      await equipmentNotice.waitFor();
+    });
+    assert.equal(refused, 1);
+    assert.equal(await equipmentNotice.innerText(), 'This barcode or serial number already belongs to another item.');
+    assert.equal(await equipmentModal.isVisible(), true, 'the dialog stays open with the typed name');
+    assert.equal(await equipmentModal.locator('input[placeholder="e.g. SW-Lab-01"]').inputValue(), 'F9A switch');
+    assert.deepEqual(writesSince(lab.requests, from), [], 'nothing was saved');
+  });
+
+  await t.check('Add Equipment: a save refused as stale reloads the list and says so in the dialog', async () => {
+    const from = lab.requests.length;
+    const reloads = lab.requests.length;
+    const refused = await refuseSave('Equipment changed in another session. Refresh, review its location, and try again.', async () => {
+      await equipmentModal.getByRole('button', { name: 'Add', exact: true }).click();
+      await equipmentNotice.filter({ hasText: 'reloaded' }).waitFor();
+    });
+    assert.equal(refused, 1);
+    assert.equal(await equipmentNotice.innerText(), 'Equipment changed in another session. The equipment list was reloaded; review it and try again.');
+    assert.ok(lab.requests.slice(reloads).some(r => r.method === 'GET' && new URL(r.url).pathname === '/api/rack-items'), 'the list was read again');
+    assert.deepEqual(writesSince(lab.requests, from), [], 'nothing was saved');
+    await page.keyboard.press('Escape');
+    await equipmentModal.waitFor({ state: 'detached' });
+  });
 }
