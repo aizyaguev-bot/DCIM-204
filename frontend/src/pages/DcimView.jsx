@@ -36,7 +36,7 @@ import { TWIN_ENABLED, rackRef } from "../twinLinks.js";
 // window; a drag opens the server window on its move dialog; power goes through the provider's one power hook.
 import { useLabWindow } from "../window/labWindowContext.js";
 import { windowKey } from "../server/serverKey.js";
-import AddServerDialog from "../server/AddServerDialog.jsx";
+import AddServerDialog from "../server/lazyAddServerDialog.js";
 
 const EditContext = createContext(false);
 // Server actions in the rack views: the KVM port of each server (by server identity), the console opener and SSH

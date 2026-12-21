@@ -126,6 +126,18 @@ test("the signed-in app keeps the dashboard, consoles and windows; each page loa
   assert.match(app, /import \{ EngineersView \} from "\.\/engineers";/);
 });
 
+test("Add server: one lazy part for Racks and the window provider; opening Racks does not fetch the dialog", () => {
+  assert.match(read("../server/lazyAddServerDialog.js"),
+    /export default lazyPart\(\(\) => import\("\.\/AddServerDialog\.jsx"\), \{ label: "Add server", look: "dialog" \}\);/);
+  assert.match(read("../pages/DcimView.jsx"), /^import AddServerDialog from "\.\.\/server\/lazyAddServerDialog\.js";$/m);
+  const provider = read("../window/LabWindowProvider.jsx");
+  assert.match(provider, /^import AddServerDialog from "\.\.\/server\/lazyAddServerDialog\.js";$/m);
+  assert.doesNotMatch(provider, /import\.meta\.glob|\blazy\(|<Suspense/);
+  for (const from of ["pages/DcimView.jsx", "AuthenticatedApp.jsx"]) {
+    assert.ok(!staticClosure(from).includes("server/AddServerDialog.jsx"), `${from} does not import the dialog itself`);
+  }
+});
+
 test("App: the terminal page is a lazy part with its own boundary; no bare lazy import is left", () => {
   const app = read("../App.jsx");
   assert.match(app, /const SshTerminal = lazyPart\(\(\) => import\("\.\/pages\/SshTerminal"\), \{ label: "the terminal" \}\);/);

@@ -9,7 +9,8 @@
 //   - Every tab opened cold by its link loads the signed-in app and only its own page (the lab display only for
 //     ?tab=display); window, ?add=server and display links; Back / Forward and tab switches keep the header, the
 //     providers, open windows and dialogs and unsaved input while a page loads.
-//   - A missing chunk (answered 404 by the case) and a tab left open across releases (the preview's folder is
+//   - The add-server dialog is one lazy chunk for Racks and Manage, not fetched with Racks.
+//   - A missing chunk (answered 404 by the case: a page, the signed-in app, the add-server dialog) and a tab left open across releases (the preview's folder is
 //     switched from build A to build B on disk, with and without A's files kept): the part says it could not load,
 //     the rest of the page stays, nothing is sent again, Try again / Reload page recover; with A's files kept the
 //     old tab keeps working.
@@ -515,6 +516,34 @@ export default async function (t) {
       await p.close();
     }
   });
+  const addServer = chunkOf(build, 'src/server/AddServerDialog.jsx');
+  await t.check('Add server: opening Racks does not fetch the dialog; Racks\' Add server and Manage\'s + Add › Server share one chunk', async () => {
+    const p = await lab.newPage();
+    p.setDefaultTimeout(20_000);
+    const log = scriptLog(p, origin);
+    const from = lab.requests.length;
+    const dialog = p.locator('[data-dialog="add-server"]');
+    try {
+      await p.goto(`${origin}/?tab=racks`);
+      await racksOverview(p);
+      await p.waitForLoadState('networkidle');
+      assert.equal(log.filter(s => s.path === addServer).length, 0, 'not fetched with Racks');
+      await p.locator('[data-action="add-server"]').click();
+      await dialog.waitFor();
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+      await nav(p, 'Manage').click();
+      await p.getByRole('button', { name: '+ Add ▾' }).click();
+      await p.getByRole('menu', { name: 'Add' }).getByRole('menuitem', { name: 'Server…' }).click();
+      await dialog.waitFor();
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(log.filter(s => s.path === addServer).length, 1, 'fetched once, for both');
+      assert.deepEqual(writesSince(lab.requests, from), []);
+    } finally {
+      await p.close();
+    }
+  });
   await lab.browser.close();
 
   // ── failed loads, in a browser that expects their 404s and the errors React logs for them ─────────────────────
@@ -569,6 +598,40 @@ export default async function (t) {
       missing = false;
       await p.getByRole('button', { name: 'Try again', exact: true }).click();
       await dashboard(p).waitFor();
+    } finally {
+      await p.close();
+    }
+  });
+
+  await t.check('A missing add-server dialog chunk: the dialog says so with Close, Reload page and Try again; nothing is sent', async () => {
+    const p = await rec.newPage();
+    p.setDefaultTimeout(20_000);
+    let missing = true;
+    await p.route(`${origin}${addServer}`, route => (missing ? route.fulfill({ status: 404, body: 'Not Found' }) : route.fallback()));
+    const openAdd = async () => {
+      await p.getByRole('button', { name: '+ Add ▾' }).click();
+      await p.getByRole('menu', { name: 'Add' }).getByRole('menuitem', { name: 'Server…' }).click();
+    };
+    try {
+      await p.goto(`${origin}/?tab=inventory`);
+      await p.locator('main[data-page="manage"]').waitFor();
+      const from = rec.requests.length;
+      await openAdd();
+      const failed = p.getByRole('alertdialog', { name: 'Add server could not load.' });
+      await failed.waitFor();
+      for (const name of ['Close', 'Reload page', 'Try again']) await failed.getByRole('button', { name, exact: true }).waitFor();
+      await failed.getByRole('button', { name: 'Close', exact: true }).click();
+      await failed.waitFor({ state: 'detached' });
+      await p.locator('main[data-page="manage"]').waitFor();
+      await openAdd();
+      await failed.waitFor();
+      missing = false;
+      await failed.getByRole('button', { name: 'Try again', exact: true }).click();
+      const dialog = p.locator('[data-dialog="add-server"]');
+      await dialog.waitFor();
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(writesSince(rec.requests, from), [], 'nothing is sent');
     } finally {
       await p.close();
     }

@@ -319,8 +319,9 @@ test("provider v3: data.shelves only after /locations names shelves_revision; ac
   assert.match(provider, /shelves: stores\.shelves \?\? null,/);
   assert.match(provider, /const SHELVES_ONLY = \["locations", "shelves"\];/);
   assert.match(provider, /level === "shelves" \? "shelves"/);
-  assert.match(provider, /const ADD_SERVER_MODULES = import\.meta\.glob\("\.\.\/server\/AddServerDialog\.jsx"\);/);
-  assert.match(provider, /\{adding && can\.operate && <Suspense fallback=\{null\}>/);
+  // One lazy part for the dialog, shared with Racks (server/lazyAddServerDialog.js; it brings its own boundary).
+  assert.match(provider, /import AddServerDialog from "\.\.\/server\/lazyAddServerDialog\.js";/);
+  assert.match(provider, /\{adding && can\.operate && <AddServerDialog key=\{adding\.seq\}/);
   assert.match(provider, /<AddServerDialog key=\{adding\.seq\} rack=\{adding\.rack\} shelf=\{adding\.shelf\} seat=\{adding\.seat \?\? null\} name=\{adding\.name \?\? ""\}/);
   assert.match(provider, /onClose=\{closeAddServer\}/);
   assert.match(provider, /onAdded=\{result => \{ const added = adding\.onAdded; added\?\.\(result\);/);

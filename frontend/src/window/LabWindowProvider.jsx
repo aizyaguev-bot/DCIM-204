@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { useAccounts } from "../accounts.jsx";
 import { useRemovedServers } from "../removedServers.jsx";
@@ -19,29 +19,13 @@ import UnitWindow from "../units/UnitWindow.jsx";
 import CoolingWindow from "../units/CoolingWindow.jsx";
 import TwinItemWindow from "../lab/TwinItemWindow.jsx";
 import DeleteDialog from "../lab/DeleteDialog.jsx";
+import AddServerDialog from "../server/lazyAddServerDialog.js";
 import { LabWindowContext, useLabData, useLabWindow, useServerWindow } from "./labWindowContext.js";
 import { ADD_SERVER_KIND, addServerSearch, addServerTarget, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
   windowTarget } from "./windowUrl.js";
 import "./window.css";
 
 export { useLabData, useLabWindow, useServerWindow };
-
-// The add-server dialog (v3 spec §7.1; server/AddServerDialog.jsx, WP-5S), loaded when it is first opened. The glob
-// keeps the build working while that file does not exist (no match: a dialog that says so).
-const ADD_SERVER_MODULES = import.meta.glob("../server/AddServerDialog.jsx");
-function AddServerMissing({ onClose }) {
-  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose?.(); }}>
-    <section role="dialog" aria-modal="true" aria-label="Add server" className="racks-dialog" data-dialog="add-server">
-      <h2 className="racks-dialog-title">Add server</h2>
-      <p className="racks-dialog-note">Adding a server is not available in this version.</p>
-      <div className="racks-dialog-actions"><button type="button" className="racks-btn" onClick={onClose}>Close</button></div>
-    </section>
-  </div>;
-}
-const AddServerDialog = lazy(() => {
-  const load = Object.values(ADD_SERVER_MODULES)[0];
-  return load ? load() : Promise.resolve({ default: AddServerMissing });
-});
 
 // The stores the windows read, the change-feed domains that reload each, and how each is read (all Viewer reads).
 // Layout-file stores keep { data, etag } (the ETag is a later save's If-Match).
@@ -324,11 +308,9 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     {deleting && <DeleteDialog targets={deleting.targets} options={deleting.options}
       onClose={() => setDeleting(null)}
       onDone={result => { const done = deleting.onDone; setDeleting(null); done?.(result); reload(); }}/>}
-    {adding && can.operate && <Suspense fallback={null}>
-      <AddServerDialog key={adding.seq} rack={adding.rack} shelf={adding.shelf} seat={adding.seat ?? null} name={adding.name ?? ""}
+    {adding && can.operate && <AddServerDialog key={adding.seq} rack={adding.rack} shelf={adding.shelf} seat={adding.seat ?? null} name={adding.name ?? ""}
         u={adding.shelf} onClose={closeAddServer}
-        onAdded={result => { const added = adding.onAdded; added?.(result); reload(["devices", "layout"]); }}/>
-    </Suspense>}
+        onAdded={result => { const added = adding.onAdded; added?.(result); reload(["devices", "layout"]); }}/>}
     {toasts.length > 0 && <div className="lab-toasts" role="status" aria-live="polite">
       {toasts.map(t => <div key={t.id} className="lab-toast" data-tone={t.tone}>
         <span dir="auto">{t.text}</span>
