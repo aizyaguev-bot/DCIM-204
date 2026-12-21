@@ -98,6 +98,7 @@ async function openPage(page, origin, tab, width, routes) {
 }
 
 async function scan(t, page, key) {
+  await image(page, 'NVIDIA');
   const { violations, testEngine } = await new AxeBuilder({ page }).options({ resultTypes: ['violations'] }).analyze();
   const summary = violations.map(({ id, impact, nodes }) => ({ id, impact, count: nodes.length }));
   t.measure(key, summary);
@@ -106,6 +107,33 @@ async function scan(t, page, key) {
   writeFileSync(t.artifact(`${key}.json`), JSON.stringify({ testEngine, summary, findings }, null, 2));
   await page.screenshot({ path: t.artifact(`${key}.png`), animations: 'disabled' });
   return findings;
+}
+
+async function image(page, name) {
+  const img = page.getByRole('img', { name, exact: true });
+  await img.waitFor();
+  await img.evaluate(el => el.decode());
+  assert.equal(await img.getAttribute('alt'), name);
+  assert.equal(await page.locator('img:not([alt])').count(), 0);
+}
+
+async function imageContexts(t, page, origin) {
+  page.setDefaultTimeout(10_000);
+  await page.goto(`${origin}/?tab=display`);
+  await image(page, 'NVIDIA');
+  // No job creation or console. A saved, completed job and its screen are both in-memory GET responses.
+  const job = { id: 'a'.repeat(32), state: 'completed', computer_name: 'Fixture-100', driver: 'simulated',
+    version: 1, screenshot_seq: 1, can: {}, events: [] };
+  const jobs = `${origin}/api/pxe/jobs`;
+  const reply = response => route => route.request().method() === 'GET' ? route.fulfill(response) : route.fallback();
+  await page.route(jobs, reply({ json: [job] }));
+  await page.route(`${jobs}/${job.id}`, reply({ json: job }));
+  await page.route(`${jobs}/${job.id}/screenshot?seq=1`, reply({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90"/></svg>' }));
+  await page.goto(`${origin}/?tab=pxe`);
+  await page.getByRole('button', { name: /Fixture-100 · #aaaaaaaa/ }).click();
+  await image(page, 'Screen of Fixture-100');
+  t.measure('meaningful images', { signIn: 'NVIDIA', header: 'NVIDIA', display: 'NVIDIA', simulatedScreen: 'Screen of Fixture-100' });
 }
 
 // Axe skips short strings like “—” and “0”. Measure them too, compositing translucent panels over the body.
@@ -462,6 +490,7 @@ export default async function accessibility(t) {
       ['Rack cells and keyboard alternative to the drag grip', rackRows],
       ['Dashboard menus, Add device and Details by keyboard', dashboard],
       ['Manage: both tables, owner, SSH and menus by keyboard', manage],
+      ['Wall brand and simulated install screen identify their subjects', imageContexts],
     ]) {
       await t.check(title, async () => {
         const page = await lab.newPage();
