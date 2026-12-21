@@ -33,9 +33,8 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
     if (blockPopup) await context.addInitScript(() => { window.open = () => null; });
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    // Any confirm a port in use can raise; tests set the answer and read the messages.
-    const dialogs = { answer: true, messages: [] };
-    page.on('dialog', dialog => { dialogs.messages.push(dialog.message()); return dialogs.answer ? dialog.accept() : dialog.dismiss(); });
+    // A port in use asks in the app (ConfirmDialog); a native dialog is a failure.
+    page.on('dialog', dialog => { errors.push('native dialog: ' + dialog.message()); return dialog.dismiss().catch(() => {}); });
     await page.goto(origin + '/?tab=consoles');
     await page.getByLabel('Username', { exact: true }).fill(username);
     await page.getByLabel('Password', { exact: true }).fill('test-password-123');
@@ -47,7 +46,17 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
     await page.reload();
     await page.getByText('Auto-refreshes every 3600s').waitFor();
     await page.locator('.kvm-port-tile').filter({ hasText: 'OPT11' }).waitFor();
-    return { context, page, dialogs };
+    return { context, page };
+  }
+  // The in-app confirmation: its text, then Cancel or (once armed, 400 ms after it opened) the confirm button.
+  async function answerConfirm(page, accept) {
+    const dialog = page.locator('[data-dialog="confirm"]');
+    await dialog.waitFor();
+    const text = await dialog.innerText();
+    if (accept) { await page.waitForTimeout(450); await dialog.locator('[data-action="confirm"]').click(); }
+    else await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    return text;
   }
   const marking = (page, action, port = 1) => page.waitForResponse(response =>
     new URL(response.url()).pathname === `/api/kvms/kvm1/ports/${port}/${action}` && response.status() === 200);
@@ -63,6 +72,10 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
     const status = await (await context.request.get(origin + '/api/kvms/kvm1/status')).json();
     return !!status.ports.find(p => p.number === port)?.in_use;
   }
+  // A freed port shows free once the page's readings catch up (the change feed re-reads every status after a mark; an
+  // older reading can arrive just after the free one). A port the page still shows IN USE asks first, so a check that
+  // expects no question waits for the page to show the port free.
+  const shownFree = (page, label) => page.locator('button[data-in-use="false"]').filter({ hasText: label }).first().waitFor();
   const card = page => page.locator('section[aria-label="KVM 01"]');
   const consoleDialog = page => page.getByRole('dialog', { name: 'KVM console', exact: true });
   try {
@@ -95,17 +108,18 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
     await card(admin.page).getByText('IN USE', { exact: true }).waitFor({ timeout: 2000 });
     const deviceWide = [];
     admin.page.on('request', request => { if (new URL(request.url()).pathname === '/api/kvms/kvm1/mark-free') deviceWide.push(request.method()); });
-    admin.dialogs.answer = false;
     await card(admin.page).getByRole('button', { name: 'Mark KVM free' }).click();
+    const asked = await answerConfirm(admin.page, false);
     await admin.page.waitForTimeout(500);
-    assert.match(admin.dialogs.messages.at(-1), /KVM 01/);
-    assert.match(admin.dialogs.messages.at(-1), /OPT11 \(P1\)/);
+    assert.match(asked, /KVM 01/);
+    assert.match(asked, /OPT11 \(P1\)/);
     assert.deepEqual(deviceWide, [], 'Cancel sends nothing');
     assert.equal(await portInUse(admin.context, 1), true);
-    admin.dialogs.answer = true;
     const cleared = admin.page.waitForResponse(response => new URL(response.url()).pathname === '/api/kvms/kvm1/mark-free' && response.status() === 200);
     await card(admin.page).getByRole('button', { name: 'Mark KVM free' }).click();
+    await answerConfirm(admin.page, true);
     await cleared;
+    assert.deepEqual(deviceWide, ['POST'], 'one device-wide mark-free');
     await admin.page.locator('section[aria-label="KVM 01"][data-in-use="false"]').waitFor({ timeout: 2000 });
     const freed2 = marking(admin.page, 'mark-free');
     await popup2.close(); await freed2;
@@ -135,15 +149,12 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
       const again = [];
       op.page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/mark-in-use')) again.push(request.url()); });
       const pages = op.context.pages().length;
-      const asked = op.dialogs.messages.length;
-      op.dialogs.answer = false;
       await tool.click();
+      const asked = await answerConfirm(op.page, false);
       await op.page.waitForTimeout(500);
-      assert.equal(op.dialogs.messages.length, asked + 1, 'it asks when the port is IN USE');
-      assert.match(op.dialogs.messages.at(-1), /OPT11/);
+      assert.match(asked, /OPT11/, 'it asks when the port is IN USE');
       assert.deepEqual(again, [], 'Cancel marks nothing');
       assert.equal(op.context.pages().length, pages, 'Cancel opens nothing');
-      op.dialogs.answer = true;
       const freed = marking(op.page, 'mark-free');
       await popup.close();
       assertFreedWith(await freed, lease);
@@ -159,6 +170,7 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
         await operator.page.getByRole('button', { name: 'Details →' }).click();
         await operator.page.evaluate(() => { window.open = () => { throw new Error('Popup refused'); }; });
       }
+      await shownFree(operator.page, 'OPT11');
       const used = marking(operator.page, 'mark-in-use');
       if (source === 'card') await operator.page.locator('.kvm-port-tile').filter({ hasText: 'OPT11' }).click();
       else await operator.page.getByRole('button', { name: /OPT11/ }).click();
@@ -189,6 +201,7 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
       checks.push('Inline console: 30 Tab and 30 Shift+Tab stay inside the dialog');
     }
     const freed3 = marking(operator.page, 'mark-free', 3);
+    await shownFree(operator.page, 'OPT11');
     const used1 = marking(operator.page, 'mark-in-use', 1);
     // A click that reaches a port behind the console (script, assistive tech) replaces the console. The port tile of the
     // KVM window (the KVM details are a window over Remote consoles).
@@ -221,6 +234,7 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
     await phone.page.getByRole('heading', { name: 'Remote consoles' }).waitFor();
     assert.equal(await phone.page.getByText('Edit Labels').count(), 0);
     checks.push('Phone: Back closes the console and frees its port; a second Back returns to the list');
+    await shownFree(phone.page, 'OPT14');
     const reopened = marking(phone.page, 'mark-in-use', 4);
     await phone.page.locator('.kvm-port-tile').filter({ hasText: 'OPT14' }).click();
     await consoleDialog(phone.page).waitFor();
@@ -249,6 +263,7 @@ const skipFocusTrap = process.env.DCIM_SKIP_FOCUS_TRAP === '1';
       assert.equal(new URL(first.page.url()).search, '', how + ' keeps the address');
     };
     for (const how of ['Close KVM console', 'Back']) {
+      await shownFree(first.page, 'OPT11');
       const used = marking(first.page, 'mark-in-use');
       await first.page.locator('.kvm-port-tile').filter({ hasText: 'OPT11' }).click();
       await consoleDialog(first.page).waitFor();

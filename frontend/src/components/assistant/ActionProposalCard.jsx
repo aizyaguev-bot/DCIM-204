@@ -19,7 +19,8 @@ import ActionProgress from "./ActionProgress.jsx";
 //
 // props: proposal (normalized), devices, config (GET /config or null), canOperate, canAdmin,
 //   onUpdate(proposal, epoch?), onExecuted(proposal, epoch?), onRestore(proposal) -> Promise,
-//   onRepropose(proposal) -> Promise, onOpenConsole(entry) -> "popup" | "inline" | "denied" | "invalid" (synchronous),
+//   onRepropose(proposal) -> Promise, onOpenConsole(entry) -> "popup" | "inline" | "denied" | "invalid" (called synchronously; a promise of the
+//   outcome while an IN USE port asks first),
 //   getEpoch() -> the panel's session generation (answers that arrive after a sign-out / user change are dropped),
 //   onDataChanged(proposal) -> called once when a location change finished, so the device tables reload.
 
@@ -192,7 +193,9 @@ export default function ActionProposalCard({
   // ActionProgress's post-run buttons: the card shows what happened under the results.
   function openConsoleFromProgress(entry) {
     const outcome = openConsole(entry);
-    setConsoleNote(CONSOLE_NOTES[outcome] || "");
+    // A port marked IN USE asks first: the note waits for the answer.
+    if (typeof outcome?.then === "function") outcome.then(value => setConsoleNote(CONSOLE_NOTES[value] || ""), () => {});
+    else setConsoleNote(CONSOLE_NOTES[outcome] || "");
     return outcome;
   }
 

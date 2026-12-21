@@ -165,7 +165,7 @@ test("the header tools: Console through App's openKvmConsole (it marks IN USE an
   assert.match(tools, /const ports = operate \? record\.kvm/, "Console only for Operators, and only with a KVM port");
   assert.match(tools, /act\.showIn3d\(\)/);
   const app = read("../App.jsx");
-  assert.match(app, /function openKvmConsole\(deviceId, portNumber\)[\s\S]*?port\?\.in_use && !window\.confirm\(/, "App asks when the port is IN USE");
+  assert.match(app, /function openKvmConsole\(deviceId, portNumber\)[\s\S]*?if \(!port\?\.in_use\) return launchKvmConsole\([\s\S]*?return confirm\(\{/, "App asks in the app when the port is IN USE");
   assert.match(app, /\/autologin\?port=/);
   assert.match(app, /mark-in-use/);
   assert.match(read("../server/ServerWindow.jsx"), /openConsole: kvmPort => base\.app\.openConsole\(kvmPort\.device_id, Number\(kvmPort\.port\)\)/);

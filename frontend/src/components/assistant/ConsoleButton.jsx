@@ -4,7 +4,8 @@ import { AFTER_CYCLE_NOTE, CONSOLE_NOTES } from "../../api/assistantActions.js";
 
 // "פתח KVM" for one console entry ({kvm_id, kvm_name, port, label, console_url}) of a proposal or a finished run.
 // onOpenConsole(entry) is called synchronously inside the click handler (never after an await, so the browser
-// allows the popup) and returns "popup" | "inline" | "denied" | "invalid"; it re-checks that the URL is an
+// allows the popup) and returns "popup" | "inline" | "denied" | "invalid", or a promise of the outcome while a port
+// marked IN USE asks first (the popup then opens inside the confirmation's click); it re-checks that the URL is an
 // autologin URL of a KVM the site knows. A URL that does not even parse renders no button (SEC-ACT-18).
 // Raw URLs are never rendered as links. Focus never moves here on its own.
 export default function ConsoleButton({ entry, onOpenConsole, canOperate = true, afterCycle = false, primary = false }) {
@@ -20,8 +21,13 @@ export default function ConsoleButton({ entry, onOpenConsole, canOperate = true,
   function open() {
     let outcome;
     try { outcome = onOpenConsole(entry); } catch { outcome = "invalid"; }
-    const text = CONSOLE_NOTES[outcome] || CONSOLE_NOTES.popup;
-    setNote(afterCycle && (outcome === "popup" || outcome === "inline" || outcome === undefined) ? `${text} ${AFTER_CYCLE_NOTE}` : text);
+    const show = value => {
+      const text = CONSOLE_NOTES[value] || CONSOLE_NOTES.popup;
+      setNote(afterCycle && (value === "popup" || value === "inline" || value === undefined) ? `${text} ${AFTER_CYCLE_NOTE}` : text);
+    };
+    // A port marked IN USE asks first: the note waits for the answer.
+    if (typeof outcome?.then === "function") outcome.then(show, () => show("invalid"));
+    else show(outcome);
   }
 
   return (

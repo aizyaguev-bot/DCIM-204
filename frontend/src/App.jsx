@@ -17,6 +17,7 @@ import AssistantKeyView from "./pages/AssistantKeyView";
 import ScanView from "./pages/ScanView";
 import MonitoringView from "./pages/MonitoringView";
 import AddDeviceDialog from "./devices/AddDeviceDialog";
+import { useConfirm } from "./components/ConfirmDialog";
 import { useAccounts, AccountSettings, UsersView } from "./accounts";
 import { EngineersView } from "./engineers";
 import InlineKvmConsole from "./components/InlineKvmConsole";
@@ -77,6 +78,9 @@ function LabManagerApp() {
   const { hidden: removedHidden } = useRemovedServers();   // removed servers: hidden on the device cards and pages too
   const [pduStatuses, setPduStatuses] = useState({});   // { id: PduStatus }
   const [kvmStatuses, setKvmStatuses] = useState({});   // { id: KvmStatus }
+  const kvmStatusesRef = useRef(kvmStatuses);   // the latest readings, for a confirmation that is still open
+  kvmStatusesRef.current = kvmStatuses;
+  const confirm = useConfirm();
   const [view, setView] = useState({ kind: "dashboard" });
   // The lab window over the page (window/LabWindowProvider.jsx): its handle, and the window open now (assistant context).
   const labWindowRef = useRef(null);
@@ -290,7 +294,8 @@ function LabManagerApp() {
   const subnavRef = useRef(null);
   useTabStripCue(subnavRef, [loading, mainTab, view.kind, adminSection, accountMode, canAdmin, canOperate]);
 
-  // Returns "popup" | "inline" | "denied" | "cancelled" (the assistant's console button shows it); other callers ignore it.
+  // Returns "popup" | "inline" | "denied" | "cancelled" (the assistant's console button shows it), or a promise of one
+  // while an IN USE port asks first; other callers ignore it.
   function openKvmConsole(deviceId, portNumber) {
     setKvmOpenError("");
     if (!canOperate) {
@@ -298,17 +303,39 @@ function LabManagerApp() {
       return "denied";
     }
     const name = devices.find(device => device.id === deviceId)?.name || "KVM";
+    const url = `/api/kvms/${encodeURIComponent(deviceId)}/autologin?port=${encodeURIComponent(portNumber)}`;
+    const portOf = statuses => statuses[deviceId]?.ports?.find(p => String(p.number) === String(portNumber));
     // Advisory only: someone else may be working on this port. Cancel opens nothing and marks nothing.
-    const port = kvmStatuses[deviceId]?.ports?.find(p => String(p.number) === String(portNumber));
-    if (port?.in_use && !window.confirm(`${port.label?.trim() || `Port ${portNumber}`} on ${name} is marked IN USE. Someone else may be working on it now.\nOpen the console anyway?`)) return "cancelled";
-    const base = `/api/kvms/${encodeURIComponent(deviceId)}`;
-    const url = `${base}/autologin?port=${encodeURIComponent(portNumber)}`;
-    // Keep window.open in the click handler, before any asynchronous request.
-    // A blocked popup must still open a console without discarding app state.
+    const port = portOf(kvmStatuses);
+    if (!port?.in_use) return launchKvmConsole(deviceId, portNumber, name, openConsolePopup(url));
+    const label = port.label?.trim() || `Port ${portNumber}`;
+    let popup = null;
+    return confirm({
+      title: `Open the console of ${label} on ${name}?`, action: "Open anyway", tone: "primary",
+      targets: [`${label} (P${portNumber}) on ${name}`],
+      impact: `${label} on ${name} is marked IN USE. Someone else may be working on it now.`,
+      // The port's server is the target shown: a port relabelled meanwhile (a poll) is a different server.
+      revalidate: () => {
+        const now = portOf(kvmStatusesRef.current)?.label?.trim();
+        return now && now !== label ? `Port ${portNumber} on ${name} is ${now} now, not ${label}. Nothing was opened; open the console again.` : null;
+      },
+      onAccept: () => { popup = openConsolePopup(url); },
+    }).then(accepted => (accepted ? launchKvmConsole(deviceId, portNumber, name, popup) : "cancelled"));
+  }
+
+  // Keep window.open inside the click (a confirmation's onAccept is), before any asynchronous request.
+  function openConsolePopup(url) {
     let popup = null;
     try { popup = window.open(url, "_blank"); } catch {}
     // The console page must not be able to navigate this tab (SEC-ACT-18).
     if (popup) { try { popup.opener = null; } catch {} }
+    return popup;
+  }
+
+  // A blocked popup must still open a console without discarding app state.
+  function launchKvmConsole(deviceId, portNumber, name, popup) {
+    const base = `/api/kvms/${encodeURIComponent(deviceId)}`;
+    const url = `${base}/autologin?port=${encodeURIComponent(portNumber)}`;
     // Resolves to this session's lease ("" from a server without leases), or null when marking failed.
     const leaseP = fetch(`${base}/ports/${encodeURIComponent(portNumber)}/mark-in-use`, { method: "POST" })
       .then(async response => {
@@ -563,12 +590,26 @@ function LabManagerApp() {
     return saved;
   }
 
-  // The X clears every port's IN USE mark on this KVM, including other people's: ask first and name them.
+  // The X clears every port's IN USE mark on this KVM, including other people's: ask first and name them. The ports are
+  // read again before the marks are cleared; another set than the one shown clears nothing.
   async function handleMarkKvmFree(id) {
     const name = devices.find(d => d.id === id)?.name || "KVM";
-    const ports = (kvmStatuses[id]?.ports || []).filter(p => p.in_use)
+    const inUse = status => (status?.ports || []).filter(p => p.in_use)
       .map(p => p.label?.trim() ? `${p.label.trim()} (P${p.number})` : `P${p.number}`);
-    if (!window.confirm(`Mark ${name} free?\nThe IN USE mark is cleared on every port: ${ports.join(", ") || "—"}.\nAnyone on a console stays connected, but the port shows as free.`)) return;
+    const ports = inUse(kvmStatuses[id]);
+    const accepted = await confirm({
+      title: `Mark ${name} free?`, action: "Mark free",
+      targets: ports, noun: "port marked IN USE", plural: "ports marked IN USE",
+      impact: `The IN USE mark is cleared on every port: ${ports.join(", ") || "—"}. Anyone on a console stays connected, but the port shows as free.`,
+      revalidate: async () => {
+        const fresh = await api.getKvmStatus(id);
+        setKvmStatuses(s => ({ ...s, [id]: fresh }));
+        const now = inUse(fresh);
+        return now.join("\n") === ports.join("\n") ? null
+          : `The ports marked IN USE on ${name} changed: ${now.join(", ") || "none"}. Nothing was cleared; close this and try again.`;
+      },
+    });
+    if (!accepted) return;
     try {
       await api.markKvmFree(id);
       await loadKvmStatus(id);

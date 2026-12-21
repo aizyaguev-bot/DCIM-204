@@ -91,7 +91,7 @@ function ChatIcon() {
 const subtle = "rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500 hover:bg-zinc-800 disabled:opacity-40";
 
 // onOpenConsole(deviceId, port) is App's openKvmConsole: it must run inside a click handler and returns
-// "popup" | "inline" | "denied" | "cancelled". onDataChanged() (optional) reloads the site's device tables after an assistant
+// "popup" | "inline" | "denied" | "cancelled", or a promise of one while an IN USE port asks first. onDataChanged() (optional) reloads the site's device tables after an assistant
 // location change (server_swap / server_move / server_clear) finished.
 export default function AssistantPanel({ context, navigate, openDetail, devices = [], onOpenConsole, onDataChanged }) {
   const { mode: accountMode, user, canOperate, canAdmin } = useAccounts();
@@ -490,16 +490,20 @@ export default function AssistantPanel({ context, navigate, openDetail, devices 
   const reproposeAction = source => createFrom(source, source.request);
 
   // Synchronous (inside the click): only an autologin URL of a KVM the site knows, matching the entry (SEC-ACT-18).
+  // A port marked IN USE asks first: the outcome is then a promise of the answer.
   function openConsoleEntry(entry) {
     if (!canOperate) return "denied";
     const target = consoleTarget(entry, devices);
     if (!target || !onOpenConsole) return "invalid";
+    const settle = outcome => {
+      if (outcome === "inline" && window.history.state?.kvmConsole) {
+        const { kvmConsole, ...base } = window.history.state;
+        consoleBaseRef.current = JSON.stringify(base);
+      }
+      return ["popup", "inline", "denied", "cancelled"].includes(outcome) ? outcome : "popup";
+    };
     const outcome = onOpenConsole(target.deviceId, target.port);
-    if (outcome === "inline" && window.history.state?.kvmConsole) {
-      const { kvmConsole, ...base } = window.history.state;
-      consoleBaseRef.current = JSON.stringify(base);
-    }
-    return ["popup", "inline", "denied", "cancelled"].includes(outcome) ? outcome : "popup";
+    return typeof outcome?.then === "function" ? outcome.then(settle) : settle(outcome);
   }
 
   // A history row was opened. Its results show inside the row (ActionHistory); a proposal that still waits for a

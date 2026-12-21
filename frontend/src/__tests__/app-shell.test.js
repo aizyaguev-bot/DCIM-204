@@ -58,10 +58,14 @@ test("KVM stats count an offline KVM as an alert, like an offline PDU", () => {
 function consoleHarness({ inUse = false, confirmAnswer = true, popup = null, markOk = true, lease = "a".repeat(32), noLease = false,
   state = { tab: "consoles", view: { kind: "kvm", id: "kvm1" } }, view = { kind: "kvm", id: "kvm1" } } = {}) {
   const calls = { open: [], fetch: [], confirm: [], pushState: [], replaceState: [], released: [], shown: [], errors: [], status: [] };
-  const window = {
-    open: url => { calls.open.push(url); return popup; },
-    confirm: text => { calls.confirm.push(text); return confirmAnswer; },
+  const window = { open: url => { calls.open.push(url); return popup; } };
+  // The in-app confirmation: onAccept runs inside the confirm click, before the answer.
+  const confirm = async options => {
+    calls.confirm.push(options);
+    if (confirmAnswer) options.onAccept?.();
+    return confirmAnswer;
   };
+  const kvmStatuses = { kvm1: { ports: [{ number: 1, label: "OPT11", in_use: inUse }, { number: 3, label: "", in_use: false }] } };
   const history = {
     state,
     pushState(value) { calls.pushState.push(value); this.state = value; },
@@ -76,7 +80,7 @@ function consoleHarness({ inUse = false, confirmAnswer = true, popup = null, mar
     setKvmOpenError: text => { if (text) calls.errors.push(text); },
     canOperate: true,
     devices: [{ id: "kvm1", name: "KVM 01" }],
-    kvmStatuses: { kvm1: { ports: [{ number: 1, label: "OPT11", in_use: inUse }, { number: 3, label: "", in_use: false }] } },
+    kvmStatuses, kvmStatusesRef: { current: kvmStatuses }, confirm,
     window, history, fetch,
     loadKvmStatus: id => calls.status.push(id),
     kvmTimers: { current: new Set() },
@@ -87,19 +91,47 @@ function consoleHarness({ inUse = false, confirmAnswer = true, popup = null, mar
     mainTab: "consoles", view, adminSection: "devices",
   };
   const open = fn(Object.keys(deps), slice("  function openKvmConsole(", "  function showInlineConsole("), "openKvmConsole")(...Object.values(deps));
-  return { open, calls, inlineConsoleRef, history };
+  return { open, calls, inlineConsoleRef, history, kvmStatusesRef: deps.kvmStatusesRef };
 }
 
-test("an in-use port asks first; Cancel opens and marks nothing", () => {
+test("an in-use port asks first in the app; Cancel opens and marks nothing", async () => {
   const h = consoleHarness({ inUse: true, confirmAnswer: false });
-  assert.equal(h.open("kvm1", 1), "cancelled", "the assistant's console button can say that nothing opened");
+  const asked = h.open("kvm1", 1);
+  assert.equal(typeof asked.then, "function", "the answer comes later: a promise of the outcome");
+  assert.equal(await asked, "cancelled", "the assistant's console button can say that nothing opened");
   assert.equal(h.calls.confirm.length, 1);
-  assert.match(h.calls.confirm[0], /OPT11/);
-  assert.match(h.calls.confirm[0], /is marked IN USE/);
+  const question = h.calls.confirm[0];
+  assert.match(question.title, /OPT11/);
+  assert.match(question.impact, /OPT11 on KVM 01 is marked IN USE/);
+  assert.deepEqual(question.targets, ["OPT11 (P1) on KVM 01"]);
   assert.deepEqual([h.calls.open, h.calls.fetch, h.calls.shown], [[], [], []]);
   const free = consoleHarness({ inUse: false });
-  free.open("kvm1", 1);
-  assert.equal(free.calls.confirm.length, 0, "a free port opens without a question");
+  assert.equal(free.open("kvm1", 1), "inline", "a free port opens at once, synchronously, without a question");
+  assert.equal(free.calls.confirm.length, 0);
+  assert.doesNotMatch(slice("  function openKvmConsole(", "  function showInlineConsole("), /window\.confirm|\bconfirm\(`/);
+});
+
+test("Open anyway opens the popup inside the confirm click, then marks the port; a relabelled port is refused", async () => {
+  const h = consoleHarness({ inUse: true, popup: { closed: false } });
+  let openedInClick = null;
+  const realOpen = h.calls.open;
+  const asked = h.open("kvm1", 1);
+  openedInClick = realOpen.length;
+  assert.equal(await asked, "popup");
+  assert.equal(openedInClick, 1, "window.open ran inside onAccept, before the answer resolved");
+  assert.deepEqual(h.calls.open, ["/api/kvms/kvm1/autologin?port=1"]);
+  assert.deepEqual(h.calls.fetch.map(c => c.url), ["/api/kvms/kvm1/ports/1/mark-in-use"]);
+
+  const blocked = consoleHarness({ inUse: true });
+  assert.equal(await blocked.open("kvm1", 1), "inline", "a refused popup still opens the inline console");
+  assert.equal(blocked.calls.shown.length, 1);
+
+  const stale = consoleHarness({ inUse: true });
+  stale.open("kvm1", 1);
+  const { revalidate } = stale.calls.confirm[0];
+  assert.equal(revalidate(), null, "the shown port still carries OPT11");
+  stale.kvmStatusesRef.current = { kvm1: { ports: [{ number: 1, label: "OPT99", in_use: true }] } };
+  assert.match(revalidate(), /Port 1 on KVM 01 is OPT99 now, not OPT11\. Nothing was opened/);
 });
 
 test("mark-in-use refreshes the KVM status and resolves to the lease", async () => {
@@ -370,25 +402,36 @@ test("one place (R1): PDU and KVM windows delete through the one Delete dialog; 
   assert.match(read("../server/RemoveAction.jsx"), /act\.toast\(deleted \? restoredText\(/);
 });
 
-test("Mark KVM free names the ports it clears and does nothing on Cancel", async () => {
-  const run = async (answer) => {
-    const calls = { confirm: [], marked: [], status: [] };
-    const free = fn(["devices", "kvmStatuses", "window", "api", "loadKvmStatus"], slice("  async function handleMarkKvmFree(", "  async function handleOutletAction("), "handleMarkKvmFree")(
-      [{ id: "kvm1", name: "KVM 01" }],
-      { kvm1: { ports: [{ number: 1, label: "OPT11", in_use: true }, { number: 2, label: "OPT12", in_use: false }, { number: 4, label: "", in_use: true }] } },
-      { confirm: text => { calls.confirm.push(text); return answer; } },
-      { markKvmFree: async id => { calls.marked.push(id); } },
-      async id => { calls.status.push(id); });
+test("Mark KVM free names the ports it clears, does nothing on Cancel, and clears nothing when the ports changed", async () => {
+  const shown = { ports: [{ number: 1, label: "OPT11", in_use: true }, { number: 2, label: "OPT12", in_use: false }, { number: 4, label: "", in_use: true }] };
+  // answer(question) plays the dialog: false (Cancel), true (accept), or "check" (accept only if revalidate passes).
+  const run = async (answer, fresh = shown) => {
+    const calls = { confirm: [], marked: [], status: [], read: [], refusal: null };
+    const confirm = async question => {
+      calls.confirm.push(question);
+      if (answer !== "check") return answer;
+      calls.refusal = await question.revalidate();
+      return !calls.refusal;
+    };
+    const free = fn(["devices", "kvmStatuses", "confirm", "api", "loadKvmStatus", "setKvmStatuses"], slice("  async function handleMarkKvmFree(", "  async function handleOutletAction("), "handleMarkKvmFree")(
+      [{ id: "kvm1", name: "KVM 01" }], { kvm1: shown }, confirm,
+      { markKvmFree: async id => { calls.marked.push(id); }, getKvmStatus: async id => { calls.read.push(id); return fresh; } },
+      async id => { calls.status.push(id); }, () => {});
     await free("kvm1");
     return calls;
   };
   const cancelled = await run(false);
-  assert.match(cancelled.confirm[0], /KVM 01/);
-  assert.match(cancelled.confirm[0], /OPT11 \(P1\), P4/);
-  assert.doesNotMatch(cancelled.confirm[0], /OPT12/);
+  const question = cancelled.confirm[0];
+  assert.equal(question.title, "Mark KVM 01 free?");
+  assert.deepEqual(question.targets, ["OPT11 (P1)", "P4"]);
+  assert.match(question.impact, /OPT11 \(P1\), P4/);
+  assert.doesNotMatch(JSON.stringify(question), /OPT12/);
   assert.deepEqual(cancelled.marked, []);
-  const accepted = await run(true);
-  assert.deepEqual([accepted.marked, accepted.status], [["kvm1"], ["kvm1"]]);
+  const accepted = await run("check");
+  assert.deepEqual([accepted.read, accepted.refusal, accepted.marked, accepted.status], [["kvm1"], null, ["kvm1"], ["kvm1"]]);
+  const changed = await run("check", { ports: [...shown.ports.slice(0, 2), { number: 3, label: "OPT13", in_use: true }, { number: 4, label: "", in_use: true }] });
+  assert.match(changed.refusal, /The ports marked IN USE on KVM 01 changed: OPT11 \(P1\), OPT13 \(P3\), P4\. Nothing was cleared/);
+  assert.deepEqual(changed.marked, [], "another set of ports than the one shown clears nothing");
 });
 
 test("rack selection is its own history entry and tab changes clear it", () => {

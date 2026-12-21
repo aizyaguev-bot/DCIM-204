@@ -24,8 +24,8 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8774';
     if (blockPopup) await context.addInitScript(() => { window.open = () => null; });
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    const dialogs = { answer: true, messages: [] };
-    page.on('dialog', dialog => { dialogs.messages.push(dialog.message()); return dialogs.answer ? dialog.accept() : dialog.dismiss(); });
+    // A port in use asks in the app (ConfirmDialog); a native dialog is a failure.
+    page.on('dialog', dialog => { errors.push('native dialog: ' + dialog.message()); return dialog.dismiss().catch(() => {}); });
     await page.goto(origin + '/?tab=consoles');
     await page.getByLabel('Username', { exact: true }).fill(username);
     await page.getByLabel('Password', { exact: true }).fill('test-password-123');
@@ -34,7 +34,17 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8774';
     const version = await (await context.request.get(origin + '/api/version')).json();
     assert.equal(version.version, 'LOCAL PREVIEW - TEST DATA', 'Refuse any real lab environment');
     await page.locator('.kvm-port-tile').filter({ hasText: 'OPT11' }).waitFor();
-    return { context, page, dialogs };
+    return { context, page };
+  }
+  // The in-app confirmation: its text, then Cancel or (once armed, 400 ms after it opened) the confirm button.
+  async function answerConfirm(page, accept) {
+    const dialog = page.locator('[data-dialog="confirm"]');
+    await dialog.waitFor();
+    const text = await dialog.innerText();
+    if (accept) { await page.waitForTimeout(450); await dialog.locator('[data-action="confirm"]').click(); }
+    else await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    return text;
   }
   const marking = (page, action) => page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/kvms/kvm1/ports/1/' + action && response.status() === 200);
@@ -61,18 +71,18 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8774';
     assert.match(await tile.getAttribute('title'), /In use/);
     const writes = [];
     operator.page.on('request', request => { if (request.method() === 'POST') writes.push(new URL(request.url()).pathname); });
-    operator.dialogs.answer = false;
     await operator.page.getByRole('button', { name: /OPT11/ }).click();
+    const asked = await answerConfirm(operator.page, false);
     await operator.page.waitForTimeout(500);
-    assert.equal(operator.dialogs.messages.length, 1, 'An in-use port asks before opening');
-    assert.match(operator.dialogs.messages[0], /OPT11/);
+    assert.match(asked, /OPT11/, 'An in-use port asks before opening');
+    assert.match(asked, /marked IN USE/);
     assert.deepEqual(writes, [], 'Cancel marks nothing');
     assert.equal(await operator.page.getByRole('dialog', { name: 'KVM console', exact: true }).count(), 0, 'Cancel opens nothing');
     checks.push('Operator sees the port in use and Cancel opens nothing');
 
-    operator.dialogs.answer = true;
     const operatorUsed = marking(operator.page, 'mark-in-use');
     await operator.page.getByRole('button', { name: /OPT11/ }).click();
+    await answerConfirm(operator.page, true);
     await operator.page.getByRole('dialog', { name: 'KVM console', exact: true }).waitFor();
     const operatorLease = (await (await operatorUsed).json()).lease;
     assert.notEqual(operatorLease, adminLease);

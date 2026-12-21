@@ -88,7 +88,10 @@ export default function ActionHistory({ onSelect, onRestore, onOpenConsole, devi
     return entry => {
       let outcome;
       try { outcome = onOpenConsole(entry); } catch { outcome = "invalid"; }
-      setConsoleNotes(n => ({ ...n, [id]: outcome === "invalid" ? CONSOLE_INVALID_NOTE : CONSOLE_NOTES[outcome] || "" }));
+      const note = value => setConsoleNotes(n => ({ ...n, [id]: value === "invalid" ? CONSOLE_INVALID_NOTE : CONSOLE_NOTES[value] || "" }));
+      // A port marked IN USE asks first: the note waits for the answer.
+      if (typeof outcome?.then === "function") outcome.then(note, () => note("invalid"));
+      else note(outcome);
       return outcome;
     };
   }
