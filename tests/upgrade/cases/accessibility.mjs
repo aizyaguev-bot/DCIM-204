@@ -263,6 +263,51 @@ async function rackDialogs(t, page, origin, width) {
   }
 }
 
+async function openWindow(page, opener, key, kind, visit) {
+  await tabTo(page, opener);
+  await page.keyboard.press(key);
+  const panel = page.locator(`[data-window="${kind}"]`);
+  await panel.locator('h2.lab-window-name').waitFor();
+  if (visit) await visit(panel);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'detached' });
+  await opener.and(page.locator(':focus')).waitFor();
+  await visibleFocus(opener);
+}
+
+async function rackRows(t, page, origin) {
+  await openPage(page, origin, 'racks', 1440);
+  const rack = page.locator('[data-rack-id="Rack-01"]');
+  const unit = rack.locator('[data-item-id="ci-1"]');
+  for (const key of ['Enter', 'Space']) await openWindow(page, unit, key, 'unit');
+  const edit = page.locator('button.edit-toggle');
+  if (await edit.getAttribute('aria-pressed') !== 'true') {
+    await tabTo(page, edit);
+    await page.keyboard.press('Enter');
+  }
+  const row = rack.locator('.server-cell[data-server="OPT11"]');
+  await row.locator('.shelf-grip[aria-hidden="true"]').waitFor();
+  assert.equal(await row.locator('.shelf-grip[role], .shelf-grip[tabindex], .server-actions[tabindex]').count(), 0);
+  assert.equal(await row.getAttribute('tabindex'), null);
+  const ssh = row.getByRole('button', { name: /^SSH to OPT11 unavailable/ });
+  await tabTo(page, ssh);
+  assert.equal(await ssh.getAttribute('aria-disabled'), 'true');
+  await page.keyboard.press('Space');
+  assert.equal(await page.locator('[data-window]').count(), 0);
+  await openWindow(page, row.locator('button.server-open'), 'Enter', 'server', async panel => {
+    await tabTo(page, panel.locator('[data-action="move-to"]'));
+    const swap = panel.locator('[data-action="swap-with"]');
+    await tabTo(page, swap);
+    await page.keyboard.press('Space');
+    const dialog = page.locator('[data-dialog="server-move"][data-mode="swap"]');
+    await dialog.waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await visibleFocus(swap);
+  });
+  t.measure('rack keyboard', 'Enter/Space → unit; unavailable SSH inert; server → Move to / Swap with → Escape twice, focus restored');
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
@@ -320,6 +365,10 @@ export default async function accessibility(t) {
         });
       }
     }
+    if (phase === 'after') await t.check('Rack cells and keyboard alternative to the drag grip', async () => {
+      const page = await lab.newPage();
+      try { await rackRows(t, page, origin); } finally { await page.close(); }
+    });
     if (phase === 'after') for (const width of widths) {
       await t.check(`Racks: keyboard and modal focus at ${width}px`, async () => {
         const page = await lab.newPage();

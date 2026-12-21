@@ -400,7 +400,7 @@ function ServerCell({ server, sw, owner, onSelect, overlay = false, dragHandlePr
     }}>
     <span className="server-led" aria-hidden="true"/>
     <div className="unit-head">
-      {editMode && !overlay && <div {...(dragHandleProps || {})} tabIndex={-1} className="shelf-grip" aria-label={`Move ${server.name}`} title="Drag to move" onClick={e => e.stopPropagation()}>{Icon.grip}</div>}
+      {editMode && !overlay && <div {...dragHandleProps} className="shelf-grip" aria-hidden="true" title="Drag to move" onClick={e => e.stopPropagation()}>{Icon.grip}</div>}
       <ServerName server={server} onOpen={open} hint={hint}/>
       <span className="unit-state">
         <span className="server-state" data-state={visual.state} title={visual.title}>{visual.word}</span>
@@ -628,9 +628,10 @@ function USlotGroup({ rack, u, items, auto, switchAssignments, optOwners, onSele
 // A server row that Edit mode can drag by its grip (to another shelf of the rack, or onto another rack's card).
 function SortableServerRow(props) {
   const editMode = useContext(EditContext);
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: props.server.id, disabled: !editMode });
+  // Pointer sensor only. The server name opens Move to… / Swap with… by keyboard, so don't announce a second button.
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: props.server.id, disabled: !editMode });
   return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`unit-sortable${editMode && isDragging ? " opacity-30" : ""}`}>
-    <ServerCell {...props} dragHandleProps={{ ...listeners, ...attributes }}/>
+    <ServerCell {...props} dragHandleProps={listeners}/>
   </div>;
 }
 
