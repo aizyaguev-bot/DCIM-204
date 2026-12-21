@@ -596,8 +596,9 @@ function USlotGroup({ rack, u, items, auto, switchAssignments, optOwners, onSele
     </div>;
   }
   const [first, ...extra] = servers;
-  const moreServers = extra.length ? <FloorMore kind="servers" label={moreText(extra.length, "server")}
-    title={`${extra.length} more ${extra.length === 1 ? "server" : "servers"} on ${where}`} match={hit(extra.map(({ data }) => ({ key: `s:${data.id}` })))}>
+  const extraLabel = moreText(extra.length, "server");
+  const moreServers = extra.length ? <FloorMore kind="servers" label={extraLabel}
+    title={`${extraLabel} on ${where}`} match={hit(extra.map(({ data }) => ({ key: `s:${data.id}` })))}>
     {extra.map(({ data }) => <div key={data.id} className="floor-more-item">{serverRow(data, "floor")}</div>)}
   </FloorMore> : null;
   const { shown, rest, more } = splitSlots(units, unitSlots);

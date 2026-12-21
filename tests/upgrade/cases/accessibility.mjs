@@ -318,6 +318,14 @@ async function rackRows(t, page, origin) {
   const rack = page.locator('[data-rack-id="Rack-01"]');
   const unit = rack.locator('[data-item-id="ci-1"]');
   for (const key of ['Enter', 'Space']) await openWindow(page, unit, key, 'unit');
+  const more = page.getByRole('button', { name: /^\+1 server on floor / }).first();
+  await tabTo(page, more);
+  await page.keyboard.press('Space');
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  await visibleFocus(more);
+  t.measure('extra servers', '+1 server: Tab, Space expands, Escape collapses and returns focus');
   const edit = page.locator('button.edit-toggle');
   if (await edit.getAttribute('aria-pressed') !== 'true') {
     await tabTo(page, edit);
