@@ -9,6 +9,9 @@ import { useRenameEverywhere } from "../components/RenameEverywhereDialog";
 import { chooseRenames, editorChanges, knownIdentities, renameCandidates, saveWithRenames } from "../api/renameEverywhere.js";
 import { labelChanges, labelEditState, labelMoveHints } from "../api/locations";
 import { LATEST_NOT_LOADED, latestDevice, rebaseLabelDraft, rebaseNote } from "../api/labelDraft";
+import { useConfirm } from "../components/ConfirmDialog";
+import Notice from "../components/Notice";
+import { turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
 
 const MAINTENANCE_BLOCKED = "PDU is in maintenance mode; use Restore power on this page first";
 const OFFLINE_BLOCKED = "PDU is unreachable; outlet power actions are unavailable";
@@ -32,6 +35,11 @@ export default function PduDetail({ device, status, maintenance, maintenanceMode
   const editSession = useRef(0);                         // a save answer for a closed or replaced editor is ignored
   const deviceRef = useRef(device);
   deviceRef.current = device;
+  const confirm = useConfirm();
+  const [outletError, setOutletError] = useState("");     // an outlet switch that failed
+  const [turnOnResult, setTurnOnResult] = useState(null); // Turn on all outlets: turnOnAllSummary()
+  const guards = useRef(null);                            // read when a confirmation is answered
+  guards.current = { canOperate, maintenance };
   useEffect(() => { editSession.current++; setEditMode(false); setLabelNote(""); setSaveError(""); setNeedsRebase(false); }, [device?.id]);
   // Live sync: labels saved elsewhere while the editor is open (the device list reloads on every change) are taken in at
   // once: the typed text stays, their other changes show, and the note says so (as after a refused save).
@@ -51,6 +59,22 @@ export default function PduDetail({ device, status, maintenance, maintenanceMode
   const moveHints = editMode ? labelMoveHints(device, draftLabels, draftOriginal, devices) : {};
   const maintenanceHint = !canOperate ? OPERATOR_REQUIRED : maintenanceMode === "unavailable" ? "Maintenance actions require a configured password"
     : maintenanceMode == null ? "Maintenance state is not loaded yet" : undefined;
+
+  async function switchOutlet(number, action) {
+    setOutletError("");
+    const result = await onOutletAction(number, action);
+    if (result?.ok === false) setOutletError(result.error);
+  }
+
+  async function turnOnAll() {
+    if (turnOnBlocked) return;
+    setTurnOnResult(null);
+    const accepted = await confirm(turnOnAllQuestion({ device, status, numbers: toTurnOn, reread: () => api.getPduStatus(device.id),
+      blocked: () => (!guards.current.canOperate ? OPERATOR_REQUIRED : guards.current.maintenance ? MAINTENANCE_BLOCKED : "") }));
+    if (!accepted) return;
+    const results = await onTurnOnAll(toTurnOn);
+    if (results?.length) setTurnOnResult(turnOnAllSummary(device, status, results));
+  }
 
   function startEdit() {
     // The PATCH replaces the whole map: never start from an empty list. Saved labels win over the status reading
@@ -199,6 +223,7 @@ export default function PduDetail({ device, status, maintenance, maintenanceMode
               {labelNote && <p className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">{labelNote}</p>}
             </div>
             {saveError && <p role="alert" className="mb-3 text-sm text-rose-300">Labels were not saved: {saveError}</p>}
+            <Notice tone="error" className="mb-3 text-sm text-rose-300" data-notice-for="outlet">{outletError}</Notice>
             <NameSyncNotice notice={nameSync.notice} />
             {editMode && <p className="mb-3 text-xs text-zinc-400">Saving changes only these outlet labels on {device.name}; renaming a server to a new name asks whether its other feeds, KVM port and rack position follow. To move a server, open it (click its name) and use Move.</p>}
             {outlets.length === 0 ? (
@@ -250,7 +275,7 @@ export default function PduDetail({ device, status, maintenance, maintenanceMode
                           }
                         </div>
                       </div>
-                      <PowerButtons outlet={o} locked={inMaintenance} offline={state === "offline"} onAction={a => onOutletAction(o.number, a)} />
+                      <PowerButtons outlet={o} locked={inMaintenance} offline={state === "offline"} onAction={a => switchOutlet(o.number, a)} />
                     </div>
                   );
                 })}
@@ -285,13 +310,17 @@ export default function PduDetail({ device, status, maintenance, maintenanceMode
             <button disabled={!!turnOnBlocked} title={turnOnBlocked}
               aria-describedby={!canOperate ? "pdu-readonly-note" : undefined}
               className="w-full text-left text-sm px-3 py-2 rounded hover:bg-zinc-800 text-zinc-200 disabled:opacity-50 disabled:hover:bg-transparent"
-              onClick={() => {
-                if (turnOnBlocked) return;
-                const which = toTurnOn.length === outlets.length ? "all outlets" : `${toTurnOn.length === 1 ? "outlet" : "outlets"} ${toTurnOn.join(", ")}`;
-                if (confirm(`Turn ON ${which} of ${device.name}?`)) onTurnOnAll(toTurnOn);
-              }}>
+              onClick={turnOnAll}>
               ⏻ Turn on all outlets
             </button>
+            {turnOnResult && <Notice tone={turnOnResult.tone} data-notice-for="turn-on-all"
+              className={`px-3 text-[11px] ${turnOnResult.tone === "error" ? "text-rose-300" : "text-nv-300"}`}>
+              <p>{turnOnResult.text}</p>
+              {turnOnResult.lines.length > 0 && <ul className="mt-1 space-y-0.5">
+                {turnOnResult.lines.map(line => <li key={line.number} dir="auto" data-ok={line.ok ? "" : undefined} className={line.ok ? "text-zinc-300" : undefined}>
+                  <span aria-hidden="true">{line.ok ? "✓" : "✗"}</span> {line.text}</li>)}
+              </ul>}
+            </Notice>}
             {inMaintenance ? (
               <button type="button" disabled={!maintenanceReady} title={maintenanceHint}
                 aria-describedby={!canOperate ? "pdu-readonly-note" : undefined}

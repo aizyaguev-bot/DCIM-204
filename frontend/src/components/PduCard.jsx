@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import StatusDot from "./StatusDot";
+import Notice from "./Notice";
 import {useAccounts} from "../accounts";
 import { deviceState, STATE_DOT, STATE_TEXT } from "../api/client";
 
@@ -8,6 +9,12 @@ export default function PduCard({ device, status, inMaintenance = false, onOpen,
   const on = outlets.filter(o => o.state === "on").length;
   const totalW = status?.reachable ? status.total_watts : null;
   const state = deviceState(status);
+  const [actionError, setActionError] = useState("");
+  async function switchOutlet(number, action) {
+    setActionError("");
+    const result = await onOutletAction(number, action);
+    if (result?.ok === false) setActionError(result.error);
+  }
 
   return (
     <section className="device-card" aria-label={device.name}>
@@ -30,12 +37,16 @@ export default function PduCard({ device, status, inMaintenance = false, onOpen,
       {status?.error && (
         <div className={`px-4 py-2 border-b text-xs ${state === "unavailable" ? "bg-zinc-800/40 border-zinc-700/60 text-zinc-400" : "bg-rose-500/10 border-rose-500/30 text-rose-300"}`}>⚠ {status.error}</div>
       )}
+      {actionError && <Notice tone="error" data-notice-for="outlet" className="px-4 py-2 border-b text-xs bg-rose-500/10 border-rose-500/30 text-rose-300 flex items-start gap-2">
+        <span className="flex-1 min-w-0 break-words">⚠ {actionError}</span>
+        <button type="button" className="underline" onClick={() => setActionError("")}>Dismiss</button>
+      </Notice>}
       <div className="px-4 py-3">
         {outlets.length > 0 ? (
           <div className="grid grid-cols-6 gap-1.5">
             {outlets.map((o, i) => (
               <OutletCell key={o.number} outlet={o} index={i} totalCount={outlets.length} locked={inMaintenance} offline={state === "offline"}
-                onAction={a => onOutletAction(o.number, a)} />
+                onAction={a => switchOutlet(o.number, a)} />
             ))}
           </div>
         ) : (

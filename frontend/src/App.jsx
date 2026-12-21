@@ -18,6 +18,7 @@ import ScanView from "./pages/ScanView";
 import MonitoringView from "./pages/MonitoringView";
 import AddDeviceDialog from "./devices/AddDeviceDialog";
 import { useConfirm } from "./components/ConfirmDialog";
+import { outletQuestion } from "./outletConfirm.js";
 import { useAccounts, AccountSettings, UsersView } from "./accounts";
 import { EngineersView } from "./engineers";
 import InlineKvmConsole from "./components/InlineKvmConsole";
@@ -616,16 +617,19 @@ function LabManagerApp() {
     } catch {}
   }
 
+  // confirm_power asks before Off and Cycle (Power on does not ask here); confirmed: the caller asked already (the PDU
+  // window always asks). The outlet is read again before it is switched. Resolves to { ok } or { ok: false, error } for
+  // the notice next to the outlet, or undefined when nothing was sent.
   async function handleOutletAction(device, outletNumber, action, confirmed = false) {
     if (!canOperate) return;
-    const label = pduStatuses[device.id]?.outlets?.find(o => String(o.number) === String(outletNumber))?.label;
-    const target = label && !/^Outlet \d+$/.test(label) ? `${label} (${device.name} · outlet ${outletNumber})` : `${device.name}, outlet ${outletNumber}`;
-    if (!confirmed && preferences.confirm_power && ["off", "cycle"].includes(action) && !confirm(`Power ${action} ${target}?`)) return;
+    if (!confirmed && preferences.confirm_power && ["off", "cycle"].includes(action)
+      && !(await confirm(outletQuestion({ device, shown: pduStatuses[device.id], number: outletNumber, action, reread: () => rereadPdu(device.id) })))) return;
     try {
       await api.outletPower(device.id, outletNumber, action);
       await loadPduStatus(device.id);
+      return { ok: true };
     } catch (e) {
-      alert(`Action failed: ${e.detail || e.message}`);
+      return { ok: false, error: `Action failed: ${e.detail || e.message}` };
     }
   }
 
@@ -644,15 +648,21 @@ function LabManagerApp() {
     return results;
   }
 
+  // Turn on all outlets (the PDU window asked first): every outlet at once; a failed one does not stop the others.
+  // Resolves to one result per outlet ({ number, ok, error? }) for the window's notice.
   async function handleTurnOnAll(device, numbers) {
     if (!canOperate || !device || !numbers.length) return;
     const results = await Promise.allSettled(numbers.map(n => api.outletPower(device.id, n, "on")));
-    const failed = numbers.filter((n, i) => results[i].status === "rejected");
     await loadPduStatus(device.id);
-    if (failed.length) {
-      const reasons = [...new Set(results.filter(r => r.status === "rejected").map(r => errorMessage(r.reason)))].join("; ");
-      alert(`Turn on all outlets: ${failed.length} of ${numbers.length} ${numbers.length === 1 ? "outlet" : "outlets"} failed (${failed.join(", ")}). ${reasons}`);
-    }
+    return numbers.map((number, i) => (results[i].status === "fulfilled" ? { number, ok: true }
+      : { number, ok: false, error: errorMessage(results[i].reason) }));
+  }
+
+  // A confirmation's re-check: the PDU's reading now, kept for the page as well.
+  async function rereadPdu(id) {
+    const status = await api.getPduStatus(id);
+    setPduStatuses(s => ({ ...s, [id]: status }));
+    return status;
   }
 
   const match = (d) => {

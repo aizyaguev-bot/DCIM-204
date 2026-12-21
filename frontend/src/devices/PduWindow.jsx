@@ -8,7 +8,9 @@
 // Delete… (Admin): ⋯ More › Delete… and the page's "Remove device" open the one delete dialog (act.openDelete).
 import PduDetail from "../pages/PduDetail.jsx";
 import { maintenanceStateFor } from "../components/MaintenanceColumn.jsx";
-import { deviceState } from "../api/client.js";
+import { useConfirm } from "../components/ConfirmDialog.jsx";
+import { api, deviceState } from "../api/client.js";
+import { outletQuestion } from "../outletConfirm.js";
 import { useLabWindow } from "../window/labWindowContext.js";
 import WindowShell from "../window/WindowShell.jsx";
 
@@ -22,12 +24,14 @@ export default function PduWindow({ device, status, can, act, onClose }) {
   const maintenance = maintenanceStateFor(data.maintenance, device.id);
   const state = maintenance ? { word: "In maintenance", tone: "warn" } : STATE[deviceState(status)] || STATE.unknown;
   const openDelete = () => act.openDelete([{ kind: "device", id: device.id }]);
+  const confirm = useConfirm();
   // Every outlet switch in the window asks first and names the outlet (Power on included, whatever the account's
-  // confirm_power says), like the server window and Racks power.
-  const outletAction = (n, a) => {
-    const label = status?.outlets?.find(o => String(o.number) === String(n))?.label;
-    const target = label && !/^Outlet \d+$/.test(label) ? `${label} (${device.name} · outlet ${n})` : `${device.name}, outlet ${n}`;
-    if (!window.confirm(`Power ${a} ${target}?`)) return;
+  // confirm_power says), like the server window and Racks power. The outlet is read again before it is switched (against
+  // App's reading, not the shown one, where a removed server's name reads as the default name).
+  const outletAction = async (n, a) => {
+    const question = outletQuestion({ device, shown: status, before: data.pduStatuses?.[device.id], number: n, action: a,
+      reread: () => api.getPduStatus(device.id) });
+    if (!(await confirm(question))) return;
     return act.app.outletAction(device, n, a, true);
   };
   return <WindowShell kind="pdu" name={device.name} state={state} size="wide" can={can} onClose={onClose}

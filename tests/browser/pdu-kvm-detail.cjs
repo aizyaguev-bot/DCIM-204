@@ -37,8 +37,8 @@ const ALLOWED_WRITES = [
     if (blockPopup) await context.addInitScript(() => { window.open = () => null; });
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(username + ': ' + error.message));
-    const dialogs = [];
-    page.on('dialog', dialog => { dialogs.push(dialog.message()); dialog.accept().catch(() => {}); });
+    // Outlet switches ask in the app (ConfirmDialog); a native dialog is a failure.
+    page.on('dialog', dialog => { errors.push(username + ' native dialog: ' + dialog.message()); dialog.dismiss().catch(() => {}); });
     await page.goto(origin + '/?tab=power');
     await page.getByLabel('Username', { exact: true }).fill(username);
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -46,7 +46,18 @@ const ALLOWED_WRITES = [
     await page.getByRole('heading', { name: 'Power distribution units' }).waitFor();
     const version = await (await context.request.get(origin + '/api/version')).json();
     assert.equal(version.version, 'LOCAL PREVIEW - TEST DATA', 'Refuse any real lab environment');
-    return { context, page, dialogs };
+    return { context, page };
+  }
+  // The in-app confirmation: its question; the phrase typed when it asks for one; confirmed once armed (400 ms).
+  async function answerConfirm(page, { phrase = '' } = {}) {
+    const dialog = page.locator('[data-dialog="confirm"]');
+    await dialog.waitFor();
+    const title = (await dialog.locator('h2').innerText()).trim();
+    if (phrase) await dialog.locator('[data-confirm="phrase"]').fill(phrase);
+    await page.waitForTimeout(450);
+    await dialog.locator('[data-action="confirm"]').click();
+    await dialog.waitFor({ state: 'detached' });
+    return title;
   }
 
   // Requests through the page so the app's account wrapper adds the CSRF header.
@@ -129,14 +140,13 @@ const ALLOWED_WRITES = [
     await page.getByRole('button', { name: 'Power off OPT13' }).waitFor();
     assert.equal(await turnOnAll.isDisabled(), true);
     assert.equal(await turnOnAll.getAttribute('title'), 'All outlets are already on');
-    const dialogsBefore = admin.dialogs.length;
     await turnOnAll.click({ force: true });
     await page.waitForTimeout(300);
-    assert.equal(admin.dialogs.length, dialogsBefore, 'no confirm when every outlet is on');
+    assert.equal(await page.locator('[data-dialog="confirm"]').count(), 0, 'no confirm when every outlet is on');
     const off = page.waitForResponse(r => new URL(r.url()).pathname === '/api/pdus/pdu1/outlets/3/power');
     await page.getByRole('button', { name: 'Power off OPT13' }).click();
+    assert.equal(await answerConfirm(page), 'Power off OPT13 (PDU 01 · outlet 3)?', 'the PDU window names the outlet before it switches');
     assert.equal((await off).status(), 200);
-    assert.equal(admin.dialogs.at(-1), 'Power off OPT13 (PDU 01 · outlet 3)?', 'the PDU window names the outlet before it switches');
     await page.getByRole('button', { name: 'Power on OPT13' }).waitFor();
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => /Turn on all outlets/.test(b.textContent) && !b.disabled));
     const posts = [];
@@ -144,12 +154,13 @@ const ALLOWED_WRITES = [
     page.on('request', onPost);
     const on = page.waitForResponse(r => new URL(r.url()).pathname === '/api/pdus/pdu1/outlets/3/power');
     await turnOnAll.click();
+    assert.match(await answerConfirm(page, { phrase: 'PDU 01' }), /outlet 3 of PDU 01/);
     assert.equal((await on).status(), 200);
     await page.getByRole('button', { name: 'Power off OPT13' }).waitFor();
     await page.waitForTimeout(300);
     page.off('request', onPost);
     assert.deepEqual(posts, ['/api/pdus/pdu1/outlets/3/power'], 'Turn on all sends exactly the outlets that are off');
-    assert.match(admin.dialogs.at(-1), /outlet 3 of PDU 01/);
+    await page.locator('[data-window] [data-notice-for="turn-on-all"][role="status"]').filter({ hasText: 'Turned on 1 outlet of PDU 01: 3.' }).waitFor();
     checks.push('PDU-5: Turn on all is disabled with "All outlets are already on"; with one outlet off it sends exactly one POST');
 
     // PDU-4: power controls of a PDU in maintenance point to Restore power on the page.

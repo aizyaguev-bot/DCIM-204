@@ -18,7 +18,11 @@ const WRITES = [
   /^POST \/api\/auth\/login$/,
   /^POST \/api\/kvms\/kvm1\/ports\/[1-4]\/mark-(in-use|free)$/,
   /^POST \/api\/kvms\/kvm1\/mark-free$/,
+  /^POST \/api\/pdus\/pdu[13]\/outlets\/[1-4]\/power$/,
 ];
+// The failures this case simulates with page.route (the browser logs a failed response as a console error).
+const EXPECTED_CONSOLE = [/Failed to load resource: the server responded with a status of 502/];
+const FIXTURE_FAILURE = { status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'Fixture: the PDU did not answer' }) };
 
 const confirmDialog = page => page.locator('[data-dialog="confirm"]');
 const confirmButton = page => confirmDialog(page).locator('[data-action="confirm"]');
@@ -79,6 +83,26 @@ async function accept(page) {
   await confirmButton(page).click();
 }
 
+// FakePdu's outlet states as the fixture reports them: { number: state }.
+async function outletStates(page, origin, pduId) {
+  const status = await (await page.request.get(`${origin}/api/pdus/${pduId}/status`)).json();
+  return Object.fromEntries((status.outlets || []).map(o => [o.number, o.state]));
+}
+
+// Rewrites a JSON GET for as long as the returned undo() is not called; served() counts the answers it changed.
+async function rewriteJson(page, pattern, change) {
+  let served = 0;
+  const handler = async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const json = await response.json();
+    served += 1;
+    return route.fulfill({ response, json: change(json) });
+  };
+  await page.route(pattern, handler);
+  return { served: () => served, undo: () => page.unroute(pattern, handler) };
+}
+
 // The page's own fetch (it carries the session's CSRF header): another session's IN USE mark, or its release.
 const kvmMark = (page, port, action, lease) => page.evaluate(async ([port, action, lease]) => {
   const response = await fetch(`/api/kvms/kvm1/ports/${port}/${action}`, lease
@@ -90,7 +114,7 @@ export default async function (t) {
   const build = buildFrontend(t);
   const preview = await startPreview(t, { port: PORT, dist: build.dir, env: { DCIM_FIXTURE_ONE_PLACE: '1', FIXTURE_PXE_HOLD: '1' } });
   const origin = preview.origin;
-  const lab = await launchIsolated(t, { origin, allowWrites: WRITES });
+  const lab = await launchIsolated(t, { origin, allowWrites: WRITES, expectConsole: EXPECTED_CONSOLE });
   const page = await lab.newPage();
   const version = await (await page.request.get(`${origin}/api/version`)).json();
   assert.equal(version.version, 'LOCAL PREVIEW - TEST DATA', 'the isolated preview only');
@@ -259,5 +283,228 @@ export default async function (t) {
     await confirmDialog(page).waitFor({ state: 'detached' });
     await kvmCard.locator('.kvm-port-tile[data-in-use="true"]').first().waitFor({ state: 'detached', timeout: 20_000 });
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/mark-free']);
+  });
+
+  // ── Outlets: the PDU card (confirm_power), the PDU window (always asks) and Turn on all outlets ──────────────────
+  await page.goto(`${origin}/?tab=power`);
+  const pdu1 = page.locator('section[aria-label="PDU 01"]');
+  const cell = label => pdu1.locator('.pdu-outlet-cell').filter({ hasText: label });
+  const menuItem = name => page.getByRole('menu').getByRole('menuitem', { name });
+  // The card's outlet menu closes on any scroll, and the page may still settle after it loads: open it until it stays.
+  const outletMenu = async (label, item) => {
+    for (let attempt = 0; attempt < 4 && !(await menuItem(item).isVisible()); attempt++) {
+      await cell(label).click();
+      await menuItem(item).waitFor({ timeout: 2000 }).catch(() => {});
+    }
+    await menuItem(item).click();
+  };
+  await cell('OPT13').waitFor();
+  assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on');
+
+  await t.check('PDU card: Turn off asks (confirm_power) with the outlet, its state and the impact; keyboard and Cancel send nothing', async () => {
+    const from = lab.requests.length;
+    await outletMenu('OPT13', 'Turn off');
+    const dialog = page.getByRole('alertdialog', { name: 'Power off OPT13 (PDU 01 · outlet 3)?' });
+    await dialog.waitFor();
+    const a11y = await accessible(dialog);
+    assert.deepEqual([a11y.role, a11y.modal], ['alertdialog', 'true']);
+    assert.match(a11y.description, /OPT13 \(PDU 01 · outlet 3\) · On → Off/);
+    assert.match(a11y.description, /loses power immediately; unsaved work on it is lost/);
+    assert.equal(await confirmButton(page).innerText(), 'Power off');
+    await keyboardCancels(page, cell('OPT13'));
+    for (const how of ['button', 'enter', 'backdrop']) {
+      await outletMenu('OPT13', 'Turn off');
+      await cancelWith(page, how);
+    }
+    await sleep(500);
+    assert.deepEqual(writesSince(lab.requests, from), []);
+    assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
+  });
+
+  await t.check('PDU card: an outlet switched elsewhere while the question is open is refused; nothing is sent', async () => {
+    await outletMenu('OPT13', 'Turn off');
+    await confirmDialog(page).waitFor();
+    const changed = await rewriteJson(page, '**/api/pdus/pdu1/status', json => ({
+      ...json, outlets: json.outlets.map(o => (o.number === 3 ? { ...o, state: 'off' } : o)) }));
+    const from = lab.requests.length;
+    try {
+      await accept(page);
+      const refusal = confirmDialog(page).getByRole('alert');
+      await refusal.waitFor();
+      assert.match(await refusal.innerText(), /^OPT13 \(PDU 01 · outlet 3\) is Off now\. Nothing was switched/);
+      assert.ok(changed.served() > 0, 'the outlet was read again');
+      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
+      await confirmDialog(page).waitFor({ state: 'detached' });
+    } finally {
+      await changed.undo();
+    }
+    await sleep(500);
+    assert.deepEqual(writesSince(lab.requests, from), []);
+    assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
+    await pdu1.locator('.pdu-outlet-cell[data-state="on"]').filter({ hasText: 'OPT13' }).waitFor({ timeout: 20_000 });
+  });
+
+  await t.check('PDU card: Power off is sent once for a double activation; Power on is sent at once without a question', async () => {
+    let from = lab.requests.length;
+    await outletMenu('OPT13', 'Turn off');
+    await confirmDialog(page).waitFor();
+    await sleep(ARMED_MS);
+    await confirmButton(page).evaluate(button => { button.click(); button.click(); });
+    await confirmDialog(page).waitFor({ state: 'detached' });
+    await waitFor(async () => (await outletStates(page, origin, 'pdu1'))[3] === 'off', 10_000, 'outlet 3 did not switch off');
+    await sleep(500);
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu1/outlets/3/power']);
+    await pdu1.locator('.pdu-outlet-cell[data-state="off"]').filter({ hasText: 'OPT13' }).waitFor({ timeout: 20_000 });
+    from = lab.requests.length;
+    await outletMenu('OPT13', 'Turn on');
+    await waitFor(async () => (await outletStates(page, origin, 'pdu1'))[3] === 'on', 10_000, 'outlet 3 did not switch on');
+    assert.equal(await confirmDialog(page).count(), 0, 'Power on does not ask (confirm_power covers Off and Cycle)');
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu1/outlets/3/power']);
+  });
+
+  await t.check('PDU card: a failed switch shows its reason in the card (role=alert), not in a browser alert', async () => {
+    await pdu1.locator('.pdu-outlet-cell[data-state="on"]').filter({ hasText: 'OPT13' }).waitFor({ timeout: 20_000 });
+    let refused = 0;
+    const handler = route => { refused += 1; return route.fulfill(FIXTURE_FAILURE); };
+    await page.route('**/api/pdus/pdu1/outlets/3/power', handler);
+    try {
+      await outletMenu('OPT13', 'Turn off');
+      await accept(page);
+      const notice = pdu1.locator('[data-notice-for="outlet"][role="alert"]');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /Action failed: Fixture: the PDU did not answer/);
+      assert.equal(refused, 1, 'one request, answered by the simulated failure');
+      await notice.getByRole('button', { name: 'Dismiss' }).click();
+      await notice.waitFor({ state: 'detached' });
+    } finally {
+      await page.unroute('**/api/pdus/pdu1/outlets/3/power', handler);
+    }
+    assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
+  });
+
+  await page.goto(`${origin}/?tab=power&open=dev:pdu3`);
+  const pduWindow = page.locator('[data-window="pdu"]');
+  await pduWindow.getByRole('button', { name: 'Power off OPT32' }).waitFor();
+  const turnOnAll = pduWindow.getByRole('button', { name: /Turn on all outlets/ });
+
+  await t.check('PDU window: every switch asks (Power on too); Cancel sends nothing; a confirmed switch is sent once', async () => {
+    let from = lab.requests.length;
+    await pduWindow.getByRole('button', { name: 'Power off OPT32' }).click();
+    await page.getByRole('alertdialog', { name: 'Power off OPT32 (PDU 03 · outlet 2)?' }).waitFor();
+    await keyboardCancels(page, pduWindow.getByRole('button', { name: 'Power off OPT32' }));
+    assert.deepEqual(writesSince(lab.requests, from), []);
+    for (const [name, number] of [['Power off OPT32', 2], ['Power off OPT34', 4]]) {
+      await pduWindow.getByRole('button', { name }).click();
+      await accept(page);
+      await waitFor(async () => (await outletStates(page, origin, 'pdu3'))[number] === 'off', 10_000, `${name} did not switch`);
+    }
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu3/outlets/2/power', 'POST /api/pdus/pdu3/outlets/4/power']);
+    await pduWindow.getByRole('button', { name: 'Power on OPT34' }).waitFor({ timeout: 20_000 });
+    from = lab.requests.length;
+    await pduWindow.getByRole('button', { name: 'Power on OPT34' }).click();
+    await page.getByRole('alertdialog', { name: 'Power on OPT34 (PDU 03 · outlet 4)?' }).waitFor();
+    await cancelWith(page, 'button');
+    assert.deepEqual(writesSince(lab.requests, from), [], 'Power on asks in the PDU window, and Cancel sends nothing');
+  });
+
+  await t.check('Turn on all outlets: lists the outlets and needs "PDU 03" typed; missing or wrong text sends nothing', async () => {
+    const from = lab.requests.length;
+    await turnOnAll.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Turn ON outlets 2, 4 of PDU 03?' });
+    await dialog.waitFor();
+    const a11y = await accessible(dialog);
+    assert.match(a11y.description, /Outlet 2 · OPT32 · Off → On[\s\S]*Outlet 4 · OPT34 · Off → On[\s\S]*2 outlets/);
+    await keyboardCancels(page, turnOnAll);
+    await turnOnAll.click();
+    await dialog.waitFor();
+    const phrase = dialog.locator('[data-confirm="phrase"]');
+    assert.equal(await dialog.getByLabel('Type PDU 03 to confirm').count(), 1, 'the phrase field is labelled with the identifier');
+    assert.equal(await confirmButton(page).isDisabled(), true, 'nothing typed: the button does not work');
+    for (const wrong of ['pdu 03', 'PDU 3', 'PDU 033']) {
+      await phrase.fill(wrong);
+      assert.equal(await confirmButton(page).isDisabled(), true, `"${wrong}" does not confirm`);
+      await phrase.press('Enter');
+      await sleep(ARMED_MS);
+      await confirmButton(page).click({ force: true });
+    }
+    assert.equal(await dialog.count(), 1, 'still open');
+    await cancelWith(page, 'button');
+    await sleep(500);
+    assert.deepEqual(writesSince(lab.requests, from), []);
+    const states = await outletStates(page, origin, 'pdu3');
+    assert.deepEqual([states[2], states[4]], ['off', 'off'], 'FakePdu unchanged');
+  });
+
+  await t.check('Turn on all outlets: another set of outlets off when it is confirmed is refused; nothing is sent', async () => {
+    await turnOnAll.click();
+    await confirmDialog(page).waitFor();
+    const changed = await rewriteJson(page, '**/api/pdus/pdu3/status', json => ({
+      ...json, outlets: json.outlets.map(o => (o.number === 1 ? { ...o, state: 'off' } : o)) }));
+    const from = lab.requests.length;
+    try {
+      await confirmDialog(page).locator('[data-confirm="phrase"]').fill('PDU 03');
+      await accept(page);
+      const refusal = confirmDialog(page).getByRole('alert');
+      await refusal.waitFor();
+      assert.match(await refusal.innerText(), /^The outlets to turn on changed: now 1, 2, 4, not 2, 4\. Nothing was switched/);
+      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
+      await confirmDialog(page).waitFor({ state: 'detached' });
+    } finally {
+      await changed.undo();
+    }
+    await sleep(500);
+    assert.deepEqual(writesSince(lab.requests, from), []);
+    const states = await outletStates(page, origin, 'pdu3');
+    assert.deepEqual([states[1], states[2], states[4]], ['on', 'off', 'off'], 'FakePdu unchanged');
+  });
+
+  await t.check('Turn on all outlets: one outlet failing (502) does not stop the other; per-outlet results show next to the button', async () => {
+    let refused = 0;
+    const handler = route => { refused += 1; return route.fulfill(FIXTURE_FAILURE); };
+    await page.route('**/api/pdus/pdu3/outlets/2/power', handler);
+    const from = lab.requests.length;
+    try {
+      await turnOnAll.click();
+      await page.getByRole('alertdialog', { name: 'Turn ON outlets 2, 4 of PDU 03?' }).waitFor();
+      await confirmDialog(page).locator('[data-confirm="phrase"]').fill('PDU 03');
+      await accept(page);
+      const notice = pduWindow.locator('[data-notice-for="turn-on-all"][role="alert"]');
+      await notice.waitFor({ timeout: 15_000 });
+      const text = await notice.innerText();
+      assert.match(text, /Turn on all outlets: 1 of 2 outlets failed \(2\)\. Fixture: the PDU did not answer/);
+      assert.match(text, /Outlet 2 · OPT32: failed: Fixture: the PDU did not answer/);
+      assert.match(text, /Outlet 4 · OPT34: switched on/);
+    } finally {
+      await page.unroute('**/api/pdus/pdu3/outlets/2/power', handler);
+    }
+    assert.equal(refused, 1);
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu3/outlets/4/power'], 'the other outlet was still switched');
+    const states = await outletStates(page, origin, 'pdu3');
+    assert.deepEqual([states[2], states[4]], ['off', 'on']);
+  });
+
+  await t.check('Turn on all outlets: a double click sends each outlet once; the result is announced (role=status); nothing left is a no-op', async () => {
+    await page.getByRole('button', { name: 'Power on OPT32' }).waitFor({ timeout: 20_000 });
+    let from = lab.requests.length;
+    await turnOnAll.click();
+    await page.getByRole('alertdialog', { name: 'Turn ON outlet 2 of PDU 03?' }).waitFor();
+    await confirmDialog(page).locator('[data-confirm="phrase"]').fill('PDU 03');
+    await sleep(ARMED_MS);
+    await confirmButton(page).dblclick();
+    await pduWindow.locator('[data-notice-for="turn-on-all"][role="status"]').filter({ hasText: 'Turned on 1 outlet of PDU 03: 2.' }).waitFor({ timeout: 15_000 });
+    await sleep(1000);
+    if (await confirmDialog(page).count()) {   // the second click landed on another switch: that one only asks
+      t.note(`the second click of the double click opened: ${await confirmDialog(page).locator('h2').innerText()}`);
+      await cancelWith(page, 'button');
+    }
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu3/outlets/2/power']);
+    assert.deepEqual(Object.values(await outletStates(page, origin, 'pdu3')), ['on', 'on', 'on', 'on']);
+    await waitFor(async () => await turnOnAll.isDisabled(), 20_000, 'Turn on all did not see every outlet on');
+    assert.equal(await turnOnAll.getAttribute('title'), 'All outlets are already on');
+    from = lab.requests.length;
+    await turnOnAll.click({ force: true });
+    await sleep(500);
+    assert.equal(await confirmDialog(page).count(), 0, 'nothing to turn on: no question');
+    assert.deepEqual(writesSince(lab.requests, from), []);
   });
 }
