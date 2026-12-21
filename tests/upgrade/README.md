@@ -32,6 +32,34 @@ python -m venv .venv
 
 Reports: `.verify-upgrade/<time>/report.md` (with `report.json` and per-case artifacts).
 
+## Lighthouse evidence
+
+From the repo root, with the pinned dependencies and `VERIFY_PYTHON` above, use separate temporary builds:
+
+```sh
+node tests/upgrade/lighthouse.mjs run --label before --dist <before-dist>
+node tests/upgrade/lighthouse.mjs run --label after --dist <after-dist>
+node tests/upgrade/lighthouse.mjs compare <before-summary.json> <after-summary.json>
+```
+
+Defaults: three cold mobile runs each for the main operational tabs `dashboard,racks,inventory,power,consoles,monitoring`
+(`inventory` is Manage). For a smoke test add `--runs 1 --tabs dashboard,racks`. Each `run` starts its own guarded
+accounts preview on `--port 47830` (47830–47839). For an isolated edge test, point `--target-origin` at a loopback
+listener forwarding to that preview. The runner signs in the fake admin directly on the preview (`remember=false`),
+checks the session through the target, and verifies the signed-in tab and network destinations on each load.
+
+Use the same installed Windows Microsoft Edge and pinned Lighthouse for both builds. Each sample gets a fresh
+headless profile, loopback isolation, a four-minute deadline, the session cookie and only `dcim.seenVersion` seeded
+to the fixture version before app code runs (no What's new). Each navigation uses a new incognito context (no
+disk cache) and evicts its in-memory HTTP cache by toggling CDP `Network.setCacheDisabled` on then off before
+loading. Lighthouse uses default simulated mobile throttling and skips the unscored back/forward diagnostic
+that would navigate again.
+`summary.json` (samples and medians) and `summary.md` land in `.verify-upgrade/lighthouse/<label>-<time>/`
+or `--out <dir>`. Initial JS counts transferred bytes of scripts requested before the observed load event.
+Inline zero-byte `data:` entries are not network requests. Scores are on a 0–100 scale.
+Compare on a quiet machine: require lower median initial JS and investigate every flagged regression in transfer,
+LCP, performance or accessibility. A smoke test or unchanged transfer is not improvement evidence.
+
 ## Writing a case
 
 ```js
