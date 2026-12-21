@@ -1,7 +1,7 @@
 // Step 1.4 (F9a): risky decisions go through the in-app ConfirmDialog (components/ConfirmDialog.jsx), results and
 // errors through inline notices, and no native confirm()/alert() is left in the build.
 // Microsoft Edge against the guarded preview on 47813 (temporary build, temporary data, FakePdu, simulated KVM and PXE;
-// DCIM_FIXTURE_ONE_PLACE=1 and FIXTURE_PXE_HOLD=1 for a unit on a server's floor and a remote install that never moves).
+// DCIM_FIXTURE_ONE_PLACE=1 for a unit on a server's floor). Remote install jobs are simulated jobs made through the API.
 // Every write the app may send is listed in WRITES; any other write is aborted and fails the case, and so does any
 // native dialog. Failures and changed states are simulated with page.route (nothing reaches the fixture then).
 import assert from 'node:assert/strict';
@@ -22,6 +22,8 @@ const WRITES = [
   /^POST \/api\/users$/,
   /^(PATCH|DELETE) \/api\/users\/[\w-]+$/,
   /^POST \/api\/users\/[\w-]+\/(end-sessions|reset-password)$/,
+  /^POST \/api\/pxe\/jobs$/,
+  /^POST \/api\/pxe\/jobs\/[\w-]+\/(start|choose-boot|cancel|takeover|acknowledge)$/,
 ];
 // The failures this case simulates with page.route (the browser logs a failed response as a console error).
 const EXPECTED_CONSOLE = [/Failed to load resource: the server responded with a status of 502/];
@@ -121,7 +123,7 @@ const kvmMark = (page, port, action, lease) => page.evaluate(async ([port, actio
 
 export default async function (t) {
   const build = buildFrontend(t);
-  const preview = await startPreview(t, { port: PORT, dist: build.dir, env: { DCIM_FIXTURE_ONE_PLACE: '1', FIXTURE_PXE_HOLD: '1' } });
+  const preview = await startPreview(t, { port: PORT, dist: build.dir, env: { DCIM_FIXTURE_ONE_PLACE: '1' } });
   const origin = preview.origin;
   const lab = await launchIsolated(t, { origin, allowWrites: WRITES, expectConsole: EXPECTED_CONSOLE });
   const page = await lab.newPage();
@@ -611,5 +613,135 @@ export default async function (t) {
     await accept(page);
     await row.waitFor({ state: 'detached' });
     assert.deepEqual(userWrites(from), [`DELETE /api/users/${userId}`]);
+  });
+
+  // ── Remote install (simulated jobs made through the API): manual takeover, Acknowledge (Admin), Cancel job ────────
+  await page.goto(`${origin}/?tab=pxe`);
+  const picker = page.getByRole('region', { name: 'New install' });
+  await picker.waitFor();
+  const pxeWrites = from => writesSince(lab.requests, from, /\/api\/pxe\//);
+  const jobOf = async id => (await page.request.get(`${origin}/api/pxe/jobs/${id}`)).json();
+  const jobState = async id => (await jobOf(id)).state;
+  const computerKey = async name => {
+    const list = await (await page.request.get(`${origin}/api/pxe/computers`)).json();
+    return (Array.isArray(list) ? list : list.computers || []).find(c => c.name === name)?.key;
+  };
+  // A simulated job, started like the start dialog does (the fixture user's own password), then shown in its panel.
+  const startedJob = async (name, scenario, ready, what) => {
+    const made = await pageFetch(page, 'POST', '/api/pxe/jobs', { computer_key: await computerKey(name), reboot_method: 'kvm_cad', sim_scenario: scenario });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const started = await pageFetch(page, 'POST', `/api/pxe/jobs/${made.body.id}/start`, { password: PREVIEW_PASSWORD, reason: 'F9a dialogs check (simulated)' });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    await waitFor(async () => ready(await jobOf(made.body.id)), 90_000, `the ${name} job did not reach ${what}`);
+    return made.body.id;
+  };
+  const jobPanel = async (name, id) => {
+    await picker.getByRole('button', { name: 'Refresh list', exact: true }).click();
+    await page.getByRole('button', { name: `Active job #${id.slice(0, 8)}`, exact: true }).click();
+    const panel = page.getByRole('region', { name: `${name} · Job #${id.slice(0, 8)}`, exact: true });
+    await panel.waitFor();
+    return panel;
+  };
+  const running = await startedJob('OPT13', 'happy', job => job.can?.takeover && job.can?.choose_boot, 'its boot menu');
+  const runningPanel = await jobPanel('OPT13', running);
+  const takeoverButton = runningPanel.getByRole('button', { name: 'Manual takeover (simulation)', exact: true });
+  await takeoverButton.waitFor({ timeout: 20_000 });
+
+  await t.check('Remote install: takeover asks with the simulation wording and names the job; keyboard and Cancel send nothing', async () => {
+    const from = lab.requests.length;
+    await takeoverButton.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Stop the simulated job?' });
+    await dialog.waitFor();
+    const a11y = await accessible(dialog);
+    assert.match(a11y.description, new RegExp(`OPT13 \\(#${running.slice(0, 8)}\\)[\\s\\S]*No real console is opened in simulation\\.`));
+    await keyboardCancels(page, takeoverButton);
+    await takeoverButton.click();
+    await cancelWith(page, 'button');
+    await sleep(500);
+    assert.deepEqual(pxeWrites(from), []);
+    assert.equal((await jobOf(running)).can?.takeover, true, 'the job still waits, untouched');
+  });
+
+  await t.check('Remote install: a job that no longer offers takeover when it is answered is refused; nothing is sent', async () => {
+    await takeoverButton.click();
+    await confirmDialog(page).waitFor();
+    const changed = await rewriteJson(page, `**/api/pxe/jobs/${running}`, json => ({ ...json, can: { ...json.can, takeover: false } }));
+    const from = lab.requests.length;
+    try {
+      await accept(page);
+      const refusal = confirmDialog(page).getByRole('alert');
+      await refusal.waitFor();
+      assert.match(await refusal.innerText(), /^The job for OPT13 is .+ now; this is no longer possible\. Nothing was sent/);
+      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
+      await confirmDialog(page).waitFor({ state: 'detached' });
+    } finally {
+      await changed.undo();
+    }
+    assert.deepEqual(pxeWrites(from), []);
+    assert.equal((await jobOf(running)).can?.takeover, true);
+    await takeoverButton.waitFor({ timeout: 20_000 });
+  });
+
+  await t.check('Remote install: Enter twice on the confirmed takeover sends it once; the job stops for manual work', async () => {
+    const from = lab.requests.length;
+    await takeoverButton.click();
+    await confirmDialog(page).waitFor();
+    await page.keyboard.press('Tab');
+    assert.equal((await focused(page)).action, 'confirm');
+    await sleep(ARMED_MS);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await waitFor(async () => (await jobState(running)) === 'manual_takeover', 15_000, 'the job was not taken over');
+    await sleep(1000);
+    if (await confirmDialog(page).count()) await cancelWith(page, 'escape');   // the second Enter reached the button again
+    assert.deepEqual(pxeWrites(from), [`POST /api/pxe/jobs/${running}/takeover`]);
+    await runningPanel.getByText(/Automation stopped\. Simulation/).waitFor({ timeout: 15_000 });
+  });
+
+  await t.check('Remote install: Acknowledge (Admin) of a failed job asks and names it; the backdrop cancels; a double activation sends it once', async () => {
+    // kvm_disconnect waits for the boot entry (chosen in its panel, as remote-install.cjs does), then fails in GRUB.
+    const failed = await startedJob('OPT12', 'kvm_disconnect', job => job.can?.choose_boot, 'its boot menu');
+    const panel = await jobPanel('OPT12', failed);
+    await panel.getByRole('heading', { name: 'Choose the network boot entry' }).waitFor({ timeout: 60_000 });
+    await panel.locator('label').filter({ hasText: /IPv4 Intel/ }).getByRole('radio').check();
+    await panel.getByRole('button', { name: 'Select', exact: true }).click();
+    const acknowledgeButton = panel.getByRole('button', { name: 'Acknowledge (Admin)', exact: true });
+    await acknowledgeButton.waitFor({ timeout: 90_000 });
+    assert.equal((await jobOf(failed)).needs_acknowledge, true);
+    const from = lab.requests.length;
+    await acknowledgeButton.click();
+    const dialog = page.getByRole('alertdialog', { name: `Acknowledge the failed job for OPT12 (#${failed.slice(0, 8)})?` });
+    await dialog.waitFor();
+    assert.match((await accessible(dialog)).description, /This allows a new install job for OPT12\./);
+    await cancelWith(page, 'backdrop');
+    assert.deepEqual(pxeWrites(from), []);
+    await acknowledgeButton.click();
+    await confirmDialog(page).waitFor();
+    await sleep(ARMED_MS);
+    await confirmButton(page).evaluate(button => { button.click(); button.click(); });
+    await acknowledgeButton.waitFor({ state: 'detached', timeout: 15_000 });
+    await sleep(500);
+    assert.deepEqual(pxeWrites(from), [`POST /api/pxe/jobs/${failed}/acknowledge`]);
+  });
+
+  await t.check('Remote install: Cancel job on a draft asks and names it; Cancel keeps the draft; OK cancels it once', async () => {
+    const draft = await pageFetch(page, 'POST', '/api/pxe/jobs', { computer_key: await computerKey('OPT14'), reboot_method: 'kvm_cad' });
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const id = draft.body.id;
+    const panel = await jobPanel('OPT14', id);
+    const cancelJob = panel.getByRole('button', { name: 'Cancel job', exact: true });
+    await cancelJob.waitFor();
+    const from = lab.requests.length;
+    await cancelJob.click();
+    const dialog = page.getByRole('alertdialog', { name: `Cancel the job for OPT14 (#${id.slice(0, 8)})?` });
+    await dialog.waitFor();
+    assert.match((await accessible(dialog)).description, /The automation stops before anything is installed/);
+    await keyboardCancels(page, cancelJob);
+    assert.equal(await jobState(id), 'draft');
+    await cancelJob.click();
+    await accept(page);
+    await waitFor(async () => (await jobState(id)) === 'cancelled', 15_000, 'the draft was not cancelled');
+    await sleep(500);
+    assert.deepEqual(pxeWrites(from), [`POST /api/pxe/jobs/${id}/cancel`]);
   });
 }

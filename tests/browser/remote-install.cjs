@@ -37,6 +37,8 @@ const RELEASED = 'An Admin acknowledged this job — the computer is released fo
     });
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(`${username}: ${error.message}`));
+    // Job actions ask in the app (ConfirmDialog); a native dialog is a failure.
+    page.on('dialog', dialog => { errors.push(`${username} native dialog: ${dialog.message()}`); dialog.dismiss().catch(() => {}); });
     await page.goto(origin + '/?tab=pxe');
     await page.getByLabel('Username', { exact: true }).fill(username);
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -227,8 +229,13 @@ const RELEASED = 'An Admin acknowledged this job — the computer is released fo
     await adminPicker.getByRole('row').filter({ has: a.getByRole('radio', { name: 'Select OPT12', exact: true }) })
       .getByRole('button', { name: `Active job #${apiId.slice(0, 8)}`, exact: true }).click();
     const adminPanel = a.getByRole('region', { name: `OPT12 · Job #${apiId.slice(0, 8)}`, exact: true });
-    a.once('dialog', d => d.accept());
     await adminPanel.getByRole('button', { name: 'Acknowledge (Admin)', exact: true }).click();
+    const question = a.locator('[data-dialog="confirm"]');
+    await question.waitFor();
+    assert.equal(await question.locator('h2').innerText(), `Acknowledge the failed job for OPT12 (#${apiId.slice(0, 8)})?`);
+    await question.getByText('This allows a new install job for OPT12.', { exact: true }).waitFor();
+    await a.waitForTimeout(450);
+    await question.locator('[data-action="confirm"]').click();
     await adminPanel.getByText(RELEASED, { exact: false }).waitFor();
     assert.equal(await adminPanel.getByText('needs Admin acknowledgement', { exact: false }).count(), 0);
     await panel.getByText(RELEASED, { exact: false }).waitFor({ timeout: 20000 });

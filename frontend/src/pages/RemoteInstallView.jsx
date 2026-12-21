@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import PxeConfirmDialog from "../components/PxeConfirmDialog";
+import { useConfirm } from "../components/ConfirmDialog";
 import { useAccounts } from "../accounts";
 import {
   pxeApi, screenshotUrl, isTerminal, stateLabel, STEPS, stepIndex, menuPhase, canFlags, asList, normalizeOptions,
   choiceKind, rebootMethods, formatCountdown, isExpired, highlightSegments, errorText, formatWhen, toMillis,
-  isSimulated, takeoverConsole, shortId, blockerText, blockedNotice,
+  isSimulated, takeoverConsole, shortId, blockerText, blockedNotice, jobActionChange,
 } from "../api/pxe";
 
 const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:outline-none focus:border-nv-400 disabled:opacity-50";
@@ -329,6 +330,7 @@ function JobHistory({ jobs, error, selectedId, onSelect }) {
 }
 
 export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
+  const confirm = useConfirm();
   const [computers, setComputers] = useState(null);
   const [computersError, setComputersError] = useState("");
   const [jobs, setJobs] = useState(null);
@@ -491,20 +493,40 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
     act(id => pxeApi.refreshShot(id));
   }
 
-  function cancel() {
-    if (!confirm(`Cancel the job for ${current.computer_name} (#${shortId(current.id)})?`)) return;
+  // A question about the job shown. When it is answered the job is read again: one that no longer offers the action (it
+  // moved on, finished or was taken over meanwhile) is refused, nothing is sent, and the panel shows the job as it is now.
+  function askAboutJob(shown, flag, question) {
+    return confirm({ ...question, targets: [`${shown.computer_name} (#${shortId(shown.id)}) · ${stateLabel(shown)}`],
+      revalidate: async () => {
+        const refusal = jobActionChange(shown, await pxeApi.job(shown.id), flag);
+        if (refusal) loadJob(shown.id);
+        return refusal;
+      } });
+  }
+
+  async function cancel() {
+    const shown = current;
+    if (!shown || busyRef.current) return;
+    if (!(await askAboutJob(shown, "cancel", { title: `Cancel the job for ${shown.computer_name} (#${shortId(shown.id)})?`,
+      action: "Cancel job", impact: "The automation stops before anything is installed, and the job closes as cancelled." }))) return;
     act(id => pxeApi.cancel(id));
   }
 
-  function acknowledge() {
-    if (!confirm(`Acknowledge the failed job for ${current.computer_name} (#${shortId(current.id)})? This allows a new install job for ${current.computer_name}.`)) return;
+  async function acknowledge() {
+    const shown = current;
+    if (!shown || busyRef.current) return;
+    if (!(await askAboutJob(shown, "acknowledge", { title: `Acknowledge the failed job for ${shown.computer_name} (#${shortId(shown.id)})?`,
+      action: "Acknowledge", tone: "primary", impact: `This allows a new install job for ${shown.computer_name}.` }))) return;
     act(async id => { await pxeApi.acknowledge(id); loadComputers(); });
   }
 
-  function takeover() {
+  async function takeover() {
     const jobBefore = current;
-    if (!confirm(isSimulated(jobBefore) ? "Stop the simulated job? No real console is opened in simulation."
-      : "Stop the automation and continue manually in the KVM console?")) return;
+    if (!jobBefore || busyRef.current) return;
+    if (!(await askAboutJob(jobBefore, "takeover", isSimulated(jobBefore)
+      ? { title: "Stop the simulated job?", action: "Stop the job", impact: "No real console is opened in simulation." }
+      : { title: "Stop the automation and continue manually in the KVM console?", action: "Stop and open the console",
+        impact: `Lab Manager stops working on ${jobBefore.computer_name}'s screen; its KVM console opens for you to continue by hand.` }))) return;
     act(async id => {
       const result = await pxeApi.takeover(id);
       if (!mounted.current) return;

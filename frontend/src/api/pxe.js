@@ -222,6 +222,17 @@ export function isSimulated(jobData, takeoverResult) {
   return jobData?.driver === "simulated" || takeoverResult?.simulated === true || takeoverResult?.job?.driver === "simulated";
 }
 
+// A confirmation about a job (Cancel job, Acknowledge, manual takeover) against the job read again when it is answered:
+// a refusal text, or null while the job still offers the action (can[flag]) and is still the same kind of job.
+export function jobActionChange(shown, fresh, flag) {
+  if (!fresh || String(fresh.id) !== String(shown.id)) return "This job is no longer available. Nothing was sent.";
+  if (!canFlags(fresh)[flag]) {
+    return `The job for ${shown.computer_name} is ${stateLabel(fresh)} now; this is no longer possible. Nothing was sent; close this and look at the job again.`;
+  }
+  if (isSimulated(fresh) !== isSimulated(shown)) return "The job changed meanwhile. Nothing was sent; close this and look at the job again.";
+  return null;
+}
+
 // Decides which real KVM console may be opened for a job; a simulated job never opens one.
 // takeoverResult is the POST /takeover response, or undefined for a job already in manual_takeover.
 // Returns { open: {deviceId, port} } or { simulated: true, port } or { missing: true }.
