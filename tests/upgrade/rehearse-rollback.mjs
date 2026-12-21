@@ -9,8 +9,8 @@
 // monitor fallback (/api/version where /api/health does not exist), 502 (never a made-up success) while the upstream
 // is down, and the edge's rollback stages (CSP report-only, HSTS clear) validated before each reload while a WebSocket
 // through the same nginx stays open. Report: .verify-upgrade/rehearsal-<time>/report.md (exit 1 on any problem).
-import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -18,16 +18,17 @@ import path from 'node:path';
 import tls from 'node:tls';
 import { launchIsolated } from './lib/browser.mjs';
 import { buildFrontend } from './lib/build.mjs';
-import { MissingFixture, ROOT, killTree, sleep, waitFor } from './lib/common.mjs';
+import { MissingFixture, ROOT, sleep, waitFor } from './lib/common.mjs';
 import { installEgressGuard } from './lib/egress-guard.mjs';
-import { PREVIEW_PASSWORD, PREVIEW_VERSION, egressEvents, portFree, pythonPath, scrubbedEnv } from './lib/preview.mjs';
+import { PREVIEW_PASSWORD, PREVIEW_VERSION, startPreview } from './lib/preview.mjs';
+import { RELEASE_V2_47_1, extractRelease } from './lib/release.mjs';
 import {
   EDGE_NAME, deferFinalSweep, edgeAssets, edgeConfig, edgeTmp, logCount, makePki, nginxBinary, renderEdge, request,
   servedBy, startEdge, validate,
 } from './edge/edge.mjs';
 import { startStub } from './edge/stub.mjs';
 
-const RELEASE_A = 'f279ca474d2661d679de2a7d24b00a8bb33df542';   // v2.47.1, what the VM serves today
+const RELEASE_A = RELEASE_V2_47_1;   // what the VM serves today
 const APP_PORT = 47900;
 const STUB_PORT = 47901;
 const EDGE_PORTS = { httpsPort: 47920, legacyPort: 47921, httpPort: 47922 };
@@ -67,54 +68,9 @@ class Rehearsal {
   artifact(name) { return path.join(this.dir, name.replace(/[^\w.-]+/g, '_')); }
 }
 
-/** Release A: the v2.47.1 tree, with this checkout's egress-guard wrapper copied in (A predates it). */
-function extractReleaseA(t) {
-  const tree = path.join(edgeTmp(t), 'release-a');
-  const archive = path.join(edgeTmp(t), 'release-a.tar');
-  mkdirSync(tree, { recursive: true });
-  // The repository's bytes (LF), as a Linux checkout has them: no core.autocrlf conversion on a Windows checkout.
-  const git = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=tar', '-o', archive, RELEASE_A],
-    { cwd: ROOT, encoding: 'utf8', timeout: 120_000, windowsHide: true });
-  assert.equal(git.status, 0, git.stderr);
-  const tar = spawnSync('tar', ['-xf', archive, '-C', tree], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
-  assert.equal(tar.status, 0, tar.stderr);
-  rmSync(archive, { force: true });
-  assert.ok(!existsSync(path.join(tree, '.env')), 'no .env in the release tree');
-  mkdirSync(path.join(tree, 'tests', 'upgrade', 'fixture'), { recursive: true });
-  for (const file of ['isolated_preview.py', 'egress_guard.py']) {
-    cpSync(path.join(ROOT, 'tests', 'upgrade', 'fixture', file), path.join(tree, 'tests', 'upgrade', 'fixture', file));
-  }
-  return tree;
-}
-
-/** One release's preview (tests/browser/preview-server.py of that tree) behind the egress guard, as lib/preview.mjs. */
-async function startRelease(t, { root, port, dist = null, label }) {
-  if (!(await portFree(port))) throw new Error(`upstream port ${port} is in use`);
-  const egressLog = path.join(t.tmp, `${label}-egress.jsonl`);
-  const logFile = t.artifact(`${label}.log`);
-  const out = openSync(logFile, 'a');
-  const child = spawn(pythonPath(), [path.join(root, 'tests', 'upgrade', 'fixture', 'isolated_preview.py'), String(port)], {
-    cwd: root, stdio: ['ignore', out, out], windowsHide: true, detached: process.platform !== 'win32',
-    env: scrubbedEnv({ VERIFY_EGRESS_LOG: egressLog, DCIM_TEST_ACCOUNTS: '1', ...(dist ? { DCIM_PREVIEW_DIST: dist } : {}) }),
-  });
-  let exited = null;
-  child.on('exit', code => { exited = code ?? 'signal'; });
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    killTree(child);
-    await waitFor(() => exited !== null, 15_000, `${label} did not stop`).catch(() => {});
-    closeSync(out);
-    egressEvents(t, label, egressLog);
-  };
-  t.defer(stop);
-  await waitFor(async () => {
-    if (exited !== null) throw Object.assign(new Error(`${label} exited (${exited}); see ${logFile}`), { fatal: true });
-    const response = await fetch(`http://127.0.0.1:${port}/api/version`);
-    return response.ok && (await response.json()).version === PREVIEW_VERSION;
-  }, 120_000, `${label} did not become ready`);
-  return { stop, logFile, label };
+/** One release's preview (that tree's backend and tests/browser/preview-server.py) behind the egress guard. */
+function startRelease(t, { root, port, dist = null, label }) {
+  return startPreview(t, { port, accounts: true, dist, label, root });
 }
 
 /** TEST-ONLY: the rendered nginx.conf plus a plain-HTTP loopback listener to the stub's echo WebSocket. */
@@ -244,9 +200,9 @@ async function restart(t, label, ca, stopOld, startNew) {
   await waitFor(() => probes.samples.some(sample => sample.at >= ready && sample.version === 200), 15_000, 'the edge did not serve the new upstream');
   await sleep(800);
   await probes.stop();
-  const during = probes.samples.filter(sample => sample.at >= t0);
-  const firstDown = during.find(sample => sample.version !== 200);
-  const backUp = during.find(sample => firstDown && sample.at > firstDown.at && sample.version === 200);
+  // A probe round stamped just before the stop can be the first to see the outage (its answer came after it).
+  const firstDown = probes.samples.find(sample => sample.version !== 200);
+  const backUp = probes.samples.find(sample => firstDown && sample.at > firstDown.at && sample.version === 200);
   const window = { stopMs: stopped - t0, startToReadyMs: ready - stopped, stopToReadyMs: ready - t0,
     edgeOutageMs: firstDown && backUp ? backUp.at - firstDown.at : 0, probes: probes.samples.length,
     probesDuringSwitch: probes.samples.filter(sample => sample.at >= t0 && sample.at < ready).length };
@@ -325,17 +281,12 @@ async function run(t) {
   const nginx = nginxBinary(t);
   const pki = makePki(t);
   const ca = pki.caPem;
-  const treeA = extractReleaseA(t);
-  const distA = path.join(treeA, 'frontend', 'dist');
+  const { root: treeA, dist: distA } = extractRelease(RELEASE_A, path.join(edgeTmp(t), 'release-a'));
   const buildB = buildFrontend(t, { label: 'candidate' });
   const entryA = entryOf(readFileSync(path.join(distA, 'index.html'), 'utf8'));
   const assetsA = readdirSync(path.join(distA, 'assets')).map(name => `/assets/${name}`);
   const lazyA = assetsA.filter(uri => /\/SshTerminal-[^/]+\.(js|css)$/.test(uri));
-  t.measure('release_a', { entry: entryA, assets: assetsA.length, lazy: lazyA });
-  for (const name of readdirSync(path.join(distA, 'assets'))) {
-    const blob = spawnSync('git', ['cat-file', 'blob', `${RELEASE_A}:frontend/dist/assets/${name}`], { cwd: ROOT, timeout: 30_000, maxBuffer: 64 << 20, windowsHide: true });
-    assert.ok(blob.status === 0 && blob.stdout.equals(readFileSync(path.join(distA, 'assets', name))), `release A ${name}: the repository's exact bytes`);
-  }
+  t.measure('release_a', { entry: entryA, assets: assetsA.length, lazy: lazyA, bytes: 'identical to the repository (checked by extractRelease)' });
   t.measure('release_b', { entry: buildB.entry, assets: buildB.files.length });
   t.note('Release A = git archive of v2.47.1 (its backend, preview fixture and committed frontend/dist, the bundle the VM serves). Release B = this checkout (backend) with its frontend built from source.');
   t.note('One upstream restart = stop the preview process, start the other release on the same private port. The fixture kills the process; on the VM scripts/install-monitoring.py stops the one backend gracefully and starts the installed commit. Each preview has its own temporary database, so sessions do not survive a fixture restart; on the VM the database stays.');

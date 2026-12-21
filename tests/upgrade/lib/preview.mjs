@@ -42,15 +42,18 @@ export function egressEvents(t, label, file) {
   for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) t.unexpected('egress', `${label}: ${line}`);
 }
 
-/** Starts the isolated preview on a fixed loopback port; it is stopped (and its blocked egress reported) on cleanup. */
-export async function startPreview(t, { port, accounts = true, dist = null, env = {}, label = `preview-${port}` } = {}) {
+/**
+ * Starts the isolated preview on a fixed loopback port; it is stopped (and its blocked egress reported) on cleanup.
+ * root: the tree whose backend and tests/browser/preview-server.py run (this checkout, or a release from lib/release.mjs).
+ */
+export async function startPreview(t, { port, accounts = true, dist = null, env = {}, label = `preview-${port}`, root = ROOT } = {}) {
   if (!port) throw new Error('startPreview needs a fixed port');
   if (!(await portFree(port))) throw new Error(`fixture port ${port} is in use; the fixture origin is fixed`);
   const egressLog = path.join(t.tmp, `${label}-egress.jsonl`);
   const logFile = t.artifact(`${label}.log`);
   const out = openSync(logFile, 'a');
-  const child = spawn(pythonPath(), [path.join(ROOT, 'tests', 'upgrade', 'fixture', 'isolated_preview.py'), String(port)], {
-    cwd: ROOT, stdio: ['ignore', out, out], windowsHide: true, detached: process.platform !== 'win32',
+  const child = spawn(pythonPath(), [path.join(root, 'tests', 'upgrade', 'fixture', 'isolated_preview.py'), String(port)], {
+    cwd: root, stdio: ['ignore', out, out], windowsHide: true, detached: process.platform !== 'win32',
     env: scrubbedEnv({
       VERIFY_EGRESS_LOG: egressLog,
       ...(accounts ? { DCIM_TEST_ACCOUNTS: '1' } : {}),

@@ -28,9 +28,19 @@ name with `network.dns.localDomains`; certificate checks stay on everywhere. Cle
 process tree and fails the case if an nginx process or a listener on the fixture ports is left.
 
 Measurement listener (test-only): `node tests/upgrade/edge/measure.mjs --upstream-port <preview port> [--port 47939]
-[--minutes 30]` renders the same templates plus a plain-HTTP loopback listener with the production locations, for
-`lighthouse.mjs run --port <preview port> --target-origin http://127.0.0.1:47939`. It stops on Ctrl+C or after
-`--minutes` and leaves nothing running. Writes through it are refused as cross-origin; sign in at the preview.
+[--minutes 30] [-- <command...>]` renders the same templates plus a plain-HTTP loopback listener with the production
+locations, for `lighthouse.mjs run --port <preview port> --target-origin http://127.0.0.1:47939`. It stops on Ctrl+C
+or after `--minutes`; with a command after `--` it starts the command once the edge listens, takes its exit code and
+stops the edge when it ends (at `--minutes` the command's process tree is killed). It leaves nothing running. Writes
+through it are refused as cross-origin; sign in at the preview.
+
+## Rollback rehearsal
+
+`node tests/upgrade/rehearse-rollback.mjs [--keep-tmp]` (tooling, about 90 s) switches one TLS edge's private upstream
+from v2.47.1 (`lib/release.mjs`: its own backend and committed bundle, extracted byte for byte) to this checkout and
+back, one restart each, and checks the restart windows, trusted TLS at every probe, stale-tab asset retrieval in both
+directions, cookies and CSRF after the rollback, the monitor fallback and the edge's rollback stages. Report:
+`.verify-upgrade/rehearsal-<time>/report.md`; exit 1 on any problem.
 
 ## Isolation
 
@@ -64,6 +74,31 @@ Defaults: three cold mobile runs each for the main operational tabs `dashboard,r
 accounts preview on `--port 47830` (47830–47839). For an isolated edge test, point `--target-origin` at a loopback
 listener forwarding to that preview. The runner signs in the fake admin directly on the preview (`remember=false`),
 checks the session through the target, and verifies the signed-in tab and network destinations on each load.
+
+### v2.48.0: today's VM (before) and the release behind the edge (after)
+
+```powershell
+# BEFORE: what the VM serves today. v2.47.1's own backend and committed frontend/dist, the preview answered directly
+# (no edge, no compression). --release extracts that commit byte for byte (lib/release.mjs) and runs its backend.
+node tests/upgrade/lighthouse.mjs run --label before --release f279ca474d2661d679de2a7d24b00a8bb33df542 --runs 1 --tabs dashboard --port 47830
+
+# AFTER: this checkout, built from source into a temporary folder, through the fixture-only measurement listener
+# (production asset, header and proxy snippets). measure.mjs starts the edge in front of port 47830, then runs
+# lighthouse.mjs, which starts its own preview there, and stops the edge when Lighthouse ends.
+npm --prefix frontend run build -- --outDir $env:TEMP\lighthouse-after --emptyOutDir
+node tests/upgrade/edge/measure.mjs --upstream-port 47830 --minutes 30 -- node tests/upgrade/lighthouse.mjs run --label after --dist $env:TEMP\lighthouse-after --runs 1 --tabs dashboard --port 47830 --target-origin http://127.0.0.1:47939
+
+node tests/upgrade/lighthouse.mjs compare <before summary.json> <after summary.json>
+```
+
+Drop `--runs 1 --tabs dashboard` for the full evidence (three runs, every main tab). Why BEFORE uses `--release` and
+not `--dist`: with `--dist` the bundle is served by this checkout's backend, which answers `/favicon.ico` with 404
+when the bundle has no favicon (v2.47.1's backend answers it), so the old bundle alone does not reproduce today's VM.
+Lighthouse sends credentials only to the preview it started; the measurement listener forwards to that same preview, so
+the session check through `--target-origin` sees the same database. The listener serves `/assets/` through the app
+fallback (gzip level 6 on the fly); with retention configured the edge serves level-9 `.gz` files, slightly smaller.
+Trial on 2026-12-21 (one run, dashboard; not final): before 53 performance, 1,322,503 B initial JS, LCP 8645 ms;
+after 96, 56,998 B, LCP 2712 ms.
 
 Use the same installed Windows Microsoft Edge and pinned Lighthouse for both builds. Each sample gets a fresh
 headless profile, loopback isolation, a four-minute deadline, the session cookie and only `dcim.seenVersion` seeded

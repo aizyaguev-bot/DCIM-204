@@ -9,6 +9,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { ROOT, killTree } from './lib/common.mjs';
 import { installEgressGuard } from './lib/egress-guard.mjs';
 import { PREVIEW_PASSWORD, PREVIEW_VERSION, startPreview } from './lib/preview.mjs';
+import { extractRelease } from './lib/release.mjs';
 
 let blocked = '';
 installEgressGuard(() => { blocked = 'node'; });
@@ -226,7 +227,7 @@ function markdown(report) {
   const lines = [
     `# Lighthouse: ${label}`, '',
     `${profile.browser} ${profile.version}, Lighthouse ${profile.lighthouse}, mobile simulated; ${runs} cold run(s) per tab.`,
-    `Main tabs: ${MAIN_TABS.join(', ')}. Target: ${report.target}.`, '',
+    `Main tabs: ${MAIN_TABS.join(', ')}. Target: ${report.target}. App: ${report.app ?? 'this checkout'}.`, '',
     '| Tab | Perf | LCP ms | FCP ms | TBT ms | CLS | SI ms | A11y | Total B | Script B | Requests | Initial JS B | Failed accessibility audits (any run) |',
     '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
   ];
@@ -239,11 +240,15 @@ function markdown(report) {
 
 async function run(args) {
   const { values } = parseArgs({ args, options: Object.fromEntries(
-    ['label', 'dist', 'runs', 'tabs', 'port', 'target-origin', 'out'].map(key => [key, { type: 'string' }])) });
+    ['label', 'dist', 'release', 'runs', 'tabs', 'port', 'target-origin', 'out'].map(key => [key, { type: 'string' }])) });
   const { label } = values;
-  check(label && /^[\w.-]+$/.test(label) && values.dist, 'run requires --label <name> --dist <built directory>');
-  const dist = path.resolve(values.dist);
-  check(existsSync(path.join(dist, 'index.html')) && existsSync(path.join(dist, 'assets')), 'missing built frontend');
+  // --dist: a built frontend served by this checkout's backend. --release <commit>: that release's own backend and
+  // committed frontend/dist (today's VM: v2.47.1), extracted byte for byte.
+  check(label && /^[\w.-]+$/.test(label) && (values.dist || values.release) && !(values.dist && values.release),
+    'run requires --label <name> and either --dist <built directory> or --release <full commit SHA>');
+  check(!values.release || /^[0-9a-f]{40}$/.test(values.release), '--release must be a full commit SHA');
+  check(!values.dist || (existsSync(path.join(path.resolve(values.dist), 'index.html')) && existsSync(path.join(path.resolve(values.dist), 'assets'))),
+    'missing built frontend');
   check(!existsSync(path.join(ROOT, '.env')), 'refusing to run with a .env');
   const runs = Number(values.runs ?? 3);
   const port = Number(values.port ?? 47830);
@@ -255,8 +260,11 @@ async function run(args) {
   const started = new Date().toISOString();
   const out = path.resolve(values.out ?? path.join(ROOT, '.verify-upgrade', 'lighthouse',
     `${label}-${started.replace(/[:.]/g, '-')}`));
-  const report = { label, started, dist, target, fixture: PREVIEW_VERSION, mainTabs: MAIN_TABS, runs, tabs: {} };
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'verify-lighthouse-'));
+  const release = values.release ? extractRelease(values.release, path.join(tmp, 'release')) : null;
+  const dist = release ? release.dist : path.resolve(values.dist);
+  const report = { label, started, app: release ? `release ${values.release}` : 'this checkout', dist: release ? 'committed frontend/dist' : dist,
+    target, fixture: PREVIEW_VERSION, mainTabs: MAIN_TABS, runs, tabs: {} };
   const cleanup = [];
   let cleaned = false;
   const t = {
@@ -267,7 +275,7 @@ async function run(args) {
     },
   };
   try {
-    const { origin } = await startPreview(t, { port, accounts: true, dist, env: { TEMP: tmp, TMP: tmp, TMPDIR: tmp } });
+    const { origin } = await startPreview(t, { port, accounts: true, dist, root: release?.root, env: { TEMP: tmp, TMP: tmp, TMPDIR: tmp } });
     const token = await session(origin, target);
     for (const tab of tabs) {
       const samples = [];
