@@ -53,7 +53,8 @@ async function signIn(context, origin) {
   const locations = await get(context, origin, 'devices/locations');
   const targets = Array.from({ length: 100 }, (_, i) => {
     const name = `Fixture-${i + 1}`;
-    return { ...sample, id: name, name, inventory_name: name, host: name, server_key: null, pdu: [], kvm: [] };
+    return { ...sample, id: name, name, inventory_name: name, host: name, server_key: null,
+      rack: '', rtt_ms: null, pdu: [], kvm: [] };
   });
   return {
     empty: {
@@ -159,6 +160,46 @@ async function contrast(t, page, key, tab, state, after) {
   if (Object.keys(values).length) t.measure(`${key} contrast minima`, values);
 }
 
+async function details(t, page, key, origin, tab, state) {
+  if (state === 'empty' || !['dashboard', 'power', 'consoles', 'monitoring'].includes(tab)) return;
+  const monitor = tab === 'monitoring';
+  const controls = page.locator(monitor ? 'tbody tr td:last-child button' : '.device-details');
+  const pairs = await controls.evaluateAll((buttons, monitor) => buttons.map(button => ({
+    label: button.innerText.trim(), name: button.getAttribute('aria-label'),
+    subject: monitor ? button.closest('tr').querySelector('button').innerText.trim()
+      : button.closest('section').querySelector('.device-name').innerText.trim(),
+  })), monitor);
+  assert.ok(pairs.length);
+  for (const { label, name, subject } of pairs) {
+    assert.match(label, /^Details\b/);
+    assert.ok(subject && name?.includes(label) && name.includes(subject), `${label}: ${name} (${subject})`);
+  }
+  t.measure(`${key} named Details`, pairs.length);
+  if (state !== 'hundred') return;
+  assert.equal(pairs.length, 100);
+  await page.route(`${origin}/api/monitoring/targets/Fixture-100/history`, route => route.request().method() === 'GET'
+    ? route.fulfill({ json: [] }) : route.fallback());
+  const last = page.getByRole('button', { name: 'Details for Fixture-100', exact: true });
+  await page.getByRole('button', { name: 'View history for Fixture-100', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await visibleFocus(last);
+  await page.keyboard.press('Enter');
+  await page.locator('[data-panel-heading]:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-panel-heading]').waitFor({ state: 'detached' });
+  await visibleFocus(last);
+  t.measure(`${key} keyboard`, 'Tab → Details for Fixture-100 → Enter → panel heading → Escape → Details');
+}
+
+async function visibleFocus(control) {
+  assert.ok(await control.evaluate(el => {
+    const style = getComputedStyle(el);
+    return el.matches(':focus-visible') && el.getClientRects().length &&
+      ((parseFloat(style.outlineWidth) > 0 && style.outlineColor !== 'rgba(0, 0, 0, 0)') ||
+        style.boxShadow !== 'none' || style.textDecorationLine === 'underline');
+  }), `expected a visible focus indicator on ${control}`);
+}
+
 export default async function accessibility(t) {
   t.measure('main tabs', TABS);
   t.measure('baseline', BASE);
@@ -183,6 +224,7 @@ export default async function accessibility(t) {
             await contrast(t, page, key, tab, state, phase === 'after');
             if (phase === 'before') before.set(id, findings);
             else {
+              await details(t, page, key, origin, tab, state);
               if (['signin', 'power', 'dashboard', 'consoles'].includes(tab)) {
                 assert.equal(findings.filter(f => f.id === 'color-contrast').length, 0, key);
               }

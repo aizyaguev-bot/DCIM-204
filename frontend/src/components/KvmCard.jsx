@@ -28,7 +28,7 @@ export default function KvmCard({ device, status, onOpen, onPortClick, onMarkFre
           </div>
           <div className="device-subtitle" title={`${device.model} · ${device.ip} · ${device.rack}`}>{device.model} · {device.ip} · {device.rack}</div>
         </button>
-        <button onClick={onOpen} className="device-details">Details →</button>
+        <button onClick={onOpen} className="device-details" aria-label={`Details → ${device.name}`}>Details →</button>
       </div>
       {inUsePorts.length > 0 && (
         <div className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">

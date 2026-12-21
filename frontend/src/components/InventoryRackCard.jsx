@@ -6,7 +6,7 @@ export default function InventoryRackCard({ rack, items, error, onOpen }) {
         <span className="device-name group-hover:text-nv-400 block truncate">{rack.name}</span>
         <span className="device-subtitle block truncate">{rack.model || "Inventory rack"} · {rack.rack}</span>
       </button>
-      <button onClick={onOpen} className="device-details">Details →</button>
+      <button onClick={onOpen} className="device-details" aria-label={`Details → ${rack.name}`}>Details →</button>
     </div>
     <div className="px-4 py-3 text-xs text-zinc-400">
       {error ? <p role="alert">Inventory could not load. {error}</p> : items == null ? <p>Loading inventory…</p> : items.length === 0 ? <p>No equipment registered in this rack.</p> : <ul className="space-y-2">

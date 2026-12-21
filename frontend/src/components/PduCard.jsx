@@ -29,7 +29,7 @@ export default function PduCard({ device, status, inMaintenance = false, onOpen,
           </div>
           <div className="device-subtitle" title={`${device.model} · ${device.ip} · ${device.rack}`}>{device.model} · {device.ip} · {device.rack}</div>
         </button>
-        <button onClick={onOpen} className="device-details">Details →</button>
+        <button onClick={onOpen} className="device-details" aria-label={`Details → ${device.name}`}>Details →</button>
       </div>
       {inMaintenance && (
         <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-300 text-xs">In maintenance · restore power from the Maintenance column</div>
