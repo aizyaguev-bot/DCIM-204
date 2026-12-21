@@ -93,7 +93,9 @@ test("ConfirmDialog: an alertdialog with Cancel first and focused, focus kept in
 test("ConfirmProvider is mounted once in the always-loaded shell, around App", () => {
   const main = read("../main.jsx");
   assert.match(main, /import \{ ConfirmProvider \} from "\.\/components\/ConfirmDialog\.jsx";/);
-  assert.match(main, /<RemovedServersProvider><ConfirmProvider><App \/><\/ConfirmProvider><\/RemovedServersProvider>/);
+  // The entry mounts it around the signed-in app, which loads later and puts App inside its providers.
+  assert.match(main, /<AccountsProvider><ConfirmProvider><AuthenticatedApp \/><\/ConfirmProvider><\/AccountsProvider>/);
+  assert.match(read("../AuthenticatedApp.jsx"), /<EngineersProvider><RemovedServersProvider><App \/><\/RemovedServersProvider><\/EngineersProvider>/);
   const source = read("../components/ConfirmDialog.jsx");
   assert.match(source, /useEffect\(\(\) => \(\) => decisions\.current\.close\(\), \[\]\)/, "unmounting answers Cancel");
   assert.match(source, /<ConfirmContext\.Provider value=\{decisions\.current\.ask\}>/, "one stable ask function");

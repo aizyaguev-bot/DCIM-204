@@ -5,13 +5,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const source = readFileSync(new URL("../accounts.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const source = readFileSync(new URL("../pages/AccountPages.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const code = text => text.replace(/^\s*\/\/.*$/gm, "");
 function slice(start, end) {
   const from = source.indexOf(start);
-  assert.ok(from >= 0, `accounts.jsx contains ${start}`);
+  assert.ok(from >= 0, `AccountPages.jsx contains ${start}`);
   const to = source.indexOf(end, from + start.length);
-  assert.ok(to > from, `accounts.jsx contains ${end} after ${start}`);
+  assert.ok(to > from, `AccountPages.jsx contains ${end} after ${start}`);
   return source.slice(from, to);
 }
 const usersView = slice("export function UsersView() {", "\n}\n");
@@ -27,7 +27,7 @@ test("a user changed or removed by someone else meanwhile is refused; the same u
 });
 
 test("all five account changes ask in the app with the old question and impact, and re-read the list", () => {
-  assert.match(source, /import \{ useConfirm \} from "\.\/components\/ConfirmDialog\.jsx";/);
+  assert.match(source, /import \{ useConfirm \} from "\.\.\/components\/ConfirmDialog\.jsx";/);
   assert.match(usersView, /const confirm = useConfirm\(\);\n  async function refresh\(\)/, "the hook runs before the Admin-only early return");
   assert.match(usersView, /revalidate: async\(\)=>\{const list=await accountRequest\("\/users"\);setUsers\(list\);return userChanged\(u,list\);\}/);
   assert.match(usersView, /targets:\[`\$\{u\.name\} \(\$\{u\.username\}\) · \$\{u\.role\} · \$\{u\.enabled\?"Active":"Disabled"\}`\]/);

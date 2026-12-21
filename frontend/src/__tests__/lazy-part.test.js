@@ -3,11 +3,30 @@
 // is checked as source (no JSX loader in the node tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { PartLoadError, partLoader, sentence } from "../components/lazyPartModel.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const code = source => source.replace(/^\s*\/\/.*$/gm, "");
+
+// The source files a module pulls in through import declarations (import() calls are not followed), relative to src/.
+function staticClosure(entry) {
+  const seen = new Set();
+  const visit = file => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    if (!/\.jsx?$/.test(file)) return;
+    for (const [, spec] of read(`../${file}`).matchAll(/^\s*import\s+(?:[^'";]*?\s+from\s+)?"([^"]+)"/gm)) {
+      if (!spec.startsWith(".")) continue;
+      const base = new URL(spec, new URL(`../${file}`, import.meta.url));
+      const found = [base, new URL(`${base.href}.js`), new URL(`${base.href}.jsx`)].find(url => existsSync(url) && /\.\w+$/.test(url.pathname));
+      assert.ok(found, `${file} imports ${spec}`);
+      visit(decodeURIComponent(found.pathname).split("/src/").pop());
+    }
+  };
+  visit(entry);
+  return [...seen].sort();
+}
 
 test("a loaded part resolves to its export for React.lazy and is never loaded again by Try again", async () => {
   let calls = 0;
@@ -58,6 +77,28 @@ test("LazyPart: a labelled status while loading, a recoverable error in the part
   assert.equal(body.match(/location\.reload\(\)/g).length, 1);
   assert.match(body, /const reload = \(\) => window\.location\.reload\(\);/);
   assert.doesNotMatch(body, /setTimeout|setInterval|vite:preloadError|addEventListener/);
+});
+
+test("before sign-in only the session machinery, the sign-in form and the confirmation load", () => {
+  assert.deepEqual(staticClosure("main.jsx"), [
+    "accounts.jsx", "assets/nvidia-logo.svg", "components/ConfirmDialog.jsx", "components/LazyPart.jsx", "components/confirmModel.js",
+    "components/lazyPartModel.js", "components/racks/useDialogFocus.js", "index.css", "lab/deleteDialog.css", "lab/manage.css",
+    "main.jsx", "server/place.css", "server/server-ops.css", "units/units.css", "window/window.css",
+  ]);
+  const main = read("../main.jsx");
+  assert.match(main, /const AuthenticatedApp = lazyPart\(\(\) => import\("\.\/AuthenticatedApp\.jsx"\), \{ label: "Lab Manager", look: "screen" \}\);/);
+  // One stylesheet as before: the pages' styles first, in the single bundle's order, then index.css (Tailwind).
+  assert.deepEqual([...main.matchAll(/^import "\.\/([^"]+\.css)";/gm)].map(m => m[1]),
+    ["units/units.css", "lab/manage.css", "server/server-ops.css", "server/place.css", "lab/deleteDialog.css", "window/window.css", "index.css"]);
+  const accounts = read("../accounts.jsx");
+  assert.match(accounts, /export const AccountSettings = lazyPart\(\(\) => import\("\.\/pages\/AccountPages\.jsx"\),/);
+  assert.match(accounts, /export const UsersView = lazyPart\(\(\) => import\("\.\/pages\/AccountPages\.jsx"\), \{ label: "Users", name: "UsersView" \}\);/);
+  assert.match(accounts, /if \(user\?\.must_change_password\) return <AccountContext\.Provider value=\{value\}><AccountSettings forcePassword \/><\/AccountContext\.Provider>;/);
+  // The session machinery stays in the entry: the fetch wrapper (CSRF, 401 / 403), the session channel and SignIn.
+  assert.match(accounts, /^window\.fetch = async function\(input, init\) \{/m);
+  assert.match(accounts, /new BroadcastChannel\("dcim-session"\)/);
+  assert.match(accounts, /^function SignIn\(\{ ended = null \}\) \{/m);
+  assert.doesNotMatch(accounts, /^export function (AccountSettings|UsersView)\b/m);
 });
 
 test("App: the terminal page is a lazy part with its own boundary; no bare lazy import is left", () => {
