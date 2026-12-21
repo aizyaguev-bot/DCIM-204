@@ -270,6 +270,29 @@ function probeStyles(html) {
   return out;
 }
 
+// The effective values of the main tab strip (components/Header.jsx) by viewport width: the base rules, then the
+// ≤ 1600 px (smaller tabs) and ≤ 1200 px (own row) responsive rules. ≤ 1100 px sets flex-basis 100 % too.
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+const TAB_STRIP = {
+  nav: { display: 'flex', 'flex-grow': '1', 'flex-shrink': '1', 'align-items': 'stretch', 'column-gap': '2px', 'min-width': '0px',
+    'padding-top': '0px', 'padding-left': '0px', 'overflow-x': 'auto', 'scrollbar-width': 'none', 'border-top-width': '0px',
+    'border-left-style': 'none', 'border-top-left-radius': '0px', 'background-color': TRANSPARENT },
+  tab: { display: 'flex', 'flex-shrink': '0', 'align-items': 'center', 'column-gap': '7px', 'white-space': 'nowrap',
+    'border-top': `2px solid ${TRANSPARENT}`, 'border-bottom': `2px solid ${TRANSPARENT}`, 'border-left': '0px none rgb(167, 167, 167)',
+    'border-top-left-radius': '0px', color: 'rgb(167, 167, 167)', 'background-color': TRANSPARENT, 'font-weight': '400' },
+  current: { color: 'rgb(255, 255, 255)', 'border-top': '2px solid rgb(63, 106, 20)', 'border-left-color': 'rgb(63, 106, 20)',
+    'border-bottom': '2px solid rgb(118, 185, 0)', 'background-color': TRANSPARENT, 'font-weight': '700' },
+  hover: { color: 'rgb(255, 255, 255)', 'background-color': 'rgb(17, 17, 17)' },
+};
+const ROW_OF_ITS_OWN = { nav: { 'flex-basis': '100%', height: '44px', order: '3', 'margin-top': '10px' }, tab: { 'padding-left': '8px', 'font-size': '13px' } };
+const TAB_STRIP_BY_WIDTH = {
+  390: ROW_OF_ITS_OWN, 640: ROW_OF_ITS_OWN, 768: ROW_OF_ITS_OWN, 1024: ROW_OF_ITS_OWN,
+  1440: { nav: { 'flex-basis': '0%', height: '56px', order: '0', 'margin-top': '0px' }, tab: { 'padding-left': '8px', 'font-size': '13px' } },
+  1536: { nav: { 'flex-basis': '0%', height: '56px', order: '0', 'margin-top': '0px' }, tab: { 'padding-left': '8px', 'font-size': '13px' } },
+  1920: { nav: { 'flex-basis': '0%', height: '56px', order: '0', 'margin-top': '0px' }, tab: { 'padding-left': '12px', 'padding-right': '12px', 'font-size': '14px' } },
+};
+const TAB_SELECTORS = ['.app-tabs', '.app-tabs button', '.app-tabs button:hover', '.app-tabs button[aria-current="page"]'];
+
 // ── states ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 // A page went to `url`, has its data and stopped moving (no request for 500 ms, the same height and element count twice),
 // so a menu that closes on scroll stays open.
@@ -719,5 +742,40 @@ export default async function styles(t) {
     t.measure('sensitivity: #76b900 → #77b900 on the current tab underline', { pixels: seen.pixels, restored: back.pixels });
     assert.ok(seen.pixels > 0, 'the changed underline is seen');
     assert.equal(back.pixels, 0, 'and nothing is left once it is removed');
+  });
+
+  // ── 2.3a: the .app-tabs base rules ────────────────────────────────────────────────────────────────────────────────
+  await t.check('2.3a: every .app-tabs base selector has one top-level rule and declares each property once', async () => {
+    const [was, is] = await Promise.all([beforeTree, afterTree].map(tree => pages.after.evaluate(baseRules, [sourceOf(tree), TAB_SELECTORS])));
+    t.measure('2.3a .app-tabs base rules: before → after', Object.fromEntries(TAB_SELECTORS.map(selector => [selector,
+      `${was[selector].rules} rule(s), ${was[selector].repeated.length} longhand(s) declared twice → ${is[selector].rules} rule(s), ${is[selector].repeated.length}`])));
+    for (const selector of TAB_SELECTORS) {
+      assert.equal(is[selector].rules, 1, `${selector}: one base rule`);
+      assert.deepEqual(is[selector].repeated, [], `${selector}: no property declared twice`);
+    }
+  });
+
+  await t.check('2.3a: the main tab strip, a tab, the current tab and a hovered tab keep their values at every width in both builds', async () => {
+    for (const width of [...WIDTHS, ...EXTRA_WIDTHS]) {
+      const expected = {
+        '.app-tabs': { ...TAB_STRIP.nav, ...TAB_STRIP_BY_WIDTH[width].nav },
+        '.app-tabs button:not([aria-current])': { ...TAB_STRIP.tab, ...TAB_STRIP_BY_WIDTH[width].tab },
+        '.app-tabs button[aria-current="page"]': TAB_STRIP.current,
+      };
+      for (const side of ['before', 'after']) {
+        const page = pages[side];
+        await page.bringToFront();
+        await page.setViewportSize({ width, height: HEIGHT });
+        await visit(page, '/?tab=dashboard', () => page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor());
+        await page.mouse.move(0, HEIGHT - 1);
+        const read = await page.evaluate(computedProps, Object.fromEntries(Object.entries(expected).map(([selector, values]) => [selector, Object.keys(values)])));
+        assert.deepEqual(read, expected, `${side} @ ${width} px`);
+        const racks = page.locator('.app-tabs button').filter({ hasText: 'Racks' });
+        await racks.hover();
+        const hovered = await racks.evaluate((el, names) => Object.fromEntries(names.map(name => [name, getComputedStyle(el).getPropertyValue(name)])), Object.keys(TAB_STRIP.hover));
+        assert.deepEqual(hovered, TAB_STRIP.hover, `${side} @ ${width} px: a hovered tab`);
+        await page.mouse.move(0, HEIGHT - 1);
+      }
+    }
   });
 }

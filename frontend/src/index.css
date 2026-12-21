@@ -54,10 +54,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .app-brand { text-align: left; flex: 1 0 215px; }
 .app-brand strong { display: block; color: #fff; font-size: 16px; font-weight: 700; }
 .app-brand span { display: block; color: #a7a7a7; font-size: 12px; margin-top: 2px; }
-.app-tabs { display: flex; gap: 4px; padding: 4px; min-width: 0; overflow-x: auto; border: 1px solid #333333; background: #161616; border-radius: 2px; }
-.app-tabs button { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; white-space: nowrap; flex-shrink: 0; border: 1px solid transparent; border-radius: 2px; color: #a7a7a7; font-size: 13px; }
-.app-tabs button:hover { color: #fff; background: #191919; }
-.app-tabs button[aria-current="page"], .edit-toggle.active { color: #9fe040; border-color: #3f6a14; background: #1a2a0c; font-weight: 600; }
+.edit-toggle.active { color: #9fe040; border-color: #3f6a14; background: #1a2a0c; font-weight: 600; }
 .edit-toggle { flex-shrink: 0; border: 1px solid #333333; background: #161616; padding: 8px 13px; border-radius: 2px; color: #a7a7a7; font-size: 13px; }
 .app-subnav { display: flex; gap: 18px; padding: 0 16px; border-bottom: 1px solid #333333; overflow-x: auto; }
 .app-subnav button { padding: 12px 2px; color: #a7a7a7; font-size: 13px; white-space: nowrap; border-bottom: 2px solid transparent; }
@@ -176,10 +173,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .app-brand > span { margin: 0; line-height: 1.15; }
 .app-brand strong { font-size: 14px; }
 .app-brand small { display: block; color: #a7a7a7; font-size: 11px; margin-top: 2px; }
-.app-tabs { gap: 2px; padding: 0; height: 56px; align-items: stretch; border: 0; border-radius: 0; background: transparent; scrollbar-width: none; flex: 1; }
-.app-tabs button { height: auto; padding: 0 12px; border: 0; border-top: 2px solid transparent; border-bottom: 2px solid transparent; border-radius: 0; font-size: 14px; }
-.app-tabs button[aria-current="page"] { background: transparent; color: #fff; border-bottom-color: #76b900; font-weight: 700; }
-.app-tabs button:hover { background: #111; }
+.app-tabs { display: flex; flex: 1; align-items: stretch; gap: 2px; height: 56px; min-width: 0; padding: 0; overflow-x: auto; scrollbar-width: none; border: 0; border-radius: 0; background: transparent; }
+.app-tabs button { display: flex; flex-shrink: 0; align-items: center; gap: 7px; height: auto; padding: 0 12px; white-space: nowrap;
+  border-width: 2px 0; border-style: solid none; border-color: transparent currentcolor; border-radius: 0; color: #a7a7a7; font-size: 14px; }
+.app-tabs button[aria-current="page"] { background: transparent; color: #fff; border-color: #3f6a14 #3f6a14 #76b900; font-weight: 700; }
+.app-tabs button:hover { color: #fff; background: #111; }
 .app-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .edit-toggle, .account-menu-toggle { height: 32px; padding: 0 12px; background: transparent; color: #fff; }
 .edit-toggle.active { background: #76b900; color: #000; border-color: #76b900; }
