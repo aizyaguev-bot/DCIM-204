@@ -52,8 +52,8 @@ map "$status:$lab_manager_fingerprinted:$upstream_http_set_cookie:$sent_http_con
     default "";
 }
 
-# The shell's Content-Security-Policy, sent report-only or enforced by lab-manager-csp.conf (a copy of
-# csp/report-only.conf or csp/enforce.conf). Framing of the shell is denied either way (lab-manager-shell-headers.conf).
+# The shell's Content-Security-Policy, enforced (csp/enforce.conf, the default) or report-only as the rollback stage
+# (csp/report-only.conf), by lab-manager-csp.conf. Framing of the shell is denied either way (lab-manager-shell-headers.conf).
 # Exceptions, each needed by the build: img-src data: (the NVIDIA logo is inlined as an SVG data: URL);
 # style-src-elem 'unsafe-inline' (the SSH terminal's xterm writes <style> elements with per-terminal rules, which no
 # hash can cover; the print style of the location labels is one too). Style attributes stay 'self' (style-src).

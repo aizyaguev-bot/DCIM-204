@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "deploy" / "edge"
 MANIFEST = "edge-config.json"
 HSTS_STAGES = ("off", "stage1", "stage2", "clear")
-CSP_STAGES = ("report-only", "enforce")
+CSP_STAGES = ("enforce", "report-only")   # enforce is the default; report-only is the rollback stage
 # A staged setting: the active file (an include) is a copy of <folder>/<stage>.conf.
 STAGED = {"hsts": ("lab-manager-hsts.conf", HSTS_STAGES), "csp": ("lab-manager-csp.conf", CSP_STAGES)}
 # Rendered file -> template (".in" templates have placeholders; the others are copied as they are).
@@ -254,8 +254,9 @@ def main(argv=None):
     render.add_argument("--worker-user", help="unprivileged worker user when nginx starts as root")
     render.add_argument("--load-module", action="append", default=[], help="dynamic module (.so), e.g. headers-more")
     render.add_argument("--hsts", choices=HSTS_STAGES, default="off")
-    render.add_argument("--csp", choices=CSP_STAGES, default="report-only",
-                        help="the shell policy beyond frame-ancestors (always enforced): report-only or enforce")
+    render.add_argument("--csp", choices=CSP_STAGES, default="enforce",
+                        help="the shell policy: enforce (default), or report-only to roll back a directive that a real "
+                             "device needs (frame-ancestors 'none' stays enforced)")
     render.add_argument("--replace", action="store_true", help="overwrite a folder this tool rendered before")
     for kind, (_, stages) in STAGED.items():
         stage = sub.add_parser(kind, help=f"switch the {kind.upper()} stage of a rendered configuration")

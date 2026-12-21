@@ -224,7 +224,7 @@ Path-scoped headers (`lab-manager-locations.conf`):
 
 | Answers | Headers |
 | --- | --- |
-| The shell: the app page, the API, everything else (`location /`) | `Referrer-Policy: strict-origin-when-cross-origin`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` (always enforced), plus the shell policy below, report-only or enforced |
+| The shell: the app page, the API, everything else (`location /`) | `Referrer-Policy: strict-origin-when-cross-origin`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` (in every stage), plus the shell policy below: enforced by default, report-only in the rollback stage |
 | KVM web client: `/api/kvms/<id>/autologin`, `/api/kvms/<id>/proxy/...` | `Referrer-Policy`, `X-Frame-Options: SAMEORIGIN`, `Content-Security-Policy: frame-ancestors 'self'`: only the shell can frame it. No `nosniff`: the KVM firmware decides its content types and no real KVM was available to show that it is safe. No shell policy. |
 | 3D twin `/twin/` (iframed with `?embed=1` when `TWIN_ENABLED`) | as the KVM client, plus `nosniff` (the app serves its files with correct types) |
 | `/assets/` | `Referrer-Policy`, `nosniff`, and the caching of section 8a |
@@ -244,18 +244,25 @@ Style attributes stay `'self'`: React sets styles through the CSSOM, which the p
 Reporting stays internal. The policy names no report endpoint: violations show in the browser console (and as `securitypolicyviolation` events in the verification). Nothing is sent anywhere.
 
 Rollout:
-1. Shipped stage: `report-only`. Shell framing is denied from the start.
-2. Watch the browser console on every route with real devices: a live SSH session, the KVM console through the real KVM client, the twin if it is switched on, display TVs. The verification fixture found no violation on sign-in, every main tab, Admin, the location labels, an SSH terminal rendering colored output, a CSV download, the inline KVM console, the twin frame and display mode, with the policy report-only and enforced (Firefox; Microsoft Edge for tabs, labels, SSH and display).
-3. Enforce:
+1. The policy ships enforced (`--csp enforce` is the render default). It was verified in isolation first with no violation, report-only and enforced: sign-in, every main tab, Admin, the location labels, an SSH terminal rendering colored output, a CSV download, the inline KVM console, the twin frame and display mode (Firefox over TLS; Microsoft Edge for tabs, labels, SSH and display). Shell framing is denied in every stage.
+2. During the agreed observation window, watch the browser console on real devices: a live SSH session, the KVM console through the real KVM client, the twin if it is switched on, and the lab TVs (`?tab=display`). A blocked load shows as a `Content-Security-Policy` error naming the directive.
+3. Check what is served:
 
    ```bash
-   backend/.venv/bin/python scripts/edge-config.py csp --conf-dir "$EDGE_HOME/conf" enforce
-   nginx -t -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log" && \
-     nginx -s reload -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log"
-   curl --cacert "$CA" -sS -D - -o /dev/null "$EDGE/"   # Content-Security-Policy carries the full policy; no Server line
+   curl --cacert "$CA" -sS -D - -o /dev/null "$EDGE/"   # Content-Security-Policy: frame-ancestors 'none' and the full policy; no Report-Only line, no Server line
    ```
 
-Rollback: switch the affected directive back to the last passing policy. Here that is `edge-config.py csp ... report-only`, or an edited `$lab_manager_csp` in a newly rendered folder. Validate, then reload. Shell framing protection (`frame-ancestors 'none'`, `X-Frame-Options: DENY`) and TLS stay in every stage. Never remove them to fix a policy problem.
+Browsers without `style-src-elem` (Firefox before 108, Chrome before 75, Safari before 15.4) apply `style-src 'self'` to `<style>` elements too. They would block xterm's terminal styles and the print style of the location labels. Lab display mode uses neither. Check the TV and laptop browser versions during the observation window.
+
+Rollback: if a real device shows a violation, roll back the affected directive to the last passing policy. The rollback stage is report-only: the browser then reports and blocks nothing beyond framing.
+
+```bash
+backend/.venv/bin/python scripts/edge-config.py csp --conf-dir "$EDGE_HOME/conf" report-only
+nginx -t -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log" && \
+  nginx -s reload -p "$EDGE_HOME" -c "$EDGE_HOME/conf/nginx.conf" -e "$EDGE_HOME/logs/error.log"
+```
+
+Alternatively, render a new folder with a corrected `$lab_manager_csp`, then validate and reload. Shell framing protection (`frame-ancestors 'none'`, `X-Frame-Options: DENY`) and TLS stay in every stage; never remove them to fix a policy problem. Switch back with `csp ... enforce` once the policy covers the device.
 
 ## 9. Rollback
 

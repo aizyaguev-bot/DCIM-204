@@ -1,5 +1,5 @@
 // Step 0.3 "Protect the shell while preserving embedded views": no Server header anywhere; nosniff, Referrer-Policy,
-// X-Frame-Options DENY and CSP frame-ancestors 'none' on the shell; the rest of the shell CSP report-only (staged);
+// X-Frame-Options DENY and CSP frame-ancestors 'none' on the shell; the shell CSP enforced (report-only = rollback stage);
 // the same-origin child documents (KVM web client, 3D twin) embeddable by the shell only. Production templates with
 // loopback values in front of the isolated app (twin on) and a stub upstream; Firefox over TLS with the test CA by
 // enterprise policy, Microsoft Edge through the test-only plain-HTTP measurement listener. Ports 47900-47949.
@@ -98,21 +98,31 @@ export default async function (t) {
   const appConf = withMeasurementListener(renderEdge(t, { label: 'edge-app', ...APP_EDGE, upstreamPort: APP_PORT, pki }), MEASURE_PORT);
   const production = renderEdge(t, { label: 'production-values', serverName: 'ftlab.nvidia.com', listen: ['0.0.0.0', '[::]'], httpsPort: 443,
     legacyPort: 8000, httpPort: 80, upstreamPort: 8001, pki, workerProcesses: 'auto', assetsRoot: '/srv/lab-manager-edge/retained' });
-  const enforced = renderEdge(t, { label: 'production-enforced', serverName: 'ftlab.nvidia.com', listen: ['0.0.0.0', '[::]'], httpsPort: 443,
-    legacyPort: 8000, httpPort: 80, upstreamPort: 8001, pki, workerProcesses: 'auto', extra: ['--csp', 'enforce'] });
+  const rollback = renderEdge(t, { label: 'production-rollback', serverName: 'ftlab.nvidia.com', listen: ['0.0.0.0', '[::]'], httpsPort: 443,
+    legacyPort: 8000, httpPort: 80, upstreamPort: 8001, pki, workerProcesses: 'auto', extra: ['--csp', 'report-only'] });
   const POLICY = cspFrom(production);
+  const ENFORCED = `frame-ancestors 'none', ${POLICY}`;   // the two Content-Security-Policy headers, as Node joins them
   t.measure('csp', POLICY);
   const validator = {};
 
-  await t.check('the validator accepts the production renders (CSP report-only as shipped, and enforced) with Server removal by headers-more', async () => {
-    for (const [label, edge] of [['production', production], ['production, CSP enforced', enforced]]) {
+  await t.check('the validator accepts the production renders: by default the shell policy is enforced (no report-only header); the rollback stage (--csp report-only) is report-only and keeps frame-ancestors \'none\' and X-Frame-Options DENY; Server removal by headers-more', async () => {
+    for (const [label, edge] of [['production (default: CSP enforced)', production], ['production, rollback stage (CSP report-only)', rollback]]) {
       const result = validate(nginx, edge);
       validator[label] = result.output;
       assert.equal(result.status, 0, `${label}: ${result.output}`);
     }
-    assert.match(readFileSync(path.join(production.confDir, 'lab-manager.conf'), 'utf8'), /^more_clear_headers Server;$/m);
-    assert.match(readFileSync(path.join(production.confDir, 'lab-manager-csp.conf'), 'utf8'), /Content-Security-Policy-Report-Only \$lab_manager_csp/);
-    assert.match(readFileSync(path.join(enforced.confDir, 'lab-manager-csp.conf'), 'utf8'), /^add_header Content-Security-Policy \$lab_manager_csp always;$/m);
+    const file = (edge, name) => readFileSync(path.join(edge.confDir, name), 'utf8');
+    assert.equal(production.manifest.csp, 'enforce');
+    assert.match(file(production, 'lab-manager-csp.conf'), /^add_header Content-Security-Policy \$lab_manager_csp always;$/m);
+    assert.doesNotMatch(file(production, 'lab-manager-csp.conf'), /Report-Only/);
+    assert.equal(rollback.manifest.csp, 'report-only');
+    assert.match(file(rollback, 'lab-manager-csp.conf'), /^add_header Content-Security-Policy-Report-Only \$lab_manager_csp always;$/m);
+    for (const edge of [production, rollback]) {
+      assert.match(file(edge, 'lab-manager-shell-headers.conf'), /^add_header Content-Security-Policy "frame-ancestors 'none'" always;$/m);
+      assert.match(file(edge, 'lab-manager-shell-headers.conf'), /^add_header X-Frame-Options "DENY" always;$/m);
+      assert.match(file(edge, 'lab-manager.conf'), /^more_clear_headers Server;$/m);
+      assert.match(file(edge, 'lab-manager.conf'), /^ssl_protocols TLSv1\.2 TLSv1\.3;$/m);
+    }
     assert.doesNotMatch(POLICY, /unsafe-eval|\*|https?:/, 'no unsafe-eval, wildcard or scheme-wide source');
   });
 
@@ -129,13 +139,13 @@ export default async function (t) {
     headers: { 'content-type': 'application/json', origin: EDGE } });
   const cookie = login.headers['set-cookie'][0].split(';')[0];
 
-  await t.check('the shell (page and API) has nosniff, Referrer-Policy, X-Frame-Options DENY, enforced frame-ancestors \'none\' and the report-only policy; no Server', async () => {
+  await t.check('the shell (page and API) has nosniff, Referrer-Policy, X-Frame-Options DENY, frame-ancestors \'none\' and the enforced policy (no report-only header); no Server', async () => {
     for (const route of ['/', '/?tab=display', '/api/version', '/api/me']) {
       const response = await request(`${EDGE}${route}`, { ca, headers: { cookie } });
       const h = response.headers;
       assert.equal(response.status, 200, route);
       assert.deepEqual([h['x-content-type-options'], h['referrer-policy'], h['x-frame-options'], h['content-security-policy'], h['content-security-policy-report-only'], h.server],
-        ['nosniff', 'strict-origin-when-cross-origin', 'DENY', "frame-ancestors 'none'", POLICY, undefined], route);
+        ['nosniff', 'strict-origin-when-cross-origin', 'DENY', ENFORCED, undefined, undefined], route);
     }
   });
 
@@ -212,10 +222,11 @@ export default async function (t) {
       result.stdout.trim(), result.stderr.trim(), ''].join('\n'));
     assert.equal(result.status, 0, result.stderr);
     for (const line of ['X-Content-Type-Options: nosniff', 'Referrer-Policy: strict-origin-when-cross-origin', 'X-Frame-Options: DENY',
-      "Content-Security-Policy: frame-ancestors 'none'", `Content-Security-Policy-Report-Only: ${POLICY}`]) {
+      "Content-Security-Policy: frame-ancestors 'none'", `Content-Security-Policy: ${POLICY}`]) {
       assert.ok(result.stdout.split(/\r?\n/).includes(line), `missing: ${line}`);
     }
     assert.doesNotMatch(result.stdout, /^server:/im);
+    assert.doesNotMatch(result.stdout, /^content-security-policy-report-only:/im, 'enforced, not report-only');
     t.measure('curl_shell', result.stdout.split(/\r?\n/).filter(Boolean).join(' | ') + note);
   });
 
@@ -235,7 +246,7 @@ export default async function (t) {
     await page.close();
   });
 
-  await t.check('Firefox: the mock shell (report-only policy) frames the KVM client through its redirect and the twin, whose inline scripts run; its WebSocket echoes; a blob: CSV downloads; a data: image shows; no CSP violation', async () => {
+  await t.check('Firefox: the mock shell (policy enforced) frames the KVM client through its redirect and the twin, whose inline scripts run; its WebSocket echoes; a blob: CSV downloads; a data: image shows; no CSP violation', async () => {
     const before = violations.length;
     const page = await browser.newPage();
     page.setDefaultTimeout(30_000);
@@ -342,21 +353,21 @@ export default async function (t) {
     return visited;
   };
 
-  await t.check('Firefox over TLS, CSP report-only as shipped: sign-in, every main tab, scan, admin, the SSH page, a CSV download, the KVM inline console, the twin frame and display mode report no CSP violation', async () => {
-    const before = violations.length;
-    await sweep(EDGE, 'report-only');
-    const found = violations.slice(before);
-    writeArtifact(t, 'csp-report-only.json', JSON.stringify(found, null, 1));
-    assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
-  });
-
-  await t.check('with the full policy enforced (csp stage switched, validated, reloaded) the same routes work and nothing is blocked', async () => {
-    const switched = edgeConfig(['csp', '--conf-dir', appEdge.confDir, 'enforce']);
+  const switchCsp = async stage => {
+    const switched = edgeConfig(['csp', '--conf-dir', appEdge.confDir, stage]);
     assert.equal(switched.status, 0, switched.output);
     const valid = validate(nginx, appEdge);
     assert.equal(valid.status, 0, valid.output);
     assert.equal(appEdge.reload().status, 0);
-    await waitFor(async () => (await request(`${EDGE}/`, { ca })).headers['content-security-policy'] === `frame-ancestors 'none', ${POLICY}`, 20_000, 'the policy is not enforced');
+    const expected = stage === 'enforce' ? [ENFORCED, undefined] : ["frame-ancestors 'none'", POLICY];
+    return waitFor(async () => {
+      const response = await request(`${EDGE}/`, { ca });
+      const now = [response.headers['content-security-policy'], response.headers['content-security-policy-report-only']];
+      return now[0] === expected[0] && now[1] === expected[1] ? response : null;
+    }, 20_000, `the ${stage} stage was not served`);
+  };
+
+  await t.check('Firefox over TLS, the shell policy enforced as shipped: sign-in, every main tab, scan with its labels, admin, the SSH terminal, a CSV download, the KVM inline console, the twin frame and display mode work, and nothing is blocked', async () => {
     const before = violations.length;
     await sweep(EDGE, 'enforced');
     const found = violations.slice(before);
@@ -364,22 +375,21 @@ export default async function (t) {
     assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
   });
 
-  await t.check('rollback drill: the CSP stage goes back to report-only (validated, reloaded) while framing stays denied and TLS stays valid', async () => {
-    const switched = edgeConfig(['csp', '--conf-dir', appEdge.confDir, 'report-only']);
-    assert.equal(switched.status, 0, switched.output);
-    assert.equal(validate(nginx, appEdge).status, 0);
-    assert.equal(appEdge.reload().status, 0);
-    const response = await waitFor(async () => {
-      const r = await request(`${EDGE}/`, { ca });
-      return r.headers['content-security-policy-report-only'] === POLICY ? r : null;
-    }, 20_000, 'report-only did not come back');
-    assert.deepEqual([response.headers['content-security-policy'], response.headers['x-frame-options'], response.tls.authorized], ["frame-ancestors 'none'", 'DENY', true]);
+  await t.check('rollback stage: switched to report-only (validated, reloaded), frame-ancestors \'none\', X-Frame-Options DENY and TLS stay, framing stays denied, the same routes report no violation; switching back to enforce restores the shipped state', async () => {
+    const response = await switchCsp('report-only');
+    assert.deepEqual([response.headers['x-frame-options'], response.tls.authorized], ['DENY', true]);
     const page = await browser.newPage();
     await page.goto(`${FRAMER}/framer?src=${encodeURIComponent(`${EDGE}/`)}&src=${encodeURIComponent(`${FRAMER}/plain-page`)}`);
     await waitFor(() => frameShows(page, 'f1', 'Plain page on the framer origin'), 15_000, 'control frame');
     await sleep(1500);
-    assert.equal(await frameShows(page, 'f0', 'id="root"'), false);
+    assert.equal(await frameShows(page, 'f0', 'id="root"'), false, 'the shell must not be framed in the rollback stage either');
     await page.close();
+    const before = violations.length;
+    await sweep(EDGE, 'report-only (rollback stage)');
+    const found = violations.slice(before);
+    writeArtifact(t, 'csp-report-only.json', JSON.stringify(found, null, 1));
+    assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
+    await switchCsp('enforce');
   });
   await browser.browser.close();
 
