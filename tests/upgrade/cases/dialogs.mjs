@@ -26,7 +26,7 @@ const WRITES = [
   /^POST \/api\/pxe\/jobs\/[\w-]+\/(start|choose-boot|cancel|takeover|acknowledge)$/,
 ];
 // The failures this case simulates with page.route (the browser logs a failed response as a console error).
-const EXPECTED_CONSOLE = [/Failed to load resource: the server responded with a status of 502/];
+const EXPECTED_CONSOLE = [/Failed to load resource: the server responded with a status of (409|502)/];
 const FIXTURE_FAILURE = { status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'Fixture: the PDU did not answer' }) };
 
 const confirmDialog = page => page.locator('[data-dialog="confirm"]');
@@ -859,5 +859,50 @@ export default async function (t) {
     assert.equal(lab.context.pages().length, pages + 1, 'exactly one tab');
     assert.equal(await tab.evaluate(() => window.opener), null, 'noopener');
     await tab.close();
+  });
+
+  // ── Add device (Dashboard): what stops an add is shown in the dialog; no device is created by this case ──────────
+  await page.goto(`${origin}/?tab=dashboard`);
+  const addDevice = page.locator('button.device-add');
+  await addDevice.waitFor();
+  const addDialog = page.getByRole('dialog', { name: 'Add device' });
+  const addNotice = addDialog.locator('[data-notice-for="add-device"][role="alert"]');
+
+  await t.check('Add device: a missing name or IP is shown in the dialog (role=alert) and nothing is sent', async () => {
+    const from = lab.requests.length;
+    await addDevice.click();
+    await addDialog.waitFor();
+    await addDialog.getByLabel('Display name', { exact: true }).fill('   ');
+    await addDialog.getByLabel('IP address', { exact: true }).fill('192.0.2.170');
+    await addDialog.getByRole('button', { name: 'Add device', exact: true }).click();
+    await addNotice.waitFor();
+    assert.equal(await addNotice.innerText(), 'Name and IP are required.');
+    assert.equal(await addDialog.isVisible(), true, 'the dialog stays open');
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), true, 'focus stays in the dialog');
+    assert.deepEqual(writesSince(lab.requests, from), []);
+  });
+
+  await t.check('Add device: a refused create shows "Failed to add device: <reason>" in the dialog; the form stays', async () => {
+    let posted = 0;
+    const refuse = route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      posted += 1;
+      return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'Fixture: a device with this address already exists.' }) });
+    };
+    const devicesUrl = url => url.pathname === '/api/devices/' || url.pathname === '/api/devices';
+    await page.route(devicesUrl, refuse);
+    try {
+      await addDialog.getByLabel('Display name', { exact: true }).fill('QA-F9A');
+      await addDialog.getByRole('button', { name: 'Add device', exact: true }).click();
+      await addNotice.filter({ hasText: 'Failed to add device' }).waitFor();
+      assert.equal(await addNotice.innerText(), 'Failed to add device: Fixture: a device with this address already exists.');
+      assert.equal(posted, 1, 'one request, answered by the simulated refusal');
+      assert.equal(await addDialog.getByLabel('Display name', { exact: true }).inputValue(), 'QA-F9A', 'the form is kept');
+      assert.equal(await addDialog.getByRole('button', { name: 'Add device', exact: true }).isDisabled(), false);
+    } finally {
+      await page.unroute(devicesUrl, refuse);
+    }
+    await addDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await addDialog.waitFor({ state: 'detached' });
   });
 }

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import Notice from "./Notice";
 
+// onAdd(payload) rejects with the sentence to show when the device was not added; the dialog then stays open.
 export default function AddDeviceModal({ onClose, onAdd, racks = [] }) {
   const panelRef = useRef(null);
   const nameRef = useRef(null);
@@ -8,6 +10,7 @@ export default function AddDeviceModal({ onClose, onAdd, racks = [] }) {
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");   // why the last Add device did nothing
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -56,11 +59,14 @@ export default function AddDeviceModal({ onClose, onAdd, racks = [] }) {
   const submit = async () => {
     if (savingRef.current) return;
     const name = form.name.trim();
-    if (!name || !form.ip) { alert("Name and IP are required."); return; }
+    setError("");
+    if (!name || !form.ip) { setError("Name and IP are required."); return; }
     savingRef.current = true;
     setSaving(true);
     try {
       await onAdd({ kind, ...form, name, port_count: Number(form.port_count) });
+    } catch (e) {
+      if (mountedRef.current) setError(e?.message || String(e));
     } finally {
       savingRef.current = false;
       if (mountedRef.current) setSaving(false);
@@ -121,6 +127,7 @@ export default function AddDeviceModal({ onClose, onAdd, racks = [] }) {
             ))}
           </div>
           <div className="text-[11px] text-zinc-500 mt-2">Credentials are encrypted before storage.</div>
+          <Notice tone="error" className="mt-3 text-sm text-rose-300" data-notice-for="add-device">{error}</Notice>
         </div>
         <div className="px-5 py-3 border-t border-zinc-800 flex justify-end gap-2">
           <button onClick={onClose} className="text-sm px-3 py-1.5 rounded hover:bg-zinc-800 text-zinc-300">Cancel</button>

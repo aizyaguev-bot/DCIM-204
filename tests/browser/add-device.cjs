@@ -47,8 +47,9 @@ const C4_DETAIL = 'PDU 01 (PDU) already uses this address. Each PDU or KVM needs
     async function openPage({ latency = 0, emptyLab = false, reply = null } = {}) {
       const page = await context.newPage();
       page.on('pageerror', error => errors.push(error.message));
-      const posts = [], dialogs = [];
-      page.on('dialog', dialog => { dialogs.push(dialog.message()); dialog.accept(); });
+      const posts = [];
+      // Refusals are shown in the dialog (role="alert"); a native dialog is a failure.
+      page.on('dialog', dialog => { errors.push('native dialog: ' + dialog.message()); dialog.dismiss().catch(() => {}); });
       page.on('response', async response => {
         const request = response.request();
         if (request.method() !== 'POST' || new URL(response.url()).pathname !== DEVICES || response.status() !== 201) return;
@@ -65,8 +66,9 @@ const C4_DETAIL = 'PDU 01 (PDU) already uses this address. Each PDU or KVM needs
       });
       await page.goto(origin + '/');
       await page.locator('button.device-add').waitFor();
-      return { page, posts, dialogs };
+      return { page, posts };
     }
+    const notice = dialog => dialog.locator('[data-notice-for="add-device"][role="alert"]');
     async function openModal(page) {
       await page.locator('button.device-add').click();
       const dialog = page.getByRole('dialog', { name: 'Add device' });
@@ -169,16 +171,16 @@ const C4_DETAIL = 'PDU 01 (PDU) already uses this address. Each PDU or KVM needs
 
     // DASH-5: a blank name is refused before any request; names are sent trimmed, the IP as typed.
     {
-      const { page, posts, dialogs } = await openPage();
+      const { page, posts } = await openPage();
       const dialog = await openModal(page);
       await fill(dialog, '   ', '192.0.2.165');
       await submitButton(dialog).click();
       await sleep(300);
-      assert.deepEqual(dialogs, ['Name and IP are required.']);
+      assert.equal(await notice(dialog).innerText(), 'Name and IP are required.');
       assert.equal(posts.length, 0, 'blank name sends nothing');
       assert.equal(await dialog.isVisible(), true, 'dialog stays open');
       assert.equal(await submitButton(dialog).isDisabled(), false);
-      checks.push('"   " name shows the required alert and sends no POST');
+      checks.push('"   " name shows the required message in the dialog (role=alert) and sends no POST');
 
       await fill(dialog, ' PDU-X ', '192.0.2.165');
       await submitButton(dialog).click();
@@ -192,21 +194,21 @@ const C4_DETAIL = 'PDU 01 (PDU) already uses this address. Each PDU or KVM needs
     }
 
     // DASH-2 (B01 contract C4): a 409 shows its detail, keeps the dialog and re-enables Add device.
-    async function expectRefused(page, dialog, dialogs, detail, label) {
+    async function expectRefused(page, dialog, detail, label) {
       await submitButton(dialog).filter({ hasText: 'Add device' }).waitFor();
-      assert.deepEqual(dialogs, [`Failed to add device: ${detail}`], label + ' alert');
+      assert.equal(await notice(dialog).innerText(), `Failed to add device: ${detail}`, label + ' message in the dialog');
       assert.equal(await dialog.isVisible(), true, label + ': dialog stays open');
       assert.equal(await submitButton(dialog).isDisabled(), false, label + ': submit enabled again');
       assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), true, label + ': focus stays in the dialog');
       assert.equal(await dialog.getByLabel('Display name', { exact: true }).inputValue(), 'QA-DUP', label + ': form kept');
     }
     {
-      const { page, posts, dialogs } = await openPage({ latency: 300, reply: { status: 409, json: { detail: C4_DETAIL } } });
+      const { page, posts } = await openPage({ latency: 300, reply: { status: 409, json: { detail: C4_DETAIL } } });
       const dialog = await openModal(page);
       await fill(dialog, 'QA-DUP', '192.0.2.1');
       await submitButton(dialog).click();
       await expectBusy(dialog, 'mocked 409');
-      await expectRefused(page, dialog, dialogs, C4_DETAIL, 'mocked 409');
+      await expectRefused(page, dialog, C4_DETAIL, 'mocked 409');
       assert.equal(posts.length, 1);
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await dialog.waitFor({ state: 'detached' });
@@ -214,14 +216,14 @@ const C4_DETAIL = 'PDU 01 (PDU) already uses this address. Each PDU or KVM needs
       checks.push('409 detail (C4 text) is shown, dialog and form stay, submit re-enabled with focus inside');
     }
     {
-      const { page, dialogs } = await openPage();
+      const { page } = await openPage();
       const dialog = await openModal(page);
       await fill(dialog, 'QA-DUP', before.find(d => d.kind === 'pdu').ip);
       const done = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === DEVICES);
       await submitButton(dialog).click();
       const response = await done;
       if (response.status() === 409) {
-        await expectRefused(page, dialog, dialogs, (await response.json()).detail, 'server 409');
+        await expectRefused(page, dialog, (await response.json()).detail, 'server 409');
         c4 = 'server refuses duplicate address';
         checks.push('fixture backend refuses a duplicate PDU address and the dialog stays open');
       } else {

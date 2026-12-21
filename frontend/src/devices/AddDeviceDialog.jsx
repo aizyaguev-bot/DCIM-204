@@ -5,13 +5,14 @@ import AddDeviceModal from "../components/AddDeviceModal.jsx";
 import { api, errorMessage } from "../api/client.js";
 
 export default function AddDeviceDialog({ racks = [], onClose, onAdded }) {
+  // A refused add keeps the dialog open; the modal shows this sentence next to its button.
   async function add(payload) {
     try {
       const device = await api.createDevice(payload);
       onAdded?.(device);
       onClose?.();
     } catch (e) {
-      alert(`Failed to add device: ${errorMessage(e)}`);
+      throw new Error(`Failed to add device: ${errorMessage(e)}`);
     }
   }
   return <AddDeviceModal racks={racks} onClose={onClose} onAdd={add}/>;
