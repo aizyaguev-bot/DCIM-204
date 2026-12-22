@@ -14,14 +14,16 @@ import { extractRelease } from './lib/release.mjs';
 let blocked = '';
 installEgressGuard(() => { blocked = 'node'; });
 
-// Route -> active navigation label and rendered content (not just the app shell).
+// Route -> active navigation label, rendered content (not just the app shell) and the one alert text the page may show.
+// The isolated preview never runs monitoring, and both releases state that in this exact alert; any other alert fails.
 const TABS = {
   dashboard: ['Dashboard', 'main.device-page .device-grid'],
   racks: ['Racks', 'main.racks-main'],
   inventory: ['Manage', 'main[data-page="manage"][aria-busy="false"]'],
   power: ['Power', 'main.device-page .device-grid'],
   consoles: ['Consoles', 'main.device-page .device-grid'],
-  monitoring: ['Ping Monitor', 'main h1'],
+  monitoring: ['Ping Monitor', 'main h1',
+    'Monitoring is turned off in the server configuration, so no checks run. Ask a lab administrator to enable it.'],
 };
 const MAIN_TABS = Object.keys(TABS);
 const TIMEOUT_MS = 240_000;
@@ -159,11 +161,12 @@ async function measure({ target, tab, token, profileDir }) {
     const { lhr } = await lighthouse(url, { ...FLAGS }, undefined, page);
     process.send({ stage: 'validating evidence' });
     const sample = metrics(lhr, target, url);
-    const ready = await page.evaluate(([label, selector]) => {
+    const ready = await page.evaluate(([label, selector, expectedAlert]) => {
       const active = document.querySelector('.app-tabs [aria-current="page"]');
+      const alerts = [...document.querySelectorAll('[role="alert"]')].filter(alert => alert.textContent.trim() !== expectedAlert);
       return active?.textContent.trim() === label && document.querySelector(selector)?.innerText.trim().length > 0 &&
         document.querySelector('.account-menu-toggle span')?.textContent === 'Admin' &&
-        !document.querySelector('.auth-panel, #whats-new-heading, [role="alert"]');
+        !document.querySelector('.auth-panel, #whats-new-heading') && alerts.length === 0;
     }, TABS[tab]);
     check(ready && page.url() === url, 'expected signed-in tab not rendered, or modal/error visible');
     check(!unexpected && !blocked, 'unexpected browser request, page error or blocked egress');

@@ -73,7 +73,9 @@ Defaults: three cold mobile runs each for the main operational tabs `dashboard,r
 (`inventory` is Manage). For a smoke test add `--runs 1 --tabs dashboard,racks`. Each `run` starts its own guarded
 accounts preview on `--port 47830` (47830–47839). For an isolated edge test, point `--target-origin` at a loopback
 listener forwarding to that preview. The runner signs in the fake admin directly on the preview (`remember=false`),
-checks the session through the target, and verifies the signed-in tab and network destinations on each load.
+checks the session through the target, and verifies the signed-in tab and network destinations on each load. An
+alert fails the sample, except on Ping Monitor the exact "Monitoring is turned off …" alert both releases show,
+because the isolated preview never runs monitoring.
 
 ### v2.48.0: today's VM (before) and the release behind the edge (after)
 
