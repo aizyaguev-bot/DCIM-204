@@ -9,7 +9,8 @@ const Pending = () => <span aria-hidden="true">…</span>;
 
 // Four tiles of the same height. While no PDU has reported yet the figures are skeletons (never "0/28"). The attention
 // tile counts the kinds of issue; each issue is a chip in one row under the tiles (it applies a filter or opens the
-// cooling panel).
+// cooling panel; one with no place to go is plain text with a tooltip). The kinds: PDUs offline, servers off, servers
+// with no reading, PDUs with partial readings, PDUs in maintenance, cooling units without a place.
 export function RackKpis({ loading, totalKw, totalA, partial, serversOn, serversTotal, serversOff, noReading, racks, racksOnline, racksOffline, attention }) {
   const sub = text => (loading ? "Reading PDUs…" : text);
   const issues = attention.length;
@@ -29,8 +30,8 @@ export function RackKpis({ loading, totalKw, totalA, partial, serversOn, servers
     </div>
     {!loading && issues > 0 && <div className="rack-attention-row" role="group" aria-label="Need attention">
       {attention.map(a => a.onClick
-        ? <button key={a.key} type="button" className="racks-chip" data-attention={a.key} onClick={a.onClick}>{a.label}</button>
-        : <span key={a.key} className="racks-chip racks-chip-static" data-attention={a.key}>{a.label}</span>)}
+        ? <button key={a.key} type="button" className="racks-chip" data-attention={a.key} title={a.title} onClick={a.onClick}>{a.label}</button>
+        : <span key={a.key} className="racks-chip racks-chip-static" data-attention={a.key} title={a.title}>{a.label}</span>)}
     </div>}
   </>;
 }

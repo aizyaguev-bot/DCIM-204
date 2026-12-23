@@ -671,9 +671,11 @@ export default function AssistantPanel({ context, navigate, openDetail, devices 
           dir="rtl" lang="he" data-placement={twinSpot ? "title" : "corner"}
           style={twinSpot ? { position: "absolute", top: twinSpot.top, right: twinSpot.right }
             : { left: 16, bottom: "calc(72px + env(safe-area-inset-bottom, 0px))" }}
-          className={`fixed z-[45] inline-flex items-center gap-2 rounded border border-nv-400/70 bg-zinc-950 px-3.5 text-sm font-semibold text-zinc-100 hover:border-nv-400 hover:bg-zinc-900 ${onTwin ? "py-1.5" : "py-2.5"}`}>
+          className={`assistant-launcher fixed z-[45] inline-flex items-center gap-2 rounded border border-nv-400/70 bg-zinc-950 px-3.5 text-sm font-semibold text-zinc-100 hover:border-nv-400 hover:bg-zinc-900 ${onTwin ? "py-1.5" : "py-2.5"}`}>
           <span className="text-nv-300"><ChatIcon /></span>
-          עוזר המעבדה
+          {/* In the corner the launcher is a small round button, so it covers little of the page: its name shows while
+              the pointer is on it or it has keyboard focus (index.css), and is always its accessible name. */}
+          <span className="assistant-launcher-text">עוזר המעבדה</span>
           {pending && <span className="h-2 w-2 rounded-full bg-nv-400 motion-safe:animate-pulse" role="img" aria-label="תשובה בהכנה" />}
           {anyExecuting && <span className="h-2 w-2 rounded-full bg-amber-400 motion-safe:animate-pulse" role="img" aria-label="פעולה בביצוע" />}
           {!anyExecuting && actionDone && <span className="h-2 w-2 rounded-full bg-emerald-400" role="img" aria-label="פעולה הסתיימה" />}
