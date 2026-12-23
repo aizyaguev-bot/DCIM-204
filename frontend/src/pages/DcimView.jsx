@@ -1386,10 +1386,16 @@ function RacksView({ selectedRack: rackProp, onSelectRack, rackStats, rackSlots,
     const summaries = rackStats.map(rs => summaryFor(rs));
     const offlinePdus = unique.filter(p => ["offline", "unavailable"].includes(deviceState(pduStatuses[p.id]))).length;
     const maintPdus = unique.filter(p => maintenanceFor(base.maintenance, p.id)).length;
+    // A PDU that answers but did not report every outlet's power: its total (and the floor's) is lower than the truth.
+    const partialPdus = online.filter(p => !p.wattsComplete).length;
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    // "All clear" only when it is: a server whose outlet gave no reading and a PDU with partial readings are listed too.
     const attention = [
       offlinePdus && { key: "pdu-offline", count: offlinePdus, label: `${plural(offlinePdus, "PDU", "PDUs")} offline`, onClick: editMode ? null : () => applyFilter("no-reading") },
       off && { key: "servers-off", count: off, label: `${plural(off, "server", "servers")} off`, onClick: editMode ? null : () => applyFilter("off") },
+      noReading && { key: "no-reading", count: noReading, label: `${plural(noReading, "server", "servers")} with no reading`, onClick: editMode ? null : () => applyFilter("no-reading") },
+      partialPdus && { key: "pdu-partial", count: partialPdus, label: `${plural(partialPdus, "PDU", "PDUs")} with partial readings`,
+        title: "The PDU answered, but not every outlet reported its power, so the total draw shown is lower than the real one." },
       maintPdus && { key: "maintenance", count: maintPdus, label: `${plural(maintPdus, "PDU", "PDUs")} in maintenance`, onClick: editMode ? null : () => applyFilter("maintenance") },
       coolingNeeds && { key: "cooling", count: coolingNeeds, label: `${plural(coolingNeeds, "cooling unit needs", "cooling units need")} a place`, onClick: () => toggleCooling(true) },
     ].filter(Boolean);

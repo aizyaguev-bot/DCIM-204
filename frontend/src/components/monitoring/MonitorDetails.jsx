@@ -56,13 +56,15 @@ export function elapsed(seconds) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
+// Amber and red are for something to look at. "Configured · unverified" (a KVM that lists the port but reports no live
+// state) is no fault, so it is grey like "Awaiting check".
 const connectionStates = {
   on: ["Power on", "text-emerald-300 bg-emerald-400/10"],
   off: ["Power off", "text-rose-300 bg-rose-400/10"],
   cycling: ["Cycling", "text-amber-300 bg-amber-400/10"],
   active: ["Port active", "text-emerald-300 bg-emerald-400/10"],
   idle: ["Port idle", "text-emerald-300 bg-emerald-400/10"],
-  configured: ["Configured · unverified", "text-amber-300 bg-amber-400/10"],
+  configured: ["Configured · unverified", "text-zinc-300 bg-zinc-800"],
   empty: ["No target", "text-rose-300 bg-rose-400/10"],
   error: ["Check failed", "text-rose-300 bg-rose-400/10"],
   stale: ["Overdue", "text-amber-300 bg-amber-400/10"],
@@ -71,16 +73,18 @@ const connectionStates = {
   disabled: ["Disabled", "text-zinc-400 bg-zinc-800"],
 };
 
-// The PDU outlets or KVM ports a monitor is linked to by name; expanded adds each device's address and check time.
+// The PDU outlets or KVM ports a monitor is linked to by name; expanded adds each device's address, its check time and
+// the explanation of its state. A table row (not expanded) keeps the explanation in the tooltip only: a device whose
+// check failed is explained once on Ping Monitor (above the table), not again in the row of every server on it.
 export function Connections({ links = [], kind, timezone, expanded = false }) {
-  if (!links.length) return <span className="text-xs text-amber-300" title={`No ${kind.toUpperCase()} port label matches this server name.`}>Not linked</span>;
+  if (!links.length) return <span className="text-xs text-zinc-400" title={`No ${kind.toUpperCase()} port label matches this server name.`}>Not linked</span>;
   return <div className="space-y-3 min-w-40">{links.map(link => {
     const [label, color] = connectionStates[link.status] || connectionStates.unknown;
     return <div key={`${link.device_id}-${link.port}`} title={`${link.detail} Checked: ${when(link.checked_at, timezone)}`}>
       <span className={`inline-block rounded-full px-2.5 py-1 text-xs whitespace-nowrap ${color}`}>{label}</span>
       <p className="mt-1 text-xs text-zinc-400 break-words">{link.device_name} · {kind === "pdu" ? "Outlet" : "Port"} {link.port}</p>
       {expanded && <p className="text-xs text-zinc-500 mt-1">{link.device_ip} · Checked {when(link.checked_at, timezone)}</p>}
-      {(expanded || link.status === "error") && <p className="text-xs text-zinc-400 mt-1 max-w-64">{link.detail}</p>}
+      {expanded && <p className="text-xs text-zinc-400 mt-1 max-w-64">{link.detail}</p>}
     </div>;
   })}</div>;
 }

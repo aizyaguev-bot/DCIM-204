@@ -5,6 +5,7 @@ import { withoutRemovedTargets } from "../api/removedServers.js";
 import { useLiveReload } from "../api/useLiveReload";
 import { pollWhileVisible } from "../api/visiblePolling";
 import { isPlaceholderMonitor } from "../labDisplay.js";
+import { deviceProblems, matchesMonitorFilter, needsAttention } from "../monitorAttention.js";
 import { useLabWindow } from "../window/labWindowContext.js";
 import MonitorDetails, { Connections, StatusBadge as Badge, elapsed, lastKnown, monitorRequest as request, when } from "../components/monitoring/MonitorDetails.jsx";
 import TargetSettings from "../components/monitoring/TargetSettings.jsx";
@@ -53,7 +54,7 @@ function ServerHistory({ target, timezone, onSaved, onClose, panelRef }) {
 export default function MonitoringView() {
   const {canOperate,preferences} = useAccounts();
   const { hidden: removedHidden } = useRemovedServers();
-  const { openServer } = useLabWindow();
+  const { open, openServer } = useLabWindow();
   const [data, setData] = useState(null);
   const [incidents, setIncidents] = useState([]);
   const [error, setError] = useState("");
@@ -132,8 +133,19 @@ export default function MonitoringView() {
   const shownIncidents = incidents.filter(i => !placeholderIds.has(i.target_id));
   const timezone = data?.timezone || "Asia/Jerusalem";
   const selected = targets.find(t => t.id === selectedId);
-  const attention = t => ["error", "stale", "unconfigured", "pending"].includes(t.status) || ["pdu", "kvm"].some(kind => !t[kind]?.length || t[kind].some(link => !["on", "active", "idle"].includes(link.status)));
-  const visible = targets.filter(t => `${t.name} ${t.host} ${t.rack}`.toLowerCase().includes(query.toLowerCase()) && (filter === "all" || (filter === "attention" ? attention(t) : t.status === filter)));
+  // "Needs attention" counts a problem of the server itself (monitorAttention.js). A PDU or KVM whose own check failed
+  // is listed once, above the table, with the servers it affects: never once per server.
+  const visible = targets.filter(t => `${t.name} ${t.host} ${t.rack}`.toLowerCase().includes(query.toLowerCase()) && matchesMonitorFilter(t, filter));
+  const failing = deviceProblems(targets);
+  const attentionCount = targets.filter(needsAttention).length;
+  const failingText = `${failing.length} ${failing.length === 1 ? "PDU / KVM check" : "PDU / KVM checks"} failed, listed below`;
+  // Each tile is also the table's filter: a second click on it shows every server again.
+  const tiles = [
+    ["all", "Registered servers", targets.length, "text-zinc-100", "Show all"],
+    ["up", "Ping reachable", targets.filter(t => t.status === "up").length, "text-emerald-300", ""],
+    ["down", "No reply", targets.filter(t => t.status === "down").length, "text-rose-300", ""],
+    ["attention", "Needs attention", attentionCount, attentionCount ? "text-amber-300" : "text-emerald-300", failing.length ? failingText : "No reply, no address, outlet off, no KVM target"],
+  ];
   const initialFailure = !data && !!error;
   const problem = data && ["disabled", "not_started", "overdue", "error"].includes(data.service);
   return <main className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 space-y-5">
@@ -165,16 +177,38 @@ export default function MonitoringView() {
       </details>
     </section>}
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      {[["Registered servers", targets.length, "text-zinc-100"], ["Ping reachable", targets.filter(t => t.status === "up").length, "text-emerald-300"], ["No reply", targets.filter(t => t.status === "down").length, "text-rose-300"], ["Needs attention", targets.filter(attention).length, "text-amber-300"]].map(([label, count, color]) => <div key={label} className="rounded-xl border border-zinc-800 p-4"><div className="text-xs text-zinc-500">{label}</div><div className={`text-3xl font-semibold mt-2 tabular-nums ${color}`}>{data ? count : "—"}</div></div>)}
+      {tiles.map(([id, label, count, color, hint]) => <button key={id} type="button" data-monitor-tile={id} aria-pressed={filter === id}
+        title={id === "all" ? "Show every server" : `Show only: ${label}`} onClick={() => setFilter(filter === id ? "all" : id)}
+        className={`flex flex-col rounded-xl border p-4 text-left transition-colors hover:border-zinc-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-nv-400/60 ${filter === id && id !== "all" ? "border-nv-400/70 bg-nv-400/5" : "border-zinc-800"}`}>
+        <div className="text-xs text-zinc-500">{label}</div><div className={`text-3xl font-semibold mt-2 tabular-nums ${color}`}>{data ? count : "—"}</div>
+        {hint && <div className="text-xs text-zinc-500 mt-1">{hint}</div>}
+      </button>)}
     </div>
+    {failing.length > 0 && <section aria-label="PDU and KVM checks that failed" data-device-problems="" className="rounded-xl border border-amber-900/70 bg-amber-950/20 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold text-amber-200">{failing.length === 1 ? "1 PDU / KVM could not be read" : `${failing.length} PDUs / KVMs could not be read`}</h2>
+        <button type="button" className={button} aria-pressed={filter === "device"} onClick={() => setFilter(filter === "device" ? "all" : "device")}>{filter === "device" ? "Show all servers" : "Show the servers on them"}</button>
+      </div>
+      <p className="text-xs text-zinc-400 mt-1">The power or console state of the servers on these devices is not known right now. It is the device's management connection that failed, which does not mean a server lost power.</p>
+      <ul className="mt-3 space-y-2">{failing.map(d => <li key={d.key} data-device-problem={d.device_id}>
+        <details className="text-sm">
+          <summary className="cursor-pointer"><span className="font-medium text-zinc-100">{d.device_name}</span> <span className="ml-1 inline-block rounded-full px-2 py-0.5 text-xs text-rose-300 bg-rose-400/10">Check failed</span> <span className="text-xs text-zinc-400">· {d.servers.length} {d.servers.length === 1 ? "server" : "servers"} · checked {when(d.checked_at, timezone)}</span></summary>
+          <div className="mt-2 ml-4 space-y-1 text-xs">
+            <p className="text-zinc-300 break-words max-w-3xl">{d.detail}</p>
+            <p className="text-zinc-500 break-words">Servers: <bdi dir="auto">{d.servers.join(", ")}</bdi></p>
+            <button type="button" className="text-nv-400 hover:underline" onClick={() => open({ kind: "dev", id: d.device_id })}>Open {d.device_name}</button>
+          </div>
+        </details>
+      </li>)}</ul>
+    </section>}
     <div className={`grid gap-5 items-start ${selected ? "xl:grid-cols-[minmax(0,1fr)_390px]" : ""}`}>
       <section className="rounded-xl border border-zinc-800 overflow-hidden min-w-0">
-        <div className="p-4 flex flex-wrap items-center gap-3 border-b border-zinc-800"><h2 className="font-semibold mr-auto">Servers <span className="text-zinc-500 font-normal text-sm">{data ? visible.length : "—"}</span></h2><input ref={searchRef} aria-label="Search monitored servers" placeholder="Search name, IP, rack…" value={query} onChange={e => setQuery(e.target.value)} className={`${input} sm:!w-60`} /><select aria-label="Filter server status" value={filter} onChange={e => setFilter(e.target.value)} className={`${input} !w-auto`}><option value="all">All statuses</option><option value="up">Reachable</option><option value="down">No reply</option><option value="attention">Needs attention</option><option value="paused">Paused</option></select></div>
+        <div className="p-4 flex flex-wrap items-center gap-3 border-b border-zinc-800"><h2 className="font-semibold mr-auto">Servers <span className="text-zinc-500 font-normal text-sm">{data ? visible.length : "—"}</span></h2><input ref={searchRef} aria-label="Search monitored servers" placeholder="Search name, IP, rack…" value={query} onChange={e => setQuery(e.target.value)} className={`${input} sm:!w-60`} /><select aria-label="Filter server status" value={filter} onChange={e => setFilter(e.target.value)} className={`${input} !w-auto`}><option value="all">All statuses</option><option value="up">Reachable</option><option value="down">No reply</option><option value="attention">Needs attention</option><option value="device">PDU / KVM check failed</option><option value="unlinked">No PDU or KVM link</option><option value="paused">Paused</option></select></div>
         <div className="relative overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-zinc-900/60 text-xs text-zinc-500"><tr>{["Server / address", "Rack", "Ping", "PDU", "KVM", "Last ping", "RTT", ""].map((h, i) => <th key={i} scope="col" className="px-4 py-3 font-medium">{h || <span className="sr-only">Details</span>}</th>)}</tr></thead><tbody>
           {visible.map(t => <tr key={t.id} className={`border-t border-zinc-800/60 ${selectedId === t.id ? "bg-nv-400/5" : "hover:bg-zinc-900/50"}`}><td className="px-4 py-3"><button onClick={e => openDetails(t.id, e)} className="font-medium text-zinc-100 hover:text-nv-400 text-left" aria-label={`View history for ${t.name}`}>{t.name}</button><div className="font-mono text-xs text-zinc-500 mt-1">{t.host || "Set an address →"}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{t.rack || "—"}</td><td className="px-4 py-3"><Badge status={t.status} />{lastKnown(t) && <div className="text-xs text-rose-300 mt-1 whitespace-nowrap">{lastKnown(t)}</div>}</td>{["pdu", "kvm"].map(kind => <td key={kind} className="px-4 py-3 align-top"><Connections links={t[kind]} kind={kind} timezone={timezone} /></td>)}<td className="px-4 py-3 text-xs text-zinc-400 whitespace-nowrap">{when(t.checked_at, timezone)}</td><td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{t.rtt_ms != null ? `${t.rtt_ms} ms` : "—"}</td><td className="px-4 py-3"><button className="text-xs text-nv-400 hover:underline" onClick={e => openDetails(t.id, e)} aria-label={`Details for ${t.name}`}>Details</button></td></tr>)}
           {!initialFailure && !visible.length && <tr><td colSpan={8} className="px-5 py-10 text-center text-zinc-500">{!data ? "Loading monitor…" : targets.length ? "No servers match this filter." : "Servers are imported from PDU/KVM labels and computer inventory during a check. You can also add a server here."}</td></tr>}
         </tbody></table></div>
-        <p className="px-4 py-3 text-xs text-zinc-500 border-t border-zinc-800">Click a server to open its window: its address, pause and check history are under Activity. A monitor that is not a server opens a panel here. All matching outlets and ports are listed. Not linked means no matching port label; configured or unverified KVM ports have no confirmed live state. Details show each device check time.</p>
+        <p className="px-4 py-3 text-xs text-zinc-500 border-t border-zinc-800">Click a server to open its window: its address, pause and check history are under Activity. A monitor that is not a server opens a panel here. All matching outlets and ports are listed. Needs attention counts a problem of the server itself: no reply, no address, an outlet that is off or a KVM port with no target. Not linked means no matching port label; configured or unverified KVM ports have no confirmed live state, which is no fault. A PDU or KVM that could not be read is listed once above the table. Details show each device check time.</p>
       </section>
       {selected && <ServerHistory key={selected.id} panelRef={panelRef} target={selected} timezone={timezone} onSaved={refresh} onClose={closeDetails} />}
     </div>

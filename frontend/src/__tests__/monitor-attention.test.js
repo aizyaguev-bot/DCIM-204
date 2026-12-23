@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { attentionReasons, deviceProblems, hasDeviceFailure, isUnlinked, matchesMonitorFilter, needsAttention } from "../monitorAttention.js";
+
+// Ping Monitor's "Needs attention": a problem of the server itself, never a KVM that only lists the port, a monitor
+// with no link, or a PDU / KVM whose own check failed (that is one problem of the device, listed once).
+const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const link = (device, port, status, detail = "") => ({ device_id: device, device_name: device.toUpperCase(), device_ip: "192.0.2.1", port: String(port), status, detail, checked_at: "2026-12-23T08:00:00Z" });
+const target = (name, status, pdu = [], kvm = []) => ({ id: name, name, status, pdu, kvm });
+const TIMEOUT = "Connection timeout: the VM could not establish a connection to the device API.";
+
+test("a reachable server with a live outlet and an unverified KVM port needs no attention", () => {
+  const ok = target("opt41", "up", [link("pdu4", 3, "on")], [link("kvm1", 5, "configured")]);
+  assert.deepEqual(attentionReasons(ok), []);
+  assert.equal(needsAttention(ok), false);
+  for (const kvm of ["active", "idle", "configured", "unknown", "pending", "disabled"]) assert.equal(needsAttention(target("a", "up", [link("pdu4", 1, "on")], [link("kvm1", 1, kvm)])), false, kvm);
+  for (const pdu of ["on", "cycling", "unknown", "pending", "disabled"]) assert.equal(needsAttention(target("a", "up", [link("pdu4", 1, pdu)], [])), false, pdu);
+});
+
+test("no link at all is no fault: it has its own filter", () => {
+  const bare = target("opt50", "up");
+  assert.equal(needsAttention(bare), false);
+  assert.equal(isUnlinked(bare), true);
+  assert.equal(isUnlinked(target("a", "up", [link("pdu4", 1, "on")], [])), true, "no KVM port");
+  assert.equal(isUnlinked(target("a", "up", [link("pdu4", 1, "on")], [link("kvm1", 1, "configured")])), false);
+  assert.equal(isUnlinked({ id: "x", name: "x", status: "up" }), true, "missing lists read as no links");
+});
+
+test("the server's own problems are counted, each with its reason", () => {
+  assert.deepEqual(attentionReasons(target("a", "down")), ["No ping reply"]);
+  assert.deepEqual(attentionReasons(target("a", "error")), ["Ping probe error"]);
+  assert.deepEqual(attentionReasons(target("a", "stale")), ["Ping check overdue"]);
+  assert.deepEqual(attentionReasons(target("a", "unconfigured")), ["No address to ping"]);
+  assert.deepEqual(attentionReasons(target("a", "pending")), [], "a first check that has not run yet is no problem");
+  assert.deepEqual(attentionReasons(target("a", "up", [link("pdu4", 7, "off")])), ["PDU outlet off (PDU4 · outlet 7)"]);
+  assert.deepEqual(attentionReasons(target("a", "up", [], [link("kvm2", 3, "empty")])), ["KVM port has no target (KVM2 · port 3)"]);
+  // a second feed that is off is a problem even when the first is on
+  assert.equal(needsAttention(target("a", "up", [link("pdu4", 1, "on"), link("pdu5", 1, "off")])), true);
+  assert.deepEqual(attentionReasons(target("a", "down", [link("pdu4", 7, "off")])), ["No ping reply", "PDU outlet off (PDU4 · outlet 7)"]);
+});
+
+test("a paused monitor is never counted", () => {
+  const paused = target("a", "paused", [link("pdu4", 1, "off"), link("pdu5", 2, "error", TIMEOUT)]);
+  assert.equal(needsAttention(paused), false);
+  assert.deepEqual(deviceProblems([paused]), []);
+  assert.equal(matchesMonitorFilter(paused, "device"), false);
+  assert.equal(matchesMonitorFilter(paused, "paused"), true);
+});
+
+test("a PDU or KVM whose check failed is one device problem, not one per server", () => {
+  const servers = [
+    target("opt1", "up", [link("pdu5", 1, "error", TIMEOUT)], [link("kvm1", 1, "configured")]),
+    target("opt2", "up", [link("pdu5", 2, "error", TIMEOUT)]),
+    target("opt3", "down", [link("pdu5", 3, "error", TIMEOUT), link("pdu10", 4, "stale", "The last observation is overdue.")]),
+    target("opt4", "up", [link("pdu4", 4, "on")], [link("kvm3", 2, "error", "Device authentication failed.")]),
+  ];
+  assert.equal(servers.filter(needsAttention).length, 1, "only the server that does not answer ping");
+  assert.deepEqual(servers.map(hasDeviceFailure), [true, true, true, true]);
+  const problems = deviceProblems(servers);
+  // an overdue observation (pdu10) is not a failed device: it comes with overdue ping checks and the page's notice
+  assert.deepEqual(problems.map(p => [p.kind, p.device_id, p.servers]), [
+    ["kvm", "kvm3", ["opt4"]],
+    ["pdu", "pdu5", ["opt1", "opt2", "opt3"]],
+  ]);
+  assert.equal(problems[1].detail, TIMEOUT, "its explanation, once");
+  assert.equal(problems[1].device_name, "PDU5");
+  assert.equal(problems[1].checked_at, "2026-12-23T08:00:00Z");
+  assert.deepEqual(deviceProblems(), []);
+  assert.deepEqual(deviceProblems([target("a", "up", [link("pdu4", 1, "on")])]), []);
+});
+
+test("one server on two ports of a failed device is listed once; a stalled monitor lists no device", () => {
+  const twice = target("opt9", "up", [link("pdu7", 1, "error", TIMEOUT), link("pdu7", 2, "error", TIMEOUT)]);
+  const all = deviceProblems([twice]);
+  assert.equal(all.length, 1);
+  assert.deepEqual([all[0].detail, all[0].servers], [TIMEOUT, ["opt9"]]);
+  // every observation overdue (the monitor stopped): the servers are counted by their overdue ping, no device is listed
+  const stalled = [target("a", "stale", [link("pdu1", 1, "stale")], [link("kvm1", 1, "stale")]), target("b", "stale", [link("pdu1", 2, "stale")])];
+  assert.deepEqual(deviceProblems(stalled), []);
+  assert.deepEqual(stalled.map(needsAttention), [true, true]);
+  assert.deepEqual(stalled.map(hasDeviceFailure), [false, false]);
+});
+
+test("the table filter: all, attention, device, unlinked, or a ping status", () => {
+  const down = target("a", "down", [link("pdu4", 1, "on")], [link("kvm1", 1, "configured")]);
+  const failed = target("b", "up", [link("pdu5", 1, "error", TIMEOUT)], [link("kvm1", 2, "configured")]);
+  const bare = target("c", "up");
+  const all = [down, failed, bare];
+  const names = filter => all.filter(t => matchesMonitorFilter(t, filter)).map(t => t.name);
+  assert.deepEqual(names("all"), ["a", "b", "c"]);
+  assert.deepEqual(names(""), ["a", "b", "c"]);
+  assert.deepEqual(names("attention"), ["a"]);
+  assert.deepEqual(names("device"), ["b"]);
+  assert.deepEqual(names("unlinked"), ["c"]);
+  assert.deepEqual(names("up"), ["b", "c"]);
+  assert.deepEqual(names("down"), ["a"]);
+  assert.deepEqual(names("paused"), []);
+});
+
+test("Ping Monitor uses the shared rules, lists a failed device once and keeps a row's explanation in its tooltip", () => {
+  const page = read("../pages/MonitoringView.jsx");
+  assert.match(page, /import \{ deviceProblems, matchesMonitorFilter, needsAttention \} from "\.\.\/monitorAttention\.js";/);
+  assert.match(page, /matchesMonitorFilter\(t, filter\)/);
+  assert.match(page, /targets\.filter\(needsAttention\)\.length/);
+  assert.match(page, /const failing = deviceProblems\(targets\);/);
+  assert.match(page, /data-device-problems=""/);
+  assert.doesNotMatch(page, /"pending"\]\.includes\(t\.status\)/, "the old rule (everything unverified needs attention) is gone");
+  for (const option of ['<option value="attention">Needs attention</option>', '<option value="device">PDU / KVM check failed</option>', '<option value="unlinked">No PDU or KVM link</option>'])
+    assert.ok(page.includes(option), option);
+  const details = read("../components/monitoring/MonitorDetails.jsx");
+  assert.match(details, /\{expanded && <p className="text-xs text-zinc-400 mt-1 max-w-64">\{link\.detail\}<\/p>\}/, "the explanation is printed only when expanded");
+  assert.doesNotMatch(details, /link\.status === "error"\) && <p/);
+  assert.match(details, /title=\{`\$\{link\.detail\} Checked: /, "a row still has it in its tooltip");
+  assert.match(details, /configured: \["Configured · unverified", "text-zinc-300 bg-zinc-800"\]/, "no fault, so not amber");
+});
+
+test("Racks: a server with no reading and a PDU with partial readings are issues, so the summary is not All clear", () => {
+  const racks = read("../pages/DcimView.jsx");
+  assert.match(racks, /noReading && \{ key: "no-reading", count: noReading, label: `\$\{plural\(noReading, "server", "servers"\)\} with no reading`/);
+  assert.match(racks, /const partialPdus = online\.filter\(p => !p\.wattsComplete\)\.length;/);
+  assert.match(racks, /partialPdus && \{ key: "pdu-partial", count: partialPdus,/);
+  const toolbar = read("../components/racks/RacksToolbar.jsx");
+  assert.match(toolbar, /data-attention=\{a\.key\} title=\{a\.title\}/);
+});
+
+test("the assistant's corner launcher is a small round button that keeps its name for screen readers", () => {
+  const panel = read("../components/assistant/AssistantPanel.jsx");
+  assert.match(panel, /className=\{`assistant-launcher fixed z-\[45\] /);
+  assert.match(panel, /<span className="assistant-launcher-text">עוזר המעבדה<\/span>/);
+  const css = read("../index.css");
+  assert.match(css, /\.assistant-launcher\[data-placement="corner"\] \{ min-width: 44px; height: 44px;/);
+  assert.match(css, /\.assistant-launcher\[data-placement="corner"\] \.assistant-launcher-text \{ max-width: 0; overflow: hidden;/);
+  assert.doesNotMatch(css, /\.assistant-launcher-text \{[^}]*(display: none|visibility: hidden)/, "hidden text would lose the button's name");
+});

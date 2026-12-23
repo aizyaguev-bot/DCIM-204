@@ -79,8 +79,16 @@ management address alone never establishes a server-to-port association.
 
 All matching feeds/ports are displayed, including multiple PDU outlets for a server.
 Each entry identifies the device and outlet/port number. The server window's
-**Activity** shows its check time and explanation. The **Needs attention** filter includes failed, missing,
-disabled, unverified and overdue connections even when the server answers ping.
+**Activity** shows its check time and explanation.
+
+**Needs attention** (the tile and the filter) counts a problem of the server itself: no ping
+reply, a probe error, an overdue ping check, no address, a PDU outlet that is off, or a KVM
+port with no target. It does not count **Configured · unverified**, **Port unverified**,
+**Awaiting check**, **Disabled** or **Not linked**, and never a paused monitor. A PDU or KVM
+whose own check failed is one problem of that device: it is listed once above
+the table with its explanation and the servers on it, and the filter **PDU / KVM check
+failed** shows those servers. The filter **No PDU or KVM link** shows the servers with no
+matching outlet or port name. Each tile also filters the table.
 
 - PDU **Power on/off/cycling** describes the actual reported outlet state. It is not
   inferred from the PDU management interface responding or a nonzero watt reading.
@@ -91,7 +99,8 @@ disabled, unverified and overdue connections even when the server answers ping.
   A static fallback list or an unknown state displays **Port unverified**, never green.
 - **Check failed** can mean a network, authentication or API failure. New checks
   save a sanitized explanation (authentication, connection, timeout or unusable
-  API response), shown directly in the table and in the server window. Before the first
+  API response), shown once above the table (per device), in a row's tooltip and in the
+  server window. Before the first
   new check, old snapshots still show the generic message. The previous
   success is not reused. **Not linked** means no matching port label was found;
   configure the correct server name on its PDU/KVM port in the existing device UI.

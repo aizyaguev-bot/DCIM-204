@@ -39,6 +39,25 @@
 
 ---
 
+## v2.47.2 — 2026-12-23 — "Needs attention" means a real problem; a failed PDU or KVM is listed once
+
+### Changed
+- **Ping Monitor › Needs attention** counts only a problem of the server itself: no ping reply,
+  a probe error, an overdue check, no address, a PDU outlet that is off, or a KVM port with no
+  target. A KVM port that is "Configured · unverified" (the normal state of these KVMs) and a
+  server with no PDU or KVM link are no longer counted, and that badge is grey, not amber.
+- **Ping Monitor:** a PDU or KVM that could not be read is listed once above the table, with
+  its explanation, its check time and the servers on it. The long explanation is no longer
+  repeated in the row of every server (it stays in the row's tooltip and in the server window).
+- **Ping Monitor:** the four tiles filter the table (click again to show all). New filters:
+  "PDU / KVM check failed" and "No PDU or KVM link".
+- **Racks summary:** servers with no reading and PDUs with partial readings are counted as
+  issues, so the summary no longer says "All clear" while readings are missing.
+- **Lab assistant button:** a small round button in the corner, so it covers less of the page.
+  Its name shows when you point at it or reach it with the keyboard.
+
+---
+
 ## v2.47.1 — 2026-11-26 — Outlet switches in the PDU window always ask; no lost unit edits
 
 ### Fixed
