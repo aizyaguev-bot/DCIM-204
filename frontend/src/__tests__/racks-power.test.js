@@ -109,12 +109,12 @@ test("powerErrorText", () => {
   assert.equal(powerErrorText(new Error("Viewer account: read only")), "Viewer account: read only");
 });
 
-test("the non-server label rule is the same text as DcimView's", () => {
-  const dcim = readFileSync(new URL("../pages/DcimView.jsx", import.meta.url), "utf8");
+test("the non-server label rule is the same text as the rest of the site's (serverKey.js)", () => {
+  const site = readFileSync(new URL("../server/serverKey.js", import.meta.url), "utf8");
   const power = readFileSync(new URL("../components/racks/serverPower.js", import.meta.url), "utf8");
   const rule = src => /const NON_SERVER_LABEL = (\/.*\/i);/.exec(src)[1];
-  assert.equal(rule(power), rule(dcim));
-  assert.match(dcim, /\/\^\(outlet\\s\*\\d\+\|port\\s\*\\d\+\|\\s\*\)\$\/i/);
+  assert.equal(rule(power), rule(site));
+  assert.match(site, /const DEFAULT_PORT_LABEL = \/\^\(\(outlet\|port\)\\s\*\\d\+\)\?\$\/i;/);
   assert.match(power, /\/\^\(outlet\\s\*\\d\+\|port\\s\*\\d\+\|\\s\*\)\$\/i/);
 });
 

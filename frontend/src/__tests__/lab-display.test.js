@@ -7,6 +7,7 @@ import {
   changeTime, clockTime, longDate, rackGrid, RACK_CARD_EM, ROW_EM, LIST_GAP_EM, fillRows, pinnedPage, labStatus, sourceAfter, maintenanceEntries, outletRuns, partsText, STALE_MS, TICKER_MAX, RATED_AMPS,
   mergeServerFeeds, withTimeout, REQUEST_TIMEOUT_MS, isPlaceholderName, isPlaceholderTarget, isPlaceholderMonitor,
 } from "../labDisplay.js";
+import { isServerLabel as siteIsServerLabel } from "../server/serverKey.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
@@ -18,18 +19,16 @@ const online = (n, states = ["on", "on", "on", "on"], extra = {}) => ({ device_i
 const offline = n => ({ device_id: `pdu${n}`, reachable: false, outlets: [], error: "timeout" });
 const kvm = { id: "kvm1", name: "KVM 01", kind: "kvm", rack: "Rack-01", labels: { 1: "OPT11" } };
 
-test("server labels match the Racks page rules (DcimView and serverPower keep the same text)", () => {
-  const dcim = read("../pages/DcimView.jsx");
+test("server labels match the rest of the site (serverKey.js; serverPower.js keeps the same text)", () => {
   const own = read("../labDisplay.js");
   const pattern = /const NON_SERVER_LABEL = (\/.*\/i);/;
-  assert.equal(pattern.exec(own)[1], pattern.exec(dcim)[1]);
-  assert.match(dcim, /\/\^\(outlet\\s\*\\d\+\|port\\s\*\\d\+\|\\s\*\)\$\/i/);
+  assert.equal(pattern.exec(own)[1], pattern.exec(read("../server/serverKey.js"))[1]);
   assert.match(own, /\/\^\(outlet\\s\*\\d\+\|port\\s\*\\d\+\|\\s\*\)\$\/i/);
-  for (const label of ["Outlet 3", "port 2", "", "  ", "KVM Power", "spare", "EMPTY", "n/a", "---"]) assert.equal(isServerLabel(label), false, label);
-  for (const label of ["OPT11", "OPT5 (PSU1)", "build-server"]) assert.equal(isServerLabel(label), true, label);
+  for (const label of ["Outlet 3", "port 2", "", "  ", "KVM Power", "spare", "EMPTY", "n/a", "---"]) assert.deepEqual([isServerLabel(label), siteIsServerLabel(label)], [false, false], label);
+  for (const label of ["OPT11", "OPT5 (PSU1)", "build-server"]) assert.deepEqual([isServerLabel(label), siteIsServerLabel(label)], [true, true], label);
   // A server not known yet: opt / optn followed only by x's is a placeholder; a digit makes it a server name.
-  for (const label of ["OptXXX", "OPTXX", "optnxxx", "OPTN X", "opt-xxx", " OptX "]) assert.equal(isServerLabel(label), false, label);
-  for (const label of ["OPT174", "Optn45", "OPTX1", "OPTXX1", "Opt", "OPTN", "OptXXX box", "OPTN45 Eden Levi"]) assert.equal(isServerLabel(label), true, label);
+  for (const label of ["OptXXX", "OPTXX", "optnxxx", "OPTN X", "opt-xxx", " OptX "]) assert.deepEqual([isServerLabel(label), siteIsServerLabel(label)], [false, false], label);
+  for (const label of ["OPT174", "Optn45", "OPTX1", "OPTXX1", "Opt", "OPTN", "OptXXX box", "OPTN45 Eden Levi"]) assert.deepEqual([isServerLabel(label), siteIsServerLabel(label)], [true, true], label);
 });
 
 test("placeholder monitors ('empty', 'KVM Power', 'OptXXX') are never counted or shown: Attention, rack cards, alerts, Recent", () => {
@@ -139,14 +138,6 @@ test("buildServers: a server on two PDUs counts as one server, on when either fe
   // Both unreachable: unknown, named by the first feed.
   servers = buildServers([p1, p2], { pdu1: offline(1), pdu2: offline(2) });
   assert.deepEqual([find(servers).state, find(servers).watts, find(servers).pduId], ["unknown", null, "pdu1"]);
-});
-
-test("DcimView's servers use the same two-feed rule (a second feed never overwrites the first one's state)", () => {
-  const dcim = read("../pages/DcimView.jsx");
-  assert.match(dcim, /import \{ mergeServerFeeds \} from "\.\.\/labDisplay\.js";/);
-  const block = dcim.slice(dcim.indexOf("const servers = useMemo("), dcim.indexOf("const rackStats = useMemo("));
-  assert.match(block, /\[\.\.\.feeds\.values\(\)\]\.map\(mergeServerFeeds\)/);
-  assert.doesNotMatch(block, /e\.state\s*=\s*o\.state|map\.has\(key\)/);
 });
 
 test("withTimeout: a hung request is aborted after the limit and when the page stops; a quick one is untouched", async () => {
@@ -564,14 +555,15 @@ test("ok, warning and alarm stay apart for deuteranopia and protanopia (Î”E76 â‰
   assert.ok(deltaE(simulate("#9fe040", MATRIX.deutan), simulate("#ffb52e", MATRIX.deutan)) < 20);
 });
 
-test("App routes ?tab=display to the display alone; the header links to it for every role", () => {
+test("App routes ?tab=display to the display alone; the bar links to it for every role, on a phone in its menu", () => {
   const app = read("../App.jsx");
   assert.match(app, /get\("tab"\) === "display"/);
   assert.match(app, /return display \? <LabDisplay \/> : <LabManagerApp \/>;/);
-  const header = read("../components/Header.jsx");
-  assert.match(header, /<a className="display-link" href="\/\?tab=display" target="_blank" rel="noopener"/);
-  assert.match(header, />Lab display \(TV\)</);
-  assert.match(header, /sign in as Viewer/);
+  const bar = read("../shell/TopBar.jsx");
+  assert.match(bar, /const TV = "\/\?tab=display";/);
+  assert.match(bar, /\n      <Btn kind="quiet" icon="tv" [^\n]*href=\{TV\} target="_blank" rel="noopener" title=\{TV_TITLE\}>Lab display<\/Btn>/, "no role is asked before it");
+  assert.match(bar, /\n    \{ id: "display", label: "Lab display \(TV\)", icon: "tv", href: TV, newTab: true \},/);
+  assert.match(bar, /const TV_TITLE = "[^"]*sign in as Viewer/);
   const page = read("../pages/LabDisplay.jsx");
   // Read-only: no buttons, no forms, no writes.
   assert.doesNotMatch(page, /<button|<form|<input|method: "(POST|PUT|PATCH|DELETE)"/);

@@ -7,6 +7,7 @@ import { bandCells, buildMap, devicesNeedLook, deviceTrouble, FILTERS, findInMap
 import { floorAt, floorOf, floorTarget, selectedThing, stepFloor, targetOf } from "../map/selection.js";
 import { labSearch, parseLabState } from "../map/mapState.js";
 import { columnsFor, csvTable, groupRows, placeText, sortRows } from "../map/tableModel.js";
+import { mergeServerFeeds } from "../labDisplay.js";
 
 const STORE = "Storage-Main";
 const port = (id, name, n, label) => ({ device_id: id, device_name: name, port: String(n), label });
@@ -105,6 +106,50 @@ test("a floor shows its server and its unit; what shares the floor stays behind 
   assert.deepEqual(keys(map.unplaced), ["opt99"]);
   assert.equal(floorAt(map, "Rack-01.4").server, null);
   assert.equal(floorAt(map, "Rack-01.4").slot[0].name, "CX8 on a free floor");
+});
+
+test("a saved place that is no floor of its rack loses nothing: the server and the unit are named at the rack", () => {
+  // As an older file or a hand edit may hold it: no number, 0, a fraction, text, a floor the rack does not have.
+  for (const u of [null, 0, -1, 2.5, "U3", 5, 99]) {
+    const d = lab();
+    d.locations.servers[0].drawn = { rack: "Rack-01", u, auto: false };
+    const m = buildMap(d), lost = m.byKey.get("opt11");
+    assert.equal(lost.floor, null, String(u));
+    assert.ok(m.unplaced.includes(lost), `${u}: listed as not on a floor`);
+    assert.ok(m.racks[0].other.some(o => o.kind === "server" && o.id === "opt11"), `${u}: named at its rack`);
+    assert.equal(floorAt(m, "Rack-01.2").server.key, "opt12", `${u}: the other servers keep their floors`);
+  }
+  const odd = [-1, 99, 1.5, "abc", null, true, 5].map((u, i) => ({ id: `x${i}`, name: `X${i}`, u }));
+  const m = buildMap(lab({ rackItems: { "Rack-02": [...odd, { id: "ok", name: "Text", u: "3" }] } }));
+  assert.deepEqual(m.racks[1].other.map(o => o.name).sort(), odd.map(o => o.name));
+  assert.deepEqual(floorAt(m, "Rack-02.3").slot.map(u => u.name), ["Text"], "a number saved as text is that floor");
+  assert.equal(m.racks[1].floors.length, 4, "and nothing stretches the rack");
+});
+
+test("a storage shelf is one by its type: 16 shelves, and what is saved above the last one is named, not lost", () => {
+  const d = lab(), named = { id: "sb", kind: "rack", name: "Shelf B", rack: "Shelf B", labels: {} };
+  d.devices.push({ ...named, model: "Storage" });
+  d.rackItems["Shelf B"] = [{ id: "b16", name: "Top", u: 16 }, { id: "b20", name: "Old", u: 20 }, { id: "b0", name: "Whole", u: 0 }];
+  d.locations.servers.push(row("OPT77", STORE, 30));
+  const m = buildMap(d), shelf = m.storages.find(s => s.name === "Shelf B");
+  assert.deepEqual(m.racks.map(r => r.name), ["Rack-01", "Rack-02", "Rack-10"], "it is not drawn as a rack");
+  assert.deepEqual([shelf.floors.length, shelf.floors[15].slot.map(u => u.name), shelf.other.map(o => o.name).sort()], [16, ["Top"], ["Old", "Whole"]]);
+  assert.deepEqual(m.storages.find(s => s.name === STORE).other.map(o => o.name), ["OPT77"]);
+  d.devices[d.devices.length - 1] = named;
+  assert.equal(buildMap(d).racks.find(r => r.name === "Shelf B").floors.length, 4, "the same name without the type is a rack");
+  buildMap(lab());                          // the storage racks are known site-wide: back to this lab's
+});
+
+test("a server with two feeds reads the same here and on the TV page", () => {
+  const states = ["on", "off", "unknown"];
+  for (const a of states) for (const b of states) for (const [wa, wb] of [[100, 60], [100, null], [null, 60], [null, null]]) {
+    const d = lab();
+    d.locations.servers = [row("OPT11", "Rack-01", 1, [port("p1", "PDU-Rack-01", 1, "OPT11"), port("p2", "PDU-Rack-02/10", 1, "OPT11")])];
+    d.pduStatuses = { p1: { reachable: true, outlets: [outlet(1, "OPT11", a, wa)] }, p2: { reachable: true, outlets: [outlet(1, "OPT11", b, wb)] } };
+    const tv = mergeServerFeeds([{ pduId: "p1", pduName: "PDU-Rack-01", outlet: 1, state: a, watts: wa }, { pduId: "p2", pduName: "PDU-Rack-02/10", outlet: 1, state: b, watts: wb }]);
+    const power = buildMap(d).byKey.get("opt11").power;
+    assert.deepEqual([power.state, power.watts, power.where], [tv.state, tv.watts, `${tv.pduName} outlet ${tv.outlet}`], `${a} ${wa} and ${b} ${wb}`);
+  }
 });
 
 test("a removed server is nowhere: not on its floor, not as an outlet's name, not in a search", () => {
