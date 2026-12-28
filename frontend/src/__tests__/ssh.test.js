@@ -937,22 +937,33 @@ test("copy uses navigator.clipboard on secure pages and a selection on plain HTT
 
 test("the SSH page sources keep their safety rules", async () => {
   const { readFileSync } = await import("node:fs");
-  const page = readFileSync(new URL("../pages/SshTerminal.jsx", import.meta.url), "utf8");
-  const admin = readFileSync(new URL("../pages/SshAdmin.jsx", import.meta.url), "utf8");
-  for (const [name, source] of [["SshTerminal", page], ["SshAdmin", admin]]) {
+  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  // The terminal and the settings are each made of several files: what must never be there is looked for in every one.
+  const terminalFiles = ["pages/SshTerminal.jsx", "ssh/KeyInstallPanel.jsx", "ssh/terminalModel.js", "ssh/parts.jsx"];
+  const adminFiles = ["pages/SshAdmin.jsx", "ssh/ServersPart.jsx", "ssh/KeysPart.jsx", "ssh/NetworksPart.jsx", "ssh/HostKeysPart.jsx", "ssh/LogPart.jsx", "ssh/PasswordDialog.jsx", "ssh/settingsParts.jsx", "ssh/settingsModel.js", "ssh/useSshSettings.js"];
+  const page = read("pages/SshTerminal.jsx"), terminal = terminalFiles.map(read).join("\n"), admin = adminFiles.map(read).join("\n");
+  for (const name of [...terminalFiles, ...adminFiles]) {
+    const source = read(name);
     assert.ok(!/innerHTML|dangerouslySetInnerHTML/.test(source), `${name}: no HTML injection`);
     assert.ok(!/console\.(log|info|debug|warn|error)/.test(source), `${name}: nothing is logged`);
     assert.ok(!/localStorage|sessionStorage|indexedDB/.test(source), `${name}: nothing is stored`);
   }
-  assert.ok(!/addon-(clipboard|image|web-links)/.test(page), "no clipboard/image/web-links xterm addons");
+  assert.ok(!/addon-(clipboard|image|web-links)/.test(terminal), "no clipboard/image/web-links xterm addons");
   // No password prompt: the terminal never asks for or sends a server password.
-  assert.ok(!/type="password"|passwordMessage|auth_needed|PasswordPrompt/.test(page), "no password step in the terminal");
+  assert.ok(!/type="password"|passwordMessage|auth_needed|PasswordPrompt/.test(terminal), "no password step in the terminal");
   // Keystrokes and size changes are sent only while the SSH session is open.
   assert.match(page, /phaseRef\.current === "connected"\) ws\.send\(text\)/);
   // The CSRF message is still the first frame.
   assert.match(page, /ws\.onopen = \(\) => \{[\s\S]*?ws\.send\(authMessage\(currentCsrf\(\)\)\);\s*\};/);
   // Links from the Admin page open without opener.
-  for (const link of admin.match(/<a [^>]*target="_blank"[^>]*>/g) || []) assert.match(link, /rel="noopener noreferrer"/);
+  const links = admin.match(/<a [^>]*target="_blank"[^>]*>/g) || [];
+  assert.ok(links.length > 0, "the settings still open a terminal in a new tab");
+  for (const link of links) assert.match(link, /rel="noopener noreferrer"/);
+  // A password of the settings lives only in its uncontrolled field, which is emptied before the request goes out.
+  const dialog = read("ssh/PasswordDialog.jsx");
+  assert.ok(!/setPassword|useState\([^)]*\)[^;]*password/i.test(dialog), "the password never becomes page state");
+  assert.match(dialog, /const password = passwordRef\.current\?\.value \|\| "";[\s\S]*?clearPassword\(\);[\s\S]*?await send\(password/);
+  for (const name of adminFiles.filter(file => file !== "ssh/PasswordDialog.jsx")) assert.ok(!/type="password"/.test(read(name)), `${name}: no other password field`);
   // The switches save on press only, as real switches.
   assert.match(admin, /role="switch" aria-checked=\{checked\}/);
   assert.match(admin, /label="Allow every server with an address"/);

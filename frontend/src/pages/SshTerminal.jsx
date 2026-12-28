@@ -6,39 +6,42 @@ import { useAccounts } from "../accounts";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useSshStatus } from "../components/SshButton";
 import {
-  sshApi, terminalUrl, currentCsrf, authMessage, inputMessages, resizeMessage, parseServerMessage, safeLinkUrl, createOutputFlow,
-  connectionReducer, INITIAL_CONNECTION, PHASE_LABEL, BUSY_PHASES, ADMIN_SSH_URL, httpErrorText, sshAvailability, hostKeyState,
-  sshStatusStore, shouldAutoConnect, installRowFor, copyText, NO_KEY_TEXT, classifyReason, KEY_SOURCE_TEXT, keySourceOf,
+  terminalUrl, currentCsrf, authMessage, inputMessages, resizeMessage, parseServerMessage, safeLinkUrl, createOutputFlow,
+  connectionReducer, INITIAL_CONNECTION, BUSY_PHASES, ADMIN_SSH_URL, httpErrorText, sshAvailability, hostKeyState,
+  sshStatusStore, shouldAutoConnect, copyText, KEY_SOURCE_TEXT, keySourceOf,
 } from "../api/ssh";
+import KeyInstallPanel from "../ssh/KeyInstallPanel.jsx";
+import { DEFAULT_SIZE, LOG_TEXT, PHONE_KEYS, PHONE_SIZE, TEXT_SIZES, closedText, copiedWords, headline, keyData, labKey, newSessionMark, nextSize, pasteKeys, placeOf, plainWords, screenText, sentence, settingsLink, stateWord } from "../ssh/terminalModel.js";
+import { Btn, Icon, IconBtn, Page } from "../ui/kit.jsx";
+import { useLabWindow } from "../window/labWindowContext.js";
+import { windowSearch } from "../window/windowUrl.js";
+import "../ssh/terminal.css";
 
-const THEME = { background: "#0c0c0c", foreground: "#d4d4d4", cursor: "#76b900", cursorAccent: "#0c0c0c", selectionBackground: "#3f6a14" };
-const DOT = { idle: "bg-zinc-600", connected: "bg-nv-400", closed: "bg-zinc-600" };
-const BUSY_DOT = "bg-amber-400 animate-pulse";
-const RECONNECT_MARK = "\x1b[?1049l\x1b[!p\r\n\x1b[90m[New session]\x1b[0m\r\n";   // fixed text only; never server data
-const ADMIN_LINK_KINDS = ["host-key-changed", "not-allowed", "no-key", "code-4409", "denied", "system-unavailable"];
+const THEME = { background: "#0a0d0a", foreground: "#d4d4d4", cursor: "#76b900", cursorAccent: "#0a0d0a", selectionBackground: "#3f6a14" };
 
-// Full-height browser terminal for one known server (/?tab=ssh&server=<key>). No private key or password ever
-// reaches the browser: the backend signs in with the VM's own ssh command (the default), the VM account's SSH key
-// files and/or the Lab Manager key (Admin → SSH) and streams only terminal text. When SSH is available for the server the page connects at once; after a close
-// the person reconnects with Reconnect. Lab Manager never runs anything on the server by itself.
+// The browser terminal of one known server (/?tab=ssh&server=<key>): one line under the bar, the terminal takes the rest
+// of the window. No private key or password ever reaches the browser: the backend signs in with the VM's own ssh command
+// (the default), the VM account's SSH key files and/or the Lab Manager key (SSH settings) and streams only terminal text.
+// When SSH is available for the server the page connects at once; after a close the person reconnects with Reconnect. Lab
+// Manager never runs anything on the server by itself.
 export default function SshTerminal({ serverKey, onExit }) {
   const { canOperate, canAdmin, mode } = useAccounts();
-  if (!serverKey) return <Notice text="No server was selected. Open SSH from a server in Racks, Inventory or Admin → PDU–KVM mapping." onExit={onExit} />;
-  if (!canOperate) return <Notice text="SSH terminals require the Operator or Admin role." onExit={onExit} />;
-  if (mode === "legacy") return <Notice text={sshAvailability({ name: serverKey, accountMode: mode }).reason} onExit={onExit} />;
-  return <TerminalSession serverKey={serverKey} onExit={onExit} canAdmin={canAdmin} accountMode={mode} />;
+  if (!canOperate) return <Refusal text="SSH terminals require the Operator or Admin role." onExit={onExit}/>;
+  if (mode === "legacy") return <Refusal text={sshAvailability({ name: serverKey || "server", accountMode: mode }).reason} onExit={onExit}/>;
+  if (!serverKey) return <Refusal text="No server was selected. Open SSH from a server on the Lab page, or choose one in the list of the SSH settings." onExit={onExit} list/>;
+  return <TerminalSession serverKey={serverKey} onExit={onExit} canAdmin={canAdmin} accountMode={mode}/>;
 }
 
-function Notice({ text, onExit }) {
-  return <main className="device-page">
-    <h1 className="text-2xl font-bold text-white">SSH terminal</h1>
-    <p role="alert" className="text-sm text-zinc-400 mt-2">{text}</p>
-    <button type="button" className="account-secondary mt-4" onClick={onExit}>Back to Lab Manager</button>
-  </main>;
+function Refusal({ text, onExit, list = false }) {
+  return <Page title="SSH terminal" name="ssh-terminal">
+    <p role="alert">{text}</p>
+    <div className="st-go"><Btn kind="go" onClick={onExit}>Back to the lab</Btn>{list && <Btn href={ADMIN_SSH_URL}>Open the SSH settings</Btn>}</div>
+  </Page>;
 }
 
 function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
   const confirm = useConfirm();   // stable: the terminal's link handler below keeps the first one
+  const { act } = useLabWindow();
   const status = useSshStatus();
   const server = status.data?.servers?.find(s => s?.key === serverKey) || null;
   const name = server?.name || serverKey;
@@ -49,13 +52,20 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
   // A loaded status without key_source means the default ("system"); "" while nothing is loaded.
   const keySource = keySourceOf(status.data);
   const [conn, dispatch] = useReducer(connectionReducer, INITIAL_CONNECTION);
+  const [printed, setPrinted] = useState(false);   // the terminal has text to read
+  const [size, setSize] = useState(() => (window.matchMedia("(max-width: 1000px)").matches ? PHONE_SIZE : DEFAULT_SIZE));
+  const [copied, setCopied] = useState("");
+  const [noticeRead, setNoticeRead] = useState("");
   const hostRef = useRef(null);
   const termRef = useRef(null);
+  const refitRef = useRef(() => {});
   const socketRef = useRef(null);
   const outputRef = useRef(null);
   const attemptRef = useRef(0);
   const autoStartedRef = useRef("");      // the server this page already connected to by itself
   const primaryRef = useRef(null);
+  const copyTimer = useRef(null);
+  const sizeRef = useRef(size);
   const phaseRef = useRef(conn.phase);
   phaseRef.current = conn.phase;
   const serverRef = useRef({ name, user: server?.user, keySource });
@@ -95,7 +105,7 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
         && ws.readyState === WebSocket.OPEN && !!term && termRef.current === term,
     });
     outputRef.current = output;
-    let opened = false;
+    let opened = false, wrote = false;
     ws.onopen = () => {
       if (attempt !== attemptRef.current) return;
       opened = true;
@@ -107,7 +117,7 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
       if (attempt !== attemptRef.current) return;
       const msg = parseServerMessage(event.data);
       if (!msg) return;
-      if (msg.type === "output") { output.write(msg.data); return; }
+      if (msg.type === "output") { output.write(msg.data); if (!wrote) { wrote = true; setPrinted(true); } return; }
       dispatch({ type: "status", attempt, state: msg.state, reason: msg.reason });
       if (msg.state === "connected") {
         const current = termRef.current;
@@ -133,7 +143,7 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
   // bounded scrollback, and the remote title is never copied anywhere.
   useEffect(() => {
     const term = new Terminal({
-      cursorBlink: true, scrollback: 5000, fontSize: 14, theme: THEME, allowProposedApi: false,
+      cursorBlink: true, scrollback: 5000, fontSize: sizeRef.current, theme: THEME, allowProposedApi: false,
       fontFamily: '"JetBrains Mono", Consolas, ui-monospace, monospace',
       linkHandler: {
         allowNonHttpProtocols: false,
@@ -152,6 +162,7 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
     term.open(hostRef.current);
     termRef.current = term;
     const refit = () => { try { fit.fit(); } catch {} };
+    refitRef.current = refit;
     refit();
     const inputs = term.onData(data => { for (const message of inputMessages(data)) send(message); });
     let resizeTimer = null;
@@ -166,20 +177,32 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
       observer.disconnect();
       cancelAnimationFrame(frame);
       clearTimeout(resizeTimer);
+      clearTimeout(copyTimer.current);
       inputs.dispose();
       resizes.dispose();
       outputRef.current?.dispose();
       outputRef.current = null;
+      refitRef.current = () => {};
       term.dispose();
       termRef.current = null;
     };
   }, [send]);
 
+  // The size of the terminal's text, for this visit only: nothing about a terminal is stored.
+  useEffect(() => {
+    sizeRef.current = size;
+    if (!termRef.current || termRef.current.options.fontSize === size) return;
+    termRef.current.options.fontSize = size;
+    refitRef.current();
+  }, [size]);
+
   // Leaving the page (or another server) ends the session; another server starts again from "idle" and connects
-  // by itself like a freshly opened page.
+  // by itself like a freshly opened page, on an empty terminal.
   useEffect(() => () => {
     disconnect(false);
     autoStartedRef.current = "";
+    termRef.current?.reset();
+    setPrinted(false);
     dispatch({ type: "reset" });
   }, [serverKey, disconnect]);
 
@@ -212,7 +235,7 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
   }, [conn.phase]);
 
   function start() {
-    if (conn.phase !== "idle") termRef.current?.write(RECONNECT_MARK);
+    if (printed && termRef.current) termRef.current.write(newSessionMark(termRef.current.buffer.active.type === "alternate"));
     autoStartedRef.current = serverKey;
     connect();
     termRef.current?.focus();
@@ -225,6 +248,33 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
     setTimeout(() => { if (!window.closed) onExit(); }, 150);
   }
 
+  // The Lab page with this server selected. An open session ends with the page, so that asks first; with Ctrl or the
+  // middle button the browser opens it in a tab of its own and the session goes on.
+  const target = { kind: "server", id: labKey(server, serverKey) };
+  async function toServer(event) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const { href } = event.currentTarget;
+    if (phaseRef.current === "connected" && !(await confirm({ title: `Leave the terminal of ${name}?`, action: "End session and leave", tone: "primary", targets: [name],
+      impact: "The SSH session ends, and a program that still runs in it may stop. To keep the session, hold Ctrl when you press the button: the server then opens in a new tab." }))) return;
+    if (act.goTo) act.goTo("lab", { target }); else window.location.assign(href);
+  }
+
+  // The selected text, or all of it (what a phone needs, where nothing can be selected).
+  async function copy() {
+    const term = termRef.current;
+    if (!term) return;
+    const picked = term.getSelection(), buffer = term.buffer.active;
+    const rows = picked ? [] : Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)).filter(Boolean).map(line => ({ text: line.translateToString(true), wrapped: line.isWrapped }));
+    const text = picked || screenText(rows);
+    const ok = !text || await copyText(text);
+    setCopied(ok ? copiedWords(text, { picked: !!picked }) : "The browser did not allow copying");
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied(""), 2500);
+  }
+  // A press on a tool leaves the keyboard in the terminal; with the Tab key the tools work as usual.
+  const keepFocus = event => event.preventDefault();
+
   const busy = BUSY_PHASES.includes(conn.phase);
   const live = busy || conn.phase === "connected";
   const closed = conn.phase === "closed" ? conn.closed : null;
@@ -232,116 +282,79 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
   const statusLoading = status.loading && !status.data && !status.error;
   const keyState = hostKeyState(server);
   const host = server?.approved_host || server?.host || "";
-  const target = server?.user && host ? `${server.user}@${host}` : "";
+  const account = server?.user && host ? `${server.user}@${host}` : "";
+  const how = KEY_SOURCE_TEXT[keySource] || "";
   const canStart = !live && !blockedReason && !statusLoading;
+  // After a changed host key Reconnect is not the advice (the text says when it is safe), so it is not the green button.
   const primary = live
-    ? <button ref={primaryRef} type="button" className="account-secondary" onClick={() => disconnect(true)}>{busy ? "Cancel" : "Disconnect"}</button>
-    : <button ref={primaryRef} type="button" className="account-primary" onClick={start} disabled={!canStart}
-        title={blockedReason || undefined}>{conn.phase === "idle" ? "Connect" : "Reconnect"}</button>;
+    ? <Btn ref={primaryRef} onClick={() => disconnect(true)}>{busy ? "Cancel" : "Disconnect"}</Btn>
+    : <Btn ref={primaryRef} kind={/host-key|4409/.test(conn.closed?.kind || "") ? "" : "go"} onClick={start} disabled={!canStart} title={blockedReason ? plainWords(blockedReason) : undefined}>{conn.phase === "idle" ? "Connect" : "Reconnect"}</Btn>;
 
-  return <main className="flex-1 min-h-0 flex flex-col px-4 pb-3 pt-3 gap-2" aria-label={`SSH terminal for ${name}`}>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="min-w-0">
-        <h1 className="text-lg font-bold text-white font-mono truncate">{name}</h1>
-        <p className="text-xs text-zinc-400 font-mono truncate">
-          {target || (statusLoading ? "Loading server details…" : statusError || (server ? "SSH user and host are not shown" : "Server details unavailable"))}
-          {target && <span className="text-zinc-600"> · port 22</span>}
-          {target && keySource && <span className="text-zinc-600"> · {KEY_SOURCE_TEXT[keySource]}</span>}
-          {keyState.state === "unconfirmed" && keySource !== "system" && <span className="text-amber-300"> · host key not yet confirmed by an Admin</span>}
+  // What happened and the next step stand together: in the middle while the terminal is empty, else under the line.
+  const place = placeOf(conn.phase, printed);
+  const blocked = !live && blockedReason ? plainWords(blockedReason) : "";
+  const reason = closed ? closedText(closed, printed) : blocked;
+  const words = reason ? headline(reason, closed ? `The SSH session to ${name} did not open` : `SSH to ${name} is not available`)
+    : statusError ? { title: "The SSH status could not load", rest: `${sentence(statusError)} Press Connect to try anyway.` }
+    : busy || availableNow ? { title: `Connecting to ${name}`, rest: [account && `As ${account}, port 22.`, how && `${how}.`].filter(Boolean).join(" ") }
+    : { title: `Checking whether SSH is available for ${name}`, rest: "" };
+  const alert = closed ? closed.tone === "error" : !!(blocked || statusError);
+  const more = closed && blocked && blocked !== reason ? blocked : "";
+  const settings = canAdmin && !live ? settingsLink({ kind: closed?.kind, approval: server?.approval, text: `${reason} ${more}`, serverKey }) : "";
+  const actions = <div className="st-go">
+    {primary}
+    {!live && (blocked || statusError) && <Btn onClick={() => sshStatusStore.refresh({ force: true })} disabled={status.loading}>Check again</Btn>}
+    {settings && <Btn href={settings} target="_blank" rel="noopener noreferrer">Open the SSH settings</Btn>}
+  </div>;
+
+  return <main className="st" data-page="ssh-terminal" data-place={place} aria-label={`SSH terminal for ${name}`}>
+    <header className="st-line">
+      <div className="st-who">
+        <h1 dir="auto" title={name}>{name}</h1>
+        <p title={[account && `${account}, port 22.`, how && `${how}.`].filter(Boolean).join(" ") || undefined}>
+          {account ? <span className="k-mono">{account}</span> : <span>{statusLoading ? "Reading the server's details" : statusError || (server ? "The SSH user and address are not shown" : "The server's details are not available")}</span>}
+          {account && <span className="k-dim">port 22</span>}
+          {account && how && <span className="st-how">{how}</span>}
+          {keyState.state === "unconfirmed" && keySource !== "system" && <span className="k-warn">host key not yet confirmed by an Admin</span>}
         </p>
       </div>
-      <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs text-zinc-300">
-        <span aria-hidden="true" className={`w-2 h-2 rounded-full ${DOT[conn.phase] || (busy ? BUSY_DOT : DOT.idle)}`} />
-        {PHASE_LABEL[conn.phase] || conn.phase}
+      <p role="status" aria-live="polite" className="st-state" data-phase={busy ? "busy" : conn.phase} data-tone={closed?.tone}><i aria-hidden="true"/>{stateWord(conn.phase)}</p>
+      <div className="st-tools">
+        {place === "line" && primary}
+        <span className="st-copy" onMouseDown={keepFocus}><Btn onClick={copy} disabled={!printed} title="Copies the selected text, or everything on the terminal when nothing is selected">Copy</Btn><span role="status">{copied}</span></span>
+        <span className="st-size" role="group" aria-label="Text size" onMouseDown={keepFocus}>
+          <Btn square aria-label="Smaller text" title="Smaller text" disabled={size <= TEXT_SIZES[0]} onClick={() => setSize(s => nextSize(s, -1))}><span aria-hidden="true">A</span></Btn>
+          <Btn square aria-label="Larger text" title="Larger text" disabled={size >= TEXT_SIZES.at(-1)} onClick={() => setSize(s => nextSize(s, 1))}><span aria-hidden="true">A</span></Btn>
+        </span>
       </div>
-      <div className="ml-auto flex items-center gap-2">
-        {primary}
-        <button type="button" className="account-secondary" onClick={close}>Close</button>
-      </div>
-    </div>
-    {blockedReason && !live && <p role="alert" className="text-sm rounded border border-amber-800 bg-amber-950/30 px-3 py-2 text-amber-200">{blockedReason}</p>}
-    {conn.notice && <p role="status" className="text-xs rounded border border-amber-800 bg-amber-950/20 px-3 py-2 text-amber-200">{conn.notice}</p>}
-    {closed && (
-      <div role={closed.tone === "error" ? "alert" : "status"}
-        className={`text-sm rounded border px-3 py-2 ${closed.tone === "error" ? "border-rose-900 bg-rose-950/30 text-rose-200" : "border-zinc-800 bg-zinc-900 text-zinc-300"}`}>
-        {closed.text}
-        {ADMIN_LINK_KINDS.includes(closed.kind) && canAdmin && <> <a className="underline text-nv-300" href={ADMIN_SSH_URL} target="_blank" rel="noopener noreferrer">Open Admin → SSH</a></>}
-      </div>
-    )}
-    {conn.phase === "idle" && !blockedReason && <p role="status" className="text-xs text-zinc-500">
-      {statusError ? `SSH status could not load: ${statusError} Click Connect to try anyway.`
-        : availability?.enabled ? `Connecting to ${name}${target ? ` as ${target}` : ""}…`
-        : `Checking whether SSH is available for ${name}…`}
-    </p>}
-    <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2">
-      <div className="relative flex-1 min-h-[240px] rounded border border-zinc-800 bg-[#0c0c0c] p-2 overflow-hidden">
-        <div ref={hostRef} className="h-full w-full" />
+      <Btn className="st-back" href={`/${windowSearch("?tab=lab", target)}`} onClick={toServer} aria-label="Back to the server"><Icon name="back" size={18}/><span>Back to the server</span></Btn>
+      <Btn className="st-close" onClick={close} title="Ends the session and closes this tab">Close</Btn>
+    </header>
+    {conn.notice && noticeRead !== conn.notice && <div role="status" className="st-note" data-tone="warn">
+      <p>{plainWords(conn.notice)}</p>
+      {canAdmin && <Btn size="sm" href={settingsLink({ kind: "host-key-changed", serverKey })} target="_blank" rel="noopener noreferrer">Compare the key</Btn>}
+      <IconBtn kind="quiet" size="sm" icon="close" label="Hide this note" onClick={() => { setNoticeRead(conn.notice); termRef.current?.focus(); }}/>
+    </div>}
+    {place === "note" && <div role={alert ? "alert" : "status"} className="st-note" data-tone={alert ? "bad" : undefined}>
+      <p>{reason || `${words.title}. ${words.rest}`}{more && ` ${more}`}</p>
+      {actions}
+    </div>}
+    <div className="st-body" data-install={showInstall ? "" : undefined}>
+      <div className="st-stage">
+        <div className="st-screen"><div ref={hostRef}/></div>
+        {place === "cover" && <div className="st-cover"><div role={alert ? "alert" : "status"}>
+          <h2>{words.title}{alert && "."}</h2>
+          {words.rest && <p>{words.rest}</p>}
+          {more && <p>{more}</p>}
+          {!alert && !closed && <p className="k-dim">{LOG_TEXT}</p>}
+        </div>{actions}</div>}
       </div>
       {showInstall && <KeyInstallPanel key={`${serverKey}:${status.data.public_key_fingerprint || ""}`} serverKey={serverKey} server={server}
-        name={name} user={server?.user || ""} accountMode={accountMode} />}
+        name={name} user={server?.user || ""} accountMode={accountMode}/>}
     </div>
+    <div className="st-keys" role="group" aria-label="Keys a phone keyboard does not have" onMouseDown={keepFocus}>
+      {PHONE_KEYS.map(([label, id]) => <Btn key={id} disabled={conn.phase !== "connected"} onClick={() => { for (const message of inputMessages(keyData(id, termRef.current?.modes.applicationCursorKeysMode))) send(message); }}>{label}</Btn>)}
+    </div>
+    <footer className="st-foot"><span>Paste with {pasteKeys(navigator.platform)}. To copy, select text and press Copy; without a selection it copies everything.</span><span>{LOG_TEXT}</span></footer>
   </main>;
-}
-
-// Shown after the server refused the keys: the same restricted authorized_keys command as Admin → SSH, for this
-// server only. Lab Manager never runs it; the person may copy it and run it on the server (for example from its
-// KVM console). Remounted (key) when the server or the Lab Manager key changes.
-function KeyInstallPanel({ serverKey, server, name, user, accountMode }) {
-  const [state, setState] = useState({ data: null, error: null, loading: true });
-  const seq = useRef(0);
-  const load = useCallback(async () => {
-    const id = ++seq.current;
-    setState(s => ({ ...s, loading: true }));
-    try {
-      const data = await sshApi.key(serverKey);
-      if (id === seq.current) setState({ data, error: null, loading: false });
-    } catch (error) {
-      if (id === seq.current) setState(s => ({ data: s.data, error, loading: false }));
-    }
-  }, [serverKey]);
-  useEffect(() => {
-    load();
-    return () => { seq.current++; };
-  }, [load]);
-
-  const row = installRowFor(state.data, server || { key: serverKey, name });
-  const noKey = state.error && (state.error.status === 404 && classifyReason(state.error.detail) === "no-key");
-  const placeholderIp = row && (row.source_ip === "<VM IP>" || /<VM IP>/.test(row.command));
-  return <aside className="lg:w-[360px] shrink-0 min-h-0 lg:overflow-y-auto rounded border border-zinc-800 bg-zinc-950 text-sm"
-    aria-labelledby="ssh-install-title">
-    <div className="px-3 py-3 space-y-2">
-      <h2 id="ssh-install-title" className="font-semibold text-zinc-200">Install the Lab Manager key on {name}</h2>
-      <p className="text-xs text-zinc-400">Run this once on {name}{user ? ` as ${user}` : ""}, for example from its KVM console. It adds one restricted line to ~/.ssh/authorized_keys, so Lab Manager can sign in with its own key. Lab Manager never runs it for you.</p>
-      {state.loading && !state.data && <p role="status" className="text-xs text-zinc-500">Loading the command…</p>}
-      {state.error && <p role="alert" className="account-error">
-        {noKey ? NO_KEY_TEXT : `The command could not load: ${httpErrorText(state.error, { accountMode })}`}
-        {!noKey && <> <button type="button" className="underline" onClick={load}>Retry</button></>}
-      </p>}
-      {state.data && !row && <p className="text-xs text-zinc-500">Lab Manager has no install command for {name}: SSH is not allowed for it.</p>}
-      {row && <>
-        {row.address_changed && <p className="text-xs text-amber-300">{typeof row.reason === "string" && row.reason.trim() ? row.reason.trim().slice(0, 400) : `The address of ${name} changed. An Admin must allow it again in Admin → SSH before Lab Manager can connect.`}</p>}
-        {placeholderIp && <p className="text-xs text-amber-300">Lab Manager could not work out its own address for {name}. Replace &lt;VM IP&gt; with the Lab Manager VM's address before running the command.</p>}
-        <pre tabIndex={0} aria-label={`Key-install command for ${name}`}
-          className="whitespace-pre-wrap break-all rounded border border-zinc-800 bg-black p-2 text-[11px] leading-relaxed font-mono text-zinc-200 select-all max-h-48 overflow-y-auto">{row.command}</pre>
-        <CopyButton text={row.command} what={`key-install command for ${name}`} />
-      </>}
-      <p className="text-[11px] text-zinc-500">Sessions are logged (who, when, how much data), never what you type or see.</p>
-    </div>
-  </aside>;
-}
-
-function CopyButton({ text, what }) {
-  const [result, setResult] = useState("");
-  const timer = useRef(null);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return <span className="inline-flex flex-wrap items-center gap-2">
-    <button type="button" className="account-secondary" aria-label={`Copy ${what}`}
-      onClick={async () => {
-        const ok = await copyText(text);
-        setResult(ok ? "Copied" : "Copy failed: select the text and copy it");
-        clearTimeout(timer.current);
-        timer.current = setTimeout(() => setResult(""), 2500);
-      }}>Copy</button>
-    <span role="status" className={`text-[11px] ${result === "Copied" ? "text-nv-300" : "text-amber-300"}`}>{result}</span>
-  </span>;
 }

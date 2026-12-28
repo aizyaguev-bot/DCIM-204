@@ -1,6 +1,6 @@
-// SSH UI in the browser: Admin → SSH (sign-in keys radio group with the default "system" = the VM's ssh command,
-// "Allow every server with an address" for the other key sources, skipped list, keyboard use, key column in the session
-// log) and the terminal page (connects by itself, fixed failure sentences per key source, key-install command only for
+// SSH UI in the browser: the SSH settings, one part at a time (Servers; Sign-in keys, a radio group with the default
+// "system" = the VM's ssh command; Allowed networks with the servers that are left out; Host keys; Audit log with its key
+// column; "Allow every server with an address" for the other key sources; keyboard use) and the terminal page (connects by itself, fixed failure sentences per key source, key-install command only for
 // the Lab Manager key, Reconnect, unavailable server, lab-network guard, Viewer). Runs only against tests/browser/preview-server.py
 // (DCIM_TEST_ACCOUNTS=1, optionally DCIM_PREVIEW_DIST=<build>). /api/ssh and the terminal WebSocket are simulated in
 // the browser, so no SSH server, VM or lab machine is contacted and the fixture's SSH settings are never written.
@@ -18,7 +18,13 @@ const SOURCE_TEXT = {
   system: "Signs in with this VM's ssh command (same as typing ssh on the VM)",
   vm: "Keys used: this VM account's SSH keys, then the Lab Manager key", site: 'Keys used: only the Lab Manager key',
 };
-const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linux and the OpenSSH client). An Admin can choose another key source in Admin → SSH.";
+// The first line of the settings page says which keys are used.
+const SIGNS_IN = {
+  system: "Lab Manager signs in with this VM's ssh command.", vm: "Lab Manager signs in with the VM account's keys, then with its own key.", site: 'Lab Manager signs in with its own key only.',
+};
+const CANNOT_RUN = "Lab Manager cannot run this VM's ssh command (it needs Linux and the OpenSSH client).";
+const SYSTEM_DOWN = `${CANNOT_RUN} An Admin can choose another key source in the SSH settings.`;
+const words = text => text.replace(/\s+/g, ' ').trim();
 
 (async () => {
   const url = new URL(origin);
@@ -148,32 +154,44 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
   }
 
   try {
-    // ── Admin → SSH ───────────────────────────────────────────────────────────────────────────────
+    // ── The SSH settings ──────────────────────────────────────────────────────────────────────────
     const { context: adminContext, page } = await login('admin', 'Admin');
     await page.goto(origin + '/?tab=admin&section=ssh');
+    const parts = page.getByRole('navigation', { name: 'SSH settings' });
+    // Each part has its own address; the list at the left goes from one to the other.
+    const open = async (name, show) => {
+      await parts.getByRole('link', { name: new RegExp('^' + name) }).click();
+      await page.getByRole('heading', { name: new RegExp('^' + name) }).first().waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('show'), show || null);
+    };
+    const signsIn = source => page.getByRole('status').filter({ hasText: SIGNS_IN[source] }).waitFor();
     const radio = source => page.getByRole('radio', { name: LABEL[source], exact: true });
     const saveKeys = page.getByRole('button', { name: 'Save sign-in keys' });
     const autoSwitch = page.getByRole('switch', { name: /Allow every server with an address/ });
     const pinText = page.getByText("Host keys are checked by the VM account's known_hosts", { exact: true });
     const lastPut = rev => { const put = sim.puts.at(-1); assert.equal(put.ifMatch, `"rev-${rev}"`); return put.body; };
-    await page.getByRole('heading', { name: 'Sign-in keys' }).waitFor();
-    await page.getByText(SOURCE_TEXT.system, { exact: true }).waitFor();
-    assert.equal(await page.getByRole('group', { name: 'Sign in with' }).count(), 1, 'a labelled radio group');
-    assert.equal(await radio('system').isChecked(), true);
-    assert.equal(await radio('vm').isChecked(), false);
-    assert.equal(await saveKeys.isDisabled(), true, 'nothing to save yet');
-    await until(async () => (await pinText.count()) === 3, 'the known_hosts note in every host key cell');
-    assert.equal(await page.getByRole('button', { name: /Confirm key|Accept new key/ }).count(), 0, 'no pin confirm/accept with the VM ssh command');
-    assert.equal(await page.getByText('Host keys to check').count(), 0);
+    await page.getByRole('heading', { name: /^Servers/ }).waitFor();
+    await signsIn('system');
     await page.getByText('SSH works for every lab server automatically; turn a server off here if needed.', { exact: true }).waitFor();
     assert.equal(await autoSwitch.count(), 0, 'no "allow every server" switch with the VM ssh command');
     assert.equal(await page.getByRole('button', { name: 'Check addresses again' }).count(), 0);
     await page.getByText('Outside the lab networks', { exact: true }).waitFor();
-    await page.getByText('Not allowed automatically (1)').waitFor();
     assert.equal(await page.getByLabel('Allow SSH to OPT13').isDisabled(), true, 'a server outside the lab networks cannot be ticked');
     assert.equal(await page.getByLabel('Allow SSH to OPT11').isChecked(), true);
-    assert.equal(await page.getByText('Not used: The key is protected by a passphrase').count(), 0, 'no VM key files with the VM ssh command');
+    await open('Allowed networks', 'networks');
+    await page.getByText('Not allowed automatically (1)').waitFor();
+    await page.getByText(OUTSIDE, { exact: false }).waitFor();
+    await open('Host keys', 'host-keys');
+    await pinText.waitFor();
+    assert.equal(await page.getByRole('button', { name: /Confirm key|Accept new key/ }).count(), 0, 'no pin confirm/accept with the VM ssh command');
+    await open('Audit log', 'log');
     await page.getByRole('cell', { name: 'VM ssh command' }).waitFor();
+    await open('Sign-in keys', 'keys');
+    assert.equal(await page.getByRole('group', { name: 'Sign in with' }).count(), 1, 'a labelled radio group');
+    assert.equal(await radio('system').isChecked(), true);
+    assert.equal(await radio('vm').isChecked(), false);
+    assert.equal(await saveKeys.isDisabled(), true, 'nothing to save yet');
+    assert.equal(await page.getByText('Not used: The key is protected by a passphrase').count(), 0, 'no VM key files with the VM ssh command');
     ok('Admin sees the default key source "system": radio group, known_hosts note, every lab server allowed, guard state');
 
     // Keyboard: arrow keys only pick an option (nothing is saved); Save saves key_source alone with If-Match.
@@ -188,46 +206,53 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     assert.equal(await saveKeys.evaluate(el => el === document.activeElement), true, 'Tab leaves the group for Save');
     let rev = sim.revision;
     await page.keyboard.press('Enter');
-    await page.getByText(SOURCE_TEXT.vm, { exact: true }).waitFor();
+    await signsIn('vm');
     assert.deepEqual(lastPut(rev), { key_source: 'vm' });
     await page.getByText("Lab Manager now signs in with this VM account's SSH keys, then the Lab Manager key.").waitFor();
-    await until(async () => (await pinText.count()) === 0, 'the pin column back for the VM key files');
+    await open('Host keys', 'host-keys');
+    await until(async () => (await pinText.count()) === 0, 'the pinned keys back for the VM key files');
+    await open('Servers');
     assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true', 'migrated configs keep "allow every server" on');
     ok('keyboard: an arrow key picks "VM account key files" without saving; Save sends only key_source with If-Match');
 
+    await open('Sign-in keys', 'keys');
     await page.getByText(LABEL.site, { exact: true }).click();
     rev = sim.revision;
     await saveKeys.click();
-    await page.getByText(SOURCE_TEXT.site, { exact: true }).waitFor();
+    await signsIn('site');
     assert.deepEqual(lastPut(rev), { key_source: 'site' });
     await page.getByText('Lab Manager now signs in with the Lab Manager key only.').waitFor();
     assert.equal(await radio('site').isChecked(), true);
     ok('mouse: "Only the Lab Manager key" is saved the same way');
 
     // "Allow every server" (key sources vm/site): off, then on again with the table locked while it has edits.
+    await open('Servers');
     rev = sim.revision;
     await autoSwitch.click();
     await page.getByText('Only the servers ticked below are allowed now.').waitFor();
     assert.deepEqual(lastPut(rev), { auto_allow: false });
     assert.equal(await autoSwitch.getAttribute('aria-checked'), 'false');
-    // Unsaved table edits lock the switch until they are saved or discarded.
-    await page.getByLabel('SSH user for OPT12').fill('lab');
+    // Unsaved table edits lock the switch until they are saved or discarded. The user of a server opens its field when it is clicked.
+    await page.getByRole('button', { name: /^SSH user for OPT12/ }).click();
+    await page.getByRole('textbox', { name: 'SSH user for OPT12' }).fill('lab');
     await page.getByText('Save or discard the changes below before switching this.').waitFor();
     await until(() => autoSwitch.isDisabled(), 'the switch to lock');
     await page.getByRole('button', { name: 'Discard changes' }).click();
     await until(async () => !(await autoSwitch.isDisabled()), 'the switch to unlock');
     rev = sim.revision;
     await autoSwitch.click();
-    await page.getByText('Every server with an address is now allowed. 1 server has no usable address (listed below).').waitFor();
+    await page.getByText('Every server with an address is now allowed. 1 server has no usable address (listed under Allowed networks).').waitFor();
     assert.deepEqual(lastPut(rev), { auto_allow: true });
     assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true');
-    await page.getByText('Not allowed: no usable address (1)').waitFor();
-    await page.getByText(SKIP_REASON).waitFor();
     assert.equal(await page.getByLabel('Allow SSH to OPT11').isChecked(), true);
     assert.equal(await page.getByLabel('Allow SSH to OPT13').isDisabled(), true, 'a server without a usable address cannot be ticked');
-    assert.equal(await page.getByText('Allowed (every server)').count(), 2);
+    assert.equal(await page.getByRole('row').filter({ hasText: /OPT1[12]/ }).getByText('Allowed', { exact: true }).count(), 2);
+    await open('Allowed networks', 'networks');
+    await page.getByText('Not allowed: no usable address (1)').waitFor();
+    await page.getByText(SKIP_REASON).waitFor();
     ok('"Allow every server with an address" saves auto_allow alone and lists the server without a usable address');
 
+    await open('Servers');
     await page.getByRole('button', { name: 'Check addresses again' }).click();
     await page.getByText("Every server's address was checked again.", { exact: false }).waitFor();
     assert.deepEqual(sim.puts.at(-1).body, { auto_allow: true });
@@ -241,22 +266,26 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     await page.getByText('Turned off', { exact: true }).waitFor();
     ok('turning one server off with auto-allow on is saved as denied, without auto_allow/key_source');
 
-    await page.getByRole('cell', { name: 'id_ed25519 · ssh-ed25519' }).waitFor();
+    await open('Audit log', 'log');
+    await page.getByRole('cell', { name: 'id_ed25519, ssh-ed25519' }).waitFor();
     await page.getByRole('cell', { name: 'Keys not accepted' }).waitFor();
     ok('the session log shows which key signed in and the "Keys not accepted" end reason');
 
     // Back to the VM's ssh command; then the VM reports that its ssh command cannot run.
+    await open('Sign-in keys', 'keys');
     await radio('system').check();
     rev = sim.revision;
     await saveKeys.click();
-    await page.getByText(SOURCE_TEXT.system, { exact: true }).waitFor();
+    await signsIn('system');
     assert.deepEqual(lastPut(rev), { key_source: 'system' });
     await page.getByText("Lab Manager now signs in with this VM's ssh command, like typing ssh on the VM.").waitFor();
+    await open('Servers');
     await page.getByText('SSH works for every lab server automatically; turn a server off here if needed.', { exact: true }).waitFor();
     assert.equal(await autoSwitch.count(), 0);
     sim.systemSsh = { available: false, reason: 'No ssh command was found on the VM.' };
     await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
-    await page.getByRole('alert').filter({ hasText: SYSTEM_DOWN }).filter({ hasText: 'Lab Manager reports: No ssh command was found on the VM.' }).waitFor();
+    await page.getByRole('alert').filter({ hasText: CANNOT_RUN }).filter({ hasText: 'Lab Manager reports: No ssh command was found on the VM.' }).waitFor();
+    await page.getByRole('status').filter({ hasText: 'SSH does not work.' }).waitFor();
     sim.systemSsh = { available: true, reason: '' };
     ok('switching back to "system" and the VM\'s ssh-command problem shown with the backend sentence');
     // Put OPT12 back for the terminal checks.
@@ -273,7 +302,7 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     // It connects by itself (no Connect click); the server refuses the VM's ssh command.
     const alert = term.getByRole('alert').filter({ hasText: 'did not accept' });
     await alert.waitFor();
-    assert.match(await alert.innerText(), /^OPT12 did not accept the sign-in of this VM's ssh command for root\. On the VM, check that ssh to OPT12 as root signs in without any prompt/);
+    assert.match(await alert.innerText(), /^OPT12 did not accept the sign-in of this VM's ssh command for root\.\s+On the VM, check that ssh to OPT12 as root signs in without any prompt/);
     assert.equal(sim.sockets.length, before + 1, 'exactly one connection was opened by itself');
     const first = sim.sockets[before];
     assert.equal(first.messages[0].type, 'auth');
@@ -308,7 +337,9 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     const count = sim.sockets.length;
     await term.goto(origin + '/?tab=ssh&server=opt13');
     // The backend's own sentence (not_allowed_reason) is shown for a server without a usable address.
-    await term.getByText(SKIP_REASON, { exact: false }).first().waitFor();
+    const skipped = term.getByRole('alert').filter({ hasText: 'The VM cannot find an IP address for opt13' });
+    await skipped.waitFor();
+    assert.equal(words(await skipped.innerText()), SKIP_REASON);
     await term.waitForTimeout(800);
     assert.equal(sim.sockets.length, count, 'no connection for an unavailable server');
     assert.equal(await term.getByRole('button', { name: 'Connect' }).isDisabled(), true);
@@ -318,21 +349,25 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     sim.config.key_source = 'system';
     let socketsNow = sim.sockets.length;
     await term.goto(origin + '/?tab=ssh&server=opt13');
-    await term.getByText('OPT13 is outside the lab networks, so Lab Manager does not open SSH to it. The owner can add its network to SSH_ALLOWED_NETWORKS on the VM.').first().waitFor();
+    const guarded = term.getByRole('alert').filter({ hasText: 'outside the lab networks' });
+    await guarded.waitFor();
+    assert.equal(words(await guarded.innerText()), 'OPT13 is outside the lab networks, so Lab Manager does not open SSH to it. The owner can add its network to SSH_ALLOWED_NETWORKS on the VM.');
     await term.waitForTimeout(500);
     assert.equal(sim.sockets.length, socketsNow, 'no connection outside the lab networks');
     sim.nextClose = { code: 4403, reason: OUTSIDE };
     await term.goto(origin + '/?tab=ssh&server=opt11');
     const outside = term.getByRole('alert').filter({ hasText: 'outside the lab networks' });
     await outside.waitFor();
-    assert.equal(await outside.innerText(), 'OPT11 is outside the lab networks, so Lab Manager does not open SSH to it. The owner can add its network to SSH_ALLOWED_NETWORKS on the VM.');
+    assert.equal(words(await outside.innerText()), 'OPT11 is outside the lab networks, so Lab Manager does not open SSH to it. The owner can add its network to SSH_ALLOWED_NETWORKS on the VM.');
     ok('the lab-network guard: fixed sentences from the status and from the 4403 close, never the raw reason');
 
     // The VM cannot run its ssh command: fixed sentence, nothing connects.
     sim.systemSsh = { available: false, reason: 'No ssh command was found on the VM.' };
     socketsNow = sim.sockets.length;
     await term.goto(origin + '/?tab=ssh&server=opt11');
-    await term.getByRole('alert').filter({ hasText: SYSTEM_DOWN }).waitFor();
+    const cannotRun = term.getByRole('alert').filter({ hasText: "cannot run this VM's ssh command" });
+    await cannotRun.waitFor();
+    assert.equal(words(await cannotRun.innerText()), SYSTEM_DOWN);
     await term.waitForTimeout(500);
     assert.equal(sim.sockets.length, socketsNow, 'no connection while the VM cannot run ssh');
     assert.equal(await term.getByRole('button', { name: 'Connect' }).isDisabled(), true);
@@ -342,7 +377,7 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     await term.goto(origin + '/?tab=ssh&server=opt11');
     const down = term.getByRole('alert').filter({ hasText: "cannot run this VM's ssh command" });
     await down.waitFor();
-    assert.equal(await down.innerText(), SYSTEM_DOWN);
+    assert.equal(words(await down.innerText()), SYSTEM_DOWN);
     ok("the VM's ssh command unavailable: fixed sentence before connecting and for the 4503 close");
     await opContext.close();
 
@@ -356,7 +391,7 @@ const SYSTEM_DOWN = "Lab Manager cannot run this VM's ssh command (it needs Linu
     await viewer.goto(origin + '/?tab=admin&section=ssh');
     assert.equal(await viewer.getByRole('switch').count(), 0);
     assert.equal(await viewer.getByRole('radio').count(), 0);
-    assert.equal(await viewer.getByRole('heading', { name: 'Sign-in keys' }).count(), 0);
+    assert.equal(await viewer.getByRole('heading', { name: /^(SSH|Servers|Sign-in keys)/ }).count(), 0);
     ok('a Viewer gets no terminal, no SSH settings and no switches');
     await viewerContext.close();
 

@@ -1,0 +1,3 @@
+/* What the SSH terminal and the SSH settings share (ssh/parts.jsx): prefix sc-. */
+.sc-code { margin: 0; padding: 9px 11px; border-radius: 6px; background: var(--hole); color: var(--ink); font: 400 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.sc-copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; line-height: 17px; } .sc-copy > span:empty { display: none; }
