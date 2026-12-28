@@ -17,6 +17,7 @@ import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, MenuBtn, Page } from "../ui/kit.jsx";
 import { saveText } from "../ui/saveText.js";
 import { useLabData } from "../window/labWindowContext.js";
+import { unreadText } from "../window/unreadText.js";
 import { AddCoolingDialog } from "./AddDialogs.jsx";
 import CoolingHistory from "./CoolingHistory.jsx";
 import DeletedItems from "./DeletedItems.jsx";
@@ -208,7 +209,7 @@ export default function EquipmentPage() {
 
   // ── the list ──
   const about = ready ? listNote(view, list, type, { edit: can.operate && !lines }) : "";
-  const lost = Object.entries(errors || {});
+  const unread = unreadText(errors);
   const ctx = { act, can, data, view, edit: editing, onEdit: setEdit, onOpen: row => act.open(row.open), current };
   const shared = { groups, type, ctx, selected, onToggle: toggle };
   const elsewhere = filtered && none && (show || view.types.length) ? filterRows(rows, { q, rack }).length : 0;
@@ -224,7 +225,7 @@ export default function EquipmentPage() {
       {!phone && <Rail groups={groupsOfLists} view={view} keep={keep} go={go}/>}
       <div className="eq-body" data-view={show || "list"} aria-busy={!ready}>
         {index && mismatchShown(index.mismatch) && <p className="k-note" role="note" data-banner="mismatch">{mismatchText(index.mismatch)}</p>}
-        {ready && lost.length > 0 && <div className="k-note" data-tone="bad" role="alert"><div>Some lab data could not be read ({lost.map(([name, why]) => `${name}: ${why}`).join("; ")}). The list shows what was read.</div><Btn size="sm" onClick={() => lab.reload()}>Try again</Btn></div>}
+        {ready && unread && <div className="k-note" data-tone="warn" role="alert"><div>{unread}</div><Btn size="sm" onClick={() => lab.reload()}>Try again</Btn></div>}
         {note && <div className="k-note" data-tone={note.tone} role="status"><div>{note.text}.</div><Btn size="sm" onClick={() => setNote(null)}>Close</Btn></div>}
         {saving && <p className="k-note" role="status">Saving the outlet counts</p>}
         {ready ? body : errors?.locations ? <div className="k-note" data-tone="bad" role="alert"><div>The lab could not be read: {errors.locations}</div><Btn size="sm" onClick={() => lab.reload()}>Try again</Btn></div>

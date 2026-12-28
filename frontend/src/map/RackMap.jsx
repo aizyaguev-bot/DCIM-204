@@ -32,7 +32,7 @@ export default function RackMap({ map, lab, thing, hits, moving, filling, peek, 
   };
   // The floors keep the same handlers from one drawing to the next, so following the pointer redraws only the outlets.
   const latest = useRef(null);
-  latest.current = { onFloor, onAddServer, onDragServer, addUnit: f => act.openDialog("add-unit", { rack: f.rack, u: f.n }) };
+  latest.current = { onFloor, onAddServer, onDragServer, addUnit: f => act.openDialog("scan-unit", { target: { rack: f.rack, u: f.n, position: "", label: f.server?.name || "" } }) };
   const on = useMemo(() => ({ floor: f => latest.current.onFloor(f), addServer: f => latest.current.onAddServer(f), addUnit: f => latest.current.addUnit(f), drag: key => latest.current.onDragServer?.(key) }), []);
   const common = f => ({ floor: f, selected: selectedFloor === f.key, hit: isHit(hits, f), moving: !!moving, self: !!moving && [f.server, ...f.more].some(s => s?.key === moving.key), tabStop: tabStop === f.key,
     drag: can.operate && !!onDragServer, adds: can.operate && !moving && !filling, known: map.known.units, on });
@@ -148,19 +148,21 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
         <Field label="P/N" value={unit.pn}/><Field label="S/N" value={unit.sn}/>
       </div> : <div className="map-unit is-none" aria-hidden="true" title={known ? undefined : UNREAD}><Field label="Name" value={known ? "" : "…"}/><Field label="P/N"/><Field label="S/N"/></div>}
     </div>
-    {adds && s && known && !unit && under !== "connections" && <IconBtn size="xs" className="map-add" icon="plus" iconSize={14} label={`Add a unit on ${place}`} data-own="" tabIndex={tabStop ? 0 : -1} onClick={() => on.addUnit(floor)}/>}
+    {adds && known && !(s && under === "connections") && <IconBtn size="xs" className={cx("map-add", unit && "is-up")} icon="plus" iconSize={14} label={`Scan a unit into ${place}`} data-own="" tabIndex={tabStop ? 0 : -1} onClick={() => on.addUnit(floor)}/>}
   </div>;
 });
 
-const Shelf = memo(function Shelf({ floor, selected, hit, moving, self, tabStop, drag, known, on }) {
+const Shelf = memo(function Shelf({ floor, selected, hit, moving, self, tabStop, drag, adds, known, on }) {
   const s = floor.server, unit = floor.slot[0], more = [...floor.more, ...(s ? floor.slot : floor.slot.slice(1))], { bad, off, tone, mark } = seenAs(s);
   const title = s?.name || unit?.name, drop = moving && !self, here = drop && !s && !unit, type = !s && unit ? (unit.kind === "cooling" ? "cooling" : unit.type) : undefined;
   const under = s ? [bad ? s.status.word : off ? "Off" : "", s.owner || (s.noOwner ? "No owner" : "")].filter(Boolean).join(", ") : unit?.pn || unit?.sn || "";
-  return <button type="button" className={cx("map-shelf", title && "has", selected && "is-sel", hit && "is-hit", drop && "is-target", here && "is-open", self && "is-self")} data-focus="" data-floor={floor.key} data-key={s?.key || undefined} data-tone={tone} data-off={off ? "" : undefined} data-type={type} tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
+  return <><button type="button" className={cx("map-shelf", title && "has", selected && "is-sel", hit && "is-hit", drop && "is-target", here && "is-open", self && "is-self")} data-focus="" data-floor={floor.key} data-key={s?.key || undefined} data-tone={tone} data-off={off ? "" : undefined} data-type={type} tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
     title={s ? [s.name, under, s.auto && autoTip("shelf")].filter(Boolean).join("\n") : unit && unitTip(unit)} aria-label={title ? said([floor.n, title, s?.auto && "auto", more.length > 0 && `+${more.length}`, under], `${floor.rack}, shelf ${floor.n}`, s?.auto && "automatic shelf", unit?.pn && unit.sn && !s && `S/N ${unit.sn}`, !s && unit?.owner && `owner ${unit.owner}`) : said([floor.n, here && "Move here"], `${floor.rack}, shelf ${floor.n}`, known ? "free" : "not read yet")}
     onClick={() => on.floor(floor)} {...dragged(s, drag, on)} {...dropped(floor, moving, drop, on)}>
     <i>{floor.n}</i>{title ? <><span className="map-ln">{mark && <Mark kind={mark} size={11}/>}<Mid>{title}</Mid>{s?.auto && <span className="map-way"><span className="map-auto">auto</span></span>}<Plus of={more}/></span>{under && (s ? <span className="map-sub k-cut" dir="auto">{under}</span> : <Mid as="code">{under}</Mid>)}</> : here && <span className="map-ln">Move here</span>}
-  </button>;
+  </button>
+    {/* beside the shelf, not in it: a button holds no other button */}
+    {adds && known && <span className="map-in"><IconBtn size="xs" className="map-add" icon="plus" iconSize={14} label={`Scan a unit into ${floor.rack}, shelf ${floor.n}`} tabIndex={tabStop ? 0 : -1} onClick={() => on.addUnit(floor)}/></span>}</>;
 });
 
 // A row of devices lined up with the racks they serve; when they cannot be lined up, a plain row of equal cells.

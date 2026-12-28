@@ -65,7 +65,7 @@ export default function AddUnitDialog({ rack = null, u = null, onClose, onAdded 
     }
   }
 
-  if (scan) return <ScanUnitDialog target={{ rack: place.rack, u: place.u, position: place.position || "", label: "" }} onClose={onClose} onItemsChanged={() => { act.reload(["inventory"]); }}
+  if (scan) return <ScanUnitDialog target={{ rack: place.rack, u: place.u, position: place.position || "", label: "" }} onClose={onClose} onByHand={() => setScan(false)} onItemsChanged={() => { act.reload(["inventory"]); }}
     onToast={(text, tone, undo) => act.toast(text, { tone: tone === "error" ? "error" : "ok", undo: undo || null })}/>;
   const field = (name, label, control) => <DialogField key={name} label={label} error={shown(name)} hint={name === "serial_number" ? "Part number and name can be looked up from it" : null}>{control}</DialogField>;
   const props = name => ({ className: "k-in", value: form[name], disabled: state.busy, dir: "auto", autoComplete: "off", spellCheck: false, "data-field": name, "aria-invalid": shown(name) ? true : undefined, placeholder: HOLD[name], onChange: e => set(name, e.target.value) });

@@ -228,21 +228,19 @@ const PASSWORD='test-password-123';
   await dialog.getByRole('alert').filter({hasText:`This is the label of Rack-01, floor 2. Scan the units themselves; they go to ${PLACE}.`}).waitFor();
   await scan(page,'MQM8790-HS2F');
   await dialog.getByRole('alert').filter({hasText:'This barcode only names the product, not this unit. Scan the serial number barcode on the unit.'}).waitFor();
-  // FINDING: this refusal is only the line under the field, and the next scan takes it away (units/scanList.js look()). Whoever
-  // scans on without looking never learns that a code was not taken; the old list kept a row for every refused code. With a
-  // row of its own again, the foot below says "3 units not saved".
+  // A refused code keeps its row, so nobody scans on without learning that it was not taken; scanned again, it is one row.
+  await scan(page,'mqm8790-hs2f');
+  assert.deepEqual((await listOf(page)).map(r=>r.slice(0,2)),[['bad','mqm8790-hs2f']]);
   await scan(page,D);
   await rowOf(page,D).getByRole('alert').filter({hasText:'This code fits 2 units. Correct the barcode or the serial number of one of them first.'}).waitFor();
-  // FINDING: the two are told apart by name and place only; the old list also had the serial number of each (scanList.js
-  // judge()), so two units of one name on one floor look the same. Then the first reads `Dup one ${D} Rack-04, floor 1`.
-  assert.deepEqual(await places(rowOf(page,D)),['Dup one Rack-04, floor 1','Dup two Rack-05, floor 2']);
+  assert.deepEqual(await places(rowOf(page,D)),[`Dup one ${D} Rack-04, floor 1`,'Dup two Rack-05, floor 2'],'each with its serial number, name and place');
   // ── SCAN-12 a label that contradicts the unit it finds ──
   const Q=SN('Q'),MACQ=MAC('12'),unitQ={id:`ci-q-${run}`,name:`Unit Q ${run}`,type:'switch',serial_number:Q,mac:MACQ,u:1,shelf_position:'L'};
   await put('Rack-03',unitQ);
   await scan(page,`SN: OTHER${run}; MAC: ${MACQ.toLowerCase()}`);
   await rowOf(page,Q).getByRole('alert').filter({hasText:`This label's serial number (OTHER${run}) does not match Unit Q ${run}'s (${Q}). Check the label, or correct the unit's serial number first.`}).waitFor();
   assert.deepEqual(await places(rowOf(page,Q)),[`Unit Q ${run} Rack-03, floor 1, L`],'and where that unit is');
-  assert.deepEqual([await dialog.getByText('2 units not saved',{exact:true}).count(),await dialog.locator('[data-action="save-scans"]').isDisabled()],[1,true],'there is nothing to save');
+  assert.deepEqual([await dialog.getByText('3 units not saved',{exact:true}).count(),await dialog.locator('[data-action="save-scans"]').isDisabled()],[1,true],'there is nothing to save');
   await page.keyboard.press('Enter');await page.waitForTimeout(300);
   assert.equal(writes.length,count,'refused codes write nothing');
   unit=await unitOf(Q);assert.deepEqual([unit.rack,unit.u,unit.shelf_position,unit.mac],['Rack-03',1,'L',MACQ]);
@@ -314,15 +312,23 @@ const PASSWORD='test-password-123';
   // ── LOC-4 a shelf of Main storage ──
   const S7=SN('S7'),shelf=page.locator('[data-floor="Storage-Main.7"]');
   assert.equal(await page.locator('.map-store[aria-label="Storage-Main"] [data-floor]').count(),16);
-  // FINDING: the old "+" on every shelf opened this at once; the new map has none on a shelf, so it takes a click on the shelf first.
-  await shelf.click();await scanHere.click();
+  // "+" on the shelf shows under the pointer, beside what stands on it, and opens this at once.
+  const plusOn=key=>page.getByRole('button',{name:`Scan a unit into ${key.replace('.',/^Storage/.test(key)?', shelf ':', floor ')}`,exact:true});
+  const seen=l=>l.evaluate(e=>getComputedStyle(e).opacity==='1');
+  assert.equal(await seen(plusOn('Storage-Main.7')),false);
+  await shelf.hover();assert.equal(await seen(plusOn('Storage-Main.7')),true);
+  await plusOn('Storage-Main.7').click();
   await goesTo(page,'They go to Main storage, shelf 7');
   await scan(page,S7);await save(page);
   assert.deepEqual(await listOf(page),[['saved','Switch',S7,'Added to Main storage, shelf 7']]);
   unit=await unitOf(S7);assert.deepEqual([unit.rack,unit.u,unit.serial_number,unit.name],['Storage-Main',7,S7,'Switch']);
   await done(page);await said(page,'Added Switch to Main storage, shelf 7.').waitFor();
   await shelf.filter({hasText:'Switch'}).filter({hasText:S7}).waitFor();
-  // The shelf's buttons move to another column with its first unit; the focus goes to the new one.
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Scan a unit into Storage-Main, shelf 7',null,{timeout:5000});      // it is still there, for the next unit
+  // The same from its details. Their buttons move to another column with the first unit; the focus goes to the new one.
+  const S8=SN('S8'),shelf8=page.locator('[data-floor="Storage-Main.8"]');
+  await shelf8.click();await scanHere.click();await goesTo(page,'They go to Main storage, shelf 8');
+  await scan(page,S8);await save(page);await done(page);await shelf8.filter({hasText:S8}).waitFor();
   await page.waitForFunction(()=>document.activeElement?.dataset.action==='scan-unit');
   await page.goto(origin+'/?tab=lab&open=rack:Storage-Main&sec=full');
   const store=windowOf(page,'rack');
@@ -353,16 +359,30 @@ const PASSWORD='test-password-123';
   const E=SN('E');await scan(page,E);await save(page);await done(page);
   assert.deepEqual((await facts(E)).slice(4),['Rack-03',4]);await free.filter({hasText:E}).waitFor();
 
-  // "+" on the map, under a server that has no unit yet.
-  // FINDING: "+" opened the scan box; now it opens the form for typing a unit, where a scan lands in Name and is saved
-  // without a serial number, so the next scan does not find the unit. Below, "Scan it instead" is pressed when that form
-  // comes. When "+" scans again, take that line out, and look for a "+" on the floors with a unit and on the shelves too.
-  const plusFloor=page.locator('[data-floor="Rack-04.1"]');
-  await plusFloor.hover();await plusFloor.locator('.map-add').click();
-  const form=page.locator('[data-dialog="add-unit"]');await form.or(dialog).waitFor();
-  if(await form.count())await form.getByRole('button',{name:'Scan it instead',exact:true}).click();
+  // "+" on the map: on every floor and shelf, with a unit there or without one.
+  const without=await page.locator('.map-floor, .map-shelf').evaluateAll(els=>els.filter(e=>!(e.querySelector('.map-add')||e.nextElementSibling?.querySelector('.map-add'))).map(e=>e.dataset.floor));
+  assert.deepEqual(without,[]);
+  await page.locator('[data-floor="Rack-04.1"]').hover();await plusOn('Rack-04.1').click();
   await dialog.waitFor();assert.match(await dialog.locator('.dlg-sub').innerText(),/^They go to Rack-04, floor 1/);await inField(page);
-  await escape(page);assert.equal(await form.count(),0);
+  // A unit without a barcode is typed; the form knows the place, and the way back to the scan.
+  const form=page.locator('[data-dialog="add-unit"]');
+  await dialog.locator('[data-action="add-by-hand"]').click();await form.waitFor();assert.equal(await dialog.count(),0);
+  assert.equal(await form.locator('[data-action="confirm-add-unit"]').innerText(),'Add to Rack-04, floor 1');
+  await form.getByRole('button',{name:'Scan it instead',exact:true}).click();await goesTo(page,await dialog.locator('.dlg-sub').innerText());
+  await scan(page,SN('N'));assert.equal(await dialog.locator('[data-action="add-by-hand"]').count(),0,'not while something is scanned');
+  await takeOff(page,SN('N'));await escape(page);assert.equal(await form.count(),0);
+  // On a floor with a unit it stands at the end of the unit's name, which gives way to it: nothing is under it.
+  const name=page.locator('[data-floor="Rack-03.4"] .map-unit > .map-ln > :first-child');
+  await page.locator('[data-floor="Rack-03.4"]').hover();
+  const [plusAt,nameAt]=[await plusOn('Rack-03.4').boundingBox(),await name.boundingBox()];
+  assert.ok(await seen(plusOn('Rack-03.4'))&&plusAt.width>=24&&plusAt.height>=24&&nameAt.x+nameAt.width<=plusAt.x+6,`the name ends at ${nameAt.x+nameAt.width}, "+" starts at ${plusAt.x}`);
+  await plusOn('Rack-03.4').click();await goesTo(page,'They go to Rack-03, floor 4');
+  // Back closes it as well, and what was saved is still said, with its Undo.
+  const B2=SN('B2'),told=said(page,`Added ${PRODUCT} to Rack-03, floor 4.`);
+  await scan(page,`(21)${B2}(240)MQM8790-HS2F`);await save(page);assert.equal(await told.count(),0,'not over the list');
+  await page.goBack();await dialog.waitFor({state:'detached'});
+  await told.getByRole('button',{name:'Undo'}).click();await said(page,'The scan was undone.').first().waitFor();
+  assert.equal((await withCode(B2)).length,0);
 
   // The server window says at once what was saved, and that Undo reaches the list under it.
   await page.goto(origin+'/?tab=lab&srv=opt22&sec=full');
@@ -411,9 +431,8 @@ const PASSWORD='test-password-123';
   await own.locator('[data-action="edit-unit"]').click();
   assert.deepEqual(await each(name=>box(name).inputValue()),[F,'MQM8790-HS2F','QM8790',MAC1]);
   // What another unit has is refused at its field, with the unit and its place, and is not sent again.
-  // FINDING: a MAC address typed with dashes or in small letters is refused without a word: units/useUnitEdit.js remembers the
-  // cleaned address and compares it with the typed one. Then type MAC3.toLowerCase().replace(/:/g,'-') here, as on the old page.
-  for(const [field,value,reason] of [['MAC address',MAC3,`${known.name} in Rack-03, floor 1, R has this MAC address.`],['Serial number',G.toLowerCase(),`${known.name} in Rack-03, floor 1, R has this serial number.`]]){
+  // However it is written: a MAC address with dashes, a serial number in small letters.
+  for(const [field,value,reason] of [['MAC address',MAC3.toLowerCase().replace(/:/g,'-'),`${known.name} in Rack-03, floor 1, R has this MAC address.`],['Serial number',G.toLowerCase(),`${known.name} in Rack-03, floor 1, R has this serial number.`]]){
    const was=await box(field).inputValue();
    await box(field).fill(value);
    const [refused]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/rack-items')&&r.request().method()==='PUT'),saveUnit.click()]);

@@ -8,6 +8,7 @@ import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, ta
 import { labSearch, parseLabState } from "../map/mapState.js";
 import { columnsFor, csvTable, groupRows, placeLong, placeText, sortRows } from "../map/tableModel.js";
 import { mergeServerFeeds } from "../labDisplay.js";
+import { unreadText } from "../window/unreadText.js";
 
 const STORE = "Storage-Main";
 const port = (id, name, n, label) => ({ device_id: id, device_name: name, port: String(n), label });
@@ -397,6 +398,15 @@ test("a unit's tooltip has a line for each thing that is known, and none for wha
     "QM8790\nSwitch\nP/N MQM8790\nS/N MT22\nModel Quantum\nMAC 02:00:00:00:00:66\nPosition left");
   assert.equal(tip({ name: "Cable", type: "other" }), "Cable\nOther");
   assert.equal(unitTip(floorAt(map, "Rack-02.2").slot[0]), "Water pump\nCooling unit");
+});
+
+// ── what could not be read ──
+
+test("the note of a page names the lists that could not be read in words, only those it shows, and the reason once", () => {
+  assert.equal(unreadText({}), "");
+  assert.equal(unreadText({ rackItems: "HTTP 500", chillers: "HTTP 500" }), "Could not be read: units, cooling units (HTTP 500). What is shown of them may be old or missing.");
+  assert.equal(unreadText({ rackItems: "HTTP 500", owners: "HTTP 502" }, ["owners"]), "Could not be read: owners (HTTP 502). What is shown of them may be old or missing.");
+  assert.equal(unreadText({ twin: "HTTP 500" }), "", "what no page shows is not said");
 });
 
 // ── what is selected ──

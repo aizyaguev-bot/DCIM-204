@@ -32,7 +32,7 @@ export const detailNames = fields => join(UNIT_DETAILS.filter(([field]) => field
 export function judge(parsed, matches, place, racks) {
   const none = { item: null, from: null, fills: [], matches: null, why: "" };
   if (racks && !racks.includes(place.rack)) return { ...none, status: "bad", why: `${place.rack} is not in the equipment list. Add the rack first.` };
-  if (matches.length > 1) return { ...none, status: "several", matches: matches.map(m => ({ id: m.id, name: m.name || m.id, place: where(placeOf(m)) })), why: `This code fits ${matches.length} units. Correct the barcode or the serial number of one of them first.` };
+  if (matches.length > 1) return { ...none, status: "several", matches: matches.map(m => ({ id: m.id, name: m.name || m.id, serial: detailText(m, "serial_number"), place: where(placeOf(m)) })), why: `This code fits ${matches.length} units. Correct the barcode or the serial number of one of them first.` };
   if (!matches.length) return { ...none, status: "new" };
   const item = matches[0], conflict = identityConflict(item, parsed);
   if (conflict) return { ...none, item, status: "conflict", why: conflict.message.replace(" Nothing was changed.", "") };
@@ -85,12 +85,15 @@ export function createScanList({ place, floors = null, api = {}, during = work =
       else say(`This is the label of ${where(at)}. Scan the units themselves; they go to ${where(state.place)}.`, "bad");
       return;
     }
+    // A code that cannot be read gets a row as well, so nobody scans on without seeing it; scanned again, it is one row.
     let parsed;
-    try { parsed = parseUnitBarcode(code); } catch (e) { say(e.message, "bad"); return; }
+    const again = r => r.status === "bad" && r.code.toLowerCase() === (parsed?.code || code.trim().slice(0, 60)).toLowerCase();
+    try { parsed = parseUnitBarcode(code); }
+    catch (e) { set({ rows: [{ n: ++number, code: code.trim().slice(0, 60), parsed: null, place: state.place, status: "bad", why: e.message, item: null, from: null, fills: [] }, ...state.rows.filter(r => !again(r))] }); return; }
     const to = state.place, same = state.rows.find(r => OPEN.includes(r.status) && r.parsed.code.toLowerCase() === parsed.code.toLowerCase());
     if (same && samePlace(same.place, to)) { set({ rows: [same, ...state.rows.filter(r => r !== same)] }); say(`${rowWords(same).name} is in the list already.`); return; }
     const n = ++number;
-    set({ rows: [{ n, code: parsed.code, parsed, place: to, status: "reading", item: null, from: null, fills: [] }, ...state.rows.filter(r => r !== same)] });
+    set({ rows: [{ n, code: parsed.code, parsed, place: to, status: "reading", item: null, from: null, fills: [] }, ...state.rows.filter(r => r !== same && !again(r))] });
     try {
       const keys = [...new Map([parsed.code, parsed.raw, parsed.serial, parsed.mac].filter(Boolean).map(k => [k.toLowerCase(), k])).values()], found = new Map();
       let racks = null;

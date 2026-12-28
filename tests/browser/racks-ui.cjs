@@ -142,8 +142,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    await shot(p,'map-1440');
    await p.getByRole('button',{name:'Connections',exact:true}).click();await p.locator('.map-con').first().waitFor();
    await noOverflow(p,'connections 1440');
-   // FINDING: with two storages "KVM 01" is cut to "KVM…" here up to about 1500 px (38 of the 44 px it needs), so the KVMs
-   // look alike. When map.css gives it the room, ask here that no .map-con dd span is wider than its box.
+   assert.deepEqual(await p.locator('.map-con dd span').evaluateAll(els=>els.filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth).map(e=>e.textContent)),[],'which KVM and which port is never cut');
    await p.getByRole('button',{name:'Table',exact:true}).click();await p.locator('tr[data-row="opt12"]').waitFor();
    assert.equal(await p.locator('tr[data-row]').count(),28,'the table has every server');
    await noOverflow(p,'table 1440');
@@ -153,9 +152,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    for(const [w,h] of [[390,844],[375,812]]){
     const m=await open(operator,{width:w,height:h});
     await noOverflow(m,`map ${w}`);
-    // every rack's floors are on the first screen
-    // FINDING: with two storages the tiles leave an empty column at the right (map.css counts --n - 1 columns: 8 for 7
-    // racks), so they are 39 px wide at 375 instead of 45. When that is fixed, ask here for a last tile that ends at w-12.
+    // every rack's floors are on the first screen, as wide as it is
+    const last=await floor(m,'Rack-07',1).boundingBox();assert.equal(Math.round(last.x+last.width),w-12,'no empty column at the right');
     const tiles=await m.locator('.map-racks .map-floor').evaluateAll(els=>els.map(e=>{const r=e.getBoundingClientRect();return r.width>=36&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight/2;}));
     assert.deepEqual([tiles.length,tiles.every(Boolean)],[28,true],`28 floors in the upper half of the screen at ${w}`);
     // what needs a look stands under them, with the PDU that does not answer
@@ -518,12 +516,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    assert.equal(await p.locator('[data-uid]').count(),UNITS,'every cooling unit is listed');
    const row=name=>p.locator('[data-uid]',{hasText:name});
    assert.match(await row('Chiller-3').innerText(),/Rack-04/);assert.doesNotMatch(await row('צ׳ילר נייד').innerText(),/Rack-/);
-   // FINDING: Chiller-9 names Rack-99, which does not exist (the old page said "Rack-99 (not found)"). The map counts it as
-   // not on a floor (3), the list does not (its note says 2) and shows "Rack-99, floor 2"; its window offers "Show on the
-   // map", which ends at "There is no such floor". When that is fixed, check here that the list and the window say that
-   // the rack is not in the lab.
-   assert.match(await row('Chiller-9').innerText(),/Rack-99/);
+   // Chiller-9 names Rack-99, which does not exist: the list and its window say so, and none offers it on the map
+   await p.getByText('3 not on a floor or a shelf',{exact:true}).waitFor();
+   assert.match(await row('Chiller-9').innerText(),/Rack-99 is not in the lab/);
    await shot(p,'cooling-list');
+   await show('ch-lost');await win.getByText('Rack-99 is not in the lab any more. Move the cooling unit to where it stands now.',{exact:true}).waitFor();
+   assert.equal(await win.locator('[data-action="show-on-map"]').count(),0);
+   await win.getByRole('button',{name:/^More for/}).click();assert.equal(await menu(p,'Show on the map').count(),0);await p.keyboard.press('Escape');
+   await p.goto(origin+'/?tab=inventory&type=cooling');await row('Chiller-3').waitFor();
    // by keyboard alone: from its name in the list to its window, to its move, to Rack-05 floor 2
    await row('Chiller-3').locator('[data-focus]').focus();await p.keyboard.press('Enter');await win.locator('h2',{hasText:'Chiller-3'}).waitFor();
    assert.equal(param(p,'open'),'cooling:ch4c');
@@ -714,8 +714,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    };
    await check('the map and what needs a look');
    await select(p,'OPT41');await band(p).locator('h2').hover();await check('a server');
-   // FINDING: on an amber floor (its ping check is overdue) under the pointer the watts and the owner have 4.30:1
-   // (--warn-fill-hi in ui/kit.css). When that is darker, make one here and hover it.
+   for(const tone of ['warn','bad']){await floor(p,'Rack-04',1).evaluate((e,t)=>{e.dataset.tone=t;},tone);await floor(p,'Rack-04',1).hover();await check(`a floor in ${tone} under the pointer`);}
+   await floor(p,'Rack-04',1).evaluate(e=>{delete e.dataset.tone;});
    await band(p).locator('.d-more').click();await check('a menu');await p.keyboard.press('Escape');
    await p.locator('[data-device="pdu1"]').click();await bandOf(p,'PDU 01');await band(p).locator('.d-cell[data-n="2"]').click();await check('a PDU');
    await rackOf(p,'Rack-04').locator('h2 button').click();await bandOf(p,'Rack-04');await check('a rack');await close(p);

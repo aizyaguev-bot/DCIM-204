@@ -2,7 +2,7 @@
 // the map. With nothing selected: what needs a look, or what the search found. While a server is being moved: what to do
 // now. On a phone it is a sheet right under the grid of racks, so the racks stay in sight. It also holds the two dialogs
 // that put a unit on a floor.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, IconBtn } from "../ui/kit.jsx";
@@ -41,14 +41,17 @@ export default function Dock(props) {
   }, [sheet]);
   useLayoutEffect(() => { if (sheet) root.current.scrollTop = 0; }, [sheet, thing.id]);
 
-  // The scan dialog lists its results itself, so its message (with the Undo) comes when it is closed, not over it.
+  // The scan dialog lists its results itself, so its message (with the Undo) comes when it is closed, also by Back, not over it.
   const scanning = dialog?.type === "scan-unit" && can.operate, scanOpen = useRef(false), said = useRef(null);
   scanOpen.current = scanning;
   const sayScan = (text, tone, undo) => {
     const message = [text, { tone: tone === "error" ? "error" : "ok", undo: undo || null }];
     if (scanOpen.current && tone !== "error") said.current = message; else act.toast(...message);
   };
-  const closeScan = () => { const last = said.current; said.current = null; closeDialog(); if (last) act.toast(...last); };
+  useEffect(() => {
+    if (!scanning) return undefined;
+    return () => { const last = said.current; said.current = null; if (last) act.toast(...last); };
+  }, [scanning]);                                   // eslint-disable-line react-hooks/exhaustive-deps
 
   const shared = { ...props, onLabels: setLabels };
   const device = thing.device, key = thing.id;
@@ -75,7 +78,7 @@ export default function Dock(props) {
       {thing.kind && !asking && <IconBtn size="sm" icon="close" label="Close the details" onClick={() => onClose()}/>}
     </div>
     {body()}
-    {scanning && <ScanUnitDialog target={dialog.target} floorChoices={dialog.floors || null} onClose={closeScan} onItemsChanged={() => { act.reload(["inventory"]); }} onToast={sayScan}/>}
+    {scanning && <ScanUnitDialog target={dialog.target} floorChoices={dialog.floors || null} onClose={closeDialog} onItemsChanged={() => { act.reload(["inventory"]); }} onToast={sayScan} onByHand={at => act.openDialog("add-unit", { rack: at.rack, u: at.u })}/>}
     {dialog?.type === "add-unit" && can.operate && <AddUnitDialog rack={dialog.rack} u={dialog.u} onClose={closeDialog} onAdded={() => closeDialog()}/>}
     {labels && <ShelfLabels scope={labels} onClose={() => setLabels(null)}/>}
   </section>;

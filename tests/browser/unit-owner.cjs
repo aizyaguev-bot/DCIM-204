@@ -274,10 +274,21 @@ const only=text=>new RegExp(`^${text}$`);
   await closeUnit(page);
   passed.push(`UO-7 open=unit:${TRAY}: on the floor of ${S1} it shows ${A} read-only, a change made in another session after ${late} s, and moved to no floor its own owner ${OWN}`);
 
-  // FINDING: when two servers share a floor, the unit's window takes the owner of the first in the rack's saved order
-  // (GET /api/rack-positions), but the map, its search and the Equipment page the first by name: they can name two owners.
-  // map/mapModel.js follows data.rackOrder already; window/LabWindowProvider.jsx has to read it, lab/labIndex.js and
-  // equipment/equipmentModel.js have to pass it on. The check belongs here.
+  // ── UO-8 two servers on one floor: the first in the rack's saved order gives the units there their owner, everywhere ──
+  async function layout(path,mutate){const g=await operator.c.request.get(origin+path),data=await g.json(),was=data[RACK];mutate(data);
+   const r=await operator.c.request.put(origin+path,{data,headers:headers(operator,g.headers()['etag'])});assert.equal(r.status(),200,await r.text());return was;}
+  for(const [path,value] of [['/api/rack-slots',{[S1_ID]:n1,[S2_ID]:n1}],['/api/rack-positions',[S2_ID,S1_ID]]]){
+   const was=await layout(path,d=>{d[RACK]=value;});
+   cleanups.push(()=>layout(path,d=>{if(was===undefined)delete d[RACK];else d[RACK]=was;}));}
+  await setOwner(S1_ID,engineer(A));
+  await putItems(d=>{d[RACK]=d[RACK].map(i=>i.id===TRAY?{...i,u:n1}:i);});
+  await page.locator(`[data-floor="${f1}"][data-key="${S2_ID}"]`).waitFor();
+  await waitLine(page,f1,B);
+  assert.match(await at(page,f1).locator('.map-srv').getAttribute('aria-label'),new RegExp(`^${S2} .*shares the floor with ${S1}`));
+  await openUnit(page,f1,TRAY_NAME);
+  await readsServer(uw,B,S2);
+  await closeUnit(page);
+  passed.push(`UO-8 ${S1} and ${S2} on one floor, saved in the order ${S2}, ${S1}: on the map and in its window ${TRAY_NAME} there belongs to ${B}`);
 
   assert.deepEqual(errors,[],'no page errors');
  }catch(e){

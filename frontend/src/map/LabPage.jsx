@@ -12,6 +12,7 @@ import { buildMap, findInMap, foundRows } from "./mapModel.js";
 import { labSearch, parseLabState } from "./mapState.js";
 import { csvTable, sortRows } from "./tableModel.js";
 import { saveText } from "../ui/saveText.js";
+import { unreadText } from "../window/unreadText.js";
 import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, targetOf } from "./selection.js";
 import StatusLine from "./StatusLine.jsx";
 import RackMap from "./RackMap.jsx";
@@ -19,8 +20,6 @@ import TableView from "./TableView.jsx";
 import Dock from "./Dock.jsx";
 import "./map.css";
 
-// What the page reads beside the devices, as a person calls it: for the note when one of them could not be read.
-const LISTS = { locations: "servers and their places", monitoring: "ping monitors", owners: "owners", rackItems: "units", switches: "switch ports", chillers: "cooling units", shelves: "storage shelves" };
 const placeName = (rack, n) => `${rack}, ${placeWord(rack)} ${n}`;
 const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]");
 // A floor's own button. A storage shelf is that button itself.
@@ -251,7 +250,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
 
   const rows = found ? found.servers : map.servers;
   const hits = found ? new Set([...found.servers.map(s => s.key), ...found.floors.map(f => f.floor.key), ...found.others.filter(o => o.target.kind === "dev").map(o => (o.target.port ? `${o.target.id}:${o.target.port}` : o.target.id))]) : null;
-  const missed = Object.keys(LISTS).filter(name => errors[name]);
+  const missed = unreadText(errors);
   const table = state.view === "table", asking = !!(mover || filling);
   // The table says itself what is wrong with every server, so its band is one line until something is selected.
   const idle = table && !thing.kind, strip = !phone && (idle ? !listed : folded);
@@ -261,12 +260,12 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     if (next.show) { setQ(""); typed.current = ""; if (docked) leave(true); }
     patch(next);
   };
-  return <main className="lab" data-page-lab="" data-view={state.view} data-fold={strip ? "" : undefined} data-open={thing.kind && !asking ? "" : undefined} data-moving={asking ? "" : undefined} data-note={missed.length ? "" : undefined}>
+  return <main className="lab" data-page-lab="" data-view={state.view} data-fold={strip ? "" : undefined} data-open={thing.kind && !asking ? "" : undefined} data-moving={asking ? "" : undefined} data-note={missed ? "" : undefined}>
     <h1 className="k-sr">Lab 204</h1>
     <StatusLine map={map} state={state} patch={setLook} mover={mover} filling={filling} onCancelMove={stopMove}
       lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}
       onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate))}/>
-    {missed.length > 0 && <div role="alert" className="k-note lab-note" data-tone="warn"><p>Could not be read: {missed.map(name => LISTS[name]).join(", ")} ({errors[missed[0]]}). What is shown of them may be old or missing.</p>
+    {missed && <div role="alert" className="k-note lab-note" data-tone="warn"><p>{missed}</p>
       <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
     {table ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
       : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? drag : null}/>}

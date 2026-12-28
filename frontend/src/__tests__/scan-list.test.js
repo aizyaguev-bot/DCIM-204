@@ -132,12 +132,20 @@ test("codes that cannot be saved say why and are never sent", async () => {
   await d.scan("SAME");
   assert.equal(d.list.get().rows[0].status, "several");
   assert.match(d.rows()[0].text, /^This code fits 2 units\./);
-  assert.deepEqual(d.list.get().rows[0].matches.map(m => m.place), ["Rack-01, floor 1", "Rack-01, floor 2"]);
+  assert.deepEqual(d.list.get().rows[0].matches.map(m => [m.serial, m.place]), [["", "Rack-01, floor 1"], ["SAME", "Rack-01, floor 2"]]);
   assert.equal(judge(parseUnitBarcode("SN: SN-2; PN: X"), [twins[2]], HERE, RACKS).status, "conflict", "a label that contradicts the unit it found");
   assert.equal(judge(parseUnitBarcode("X1"), [], { rack: "Gone", u: 1 }, RACKS).status, "bad");
   await d.list.save();
   assert.deepEqual(s.saves, []);
   assert.equal(d.list.scan("   "), false, "an empty scan is no scan");
+});
+
+test("a code that cannot be read keeps its row, once, and the next scan does not hide it", async () => {
+  const s = lab(), d = dialog(s);
+  await d.scan("MQM8790-HS2F", "BC-a", "mqm8790-hs2f");
+  assert.deepEqual(d.list.get().rows.map(r => [r.code, r.status]), [["mqm8790-hs2f", "bad"], ["BC-a", "move"]]);
+  assert.match(d.rows()[0].text, /^This barcode only names the product, not this unit\./);
+  assert.deepEqual([s.looks, d.list.open().length], [["BC-a"], 1], "it is not looked up and not saved");
 });
 
 test("a failed look-up says why; what was typed can be scanned again", async () => {
@@ -147,7 +155,7 @@ test("a failed look-up says why; what was typed can be scanned again", async () 
   assert.deepEqual([d.rows()[0].text, d.rows()[0].tone, d.list.open().length], ["The server did not answer. Check the connection, then try again.", "bad", 0]);
   s.fail.look = null;
   await d.scan("BC-a");
-  assert.equal(d.rows()[0].text, "Moves to Rack-04, floor 3 from Rack-01, floor 1");
+  assert.deepEqual(d.rows().map(r => r.text), ["Moves to Rack-04, floor 3 from Rack-01, floor 1"], "in place of the refusal, not above it");
 });
 
 test("one refused unit does not stop the others; a lost session does", async () => {

@@ -12,14 +12,13 @@ import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { copyText } from "../ui/copyText.js";
 import { Btn, cx, IconBtn, MenuBtn, Page, Toggle, Updated } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
+import { unreadText } from "../window/unreadText.js";
 import { otherModalOpen } from "../window/useWindowFocus.js";
 import { countOutlets, FILTERS, findOutlets, focusSearch, MAINTENANCE, outletId, outletName, parsePower, pickOf, powerSearch, stepOutlet, totalText, whole } from "./powerModel.js";
 import PowerBand from "./PowerBand.jsx";
 import PowerStrips from "./PowerStrips.jsx";
 import "./power.css";
 
-// What this page shows beside the readings of the PDUs, in the words of a note when it could not be read again.
-const LISTS = { locations: "servers", monitoring: "ping monitors", owners: "owners" };
 // Typing keeps its keys; an empty name field lets the arrows walk on.
 const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]") && !(el.id === "pw-name" && !el.value);
 const write = (method, state, search) => window.history[method](state, "", `${window.location.pathname}${search}${window.location.hash}`);
@@ -216,7 +215,7 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
       : <div className="k-empty"><p>There is no PDU in Lab Manager yet.</p>{can.admin ? <Btn kind="go" icon="plus" onClick={() => act.goTo("inventory", { params: { type: "pdu" } })}>Add a PDU in Equipment</Btn> : <p>An Admin can add one in Equipment.</p>}</div>}
   </Page>;
 
-  const missed = Object.keys(LISTS).filter(name => errors[name]);
+  const missed = unreadText(errors, ["locations", "monitoring", "owners"]);      // what this page shows beside the readings
   const more = () => [
     { id: MAINTENANCE, label: "Maintenance of the PDUs", icon: "tool", onSelect: () => select(MAINTENANCE) },
     { id: "equipment", label: can.admin ? "Add, edit or remove a PDU" : "PDUs in Equipment", icon: "plug", href: "/?tab=inventory&type=pdu", onSelect: () => act.goTo("inventory", { params: { type: "pdu" } }) },
@@ -229,7 +228,7 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
     <MenuBtn size="sm" icon="more" square label="Maintenance and equipment" items={more}/>
   </>;
   return <Page title="Power" name="power" note={whole(totalText(map))} tools={tools} className={cx("pw", !!pick && "is-open", !!found && !pick && "is-finding")}>
-    {missed.length > 0 && <div role="alert" className="k-note pw-note" data-tone="warn"><p>Could not be read: {missed.map(name => LISTS[name]).join(", ")} ({errors[missed[0]]}). What is shown of them may be old or missing.</p><Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
+    {missed && <div role="alert" className="k-note pw-note" data-tone="warn"><p>{missed}</p><Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
     <PowerStrips map={map} pick={pick} hits={hits} running={running} phone={phone} onPick={select}/>
     <PowerBand pick={pick} found={pick ? null : found} at={at} q={text} show={show} map={map} lab={lab} running={running} busyAll={busyAll} drafts={drafts} typeIn={typeIn} phone={phone} maintenanceError={maintenanceError}
       select={select} setShow={setShow} clearSearch={() => { setQ(""); if (!phone) toSearch(); }} onClose={() => { if (pick || focus) closeBand(); else setShow(""); }} power={power} turnOnAll={turnOnAll} copyLink={copyLink}/>

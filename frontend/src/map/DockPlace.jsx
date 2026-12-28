@@ -170,17 +170,19 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onAddServer, onL
   const storage = isStorage(rack.name);
   const devices = [...(rack.pdus || []).map(id => map.pduById.get(id)), ...(rack.kvms || []).map(id => map.kvmById.get(id))].filter(Boolean);
   const free = rack.floors.find(f => !f.server && !f.slot.length) || rack.floors.find(f => !f.server);
+  const scanIn = u => act.openDialog("scan-unit", { target: { rack: rack.name, u, position: "", label: "" }, floors: [0, ...rack.floors.map(f => f.n)] });
   // A row for every floor, and one more for each further server that stands on it.
   const rows = (storage ? rack.floors.filter(f => f.server || f.slot.length) : rack.floors).flatMap(f => (f.server ? [f.server, ...f.more].map(s => ({ f, s })) : [{ f, s: null }]));
   const more = () => [
     { id: "details", label: "All details", icon: "racks", onSelect: () => lab.open({ kind: "rack", id: rack.name, sec: "full" }) },
+    can.operate && !storage && { id: "scan", label: "Scan units in", icon: "scan", onSelect: () => scanIn(free?.n || 1) },
     { id: "equipment", label: "Its equipment as a list", icon: "table", onSelect: () => act.goTo("inventory", { params: { rack: rack.name } }) },
     TWIN_ENABLED && !storage && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d(rackRef(rack.name)) },   // the storage has no place in the 3D
   ];
   return <>
     <Who name={rack.name} rail={<>
       {can.operate && !storage && free && <Btn icon="plus" onClick={() => onAddServer(free)}>Add server</Btn>}
-      {can.operate && storage && free && <Btn icon="scan" kind="go" onClick={() => act.openDialog("scan-unit", { target: { rack: rack.name, u: free.n, position: "", label: "" }, floors: [0, ...rack.floors.map(f => f.n)] })}>Scan units in</Btn>}
+      {can.operate && storage && free && <Btn icon="scan" kind="go" onClick={() => scanIn(free.n)}>Scan units in</Btn>}
       {!can.operate && <ReadOnly/>}
       <Btn icon="label" onClick={() => onLabels({ rack: rack.name })}>Shelf labels</Btn>
       <MenuBtn icon="more" square className="d-more" label={`More for ${rack.name}`} items={more}/>

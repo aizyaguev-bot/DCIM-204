@@ -6,6 +6,7 @@
 //   floorChoices    [n]: the floors or shelves to choose from (0: the whole rack); null: the place is fixed
 //   onItemsChanged(list | null)   the equipment list changed (a saved list, or null to read it again)
 //   onToast(text, tone, undo)     the message that outlives this dialog
+//   onByHand(place)               goes on to the form for a unit without a barcode; offered while nothing is scanned
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Dialog from "../../devices/Dialog.jsx";
 import { useWebpeStatus } from "../../api/useWebpeStatus.js";
@@ -72,7 +73,7 @@ function CameraScanner({ onCode, onStop }) {
   </div>;
 }
 
-export default function ScanUnitDialog({ target, floorChoices = null, onClose, onItemsChanged, onToast }) {
+export default function ScanUnitDialog({ target, floorChoices = null, onClose, onItemsChanged, onToast, onByHand = null }) {
   const { act } = useLabWindow();
   const during = useRef(null);
   during.current = act?.during || (work => work());
@@ -136,7 +137,7 @@ export default function ScanUnitDialog({ target, floorChoices = null, onClose, o
     sub={<>They go to <b>{here}</b>{target.label && <>, where <bdi>{target.label}</bdi> is</>}</>}
     typed={lost ? `${units(lost)} you scanned ${lost === 1 ? "is" : "are"} not saved yet.` : ""}
     onEscape={() => { if (camera) { setCamera(false); back(); return true; } if (input.current?.value) { input.current.value = ""; setFilled(false); return true; } return false; }}
-    foot={leave => <><p role="status">{open.length ? `${units(open.length)} not saved yet` : saving ? "" : refused ? `${units(refused)} not saved` : rows.some(r => r.status === "saved") ? "Everything is saved" : ""}</p>
+    foot={leave => <>{onByHand && !rows.length && !waiting && <Btn kind="quiet" icon="edit" data-action="add-by-hand" onClick={() => onByHand(place)}>Add by hand</Btn>}<p role="status">{open.length ? `${units(open.length)} not saved yet` : saving ? "" : refused ? `${units(refused)} not saved` : rows.some(r => r.status === "saved") ? "Everything is saved" : ""}</p>
       <Btn disabled={saving} onClick={leave}>{lost ? "Cancel" : "Done"}</Btn>
       <Btn kind="go" data-action="save-scans" disabled={!!busy || !open.length} onClick={save}>{busy === "saving" ? "Saving" : open.length ? `Save ${units(open.length)}` : "Save"}</Btn></>}>
     {floorChoices && (storage || floorChoices.length > 6
@@ -164,7 +165,7 @@ function Row({ row, session, busy, lookup, onUndo, after }) {
     <span className="un-mark" aria-hidden="true">{row.status === "saved" && !row.error ? <Icon name="check" size={16}/> : row.error || MARKS[row.status] ? <Mark kind={MARKS[row.status] || "down"} size={14}/> : null}</span>
     <div><b dir="auto">{name}</b>{serial && <> <code dir="auto">{serial}</code></>}
       <p dir="auto" role={tone === "bad" ? "alert" : undefined}>{text}{row.status === "saved" && row.result.action === "created" && willFill(row.result.item, lookup) && ". Its part number and name follow within a minute"}</p>
-      {fits && <ul>{fits.map(m => <li key={m.id}><span dir="auto">{m.name}</span> <span className="k-dim" dir="auto">{m.place}</span></li>)}</ul>}</div>
+      {fits && <ul>{fits.map(m => <li key={m.id}><span dir="auto">{m.name}</span>{m.serial && <> <code dir="auto">{m.serial}</code></>} <span className="k-dim" dir="auto">{m.place}</span></li>)}</ul>}</div>
     {type && <MenuBtn kind="quiet" size="sm" disabled={!!busy} menuLabel={`Type of ${serial || name}`} aria-label={`${typeWords(type)}. Change the type of ${serial || name}`}
       items={TYPE_CHOICES.map(([id, label]) => ({ id, label, icon: "blank", checked: id === type || undefined, onSelect: () => { session.setType(row.n, id); after(); } }))}>{typeWords(type)}</MenuBtn>}
     {session.canUndo(row) && <Btn size="sm" aria-label={`Undo ${serial || name}`} disabled={!!busy} onClick={onUndo}>Undo</Btn>}

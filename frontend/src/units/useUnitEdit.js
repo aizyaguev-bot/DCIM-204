@@ -85,7 +85,7 @@ export default function useUnitEdit({ item, busyRef, root, save, toast, who = (f
     } catch (e) {
       busyRef.current = false;
       const field = takenField(e, changes);
-      if (field) { setTaken({ field, value: changes[field], text: who(field, changes[field], e.message) }); focus.current = { field }; setOpen(o => (o.includes(field) ? [...o] : [...o, field])); }
+      if (field) { setTaken({ field, value: draft[field] ?? changes[field], text: who(field, changes[field], e.message) }); focus.current = { field }; setOpen(o => (o.includes(field) ? [...o] : [...o, field])); }
       // What it is now has been read and said: saving again replaces it.
       if (e.refused) for (const f of Object.keys(changes)) delete from.current[f];
       say({ busy: false, error: field ? "" : e.message || String(e) });
