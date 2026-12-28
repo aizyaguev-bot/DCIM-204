@@ -1,10 +1,10 @@
-// Shelf labels on the Racks page, on the isolated fixture (tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1):
-// LBL-1 a floor's label (project = the unit on the floor, owner = the server's owner, the server), Copy puts exactly its
-// three lines on the clipboard, edits change only the printout, Print prints only the label sheet; LBL-2 a rack's labels
-// (one per server floor) from its card and its detail; LBL-3 the toolbar dialog with "All racks" covers every rack;
-// LBL-4 a storage shelf's number is its label button; LBL-5 a Viewer can open and copy, and a label's "Open <server>"
-// opens that server's window (one-place WP-5); LBL-6 a 390 px phone: the dialog fits without page scroll. Every change it
-// makes (an owner, two units) is undone. Only fixture data; no hardware.
+// Shelf labels on the Lab page, on the isolated fixture (tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1):
+// LBL-1 a floor's label (project = the unit on the floor, owner = the server's owner, the server) from the server's More
+// menu, Copy puts exactly its three lines on the clipboard, edits change only the printout, Print prints only the label
+// sheet; LBL-2 a rack's labels (one per server floor) from the rack's details; LBL-3 "Print shelf labels" in the line's
+// menu covers every rack; LBL-4 a storage shelf's label from the shelf's More menu; LBL-5 a Viewer can open and copy, and
+// a label's "Open <server>" selects that server; LBL-6 a 390 px phone: the dialog fits without page scroll. Every change
+// it makes (an owner, two units) is undone. Only fixture data; no hardware.
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.DCIM_PREVIEW_URL||'http://127.0.0.1:9970';
@@ -45,10 +45,12 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   await putItems(dropOwn);
 
   const page=await admin.c.newPage();page.on('pageerror',e=>errors.push(e.message));
-  const settled=p=>p.waitForFunction(()=>document.querySelector('[data-rack-id], #rack-detail-title')&&!document.querySelector('[data-state="loading"]'),null,{timeout:20000});
-  await page.goto(origin+'/?tab=racks');await settled(page);
-  const card=(p,rack)=>p.locator(`[data-rack-id="${rack}"]`);
-  const u=Number(await card(page,RACK).locator(`.server-cell[data-server="${OPT}"]`).evaluate(e=>e.closest('[data-u-slot]').dataset.uSlot));
+  const settled=p=>p.waitForFunction(()=>document.querySelector('.lab[data-view] [data-floor]'),null,{timeout:20000});
+  await page.goto(origin+'/?tab=lab');await settled(page);
+  const floorOf=(p,rack,n)=>p.locator(`[data-floor="${rack}.${n}"]`);
+  const rows=await(await admin.c.request.get(origin+'/api/devices/locations')).json();
+  const drawn=(rows.servers||rows).filter(r=>r.drawn);
+  const u=Number(drawn.find(r=>r.name===OPT).drawn.u);
   assert.ok(u>=1&&u<=4,`${OPT} is on a floor (${u})`);
   await putItems(d=>{d[RACK]=[...(d[RACK]||[]),{id:TRAY,name:PRODUCT,type:'other',u}];d[STORE]=[...(d[STORE]||[]),{id:BOX,name:'',model:BOX_NAME,type:'other',u:4}];});
   await setOwner(OPT_ID,engineer.id);
@@ -57,25 +59,24 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   const dialogOf=p=>p.locator('[data-dialog="shelf-labels"]');
   // The Windows clipboard hands text back with CRLF line ends; the page writes LF.
   const clipboard=p=>p.evaluate(()=>navigator.clipboard.readText()).then(t=>t.split(String.fromCharCode(13,10)).join(String.fromCharCode(10)));
-  async function openFloor(p,rack,n,word='floor'){
-   const floor=card(p,rack).locator(`[data-u-slot="${n}"]`);
-   await floor.scrollIntoViewIfNeeded();await floor.hover();
-   const button=p.getByRole('button',{name:`Label for ${rack} ${word} ${n}`,exact:true});
-   await button.click();await dialogOf(p).waitFor();
-   return button;
+  // A floor or a shelf is clicked, and its More menu has the label. -> the More button
+  async function openFloor(p,rack,n){
+   const place=floorOf(p,rack,n);
+   await (await place.locator('.map-srv').count()?place.locator('.map-srv'):place).click();
+   const more=p.locator('.dock .d-more');await more.click();
+   await p.getByRole('menuitem',{name:'Print its shelf label',exact:true}).click();await dialogOf(p).waitFor();
+   return more;
   }
   const fields=async (dialog,i=0)=>{const g=dialog.locator('.shelf-label-edit').nth(i);
    return (await Promise.all(['Project','Owner','Server'].map(n=>g.getByLabel(n,{exact:true}).inputValue()))).map(v=>v||'—');};
 
   // ── LBL-1 a floor's label ──
   await page.reload();await settled(page);
-  await card(page,RACK).locator(`[data-u-slot="${u}"] .equipment-cell[data-item-id="${TRAY}"]`).waitFor();
-  // the tag keeps its place: hidden until the floor is hovered or focused (a mouse), so floors never change height
-  const tag=card(page,RACK).locator(`[data-u-slot="${u}"] [data-floor-label]`);
-  await page.mouse.move(0,0);
-  assert.equal(await tag.evaluate(e=>getComputedStyle(e).opacity),'0','the floor tag is hidden until hover/focus');
-  const heightsBefore=await card(page,RACK).locator('.rack-shelves > [data-u-slot]').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().height)));
-  assert.equal(new Set(heightsBefore).size,1,`floors of ${RACK} are one height (${heightsBefore})`);
+  await floorOf(page,RACK,u).locator('.map-unit',{hasText:PRODUCT}).waitFor();
+  // every floor of the map has one size, whatever stands on it
+  const heights=()=>page.locator('.map-floor').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().height)));
+  const heightsBefore=await heights();
+  assert.ok(heightsBefore.length>=28&&new Set(heightsBefore).size===1,`every floor is one height (${[...new Set(heightsBefore)]})`);
   const opener=await openFloor(page,RACK,u);
   const dialog=dialogOf(page);
   assert.equal(await dialog.getByRole('heading').innerText(),`Shelf label · ${RACK} · Floor ${u}`);
@@ -114,16 +115,16 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   assert.ok(paper.serverWeight>=700&&paper.serverSize>paper.lineSize,`the server line is bold and larger (${paper.serverWeight} ${paper.serverSize} > ${paper.lineSize})`);
   assert.equal(await page.locator('.shelf-print-sheet').evaluate(e=>getComputedStyle(e).display),'none','on screen the sheet is hidden');
   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
-  assert.equal(await opener.evaluate(e=>e===document.activeElement),true,'Escape closes and focus returns to the floor tag');
+  assert.equal(await opener.evaluate(e=>e===document.activeElement),true,'Escape closes and focus returns to the More button');
   assert.equal(await page.evaluate(()=>document.body.classList.contains('shelf-labels-open')),false);
-  const heightsAfter=await card(page,RACK).locator('.rack-shelves > [data-u-slot]').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().height)));
-  assert.deepEqual(heightsAfter,heightsBefore,'the tag does not change floor heights');
+  assert.deepEqual(await heights(),heightsBefore,'the labels do not change floor heights');
   passed.push(`LBL-1 ${RACK} floor ${u}: "${expected.replace(/\n/g,' / ')}", Copy = the exact three lines, edits only in the printout (Undo edits), Print = window.print with only one bordered label on paper (server bold and larger), Escape returns focus, floor heights unchanged`);
 
-  // ── LBL-2 the rack's labels: one per server floor, from its card and its detail ──
-  const rackFloors=await card(page,RACK).evaluate(c=>[...c.querySelectorAll('.rack-shelves > [data-u-slot]')].filter(f=>+f.dataset.uSlot>=1&&+f.dataset.uSlot<=4)
-   .flatMap(f=>{const servers=[...f.querySelectorAll('.server-cell[data-server]')].map(s=>s.dataset.server);return servers.length?servers.map(s=>`${f.dataset.uSlot}:${s}`):f.querySelector('.equipment-cell')?[`${f.dataset.uSlot}:—`]:[];}));
-  await card(page,RACK).getByRole('button',{name:`Shelf labels for ${RACK}`}).click();await dialog.waitFor();
+  // ── LBL-2 the rack's labels: one per server floor, from the rack's details ──
+  const rackFloors=[1,2,3,4].flatMap(n=>{const here=drawn.filter(r=>r.drawn.rack===RACK&&Number(r.drawn.u)===n).map(r=>`${n}:${r.name}`);return here;});
+  assert.ok(rackFloors.includes(`${u}:${OPT}`),JSON.stringify(rackFloors));
+  await page.locator(`section.map-rack[aria-label="${RACK}"] h2 button`).click();
+  await page.locator('.dock[data-dock="rack"]').getByRole('button',{name:'Shelf labels',exact:true}).click();await dialog.waitFor();
   assert.equal(await dialog.getByRole('heading').innerText(),`Shelf labels · ${RACK}`);
   const listed=async()=>dialog.locator('.shelf-label-edit').evaluateAll(els=>els.map(e=>`${e.dataset.labelU}:${e.querySelector('input.shelf-label-server').value||'—'}`));
   assert.deepEqual(await listed(),rackFloors,'one label per server floor of the rack');
@@ -133,16 +134,12 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   const all=await clipboard(page);
   assert.equal(all.split('\n\n').length,rackFloors.length);assert.ok(all.split('\n\n').includes(expected));
   await dialog.getByRole('button',{name:'Close',exact:true}).click();await dialog.waitFor({state:'detached'});
-  await card(page,RACK).locator('.rack-card-name').click();await page.locator('#rack-detail-title').waitFor();
-  await page.locator('.rack-detail-head').getByRole('button',{name:'Shelf labels'}).click();await dialog.waitFor();
-  assert.deepEqual(await listed(),rackFloors,'the rack detail lists the same labels');
-  await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
-  await page.getByRole('button',{name:'All racks'}).click();await settled(page);
-  passed.push(`LBL-2 ${RACK} card and detail "Shelf labels": ${rackFloors.length} labels (${rackFloors.join(', ')}), Copy all = labels separated by a blank line`);
+  passed.push(`LBL-2 ${RACK}'s details, "Shelf labels": ${rackFloors.length} labels (${rackFloors.join(', ')}), Copy all = labels separated by a blank line`);
 
-  // ── LBL-3 the toolbar dialog: All racks covers every rack, and each rack alone ──
-  const racks=await page.locator('.racks-grid > [data-rack-id]').evaluateAll(cs=>cs.map(c=>c.dataset.rackId));
-  await page.locator('button[data-action="shelf-labels"]').click();await dialog.waitFor();
+  // ── LBL-3 the line's menu: All racks covers every rack, and each rack alone ──
+  const racks=await page.locator('section.map-rack').evaluateAll(cs=>cs.map(c=>c.getAttribute('aria-label')));
+  const openAll=async p=>{await p.getByRole('button',{name:'Shelf labels, cooling units and more'}).click();await p.getByRole('menuitem',{name:'Print shelf labels',exact:true}).click();await dialogOf(p).waitFor();};
+  await openAll(page);
   assert.equal(await dialog.getByRole('heading').innerText(),'Shelf labels');
   const select=dialog.getByLabel('Racks');
   assert.equal(await select.inputValue(),'','All racks first');
@@ -164,21 +161,23 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   assert.equal(await page.locator('#root').evaluate(e=>getComputedStyle(e).display),'none');
   await page.emulateMedia({media:null});
   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
-  passed.push(`LBL-3 toolbar "Shelf labels": All racks = ${totalAll} labels over ${allRacks.size} racks (every rack with a server or unit on a floor), each rack alone, Print all = ${totalAll} labels on paper`);
+  passed.push(`LBL-3 the line's "Print shelf labels": All racks = ${totalAll} labels over ${allRacks.size} racks (every rack with a server or unit on a floor), each rack alone, Print all = ${totalAll} labels on paper`);
 
-  // ── LBL-4 a storage shelf: its number is the label button; the product falls back to the model ──
-  const storeButton=await openFloor(page,STORE,4,'shelf');
+  // ── LBL-4 a storage shelf; the product falls back to the model ──
+  await openFloor(page,STORE,4);
   assert.equal(await dialog.getByRole('heading').innerText(),`Shelf label · ${STORE} · Shelf 4`);
   assert.deepEqual(await fields(dialog),[BOX_NAME,'—','—']);
-  assert.equal(await storeButton.innerText(),'4');
   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
-  assert.equal(await card(page,STORE).locator('[data-u-slot="5"] [data-floor-label]').count(),0,'an empty shelf has no label button');
-  passed.push('LBL-4 storage shelf 4: its number opens "Shelf label · Storage shelf · Shelf 4" (project = the unit\'s model, owner and server —); an empty shelf has none');
+  await floorOf(page,STORE,5).click();await page.locator('.dock .d-more').click();
+  await page.getByRole('menuitem',{name:'Copy link'}).waitFor();
+  assert.equal(await page.getByRole('menuitem',{name:'Print its shelf label'}).count(),0,'an empty shelf has no label');
+  await page.keyboard.press('Escape');
+  passed.push('LBL-4 storage shelf 4: its More menu opens "Shelf label · Storage shelf · Shelf 4" (project = the unit\'s model, owner and server —); an empty shelf has none');
 
   // ── LBL-5 a Viewer can open and copy ──
   const vp=await viewer.c.newPage();vp.on('pageerror',e=>errors.push(`viewer: ${e.message}`));
-  await vp.goto(origin+'/?tab=racks');await settled(vp);
-  assert.equal(await vp.locator('[data-floor-add]').count(),0,'a Viewer has no "+"');
+  await vp.goto(origin+'/?tab=lab');await settled(vp);
+  assert.equal(await vp.locator('.map-add').count(),0,'a Viewer has no "+"');
   await openFloor(vp,RACK,u);
   assert.deepEqual(await fields(dialogOf(vp)),[PRODUCT,OWNER,OPT]);
   await dialogOf(vp).getByRole('button',{name:'Copy',exact:true}).click();
@@ -191,40 +190,35 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   await vp.waitForFunction(()=>navigator.clipboard.readText().then(t=>t!=='-'));
   assert.equal(await clipboard(vp),expected,'Copy without the Clipboard API (plain http)');
   assert.equal(await vp.evaluate(()=>document.activeElement?.dataset.action),'copy','focus stays on Copy');
-  // the label's "Open OPT33" opens that server's window; the same click closes the dialog (the window on top, focused)
+  // the label's "Open OPT33" selects that server on the map; the same click closes the dialog
+  await vp.keyboard.press('Escape');await dialogOf(vp).waitFor({state:'detached'});
+  await openAll(vp);
   const openOpt=dialogOf(vp).getByRole('button',{name:`Open ${OPT}`,exact:true});
-  await openOpt.waitFor();
   await openOpt.click();
   await dialogOf(vp).waitFor({state:'detached'});
-  const win=vp.locator('[data-window="server"]');
-  await win.locator('h2.lab-window-name',{hasText:OPT}).waitFor();
-  assert.equal(new URL(vp.url()).searchParams.get('srv'),OPT_ID,"the window of the label's server");
-  await vp.waitForFunction(()=>document.querySelector('[data-window="server"]')?.contains(document.activeElement),null,{timeout:5000});
-  await vp.keyboard.press('Escape');await win.waitFor({state:'detached'});await vp.close();
-  passed.push(`LBL-5 Viewer opens the floor label and copies the same three lines (Clipboard API, and the copy command as on the plain-http lab site); its "Open ${OPT}" closes the dialog and opens ${OPT}'s window (srv=${OPT_ID}, focus in the window)`);
+  await vp.locator('.dock[data-dock="server"] h2',{hasText:OPT}).waitFor();
+  assert.equal(new URL(vp.url()).searchParams.get('srv'),OPT_ID,"the label's server is selected");
+  await vp.close();
+  passed.push(`LBL-5 Viewer opens the floor label and copies the same three lines (Clipboard API, and the copy command as on the plain-http lab site); its "Open ${OPT}" closes the dialog and selects ${OPT} (srv=${OPT_ID})`);
 
-  // ── LBL-6 a 390 px phone: always-visible tags, the dialog fits without page scroll ──
+  // ── LBL-6 a 390 px phone: the dialog fits without page scroll ──
   const phone=await session('viewer',{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const pp=await phone.c.newPage();pp.on('pageerror',e=>errors.push(`phone: ${e.message}`));
-  await pp.goto(origin+'/?tab=racks');await settled(pp);
+  await pp.goto(origin+'/?tab=lab');await settled(pp);
   const fits=async label=>{const m=await pp.evaluate(()=>{const d=document.querySelector('[data-dialog="shelf-labels"]').getBoundingClientRect();
    return {d:{l:d.left,r:d.right,t:d.top,b:d.bottom},w:innerWidth,h:innerHeight,sw:document.documentElement.scrollWidth,y:scrollY};});
    assert.ok(m.d.l>=0&&m.d.r<=m.w&&m.d.t>=0&&m.d.b<=m.h,`${label}: the dialog is inside the 390 px screen (${JSON.stringify(m.d)})`);
    assert.ok(m.sw<=m.w,`${label}: no sideways page scroll (${m.sw})`);
    return m;};
-  await pp.locator('button[data-action="shelf-labels"]').click();await dialogOf(pp).waitFor();
+  await openAll(pp);
   await fits('All racks');
   for(const name of ['Copy all','Print all','Close'])assert.ok(await dialogOf(pp).getByRole('button',{name,exact:true}).isVisible(),`${name} in view`);
   await pp.keyboard.press('Escape');await dialogOf(pp).waitFor({state:'detached'});
-  const rc=card(pp,RACK);
-  if(await rc.getAttribute('data-collapsed')!==null)await rc.getByRole('button',{name:`Show shelves of ${RACK}`}).click();
-  const ptag=rc.locator(`[data-u-slot="${u}"] [data-floor-label]`);await ptag.scrollIntoViewIfNeeded();
-  assert.equal(await ptag.evaluate(e=>getComputedStyle(e).opacity),'1','on touch the floor tag is always visible');
-  await ptag.click();await dialogOf(pp).waitFor();
+  await openFloor(pp,RACK,u);
   await fits('floor label');
   assert.deepEqual(await fields(dialogOf(pp)),[PRODUCT,OWNER,OPT]);
   await pp.keyboard.press('Escape');await phone.c.close();
-  passed.push('LBL-6 390 px phone: All racks and the floor label fit the screen (no page scroll, buttons in view), the floor tag always visible on touch');
+  passed.push('LBL-6 390 px phone: All racks and the floor label fit the screen (no page scroll, buttons in view)');
 
   assert.deepEqual(errors,[],'no page errors');
  }catch(e){

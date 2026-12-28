@@ -429,14 +429,14 @@ async def save_twin_data(payload: dict, response: Response, if_match: str | None
 # Serve built React frontend if it exists
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
-    # The 3D twin is switched off (2026-11-25) unless TWIN_ENABLED=1: its address then opens Racks instead.
+    # The 3D twin is switched off (2026-11-25) unless TWIN_ENABLED=1: its address then opens the Lab page instead.
     if TWIN_DIR.exists() and os.environ.get("TWIN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
         app.mount("/twin", StaticFiles(directory=str(TWIN_DIR), html=True), name="twin")
     else:
         @app.get("/twin", include_in_schema=False)
         @app.get("/twin/{rest:path}", include_in_schema=False)
         async def twin_switched_off(rest: str = ""):
-            return RedirectResponse("/?tab=racks", status_code=307)
+            return RedirectResponse("/?tab=lab", status_code=307)
 
     @app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
     def favicon():

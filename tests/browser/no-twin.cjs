@@ -1,5 +1,6 @@
 // The 3D twin is switched off (twinLinks.js TWIN_ENABLED false; the backend serves /twin only with TWIN_ENABLED=1):
-// no "3D Twin" tab, no "Show in 3D" button on Racks, ?tab=twin opens Racks, and /twin/ answers with Racks.
+// no "3D twin" page in the bar or its menus, no "Show in 3D" on the Lab page, ?tab=twin opens the Lab page, and /twin/
+// answers with it.
 // Isolated local fixture only (tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1, without TWIN_ENABLED).
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
@@ -18,23 +19,36 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9741';
     assert.equal((await (await c.request.get(origin + '/api/version')).json()).version, 'LOCAL PREVIEW - TEST DATA', 'Refuse any real lab environment');
     const page = await c.newPage();
     page.on('pageerror', e => errors.push(e.message));
-    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    const lab = page.locator('.lab[data-view] [data-floor]').first();
+    const words = () => page.locator('body').innerText();
 
-    await page.goto(origin + '/?tab=racks');
-    await page.locator('.racks-toolbar').first().waitFor({ timeout: 30000 });
-    assert.equal(await nav.getByRole('button', { name: '3D Twin', exact: true }).count(), 0, 'no 3D Twin tab');
-    assert.equal(await page.locator('.show-3d, [aria-label^="Show "][aria-label$=" in 3D"]').count(), 0, 'no Show in 3D button on Racks');
-    checks.push('no 3D Twin tab and no Show in 3D on Racks');
+    // the bar, its menus, and the More menu of a server and of a rack
+    await page.goto(origin + '/?tab=lab&srv=opt11');
+    await lab.waitFor({ timeout: 30000 });
+    await page.locator('.dock[data-dock="server"]').waitFor();
+    for (const open of [
+      () => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Equipment' }),
+      () => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Admin' }),
+      () => page.locator('.dock .d-more'),
+      () => page.locator('.map-rack h2 button').first(),
+      () => page.locator('.dock[data-dock="rack"] .d-more'),
+    ]) {
+      await open().click();
+      assert.doesNotMatch(await words(), /\b3D\b/i, 'nothing on the page or in its menus leads to the 3D twin');
+      if (await page.locator('.k-pop').count()) await page.keyboard.press('Escape');
+    }
+    checks.push('no 3D twin in the bar, its menus, and the menus of a server and a rack');
 
     await page.goto(origin + '/?tab=twin&select=rack%3ARack-03');
-    await page.locator('.racks-toolbar').first().waitFor({ timeout: 30000 });
+    await lab.waitFor({ timeout: 30000 });
+    assert.equal(new URL(page.url()).searchParams.get('tab'), 'lab');
     assert.equal(await page.locator('iframe[title="3D Digital Twin"]').count(), 0, 'the twin frame never loads');
-    checks.push('?tab=twin opens Racks, no 3D frame');
+    checks.push('?tab=twin opens the Lab page, no 3D frame');
 
     const r = await c.request.get(origin + '/twin/index.html', { maxRedirects: 0 });
     assert.equal(r.status(), 307, `/twin/ redirects (got ${r.status()})`);
-    assert.equal(r.headers()['location'], '/?tab=racks');
-    checks.push('/twin/ redirects to Racks');
+    assert.equal(r.headers()['location'], '/?tab=lab');
+    checks.push('/twin/ redirects to the Lab page');
 
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ ok: true, checks }, null, 2));

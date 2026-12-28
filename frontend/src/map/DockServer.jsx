@@ -33,7 +33,7 @@ function useSettled(value, ms = 300) {
   return settled;
 }
 
-export default function DockServer({ server, map, lab, phone, folded, remoteInstall, onSelect, onMove, placeName }) {
+export default function DockServer({ server, map, lab, phone, folded, remoteInstall, onSelect, onMove, onLabels, placeName }) {
   const { record, key } = server;
   const { can, data } = lab;
   const act = useServerAct(record, key);
@@ -53,7 +53,7 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
 
   const place = !server.rack ? "Not on a rack" : server.floor ? placeName(server.rack, server.floor) : `${server.rack}, no floor`;
   const ctx = { server, record, map, lab, act, can, data, phone, onSelect, floor };
-  const rail = <Rail {...ctx} onMove={onMove} remoteInstall={remoteInstall} brief={!folded && !phone}/>;
+  const rail = <Rail {...ctx} onMove={onMove} onLabels={onLabels} remoteInstall={remoteInstall} brief={!folded && !phone}/>;
   const dialogs = <ServerDialogs id={key} record={record} can={can} act={act}/>;
   if (folded) return <>
     <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span></h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
@@ -84,7 +84,7 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
 const Status = ({ server }) => <p className={{ bad: "k-bad", warn: "k-warn" }[server.status.tone]}>{server.status.detail}</p>;
 
 // ── the main actions ── (brief: the columns beside it show their own buttons, so More leaves those out)
-function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMove }) {
+function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMove, onLabels }) {
   const copyLink = useCopyLink();
   const powerRef = useRef(null);
   const pending = act.power.pending, items = powerItems(act.power.group);
@@ -110,6 +110,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
       { id: "details", label: "All details", icon: "server", href: windowHref(window.location.href, { kind: "server", id: server.key, sec: "full" }), onSelect: () => open("full") },
       !brief && { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
       TWIN_ENABLED && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d() },
+      server.floor && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: server.rack, u: server.floor }) },
       { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`srv=${encodeURIComponent(server.key)}`, server.name) },
       can.operate && "-",
       can.operate && { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.admin, note: can.admin ? undefined : "Needs the Admin role", onSelect: () => act.openDelete([{ kind: "server", id: server.key }], { onDone: () => lab.close() }) },
