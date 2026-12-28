@@ -9,17 +9,11 @@
 // Props: { rack?: string, u?: number, onClose(), onAdded?({ key, name, rack, u }) }   z-[60], data-dialog="add-server"
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { saveLayout } from "../api/layout.js";
 import useDialogFocus from "../components/racks/useDialogFocus.js";
 import { placeWord } from "../components/racks/floors.js";
 import { useLabData } from "../window/labWindowContext.js";
-import { windowKey } from "./serverKey.js";
-import { addFloors, addKvmPorts, addOutlets, addRacks, dcimId, defaultFloor, defaultKvm, defaultOutlet, labelsWith,
-  nameProblem, outletText, withPin, withoutPin } from "./addServerModel.js";
-
-const saveError = (e, device) => (e?.status === 409
-  ? `The port names of ${device} were changed in another session. The lists now show the latest; check them and save again.`
-  : e?.detail || e?.message || "The change was not saved.");
+import { addFloors, addKvmPorts, addOutlets, addRacks, defaultFloor, defaultKvm, defaultOutlet, nameProblem, outletText } from "./addServerModel.js";
+import { saveNewServer } from "./addServerSave.js";
 
 export default function AddServerDialog({ rack: askedRack = null, u: askedU = null, onClose, onAdded = null }) {
   const { data, act, can } = useLabData("servers");
@@ -73,43 +67,20 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
     e?.preventDefault();
     setTouched(true);
     if (busyRef.current || !ready) return;
-    const chosen = outlets.find(o => o.value === outlet);
-    const pdu = devices.find(d => d.id === chosen?.pduId);
-    if (!chosen || !pdu) return;
-    const serverName = name.trim();
-    const key = windowKey(serverName);
-    const id = dcimId(serverName);
+    const chosen = outlets.find(o => o.value === outlet), port = ports.find(p => p.value === kvm) || null;
+    if (!chosen) return;
     const where = `${rack} · ${word} ${floor}`;
     busyRef.current = true; setBusy(true); setError("");
-    let pinned = false;
-    try {
-      // 1. The floor first: once the outlet names it, the server is drawn there and no other server moves.
-      await act.during(() => saveLayout("/api/rack-slots", doc => withPin(doc, rack, id, floor)));
-      pinned = true;
-      // 2. The outlet's label, as Racks' "+ OPT" wrote it.
-      await act.during(() => act.app.saveLabels(pdu.id, labelsWith(pdu, chosen.outlet, serverName), pdu.labels_revision));
-    } catch (err) {
-      if (pinned) await saveLayout("/api/rack-slots", doc => withoutPin(doc, rack, id, floor)).catch(() => {});
-      busyRef.current = false; setBusy(false);
-      setError(pinned ? `Nothing was added: ${saveError(err, pdu.name || pdu.id)}` : `Nothing was added: ${saveError(err, "rack layout")}`);
-      return;
-    }
-    // 3. The KVM port (optional). The server exists now; a refusal here is reported and can be fixed in its window.
-    let kvmError = "";
-    const port = ports.find(p => p.value === kvm);
-    const kvmDevice = port ? devices.find(d => d.id === port.kvmId) : null;
-    if (port && kvmDevice) {
-      try { await act.during(() => act.app.saveLabels(kvmDevice.id, labelsWith(kvmDevice, port.port, serverName), kvmDevice.labels_revision)); }
-      catch (err) { kvmError = saveError(err, kvmDevice.name || kvmDevice.id); }
-    }
-    await act.reload(["devices", "layout"]).catch(() => {});
+    let added;
+    try { added = await saveNewServer({ act, devices, rack, floor, outlet: chosen, port, name }); }
+    catch (err) { busyRef.current = false; setBusy(false); setError(err.message || String(err)); return; }
     busyRef.current = false;
-    act.toast(kvmError ? `Added ${serverName} on ${where}, but its KVM port was not saved: ${kvmError} Choose it in the server window (More › Choose ports…).`
-      : `Added ${serverName} on ${where} (${chosen.pduName} · outlet ${chosen.outlet}${port ? `, ${port.kvmName} · port ${port.port}` : ""}).`,
-      { tone: kvmError ? "error" : "ok" });
-    onAdded?.({ key, name: serverName, rack, u: floor });
+    act.toast(added.notSaved.length ? `Added ${added.name} on ${where}, but ${added.notSaved.join(" Also, ")}`
+      : `Added ${added.name} on ${where} (${chosen.pduName} · outlet ${chosen.outlet}${port ? `, ${port.kvmName} · port ${port.port}` : ""}).`,
+      { tone: added.notSaved.length ? "error" : "ok" });
+    onAdded?.({ key: added.key, name: added.name, rack, u: floor });
     onClose?.();
-    if (key) act.openServer(key);
+    if (added.key) act.openServer(added.key);
   }
 
   function openExisting(key) {

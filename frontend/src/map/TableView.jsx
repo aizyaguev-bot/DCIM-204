@@ -1,0 +1,74 @@
+// The Lab page's table: the same servers as the map, one line each, with the sums of every rack. A click on a line
+// selects it (its details are in the band below, as on the map); a click on a heading sorts by it.
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import SshButton from "../components/SshButton.jsx";
+import { cx, Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
+import { kw, many, whyFound, wattsText } from "./mapModel.js";
+import { columnsFor, consoleShort, groupRows, placeText } from "./tableModel.js";
+import "./table.css";
+
+export default function TableView({ map, lab, thing, rows, filtered, phone, onSelect }) {
+  const { can, act } = lab;
+  const [sort, setSort] = useState({ key: "", dir: 1 });
+  const [folded, setFolded] = useState(() => new Set());
+  const root = useRef(null);
+  const columns = columnsFor(can.operate);
+  const groups = useMemo(() => groupRows(rows, sort), [rows, sort]);
+  const max = useMemo(() => Math.max(1, ...map.servers.map(s => s.power.watts || 0)), [map]);
+  const selected = thing.kind === "server" ? thing.server.key : null;
+  useEffect(() => { if (selected) root.current?.querySelector(`[data-row="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" }); }, [selected]);
+  const flip = key => setSort(old => (old.key !== key ? { key, dir: key === "power" ? -1 : 1 } : old.dir === (key === "power" ? -1 : 1) ? { key, dir: -old.dir } : { key: "", dir: 1 }));
+  const fold = key => setFolded(old => { const next = new Set(old); if (!next.delete(key)) next.add(key); return next; });
+  const pick = s => onSelect({ kind: "server", id: s.key });
+  // The arrows walk the lines from the selected one; the page's own keys do the rest (Enter opens the console).
+  const onKeyDown = e => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const lines = [...root.current.querySelectorAll("[data-row]")], i = lines.findIndex(el => el.contains(document.activeElement));
+    const next = lines[Math.max(0, Math.min(lines.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    if (next) { e.preventDefault(); next.querySelector("[data-focus]").focus(); }
+  };
+  if (!rows.length) return <section className="lab-table is-empty" aria-label="Table of the servers"><p className="k-empty">{filtered ? "No server matches." : "No servers yet."}</p></section>;
+  if (phone) return <section className="lab-table" ref={root} aria-label="List of the servers">
+    {groups.map(g => <Fragment key={g.key}>
+      {g.title && <h2 className="tb-gh">{g.title}<span>{many(g.rows.length, "server")}, {kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</span></h2>}
+      <ul>{g.rows.map(s => <li key={s.key} data-row={s.key}><button type="button" data-focus="" data-tone={s.problem ? s.status.tone : undefined} aria-pressed={selected === s.key} onClick={() => pick(s)}>
+        <span><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name><em>{wattsText(s)}</em></span>
+        <span><span className="k-cut" dir="auto">{[s.owner || "No owner", sort.key ? placeText(s) : s.floor ? `floor ${s.floor}` : ""].filter(Boolean).join(", ")}</span><em>{s.status.word}</em></span></button></li>)}</ul>
+    </Fragment>)}
+  </section>;
+  return <section className="lab-table" ref={root} aria-label="Table of the servers" onKeyDown={onKeyDown}>
+    <table className="tb" data-operate={can.operate ? "" : undefined}>
+      <colgroup>{columns.map(c => <col key={c.key} data-c={c.key}/>)}<col data-c="do"/></colgroup>
+      <thead><tr>{columns.map(c => <th key={c.key} scope="col" data-c={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}>
+        <button type="button" onClick={() => flip(c.key)}>{c.label}{sort.key === c.key && <Icon name={sort.dir === 1 ? "up" : "down"} size={13}/>}</button></th>)}
+        <th><span className="k-sr">Actions</span></th></tr></thead>
+      {groups.map(g => <tbody key={g.key}>
+        {g.title && <tr className="tb-g"><th scope="rowgroup" colSpan={4}>
+          <button type="button" aria-expanded={!folded.has(g.key)} onClick={() => fold(g.key)}><Icon name="down" size={14}/><b>{g.title}</b>{many(g.rows.length, "server")}{g.problems > 0 && <span className="k-bad">{g.problems} to look at</span>}</button></th>
+          <td className="tb-n" title={g.missing ? `${many(g.missing, "server")} gave no reading` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - 4}/></tr>}
+        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} max={max} can={can} act={act} onPick={() => pick(s)}/>)}
+      </tbody>)}
+    </table>
+  </section>;
+}
+
+function Line({ server: s, selected, max, can, act, onPick }) {
+  const unit = s.units[0], port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone);
+  return <tr data-row={s.key} data-tone={bad ? s.status.tone : undefined} aria-selected={selected} onClick={e => { if (!e.target.closest("[data-own]")) onPick(); }}>
+    <th scope="row"><button type="button" data-focus="" onClick={e => { e.stopPropagation(); onPick(); }}><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name></button></th>
+    <td title={whyFound(s).text} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>
+    <td dir="auto" title={s.owner || undefined}>{s.owner || <span className="k-dim">No owner</span>}</td>
+    <td>{placeText(s) || <span className="k-dim">Not on a rack</span>}</td>
+    <td className="tb-n"><span className="tb-bar">{s.power.watts > 0 && <i style={{ width: `${(s.power.watts / max) * 100}%` }}/>}</span><span className={s.power.state === "on" && s.power.watts != null ? undefined : "k-dim"}>{wattsText(s)}</span></td>
+    <td title={s.feeds.map(f => `${f.pduName} outlet ${f.n}`).join(", ")}>{s.feeds.length ? s.feeds.map(f => f.n).join(", ") : <span className="k-dim">–</span>}</td>
+    <td title={s.ports.map(p => `${p.kvmName} port ${p.n}`).join(", ")}>{consoleShort(s) || <span className="k-dim">–</span>}{port?.inUse && <span className="k-warn"> in use</span>}</td>
+    <td title={s.switchPort || undefined}>{s.switchPort || <span className="k-dim">–</span>}</td>
+    {can.operate && <td className="k-mono" title={s.address || undefined}>{s.address || <span className="k-dim">–</span>}</td>}
+    <td dir="auto" title={s.units.map(u => u.name).join(", ") || undefined}>{unit ? <>{unit.name}{s.units.length > 1 && <span className="k-dim"> +{s.units.length - 1}</span>}</> : <span className="k-dim">–</span>}</td>
+    <td className="k-mono" title={unit?.pn || undefined}>{unit?.pn || <span className="k-dim">–</span>}</td>
+    <td className="k-mono" title={unit?.sn || undefined}>{unit?.sn || <span className="k-dim">–</span>}</td>
+    <td className="tb-do" data-own="">{can.operate && <div>
+      {port && <IconBtn size="xs" kind="quiet" icon="console" label={`Console of ${s.name}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}/>}
+      <SshButton name={s.name} look="k" className="xs quiet"/></div>}</td>
+  </tr>;
+}

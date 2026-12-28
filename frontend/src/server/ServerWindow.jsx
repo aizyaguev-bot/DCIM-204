@@ -2,23 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLabWindow } from "../window/labWindowContext.js";
 import WindowShell, { WindowSection } from "../window/WindowShell.jsx";
 import { kvmPortText, outletText } from "../window/format.js";
-import { serverRef } from "../twinLinks.js";
 import { windowKey } from "./serverKey.js";
 import { placeText } from "./serverRecord.js";
 import { useServerRecord } from "./useServerRecord.js";
+import { PACKAGES, ServerDialogs, useServerAct } from "./serverParts.jsx";
 import HeaderTools from "./HeaderTools.jsx";
-import PlaceActions from "./PlaceActions.jsx";
-import RenameAction from "./RenameAction.jsx";
-import PowerAction from "./PowerAction.jsx";
 import RemoveAction from "./RemoveAction.jsx";
 import PlaceBlock from "./sections/PlaceBlock.jsx";
 import OwnerNetworkBlock from "./sections/OwnerNetworkBlock.jsx";
 import PowerBlock from "./sections/PowerBlock.jsx";
 import UnitsSection from "./sections/UnitsSection.jsx";
 import ActivitySection from "./sections/ActivitySection.jsx";
-
-// The packages that put actions into the window (window/CONTRACT.md). Their order is the order in the bar and in More.
-const PACKAGES = [PlaceActions, RenameAction, PowerAction, RemoveAction];
 
 // The header's state word and LED: removed, the PDU feeds, else the ping monitor.
 function serverState(record) {
@@ -75,21 +69,7 @@ export default function ServerWindow({ target, onClose }) {
   const seen = useRef({ found: false, monitorId: null });
   if (key && !record.loading && !record.missing) seen.current = { found: true, monitorId: record.monitor?.id || seen.current.monitorId };
 
-  const act = useMemo(() => {
-    const base = lab.act;
-    return {
-      ...base,
-      openMove: ({ mode = "move", swapWith = null, moveTo = null, fixed = null } = {}) => base.openDialog("move", { key, mode, swapWith, moveTo, fixed }),
-      openPorts: () => base.openDialog("ports", { key }),
-      openClear: () => base.openDialog("clear", { key }),
-      rekey: newKey => lab.openServer(newKey, { replace: true }),
-      showResult: result => base.showResult(key, result),
-      power: { group: record.powerGroup, pending: base.power.pending(key), request: (action, opener, opts) => base.power.request(record.name, action, opener, opts) },
-      openConsole: kvmPort => base.app.openConsole(kvmPort.device_id, Number(kvmPort.port)),
-      showIn3d: ref => base.goTo("twin", { ref: ref || serverRef(record.dcim_ids[0] ?? record.name) }),
-      showOnRacks: rack => base.showOnRacks(rack || record.drawn?.rack || record.rack),
-    };
-  }, [lab.act, lab.openServer, key, record.powerGroup, record.name, record.dcim_ids, record.drawn, record.rack]);
+  const act = useServerAct(record, key);
 
   // sec=move (the twin's Move… of a live server) and sec=delete open their dialog once, prefilled. Never applied.
   const opened = useRef(false);
@@ -119,7 +99,6 @@ export default function ServerWindow({ target, onClose }) {
     record.project ? `Project: ${record.project}` : null,
   ];
   const more = PACKAGES.flatMap(p => (typeof p.more === "function" ? p.more(ctx) || [] : []));
-  const dialog = lab.dialog && lab.dialog.key === key ? lab.dialog : null;
   const last = lab.lastChange(key);
   return <WindowShell kind="server" name={record.name} state={serverState(record)} badges={serverBadges(record)} onClose={onClose}
     tools={<HeaderTools {...ctx}/>} facts={facts} can={can} busyRef={busyRef}
@@ -144,7 +123,6 @@ export default function ServerWindow({ target, onClose }) {
     <WindowSection title="Activity" id="activity" collapsible defaultOpen={target.sec === "activity"}>
       <ActivitySection {...ctx}/>
     </WindowSection>
-    {dialog && PACKAGES.map((p, i) => (p.Dialogs && (p.dialogTypes || []).includes(dialog.type)
-      ? <p.Dialogs key={i} dialog={dialog} {...ctx} close={lab.closeDialog}/> : null))}
+    <ServerDialogs id={key} {...ctx}/>
   </WindowShell>;
 }

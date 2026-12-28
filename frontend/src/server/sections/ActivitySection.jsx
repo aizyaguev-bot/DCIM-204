@@ -9,10 +9,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLabWindow } from "../../window/labWindowContext.js";
 import { formatTime } from "../../window/format.js";
-import { useLiveReload } from "../../api/useLiveReload.js";
 import MonitorDetails, { monitorRequest } from "../../components/monitoring/MonitorDetails.jsx";
 import TargetSettings from "../../components/monitoring/TargetSettings.jsx";
 import { ELSEWHERE_NOTE, buildTimeline, defaultMonitorHost } from "../serverHistory.js";
+import { useIncidents } from "../useIncidents.js";
 import "../server-ops.css";
 
 // More › Monitor settings (PowerAction): open the Activity block and bring its monitor into view, focused on the
@@ -58,25 +58,6 @@ function AddMonitor({ record, act, reload }) {
     <button type="submit" className="lab-window-btn" data-tone="accent" disabled={busy || !host.trim()}>{busy ? "Adding…" : "Monitor this server"}</button>
     {error && <p role="alert" className="srv-error">{error}</p>}
   </form>;
-}
-
-// The incidents of one monitor: read on mount and when the change feed reports a monitoring change.
-function useIncidents(targetId) {
-  const [state, setState] = useState({ rows: [], error: "", loaded: false });
-  const seq = useRef(0);
-  const load = useCallback(async () => {
-    if (!targetId) { setState({ rows: [], error: "", loaded: true }); return; }
-    const turn = ++seq.current;
-    try {
-      const rows = await monitorRequest(`/incidents?target_id=${encodeURIComponent(targetId)}&limit=100`);
-      if (turn === seq.current) setState({ rows: Array.isArray(rows) ? rows : [], error: "", loaded: true });
-    } catch (e) {
-      if (turn === seq.current) setState(s => ({ ...s, error: e.message, loaded: true }));
-    }
-  }, [targetId]);
-  useEffect(() => { load(); }, [load]);
-  useLiveReload(["monitoring"], load);
-  return state;
 }
 
 export default function ActivitySection({ record, can, act }) {

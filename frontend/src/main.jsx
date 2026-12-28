@@ -5,6 +5,8 @@ import { ConfirmProvider } from "./components/ConfirmDialog.jsx";
 import { lazyPart } from "./components/LazyPart.jsx";
 // The pages' stylesheets, in the order the single bundle had them (all before index.css), so the first stylesheet is
 // unchanged. Left to the lazy pages, each would be appended after Tailwind's utilities and override them.
+import "./ui/kit.css";
+import "./shell/shell.css";
 import "./units/units.css";
 import "./lab/manage.css";
 import "./server/server-ops.css";

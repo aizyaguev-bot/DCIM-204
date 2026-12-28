@@ -1,0 +1,59 @@
+// The table view of the Lab page: its columns, their order and its lines. Pure (no React, no DOM): the page, the CSV
+// export and the tests read it. The rows are the map's own servers (mapModel.js), so the two views never disagree.
+import { sumKnown } from "../power.js";
+import { shortKvm, wattsText } from "./mapModel.js";
+
+const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "up"];
+
+export const placeText = s => (!s.rack ? "" : s.floor ? `${s.rack}, floor ${s.floor}` : s.rack);
+export const outletText = s => s.feeds.map(f => `${f.pduName} outlet ${f.n}`).join(", ");
+export const portText = s => s.ports.map(p => `${p.kvmName} port ${p.n}`).join(", ");
+const unitOf = s => s.units[0] || null;
+
+// key, label; sort: the value the column is ordered by ("" and null go last in both directions); csv: what the file says.
+export const COLUMNS = [
+  { key: "name", label: "Server", sort: s => s.name, csv: s => s.name },
+  { key: "status", label: "Status", sort: s => STATUS_ORDER.indexOf(s.status.key), csv: s => s.status.word },
+  { key: "owner", label: "Owner", sort: s => s.owner, csv: s => s.owner },
+  { key: "place", label: "Place", sort: s => placeText(s), csv: s => placeText(s) },
+  { key: "power", label: "Power", num: true, sort: s => s.power.watts, csv: s => (s.power.state === "on" && s.power.watts != null ? String(s.power.watts) : wattsText(s)) },
+  { key: "outlet", label: "Outlet", sort: outletText, csv: outletText },
+  { key: "console", label: "Console", sort: portText, csv: portText },
+  { key: "switch", label: "Switch", sort: s => s.switchPort, csv: s => s.switchPort },
+  { key: "address", label: "Address", operate: true, sort: s => s.address, csv: s => s.address },
+  { key: "unit", label: "Unit", sort: s => unitOf(s)?.name || "", csv: s => s.units.map(u => u.name).join("; ") },
+  { key: "pn", label: "P/N", sort: s => unitOf(s)?.pn || "", csv: s => s.units.map(u => u.pn || "-").join("; ") },
+  { key: "sn", label: "S/N", sort: s => unitOf(s)?.sn || "", csv: s => s.units.map(u => u.sn || "-").join("; ") },
+];
+export const columnsFor = operate => COLUMNS.filter(c => operate || !c.operate);
+
+// sort: { key, dir: 1 | -1 }. Equal values keep the lab's own order (rack, then floor).
+export function sortRows(rows, sort) {
+  const column = COLUMNS.find(c => c.key === sort?.key);
+  if (!column) return rows;
+  const dir = sort.dir === -1 ? -1 : 1, none = v => v == null || v === "";
+  return rows.map((row, i) => ({ row, i, v: column.sort(row) })).sort((a, b) => {
+    if (none(a.v) || none(b.v)) return none(a.v) - none(b.v) || a.i - b.i;
+    return dir * (typeof a.v === "number" && typeof b.v === "number" ? a.v - b.v : natural(a.v, b.v)) || a.i - b.i;
+  }).map(x => x.row);
+}
+
+// The lab's order: a group per rack with its sums. In any other order: one group without a heading.
+// watts: the sum of the servers' readings (null when none answered); missing: how many gave no reading.
+export function groupRows(rows, sort) {
+  if (sort?.key) return [{ key: "", title: "", rows: sortRows(rows, sort) }];
+  const groups = new Map();
+  for (const row of rows) {
+    const key = row.rack || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups].map(([key, list]) => ({
+    key: key || "none", title: key || "Not on a rack", rack: key || null, rows: list, watts: sumKnown(list.map(s => s.power.watts)),
+    missing: list.filter(s => s.power.state === "unknown").length, problems: list.filter(s => s.problem).length,
+  }));
+}
+
+export const consoleShort = s => (s.ports.length ? `${shortKvm(s.ports[0].kvmName)} port ${s.ports[0].n}` : "");
+export const csvTable = (rows, operate) => { const columns = columnsFor(operate); return [columns.map(c => (c.key === "power" ? "Power (W)" : c.label)), ...rows.map(s => columns.map(c => c.csv(s) || ""))]; };

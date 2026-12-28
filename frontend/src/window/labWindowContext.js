@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect } from "react";
 const noop = () => {};
 const EMPTY = Object.freeze({});
 export const LabWindowContext = createContext({
-  open: noop, openServer: noop, close: noop, current: null, index: null, twin: null, servers: [], data: EMPTY,
+  open: noop, openServer: noop, close: noop, current: null, docked: false, index: null, twin: null, servers: [], data: EMPTY,
   ready: false, errors: EMPTY, reload: async () => {}, act: EMPTY, can: { operate: false, admin: false }, want: () => noop,
   lastChange: () => null, dismissLastChange: noop, dialog: null, closeDialog: noop, mounted: false,
   // v3 shelves (CONTRACT.md §11): the add-server dialog the provider shows (act.openAddServer is the same function).

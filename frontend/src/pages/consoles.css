@@ -1,0 +1,6 @@
+/* Consoles (pages/ConsolesPage.jsx): prefix cs-. */
+.cs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); align-items: start; gap: 14px; }
+.cs-grid header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; } .cs-grid h2 { font-size: 15px; font-weight: 700; color: var(--ink); } .cs-grid header > span { color: var(--ink-3); } .cs-grid header > b { margin-left: auto; }
+.cs-grid li { display: flex; align-items: center; gap: 10px; height: 34px; border-top: 1px solid var(--line); } .cs-grid i { width: 18px; font-style: normal; color: var(--ink-3); text-align: right; } .cs-grid li b { flex: 0 1 180px; font-weight: 700; color: var(--ink); } .cs-grid li > span { flex: 1; color: var(--ink-3); } .cs-grid em { font-style: normal; }
+.cs-grid li[data-free] b { font-weight: 400; color: var(--ink-3); }
+@media (max-width: 1000px) { .cs-grid { grid-template-columns: minmax(0, 1fr); } .cs-grid li { height: 48px; } }

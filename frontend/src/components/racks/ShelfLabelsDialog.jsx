@@ -4,6 +4,7 @@ import useDialogFocus from "./useDialogFocus.js";
 import { LABEL_NONE, labelLines, labelsText, labelWhere, withEdits } from "../../shelfLabels.js";
 import { useLabData } from "../../window/labWindowContext.js";
 import { windowKey } from "../../server/serverKey.js";
+import { copyText } from "../../ui/copyText.js";
 
 // Shelf labels: the three-line labels (project, owner, server) of one floor, of one rack, or of every rack (with a rack
 // choice), each one editable for this printout only (nothing is saved), with Copy and Print. Print prints only the
@@ -13,25 +14,6 @@ import { windowKey } from "../../server/serverKey.js";
 // opens its window ("Open <server>"; the same click closes the dialog, so the window is on top and gets the focus).
 
 const FIELDS = [["project", "Project", "project:"], ["owner", "Owner", "owner:"], ["server", "Server", ""]];
-
-// Copies text to the clipboard: the Clipboard API where the page may use it (https, localhost), else a hidden textarea
-// in the dialog and the copy command (the lab site is plain http). true when it worked.
-async function copyText(text, host) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
-  } catch { /* falls back below */ }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.setAttribute("aria-hidden", "true");
-  area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
-  (host || document.body).appendChild(area);
-  area.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch { ok = false; }
-  area.remove();
-  return ok;
-}
 
 // "Open <server>" under a label: that server's window, for a server the lab knows (as ServerLink: windowKey in the
 // provider's server list), else nothing. One click closes the dialog and opens the window in the same update. (A

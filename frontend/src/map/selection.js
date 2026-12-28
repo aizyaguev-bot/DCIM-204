@@ -1,0 +1,56 @@
+// What is selected on the Lab page, from the address's window target, and the way back: a floor's target. Pure.
+import { parseFloorKey } from "./mapModel.js";
+
+const NOTHING = { kind: "", id: "" };
+
+// { kind: "server", id, server, floor? } | { kind: "pdu" | "kvm", id, device, n } | { kind: "free", id, floor } |
+// { kind: "shelf", id, floor } (a storage shelf, or a floor that holds only units) | { kind: "rack", id, rack } |
+// { kind: "missing", id, what } (the address names something that is not here) | { kind: "" }
+export function selectedThing(map, target) {
+  if (!target || !map.ready) return NOTHING;
+  if (target.kind === "server") {
+    const server = map.byKey.get(target.id);
+    return server ? { kind: "server", id: `server:${server.key}`, server } : { kind: "missing", id: `server:${target.id}`, what: "server", name: target.id };
+  }
+  if (target.kind === "dev") {
+    const pdu = map.pduById.get(target.id), kvm = map.kvmById.get(target.id);
+    if (pdu) return { kind: "pdu", id: `dev:${pdu.id}`, device: pdu, n: target.port || 0 };
+    if (kvm) return { kind: "kvm", id: `dev:${kvm.id}`, device: kvm, n: target.port || 0 };
+    return { kind: "missing", id: `dev:${target.id}`, what: "device", name: target.id };
+  }
+  if (target.kind === "rack") {
+    const rack = [...map.racks, ...map.storages].find(r => r.name === target.id);
+    return rack ? { kind: "rack", id: `rack:${rack.name}`, rack } : { kind: "missing", id: `rack:${target.id}`, what: "rack", name: target.id };
+  }
+  if (target.kind === "floor") {
+    const floor = floorAt(map, target.id);
+    if (!floor) return { kind: "missing", id: `floor:${target.id}`, what: "floor", name: target.id };
+    if (floor.server) return { kind: "server", id: `server:${floor.server.key}`, server: floor.server, floor };
+    return { kind: map.storages.some(s => s.name === floor.rack) ? "shelf" : "free", id: `floor:${floor.key}`, floor };
+  }
+  return NOTHING;
+}
+
+export function floorAt(map, key) {
+  const at = parseFloorKey(key);
+  const place = at && [...map.racks, ...map.storages].find(r => r.name === at.rack);
+  return place?.floors[at.n - 1] || null;
+}
+
+export const floorTarget = floor => ({ kind: "floor", id: floor.key });
+export const targetOf = floor => (floor.server ? { kind: "server", id: floor.server.key } : floorTarget(floor));
+export const floorOf = (map, server) => (server?.floor ? floorAt(map, `${server.rack}.${server.floor}`) : null);
+
+// The next floor from the selected one, a column or a row away: the racks, then the storage shelves (four of them beside
+// each floor). Without a selection: the first floor.
+export function stepFloor(map, thing, dx, dy) {
+  const columns = [...map.racks, ...map.storages];
+  if (!columns.length) return null;
+  const from = thing.floor || floorOf(map, thing.server);
+  const c = from ? columns.findIndex(r => r.name === from.rack) : -1;
+  if (c < 0) return columns[0].floors[0];
+  const next = Math.max(0, Math.min(columns.length - 1, c + dx));
+  let row = from.n - 1;
+  if (next !== c) row = Math.round(((row + .5) / columns[c].floors.length) * columns[next].floors.length - .5);
+  return columns[next].floors[Math.max(0, Math.min(columns[next].floors.length - 1, row + dy))];
+}

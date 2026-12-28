@@ -21,7 +21,7 @@ import TwinItemWindow from "../lab/TwinItemWindow.jsx";
 import DeleteDialog from "../lab/DeleteDialog.jsx";
 import AddServerDialog from "../server/lazyAddServerDialog.js";
 import { LabWindowContext, useLabData, useLabWindow, useServerWindow } from "./labWindowContext.js";
-import { ADD_SERVER_KIND, addServerSearch, addServerTarget, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
+import { ADD_SERVER_KIND, addServerSearch, addServerTarget, isDocked, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
   windowTarget } from "./windowUrl.js";
 import "./window.css";
 
@@ -61,7 +61,9 @@ const withoutConsole = state => { const { kvmConsole, labWindow, ...rest } = sta
 //              openConsole(deviceId, port), deleteDevice(id), switchFeeds(targets, action, opts), refresh() }
 //   apiRef   App's handle: apiRef.current = { open, openServer, close, current }
 //   onWindowChange(target | null)   App's assistant context
-export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kvmStatuses = {}, maintenance = null, app = {}, apiRef = null, onWindowChange = null }) {
+//   dock     the Lab page is shown: a server, a PDU or KVM, a rack and a floor are its selection (the details band shows
+//            them, windowUrl.js isDocked), not a window over the page. value.docked says so for the open target.
+export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kvmStatuses = {}, maintenance = null, app = {}, apiRef = null, onWindowChange = null, dock = false }) {
   const { canOperate, canAdmin } = useAccounts();
   const removed = useRemovedServers();
   const directory = useEngineers();
@@ -78,8 +80,10 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const seq = useRef(0);
   const lastSearch = useRef(window.location.search);
   const openAddServerRef = useRef(null);       // act.openAddServer, for open() (declared below)
+  const dockRef = useRef(dock);
+  dockRef.current = dock;
   const adopt = useCallback(next => {
-    setCurrent(prev => (prev && next && sameWindow(prev, next) && prev.sec === next.sec ? prev : next));
+    setCurrent(prev => (prev && next && sameWindow(prev, next) && prev.sec === next.sec && prev.port === next.port ? prev : next));
   }, []);
   const sync = useCallback(() => {
     const legacy = legacyViewTarget(window.history.state);
@@ -102,8 +106,11 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const open = useCallback((target, { replace = false } = {}) => {
     // The twin's "Add server here" ({ kind: "add-server", rack, shelf }, twinOpenRequest) is the add-server dialog.
     if (target?.kind === ADD_SERVER_KIND) { openAddServerRef.current?.(target); return; }
-    const clean = windowTarget(target?.kind, target?.id, target?.sec);
+    const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port);
     if (!clean) return;
+    // On the Lab page the first selection is a history step and the next ones replace it, so Back clears the selection
+    // (or leaves the page) instead of walking through every server that was looked at.
+    if (dockRef.current && isDocked(clean) && isDocked(currentRef.current)) replace = true;
     const full = { ...clean, ...(target.moveTo ? { moveTo: target.moveTo } : {}), ...(target.swapWith ? { swapWith: target.swapWith } : {}) };
     const href = windowHref(window.location.href, clean);
     const state = withoutConsole(window.history.state);
@@ -124,18 +131,20 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const openServer = useCallback((key, { sec, moveTo, swapWith, replace } = {}) => open({ kind: "server", id: key, sec, moveTo, swapWith }, { replace }), [open]);
   const close = useCallback(() => {
     const token = window.history.state?.labWindow;
-    if (token && pushed.current.has(token)) { window.history.back(); return; }   // popstate → sync
+    if (token && pushed.current.has(token)) { window.history.back(); return "back"; }   // popstate → sync
     const { labWindow, ...state } = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
     window.history.replaceState(state, "", windowHref(window.location.href, null));
     lastSearch.current = window.location.search;
     setCurrent(null);
+    return "replaced";
   }, []);
-  // Show on Racks keeps the window: the Racks tab with ?rack= and the window's own parameter, one history entry.
-  const showOnRacks = useCallback(rack => {
-    const target = currentRef.current;
-    appRef.current.goTo?.("racks", rack || undefined);
-    if (target) open(target, { replace: true });
-  }, [open]);
+  // Show on the map: the Lab page with the place selected. target: what to select ({ kind: "floor", id } for a unit);
+  // without one, the window that is open now (a server becomes the selection), else the rack.
+  const showOnRacks = useCallback((rack, target = null) => {
+    const shown = target || (currentRef.current && isDocked({ kind: currentRef.current.kind }) ? { kind: currentRef.current.kind, id: currentRef.current.id } : null)
+      || (rack ? { kind: "rack", id: rack } : null);
+    appRef.current.goTo?.("lab", shown ? { target: shown } : undefined);
+  }, []);
 
   useEffect(() => { changeRef.current?.(current); }, [current]);
 
@@ -295,15 +304,16 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
 
   if (apiRef) apiRef.current = { open, openServer, close, current, openAddServer };
 
+  const docked = !!current && (current.kind === "floor" || (dock && isDocked(current)));
   const value = useMemo(() => ({
-    open, openServer, close, current, index, twin: stores.twin ?? null, servers, data, ready: data.locations != null, errors,
+    open, openServer, close, current, docked, index, twin: stores.twin ?? null, servers, data, ready: data.locations != null, errors,
     reload, act, can, want, lastChange, dismissLastChange, dialog, closeDialog, mounted: true, openAddServer, adding,
-  }), [open, openServer, close, current, index, stores.twin, servers, data, errors, reload, act, can, want, lastChange, dismissLastChange, dialog, closeDialog,
+  }), [open, openServer, close, current, docked, index, stores.twin, servers, data, errors, reload, act, can, want, lastChange, dismissLastChange, dialog, closeDialog,
     openAddServer, adding]);
 
   return <LabWindowContext.Provider value={value}>
     {children}
-    {current && <WindowHost target={current} onClose={close}/>}
+    {current && !docked && <WindowHost target={current} onClose={close}/>}
     {power.element}
     {deleting && <DeleteDialog targets={deleting.targets} options={deleting.options}
       onClose={() => setDeleting(null)}
@@ -329,9 +339,10 @@ function WindowHost({ target, onClose }) {
 }
 
 // The page behind a window: hidden from assistive technology and not focusable while a window is open (the header
-// stays outside it, so a tab change still works). display: contents keeps the page's own layout.
+// stays outside it, so a tab change still works). The Lab page's selection is part of the page, not a window.
+// display: contents keeps the page's own layout.
 export function WindowBackdrop({ children }) {
-  const { current } = useLabWindow();
-  const open = !!current;
+  const { current, docked } = useLabWindow();
+  const open = !!current && !docked;
   return <div style={{ display: "contents" }} data-window-backdrop="" inert={open ? "" : undefined} aria-hidden={open ? "true" : undefined}>{children}</div>;
 }

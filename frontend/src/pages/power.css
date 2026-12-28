@@ -1,0 +1,8 @@
+/* Power (pages/PowerPage.jsx): prefix pw-. */
+.pw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.pw-pdu header { display: flex; align-items: baseline; gap: 12px; } .pw-pdu h2 { font-size: 15px; font-weight: 700; color: var(--ink); } .pw-pdu header > span { color: var(--ink-3); } .pw-pdu header p { margin-left: auto; color: var(--ink-3); } .pw-pdu header p b { color: var(--ink); font-size: 15px; }
+.pw-bar { height: 4px; margin: 8px 0 10px; border-radius: 2px; background: var(--raised-2); overflow: hidden; } .pw-bar i { display: block; height: 100%; background: #788570; }
+.pw-outs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; } .pw-outs button { display: flex; align-items: center; gap: 7px; min-width: 0; height: 28px; padding: 0 8px; border-radius: 3px; background: var(--raised-2); font-size: 12px; text-align: left; }
+.pw-outs button:hover { background: var(--hover); } .pw-outs i { width: 16px; font-style: normal; color: var(--ink-3); text-align: right; } .pw-outs b { flex: 1; font-weight: 500; color: var(--ink); } .pw-outs span { color: var(--ink-3); }
+.pw-outs [data-kind="free"] { background: none; box-shadow: inset 0 0 0 1px var(--line); } .pw-outs :is([data-kind="free"], [data-kind="unknown"]) b { font-weight: 400; color: var(--ink-3); } .pw-outs [data-kind="anon"] b { color: var(--warn-ink); }
+@media (max-width: 1000px) { .pw-grid { grid-template-columns: minmax(0, 1fr); } .pw-outs { grid-template-columns: 1fr 1fr; } .pw-outs button { height: 44px; } .pw-pdu header { flex-wrap: wrap; } }

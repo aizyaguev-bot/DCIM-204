@@ -1,0 +1,260 @@
+// The details band of a server (map/Dock.jsx): how it is, its owner, power, console, network, units and activity, and
+// everything an Operator does with it one click away. The actions are the server window's own (server/serverParts.jsx):
+// power always asks, a move is previewed first, and an action that is refused says why.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useAccounts } from "../accounts.jsx";
+import { sshStatusStore } from "../api/ssh.js";
+import SshButton from "../components/SshButton.jsx";
+import { powerItems } from "../server/PowerAction.jsx";
+import { feedNotes } from "../server/sections/PowerBlock.jsx";
+import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
+import { perKeyText, scanTarget, switchValue } from "../server/serverIdentity.js";
+import { PACKAGES, ServerDialogs, useServerAct } from "../server/serverParts.jsx";
+import { saveMonitorAddress } from "../server/monitorAddress.js";
+import { useIncidents } from "../server/useIncidents.js";
+import { useOwnerSave } from "../server/useOwnerSave.js";
+import { useSwitchSave } from "../server/useSwitchSave.js";
+import { useSearch } from "../shell/searchContext.js";
+import { windowHref } from "../window/windowUrl.js";
+import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
+import { ActBtn, Column, Links, Lk, shortTime, useCopyLink, Who } from "./dockParts.jsx";
+import { many } from "./mapModel.js";
+import { floorOf } from "./selection.js";
+
+const ICONS = { pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
+const plain = label => label.replace(/…$/, "");
+const PENDING = { on: "Switching on", off: "Switching off", cycle: "Cycling" };
+
+// A value that follows its input once it stopped changing: walking over the servers with the arrow keys asks the
+// backend only about the one that stays selected.
+function useSettled(value, ms = 300) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => { const timer = setTimeout(() => setSettled(value), ms); return () => clearTimeout(timer); }, [value, ms]);
+  return settled;
+}
+
+export default function DockServer({ server, map, lab, phone, folded, remoteInstall, onSelect, onMove, placeName }) {
+  const { record, key } = server;
+  const { can, data } = lab;
+  const act = useServerAct(record, key);
+  const { mode } = useAccounts();
+  const floor = floorOf(map, server);
+  const settled = useSettled(key);
+  useEffect(() => { if (can.operate && mode === "accounts" && settled === key) sshStatusStore.refresh({ force: true })?.catch?.(() => {}); }, [settled, can.operate, mode]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // An address with sec=move or sec=delete (the 3D twin, an old link) opens its dialog once, prefilled; it applies nothing.
+  const target = lab.current, opened = useRef("");
+  useEffect(() => {
+    if (!target?.sec || target.id !== key || opened.current === `${key}:${target.sec}`) return;
+    opened.current = `${key}:${target.sec}`;
+    if (target.sec === "move" && can.operate) act.openMove({ mode: target.swapWith ? "swap" : "move", moveTo: target.moveTo || null, swapWith: target.swapWith || null });
+    if (target.sec === "delete" && can.admin) act.openDelete([{ kind: "server", id: key }]);
+  }, [target, key]);                                // eslint-disable-line react-hooks/exhaustive-deps
+
+  const place = !server.rack ? "Not on a rack" : server.floor ? placeName(server.rack, server.floor) : `${server.rack}, no floor`;
+  const ctx = { server, record, map, lab, act, can, data, phone, onSelect, floor };
+  const rail = <Rail {...ctx} onMove={onMove} remoteInstall={remoteInstall}/>;
+  const dialogs = <ServerDialogs id={key} record={record} can={can} act={act}/>;
+  if (folded) return <>
+    <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span></h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
+      <div className="d-rail">{rail}</div></div>
+    {dialogs}
+  </>;
+  const others = floor ? [floor.server, ...floor.more].filter(s => s && s.key !== key) : [];
+  // What needs a look beyond the ping answer that the first line says already (a console port with no target).
+  const extra = server.reasons.filter(r => /^KVM port/.test(r));
+  return <>
+    <Who mark={<Mark kind={server.status.mark} size={18}/>} name={server.name} rail={rail}
+      flag={server.ports.some(p => p.inUse) ? <span className="d-flag" title="The console port is marked IN USE: someone may be working on it">IN USE</span> : null}>
+      <Status server={server}/>
+      <p>{place}{server.auto && <span className="k-dim" title="It is there only because that is the next free floor; pin it in More"> (automatic)</span>}</p>
+      {extra.map(text => <p key={text} className="k-warn">{text}</p>)}
+      {server.maintenance && <p className="k-warn">Its PDU is in maintenance</p>}
+      {others.length > 0 && <p>Shares the floor with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })}/></p>}
+    </Who>
+    <Owner {...ctx}/>
+    <Power {...ctx}/>
+    <Network {...ctx}/>
+    <Units {...ctx}/>
+    <Activity {...ctx} settled={settled === key}/>
+    {dialogs}
+  </>;
+}
+
+const Status = ({ server }) => <p className={{ bad: "k-bad", warn: "k-warn" }[server.status.tone]}>{server.status.detail}</p>;
+
+// ── the main actions ──
+function Rail({ server, record, lab, act, can, phone, remoteInstall, onMove, onSelect }) {
+  const copyLink = useCopyLink();
+  const powerRef = useRef(null);
+  const pending = act.power.pending, items = powerItems(act.power.group);
+  const open = sec => lab.open({ kind: "server", id: server.key, sec });
+  const ports = record.kvm;
+  const consoleOf = port => ({ id: `console:${port.device_id}:${port.port}`, label: `${port.device_name}, port ${port.port}`, icon: "console", note: port.inUse ? "Marked IN USE" : undefined, onSelect: () => act.openConsole(port) });
+  const power = () => items.flatMap(i => [i.separator && "-", { id: i.id, label: plain(i.label), icon: i.action === "cycle" ? "cycle" : "power", note: i.note || undefined, disabled: !!i.note,
+    onSelect: () => act.power.request(i.action, powerRef.current, { scope: i.scope, feedId: i.feedId }) }]);
+  const more = () => {
+    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
+      onSelect: i.id === "monitor-settings" ? () => open("activity") : i.onSelect }));
+    const place = own.filter(i => !["monitor-settings", "ssh-settings"].includes(i.id)), settings = own.filter(i => ["monitor-settings", "ssh-settings"].includes(i.id));
+    return [
+      ...(can.operate ? [
+        phone && { id: "move", label: "Move or swap on the map", icon: "move", onSelect: () => onMove(server.key) },
+        { id: "rename", label: "Rename", icon: "edit", onSelect: () => act.openDialog("rename", { key: server.key }) },
+        { id: "move-list", label: "Move to a place from a list", icon: "move", onSelect: () => act.openMove({ mode: "move" }) },
+        { id: "swap-list", label: "Swap with a server from a list", icon: "swap", onSelect: () => act.openMove({ mode: "swap" }) },
+        ...place, "-", ...settings,
+        remoteInstall && { id: "install", label: "Remote install", icon: "install", href: "/?tab=pxe", onSelect: () => act.goTo("pxe") },
+        ports.length > 0 && { id: "console-tab", label: "Console in a new tab", icon: "external", onSelect: () => act.app.openConsole(ports[0].device_id, Number(ports[0].port), { newTab: true }) },
+      ] : []),
+      { id: "details", label: "All details", icon: "server", href: windowHref(window.location.href, { kind: "server", id: server.key, sec: "full" }), onSelect: () => open("full") },
+      { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
+      { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`srv=${encodeURIComponent(server.key)}`, server.name) },
+      "-",
+      { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.admin, note: can.admin ? undefined : "Needs the Admin role", onSelect: () => act.openDelete([{ kind: "server", id: server.key }], { onDone: () => lab.close() }) },
+    ];
+  };
+  return <>
+    {can.operate ? <>
+      {ports.length > 1 ? <MenuBtn icon="console" kind="go" items={() => ports.map(consoleOf)} menuLabel={`Console of ${server.name}`}>Console</MenuBtn>
+        : <ActBtn icon="console" kind="go" data-action="console" why={ports.length ? "" : "No KVM port carries this server's name. Choose one in More, Choose ports."}
+          title={ports.length ? `${ports[0].device_name}, port ${ports[0].port}` : undefined} onClick={() => act.openConsole(ports[0])}>Console</ActBtn>}
+      <SshButton name={server.name} look="k"/>
+      <MenuBtn ref={powerRef} icon="power" caret={false} items={power} data-action="power" disabled={!items.length || !!pending} title={items.length ? undefined : "No PDU outlet carries this server's name"}
+        menuLabel={`Power of ${server.name}`}>{pending ? PENDING[pending] || "Switching" : "Power"}</MenuBtn>
+      <Btn icon="move" className="d-move" data-action="move" onClick={() => onMove(server.key)}>Move</Btn>
+    </> : <p className="k-dim">Read only</p>}
+    <MenuBtn icon="more" square className="d-more" label={`More for ${server.name}`} items={more}/>
+  </>;
+}
+
+// ── owner ──
+function Owner({ server, record, map, act, can, data, onSelect }) {
+  const save = useOwnerSave(record, act);
+  const { setQ } = useSearch();
+  const [state, setState] = useState({ busy: false, error: "" });
+  const also = server.owner ? map.servers.filter(s => s.owner === server.owner && s.key !== server.key) : [];
+  async function choose(id) {
+    setState({ busy: true, error: "" });
+    try { await save(id); setState({ busy: false, error: "" }); }
+    catch (e) { setState({ busy: false, error: e.message || String(e) }); }
+  }
+  const people = (data.engineers || []).filter(e => e.active);
+  const items = () => [...people.map(e => ({ id: e.id, label: e.name, icon: "user", checked: e.name === server.owner || undefined, onSelect: () => choose(e.id) })),
+    "-", { id: "none", label: "No owner", icon: "close", disabled: !server.owner, onSelect: () => choose(null) }];
+  return <Column title="Owner" rail={can.operate && <MenuBtn items={items} data-action="owner" disabled={state.busy || data.owners == null || data.engineers == null} menuLabel={`Owner of ${server.name}`}>{state.busy ? "Saving" : server.owner ? "Change" : "Set owner"}</MenuBtn>}>
+    <p className="d-f1" dir="auto">{server.owner || <span className="k-dim">No owner</span>}</p>
+    {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
+    {record.owner.disagree && <p className="k-warn" dir="auto">Its feeds disagree: {perKeyText(record, record.owner.perKey)}</p>}
+    {also.length > 0 && <p>Also <Links items={also.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })} onMore={() => setQ(server.owner)}/></p>}
+  </Column>;
+}
+
+// ── power ──
+function Power({ server, act, can, data, onSelect }) {
+  const group = act.power.group, feeds = group?.feeds || [], pending = act.power.pending, items = powerItems(group);
+  const say = f => (f.state === "on" ? `on${f.watts != null ? `, ${f.watts} W` : ""}` : f.state === "off" ? "off" : "no reading");
+  const press = (item, label) => item && <ActBtn key={item.id} data-power={item.action} why={pending ? "A power request is in progress" : item.note} aria-label={`${plain(item.label)}, ${server.name}`}
+    onClick={e => act.power.request(item.action, e.currentTarget, { scope: item.scope, feedId: item.feedId })}>{label}</ActBtn>;
+  const whole = action => items.find(i => i.action === action && i.scope === "server");
+  const cycles = items.filter(i => i.action === "cycle");
+  const cycleRef = useRef(null);
+  return <Column title={feeds.length > 1 ? `Power, ${feeds.length} feeds` : "Power"} rail={can.operate && feeds.length > 0 && <>
+    {press(whole("on"), "On")}{press(whole("off"), "Off")}
+    {cycles.length > 1 ? <MenuBtn ref={cycleRef} disabled={!!pending} menuLabel="Cycle one feed" items={() => cycles.map(i => ({ id: i.id, label: plain(i.label), icon: "cycle", note: i.note || undefined, disabled: !!i.note,
+      onSelect: () => act.power.request("cycle", cycleRef.current, { scope: "feed", feedId: i.feedId }) }))}>Cycle</MenuBtn> : press(cycles[0], "Cycle")}
+  </>}>
+    {!server.feeds.length && <p className="k-dim">No PDU outlet carries its name</p>}
+    {server.feeds.map((f, i) => {
+      const feed = feeds.find(x => x.pduId === f.pduId && x.outlet === f.n), notes = feed ? feedNotes(feed, data.maintenance) : [];
+      return <div key={`${f.pduId}:${f.n}`}>
+        <p className={i ? undefined : "d-f1"}><Lk onClick={() => onSelect({ kind: "dev", id: f.pduId, port: f.n })}>{f.pduName}</Lk></p>
+        <p>Outlet {f.n}, {say(f)}</p>
+        {notes.map(n => <p key={n.text} className={n.tone === "bad" ? "k-bad" : "k-warn"}>{n.text}</p>)}
+      </div>;
+    })}
+  </Column>;
+}
+
+// ── console and network ──
+function Network({ server, record, act, can, data, lab, onSelect }) {
+  const [edit, setEdit] = useState("");           // "address" | "switch"
+  const [draft, setDraft] = useState({});
+  const [state, setState] = useState({ busy: false, error: "" });
+  const saveSwitch = useSwitchSave(record, act);
+  const first = useRef(null);
+  useEffect(() => { if (edit) { first.current?.focus(); first.current?.select(); } }, [edit]);
+  const sw = record.switch?.value;
+  const start = what => { setState({ busy: false, error: "" }); setDraft(what === "address" ? { host: server.address || defaultMonitorHost(record) } : { switch: sw?.switch || "", port: sw?.port || "" }); setEdit(what); };
+  async function save() {
+    if (state.busy) return;
+    setState({ busy: true, error: "" });
+    try {
+      if (edit === "address") {
+        await act.during(() => saveMonitorAddress({ key: server.key, name: server.name, rack: server.rack, host: draft.host }));
+        await act.reload(["monitoring"]);
+        act.toast(`${server.name} is checked at ${draft.host.trim()} now.`);
+      } else await saveSwitch(switchValue(draft));
+      setState({ busy: false, error: "" }); setEdit("");
+    } catch (e) { setState({ busy: false, error: e.message || String(e) }); }
+  }
+  const field = (name, label, rest = {}) => <input className="k-in" aria-label={label} placeholder={label} dir="auto" autoComplete="off" spellCheck={false} disabled={state.busy} value={draft[name] || ""}
+    onChange={e => setDraft(d => ({ ...d, [name]: e.target.value }))} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setEdit(""); } }} {...rest}/>;
+  if (edit) return <Column title={edit === "address" ? "Address to ping" : "Switch and port"} onSubmit={save}
+    rail={<><Btn type="submit" kind="go" disabled={state.busy}>{state.busy ? "Saving" : "Save"}</Btn><Btn disabled={state.busy} onClick={() => setEdit("")}>Cancel</Btn></>}>
+    <div className="d-form">
+      {edit === "address" ? field("host", "IP address or DNS name", { ref: first, maxLength: 253 }) : <>{field("switch", "Switch", { ref: first, maxLength: 120 })}{field("port", "Port", { maxLength: 40 })}</>}
+      {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
+    </div>
+  </Column>;
+  const ready = data.monitoring != null;
+  return <Column title="Console and network" rail={can.operate && <>
+    {ready && !server.address && <Btn data-action="address" onClick={() => start("address")}>Set address</Btn>}
+    <MenuBtn data-action="network" menuLabel="Change the network of this server" items={[
+      { id: "address", label: server.address ? "Address to ping" : "Set the address to ping", icon: "pulse", disabled: !ready, onSelect: () => start("address") },
+      { id: "switch", label: "Switch and port", icon: "link", disabled: data.switches == null, onSelect: () => start("switch") },
+      { id: "ports", label: "Console port and outlet", icon: "plug", onSelect: () => act.openPorts() },
+      { id: "monitor", label: "Ping monitor settings", icon: "settings", onSelect: () => lab.open({ kind: "server", id: server.key, sec: "activity" }) }]}>{ready && !server.address ? "More" : "Change"}</MenuBtn>
+  </>}>
+    {server.ports.length ? server.ports.map((p, i) => <p key={`${p.kvmId}:${p.n}`} className={i ? undefined : "d-f1"}><Lk onClick={() => onSelect({ kind: "dev", id: p.kvmId, port: p.n })}>{p.kvmName}</Lk> port {p.n}</p>)
+      : <p className="k-dim">No console port</p>}
+    {can.operate && (server.address ? <p>Address <span className="k-mono">{server.address}</span></p> : ready && <p className={server.monitor ? "k-warn" : "k-dim"}>No address</p>)}
+    <p dir="auto">{sw ? `${sw.switch || "Switch"}${sw.port ? `, port ${sw.port}` : ""}` : <span className="k-dim">No switch port</span>}</p>
+    {record.switch?.disagree && <p className="k-warn">Its feeds have different switch ports</p>}
+  </Column>;
+}
+
+// ── the unit under it ──
+function Units({ server, record, floor, act, can }) {
+  const entries = floor ? floor.slot : server.units, [first, ...rest] = entries;
+  const place = scanTarget(record);
+  const open = entry => act.open({ kind: entry.kind, id: entry.id });
+  return <Column title={entries.length > 1 ? `Units on this floor, ${entries.length}` : "Unit on this floor"} className="d-two" rail={<>
+    {first && <Btn data-action="open-unit" onClick={() => open(first)}>Open</Btn>}
+    {can.operate && place.target && <>
+      <Btn icon="scan" data-action="scan-unit" onClick={() => act.openDialog("scan-unit", { target: place.target })}>Scan barcode</Btn>
+      <Btn icon="plus" data-action="add-unit" onClick={() => act.openDialog("add-unit", { rack: place.target.rack, u: place.target.u })}>Add unit</Btn>
+    </>}
+  </>}>
+    {first ? <>
+      <p className="d-f1 k-cut" dir="auto" title={first.name}>{first.name}</p>
+      {first.kind === "cooling" ? <p>Cooling unit</p> : <><p>P/N <span className="k-mono">{first.pn || "–"}</span></p><p>S/N <span className="k-mono">{first.sn || "–"}</span></p></>}
+      {rest.length > 0 && <p>And <Links items={rest} most={3} onPick={open}/></p>}
+    </> : <p className="k-dim">{place.target ? "No unit" : place.why}</p>}
+  </Column>;
+}
+
+// ── what happened ──
+function Activity({ server, record, lab, can, data, settled }) {
+  const incidents = useIncidents(settled ? server.monitor?.id || null : null, 3);
+  const last = lab.lastChange(server.key);
+  const entries = buildTimeline({ key: server.key, incidents: incidents.rows, removedLog: data.removed?.log, admin: can.admin, units: record.units, lastChange: last, format: shortTime }).slice(0, 3);
+  return <Column title="Recent activity" className="d-hush" rail={<><Btn data-action="history" onClick={() => lab.open({ kind: "server", id: server.key, sec: "activity" })}>History</Btn>
+    {last && <IconBtn icon="close" label="Dismiss the last change" onClick={() => lab.dismissLastChange(server.key)}/>}</>}>
+    {entries.map(e => <p key={e.id} title={e.detail || undefined} dir="auto">{e.at != null && <span className="k-dim">{shortTime(e.at)} </span>}<span className={e.tone === "bad" ? "k-bad" : undefined}>{e.title}</span></p>)}
+    {!entries.length && <p className="k-dim">{settled && incidents.loaded ? incidents.error ? "The history could not load" : "Nothing recorded" : "Reading"}</p>}
+  </Column>;
+}
+
+export const serversNeedLook = map => map.servers.filter(s => s.problem);
+export const needLookText = n => (n ? `${many(n, "server")} ${n === 1 ? "needs" : "need"} a look` : "Every server is fine");

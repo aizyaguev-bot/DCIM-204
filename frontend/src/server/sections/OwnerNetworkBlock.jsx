@@ -3,55 +3,18 @@
 // explicit Save, PUT /api/switch-assignments with If-Match; withSwitch writes the value under every DCIM id) and the
 // project (derived from the floor's first unit, read-only). Viewers read the same values. Props: { record, can, act }.
 import { useEffect, useRef, useState } from "react";
-import { accountRequest } from "../../accounts.jsx";
 import { OwnerSelect } from "../../engineers.jsx";
 import { useLabWindow } from "../../window/labWindowContext.js";
 import { WindowSection } from "../../window/WindowShell.jsx";
-import { ownerWriteKeys, withSwitch } from "../ownerKey.js";
-import { ownerChangedSince, ownerSummary, ownerUndoPlan, partialOwnerText, perKeyText, sameSwitch, switchText, switchValue, writeEveryKey } from "../serverIdentity.js";
+import { perKeyText, sameSwitch, switchText, switchValue } from "../serverIdentity.js";
+import { useOwnerSave } from "../useOwnerSave.js";
+import { useSwitchSave } from "../useSwitchSave.js";
 import "../../units/units.css";
-
-// One owner key (Operator). Never the unkeyed PUT /api/opt-owners: it is Admin only and replaces every owner.
-const putOwner = (key, engineerId) => accountRequest(`/opt-owners/${encodeURIComponent(key)}`, "PUT", { engineer_id: engineerId });
 
 function OwnerField({ record, can, act }) {
   const { data } = useLabWindow();
   const owner = record.owner;
-  const keys = ownerWriteKeys(record);
-
-  // OwnerSelect shows "Saving…", then "Saved" or the error this throws.
-  async function choose(engineerId) {
-    const person = (data.engineers || []).find(e => e.id === engineerId) || null;
-    const written = person ? person.name : "";
-    const before = { ...owner.perKey };
-    const result = await act.during(() => writeEveryKey(keys, key => putOwner(key, engineerId)));
-    await act.reload(["owners"]);
-    if (result.failed) throw new Error(partialOwnerText(result, keys));
-    const undo = ownerUndoPlan(keys, before, data.engineers);
-    const what = written ? `Owner of ${record.name} set to ${written}.` : `Owner of ${record.name} cleared.`;
-    act.toast(undo.ok ? what : `${what} ${undo.why}`, { undo: undo.ok ? () => undoOwner(undo.writes, written, before) : null });
-  }
-
-  // Guarded Undo: it reverts only when every key still holds what this window wrote (PUT /api/opt-owners/{key} is
-  // last-write-wins, so a change another session made meanwhile is never overwritten).
-  async function undoOwner(writes, written, before) {
-    try {
-      const live = await accountRequest("/opt-owners");
-      const changed = ownerChangedSince(keys, written, live);
-      if (changed.length) {
-        act.toast(`Not undone: the owner of ${record.name} was changed in another session.`, { tone: "error" });
-        await act.reload(["owners"]);
-        return;
-      }
-      const byKey = new Map(writes.map(w => [w.key, w.engineer_id]));
-      const back = await act.during(() => writeEveryKey(keys, key => putOwner(key, byKey.get(key) ?? null)));
-      await act.reload(["owners"]);
-      if (back.failed) act.toast(`Not fully undone. ${partialOwnerText(back, keys)}`, { tone: "error" });
-      else act.toast(`Owner of ${record.name} is back to ${ownerSummary(record, before)}.`);
-    } catch (e) {
-      act.toast(`Not undone: ${e.message || e}`, { tone: "error" });
-    }
-  }
+  const choose = useOwnerSave(record, act);   // OwnerSelect shows "Saving…", then "Saved" or the error this throws
 
   return <div className="unit-form-pair" data-owner-block="">
     <dt>Owner</dt>
@@ -76,6 +39,7 @@ function SwitchField({ record, can, act }) {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const busyRef = useRef(false);
+  const saveSwitch = useSwitchSave(record, act);
   const shown = draft || { switch: base?.switch || "", port: base?.port || "" };
   let value = null, invalid = "";
   try { value = switchValue(shown); } catch (e) { invalid = e.message; }
@@ -88,30 +52,11 @@ function SwitchField({ record, can, act }) {
     if (busyRef.current || !dirty || invalid) return;
     busyRef.current = true; setBusy(true); setError(""); setSaved(false);
     try {
-      // The If-Match is the ETag of the document this window shows: a change saved elsewhere since is refused (409).
-      await act.during(async () => {
-        const response = await fetch("/api/switch-assignments", {
-          method: "PUT", cache: "no-store",
-          headers: { "Content-Type": "application/json", ...(data.etags?.switches ? { "If-Match": data.etags.switches } : {}) },
-          body: JSON.stringify(withSwitch(data.switches, record, value)),
-        });
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          const err = new Error(typeof body.detail === "string" ? body.detail : `The switch port was not saved (HTTP ${response.status}).`);
-          err.status = response.status;
-          throw err;
-        }
-      });
+      await saveSwitch(value);
       setSaved(true);
-      act.toast(value ? `Switch of ${record.name} set to ${switchText(value)}.` : `Switch of ${record.name} cleared.`);
     } catch (err) {
-      setError(err.status === 409 || err.status === 428
-        ? "The switch list changed in another session, so nothing was saved. It was read again; check the values and save again."
-        : err.message || String(err));
-    } finally {
-      busyRef.current = false; setBusy(false);
-      await act.reload(["layout"]);
-    }
+      setError(err.message || String(err));
+    } finally { busyRef.current = false; setBusy(false); }
   }
 
   return <div className="unit-form-pair" data-switch-block="">

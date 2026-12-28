@@ -1,54 +1,52 @@
-import { useState, useEffect, useMemo, useRef, Fragment } from "react";
+import { useState, useEffect, useRef } from "react";
 import { api, errorMessage } from "./api/client";
-import Header, { useTabStripCue } from "./components/Header";
-import StatsBar from "./components/StatsBar";
-import PduCard from "./components/PduCard";
-import KvmCard from "./components/KvmCard";
-import InventoryRackCard from "./components/InventoryRackCard";
-import { loadRackItems, MAIN_STORAGE } from "./api/inventory";
 import { startChangeFeed } from "./api/changes";
 import { pollWhileVisible } from "./api/visiblePolling";
 import { useDataChanged } from "./api/useDataChanged";
 import { useLiveReload } from "./api/useLiveReload";
-// Each page loads when it is first shown (components/LazyPart.jsx): a labelled status meanwhile, Try again if it fails.
-const DcimView = lazyPart(() => import("./pages/DcimView"), { label: ({ section }) => ({ racks: "Racks", power: "Power", changelog: "the changelog" })[section] || "this page" });
-const ManageView = lazyPart(() => import("./pages/ManageView"), { label: "Manage" });
+import TopBar from "./shell/TopBar";
+import { ADMIN_SECTIONS, adminPages, labAddress, pageOfTab, pageTitle } from "./shell/nav";
+import { SearchContext, useSearchState } from "./shell/searchContext";
+import { Btn } from "./ui/kit";
 import { LabWindowProvider, WindowBackdrop } from "./window/LabWindowProvider";
-import { assistantDetail, twinOpenRequest } from "./window/windowUrl";
-const AssistantKeyView = lazyPart(() => import("./pages/AssistantKeyView"), { label: "the AI assistant settings" });
-const ScanView = lazyPart(() => import("./pages/ScanView"), { label: "Scan & Track" });
-const MonitoringView = lazyPart(() => import("./pages/MonitoringView"), { label: "Ping Monitor" });
-import AddDeviceDialog from "./devices/AddDeviceDialog";
+import { assistantDetail, PAGE_DROP_PARAMS, twinOpenRequest, WINDOW_DROP_PARAMS, windowSearch } from "./window/windowUrl";
 import { useConfirm } from "./components/ConfirmDialog";
 import { outletQuestion } from "./outletConfirm.js";
 import { useAccounts, AccountSettings, UsersView } from "./accounts";
 import { EngineersView } from "./engineers";
-import InlineKvmConsole from "./components/InlineKvmConsole";
-import MaintenanceColumn, { maintenanceStateFor } from "./components/MaintenanceColumn";
+import { maintenanceStateFor } from "./components/MaintenanceColumn";
 import MaintenanceDialog from "./components/MaintenanceDialog";
 import WhatsNew from "./components/WhatsNew";
-const RemoteInstallView = lazyPart(() => import("./pages/RemoteInstallView"), { label: "Remote install" });
 import { pxeApi, errorText as pxeErrorText } from "./api/pxe";
-// The floating assistant: nothing visible while it loads (a status for screen readers only).
-const AssistantPanel = lazyPart(() => import("./components/assistant/AssistantPanel"), { label: "the lab assistant", look: "quiet" });
 import useAssistantUseful from "./components/assistant/useAssistantUseful";
-const SshAdmin = lazyPart(() => import("./pages/SshAdmin"), { label: "the SSH settings" });
-import { useRemovedServers } from "./removedServers.jsx";
-import { withoutRemovedDevice, withoutRemovedStatuses } from "./api/removedServers.js";
 import { TWIN_ENABLED, twinSrc, linkedTwinRef, isTwinRef, twinSelectMessage, twinRefToReplay, twinSelectedAddress, TWIN_SELECTED_MESSAGE, TWIN_DATA_CHANGED_MESSAGE, TWIN_HIDDEN_KEEP_MS } from "./twinLinks";
 import { lazyPart } from "./components/LazyPart";
+// Each page loads when it is first shown (components/LazyPart.jsx): a labelled status meanwhile, Try again if it fails.
+const LabPage = lazyPart(() => import("./map/LabPage"), { label: "the lab" });
+const EquipmentPage = lazyPart(() => import("./equipment/EquipmentPage"), { label: "Equipment" });
+const PowerPage = lazyPart(() => import("./pages/PowerPage"), { label: "Power" });
+const ConsolesPage = lazyPart(() => import("./pages/ConsolesPage"), { label: "Consoles" });
+const ScanView = lazyPart(() => import("./pages/ScanView"), { label: "Scan & Track" });
+const MonitoringView = lazyPart(() => import("./pages/MonitoringView"), { label: "Ping monitor" });
+const RemoteInstallView = lazyPart(() => import("./pages/RemoteInstallView"), { label: "Remote install" });
+const AssistantKeyView = lazyPart(() => import("./pages/AssistantKeyView"), { label: "the AI assistant settings" });
+const SshAdmin = lazyPart(() => import("./pages/SshAdmin"), { label: "the SSH settings" });
+const HelpPage = lazyPart(() => import("./pages/HelpPage"), { label: "Help & About" });
+const ChangelogPage = lazyPart(() => import("./pages/ChangelogPage"), { label: "What’s new" });
+// The console opens inside the page (or in a tab of its own when asked).
+const ConsolePane = lazyPart(() => import("./console/ConsolePane"), { label: "the console", look: "dialog" });
+// The assistant's panel: nothing visible while it loads (a status for screen readers only).
+const AssistantPanel = lazyPart(() => import("./components/assistant/AssistantPanel"), { label: "the lab assistant", look: "quiet" });
 // The terminal page (and xterm) loads only when an SSH tab is opened.
 const SshTerminal = lazyPart(() => import("./pages/SshTerminal"), { label: "the terminal" });
-// The Admin menu (one place, R1): only these sections. Devices, Removed servers, PDU–KVM mapping, Locations and
-// Connections are the Manage tab now, and their old addresses land there (retiredAdminSearch).
-const ADMIN_SECTIONS = ["users", "engineers", "ssh", "assistant", "help"];
+const LabDisplay = lazyPart(() => import("./pages/LabDisplay"), { label: "the lab display", look: "screen" });
 // ?tab=admin&section=<id> opens that Admin sub-page directly (the SSH terminal page links to Admin -> SSH this way).
 // "" (no section, or one that is not in the menu): the first section the account can see.
 function linkedAdminSection(search) {
   const section = new URLSearchParams(search).get("section");
   return ADMIN_SECTIONS.includes(section) ? section : "";
 }
-// An old Admin page's address -> the Manage address that replaced it (a search string), or null for any other address.
+// An old Admin page's address -> the Equipment address that replaced it (a search string), or null for any other address.
 //   ?tab=admin&section=devices | mapping, ?tab=sync     -> ?tab=inventory&type=pdu,kvm
 //   ?tab=admin&section=removed, show=removed            -> ?tab=inventory&show=deleted (Manage shows it to Operators+)
 //   ?tab=admin&section=locations, ?tab=locations        -> ?tab=inventory&type=server&show=no-location
@@ -67,20 +65,21 @@ function retiredAdminSearch(search) {
   for (const [name, value] of params) if (!["tab", "section", "type", "show"].includes(name)) next.append(name, value);
   return `?${next.toString().replace(/%2C/gi, ",")}`;
 }
-// Before the page reads its address: an old Admin page's address is replaced by its Manage address (no history step).
-function leaveRetiredAdminPage() {
-  const next = retiredAdminSearch(window.location.search);
+// Before the page reads its address: the address of a page that is gone (an old Admin page, the Dashboard, Racks)
+// becomes the one that replaced it (no history step), so old bookmarks and links keep working.
+function leaveRetiredPage() {
+  const search = window.location.search;
+  const next = retiredAdminSearch(search) ?? labAddress(search, { twin: TWIN_ENABLED });
   if (next != null) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
 }
-import { dashboardStats } from "./dashboardStats";
-const LabDisplay = lazyPart(() => import("./pages/LabDisplay"), { label: "the lab display", look: "screen" });
+const OPEN_ASSISTANT = "dcim-assistant-open";     // the assistant's own key: open or closed, per browser
 
 function LabManagerApp() {
   const { mode: accountMode, canOperate, canAdmin, preferences } = useAccounts();
   // The lab assistant appears only when a language model is connected or assistant actions are on.
   const assistantShown = useAssistantUseful();
   const [devices, setDevices] = useState([]);
-  const { hidden: removedHidden } = useRemovedServers();   // removed servers: hidden on the device cards and pages too
+  const search = useSearchState();   // the top bar's search box (shell/searchContext.js)
   const [pduStatuses, setPduStatuses] = useState({});   // { id: PduStatus }
   const [kvmStatuses, setKvmStatuses] = useState({});   // { id: KvmStatus }
   const kvmStatusesRef = useRef(kvmStatuses);   // the latest readings, for a confirmation that is still open
@@ -90,18 +89,11 @@ function LabManagerApp() {
   // The lab window over the page (window/LabWindowProvider.jsx): its handle, and the window open now (assistant context).
   const labWindowRef = useRef(null);
   const [windowTarget, setWindowTarget] = useState(null);
-  const [mainTab, setMainTab] = useState(() => {
-    const tab = new URLSearchParams(window.location.search).get("tab");
-    return tab === "dcim" || (tab === "twin" && !TWIN_ENABLED) ? "racks" : tab === "manage" ? "inventory" : tab === "assistant" ? "admin" : ["dashboard", "racks", "inventory", "power", "consoles", "pxe", "scan", "monitoring", "twin", "admin", "changelog", "account", "ssh"].includes(tab) ? tab : preferences.start_page;
-  });
+  const [mainTab, setMainTab] = useState(() => pageOfTab(new URLSearchParams(window.location.search).get("tab"),
+    { twin: TWIN_ENABLED, fallback: pageOfTab(preferences.start_page, { twin: TWIN_ENABLED }) }));
   const [pxeConfig, setPxeConfig] = useState(undefined);   // undefined: loading, null: unavailable
   const [pxeConfigError, setPxeConfigError] = useState("");
 
-  const [editMode, setEditMode] = useState(false);
-  // onPop reads the tab shown before Back, so Back between a rack and all racks keeps Edit mode.
-  const mainTabRef = useRef(null);
-  mainTabRef.current = mainTab;
-  const [summary, setSummary] = useState("");
   const [version, setVersion] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
   const [deviceError, setDeviceError] = useState("");
@@ -111,14 +103,11 @@ function LabManagerApp() {
   const kvmTimers = useRef(new Set());
   const devicesSeq = useRef(0);    // a newer load makes an older device list response stale
   const devicesJson = useRef("");  // unchanged lists keep their array, so status polling is not restarted
-  // Rack detail shown on Racks (?rack=); DcimView reads it and reports changes through selectRack.
-  const [rackParam, setRackParam] = useState(() => new URLSearchParams(window.location.search).get("rack"));
-  const [rackItems, setRackItems] = useState(null);
-  const [rackItemsError, setRackItemsError] = useState("");
   const [maintenance, setMaintenance] = useState(null);
   const [maintenanceError, setMaintenanceError] = useState("");
   const [maintenanceDialog, setMaintenanceDialog] = useState(null);   // { mode: "shutdown" | "restore", pduId }
   const maintenanceSeq = useRef(0);
+  const [assistantOpen, setAssistantOpen] = useState(() => { try { return localStorage.getItem(OPEN_ASSISTANT) === "1" && window.innerWidth > 1000; } catch { return false; } });
   // The Admin section asked for: AI assistant has its own shareable ?tab= link; the others open from
   // ?tab=admin&section=<id>. "" or a section this account cannot see shows the first one it can (adminPage).
   const [adminSection, setAdminSection] = useState(() => ({ assistant: "assistant" })[new URLSearchParams(location.search).get("tab")] || linkedAdminSection(location.search));
@@ -145,24 +134,25 @@ function LabManagerApp() {
     // The twin loading again (a reload or a new src): a "Show in 3D" meanwhile goes into its address instead.
     try { event.currentTarget.contentWindow.addEventListener("pagehide", () => { twinLoadedRef.current = false; }); } catch { /* not readable */ }
   }
-  function navigate(tab, rack, select) {
+  // One history step to a page. params: the page's own parameters (type, show, section…); target: what it opens with
+  // (a server, a rack, a floor: window/windowUrl.js); select: the 3D twin's ref.
+  function navigate(tab, { params = {}, target = null, select = null } = {}) {
     const url = new URL(window.location.href);
     url.searchParams.set("tab", tab);
-    if (rack) url.searchParams.set("rack", rack);
-    else url.searchParams.delete("rack");
-    if (select) url.searchParams.set("select", select);
-    else url.searchParams.delete("select");
+    // A page change closes the lab window and forgets how the last page was looked at.
+    for (const name of ["rack", "select", "section", "shelf", "add", ...WINDOW_DROP_PARAMS, ...PAGE_DROP_PARAMS]) url.searchParams.delete(name);
     if (tab !== "ssh") url.searchParams.delete("server");
-    url.searchParams.delete("section");
-    // A tab change closes the lab window and forgets a Racks unit and a highlighted row (window/windowUrl.js).
-    for (const name of ["srv", "open", "sec", "item", "focus"]) url.searchParams.delete(name);
+    if (select) url.searchParams.set("select", select);
+    for (const [name, value] of Object.entries(params)) if (value) url.searchParams.set(name, value);
+    url.search = windowSearch(url.search, target);
     const section = ({ assistant: "assistant" })[tab];
     history.pushState({ tab, view: {kind:"dashboard"}, adminSection: section || adminSection }, "", url);
-    setView({kind:"dashboard"}); setMainTab(section ? "admin" : tab); setEditMode(false);
+    setView({kind:"dashboard"}); setMainTab(section ? "admin" : tab);
     if (section) setAdminSection(section);
   }
   function navigateAdmin(section) {
-    navigate(section === "assistant" ? section : "admin");
+    leavePage();
+    navigate(section === "assistant" ? section : "admin", section === "assistant" ? {} : { params: { section } });
     setAdminSection(section);
     history.replaceState({ ...history.state, adminSection: section }, "");
   }
@@ -170,48 +160,37 @@ function LabManagerApp() {
   function openDetail(newView) {
     if (newView?.kind === "pdu" || newView?.kind === "kvm") labWindowRef.current?.open({ kind: "dev", id: newView.id });
   }
-  // navigate() plus the rack it wrote to the URL (Header tabs, storage cards, What's new, the assistant).
-  // Admin sub-pages keep navigateAdmin(): rackParam is only read on Racks, and every way back there sets it.
-  // goTo("twin", { ref }) is "Show in 3D": the Twin tab (?select=<ref> in the address) opens on that rack, server or unit.
-  function goTo(tab, target) {
-    const { rack, ref } = target && typeof target === "object" ? target : { rack: target };
-    if (tab === "twin" && !TWIN_ENABLED) { navigate("racks"); setRackParam(null); return; }   // the 3D twin is switched off
-    if (tab === "twin" && isTwinRef(ref)) {
-      navigate(tab, undefined, ref);
-      setRackParam(null);
+  // Every way to another page: the bar, the windows ("Show on the map"), the assistant, What's new.
+  //   goTo("lab", { target })                    the Lab page with a server, a device, a rack or a floor selected
+  //   goTo("inventory", { params: { type } })    a list of Equipment
+  //   goTo("racks", "Rack-05"), goTo("dashboard")   the old names still work: they are the Lab page
+  //   goTo("twin", { ref })                      "Show in 3D" (while the 3D twin is switched on)
+  function goTo(tab, to) {
+    const { rack, ref, params, target } = to && typeof to === "object" ? to : { rack: to };
+    leavePage();
+    if (tab === "twin" && TWIN_ENABLED && isTwinRef(ref)) {
+      navigate(tab, { select: ref });
       twinFocusRef.current = true;
       showInTwin(ref);
       return;
     }
-    navigate(tab, rack);
-    setRackParam(rack || null);
+    const page = tab === "assistant" ? tab : pageOfTab(tab, { twin: TWIN_ENABLED });
+    navigate(page, { params, target: target || (page === "lab" && rack ? { kind: "rack", id: rack } : null) });
+    if (params?.q) search.setQ(params.q);
   }
-  // Opening or leaving a rack detail on Racks: its own history entry, Edit mode stays as it is.
-  function selectRack(rack) {
-    const next = rack || null;
-    if (next === rackParam) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", "racks");
-    if (next) url.searchParams.set("rack", next);
-    else url.searchParams.delete("rack");
-    for (const name of ["srv", "open", "sec", "item", "focus"]) url.searchParams.delete(name);
-    history.pushState({ tab: "racks", view: { kind: "dashboard" }, adminSection }, "", url);
-    setRackParam(next);
-  }
+  // A new page starts at its top, with an empty search.
+  function leavePage() { search.setQ(""); window.scrollTo(0, 0); }
 
   useEffect(() => {
     const onPop = event => {
-      const tab = event.state?.tab || new URLSearchParams(location.search).get("tab") || "dashboard";
+      leaveRetiredPage();
+      const tab = event.state?.tab || new URLSearchParams(location.search).get("tab") || "lab";
       const section = ({ assistant: "assistant" })[tab];
-      const nextTab = tab === "dcim" || (tab === "twin" && !TWIN_ENABLED) ? "racks" : tab === "manage" ? "inventory" : section ? "admin" : tab;
+      const nextTab = pageOfTab(tab, { twin: TWIN_ENABLED });
       const view = event.state?.view || { kind: "dashboard" };
-      // Back / Forward between a rack and all racks stays in Edit mode; anything else leaves it.
-      // The open rack itself is re-read from ?rack= by onHistory below.
-      const sameRacks = nextTab === "racks" && mainTabRef.current === "racks" && view.kind === "dashboard";
       setView(view);
       setMainTab(nextTab);
       setAdminSection(event.state?.adminSection || section || linkedAdminSection(location.search));
-      if (!sameRacks) setEditMode(false);
       // Back / Forward onto a "Show in 3D" address whose ref the twin was not last given: show that one again, so the
       // twin and the address agree (a twin that is not loaded opens on it from its src).
       const replay = nextTab === "twin" && view.kind === "dashboard" ? twinRefToReplay(location.search, twinRefRef.current) : null;
@@ -289,19 +268,11 @@ function LabManagerApp() {
     return () => cancelAnimationFrame(frame);
   }, [twinShown, twinPost]);
 
-  const [filter, setFilter] = useState("all");
-  const [rackFilter, setRackFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const [addOpen, setAddOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  // The Admin sub-tabs scroll on a phone: same fade cue and active-tab-in-view as the main tab strip.
-  // `loading` is a dependency because the nav first renders after the device list has loaded.
-  const subnavRef = useRef(null);
-  useTabStripCue(subnavRef, [loading, mainTab, view.kind, adminSection, accountMode, canAdmin, canOperate]);
-
+  // The console opens inside the page; newTab: true opens it in a tab of its own (window.open then runs inside the click).
   // Returns "popup" | "inline" | "denied" | "cancelled" (the assistant's console button shows it), or a promise of one
   // while an IN USE port asks first; other callers ignore it.
-  function openKvmConsole(deviceId, portNumber) {
+  function openKvmConsole(deviceId, portNumber, { newTab = false } = {}) {
     setKvmOpenError("");
     if (!canOperate) {
       setKvmOpenError("Opening a KVM console needs the Operator or Admin role. This account is read only.");
@@ -312,7 +283,10 @@ function LabManagerApp() {
     const portOf = statuses => statuses[deviceId]?.ports?.find(p => String(p.number) === String(portNumber));
     // Advisory only: someone else may be working on this port. Cancel opens nothing and marks nothing.
     const port = portOf(kvmStatuses);
-    if (!port?.in_use) return launchKvmConsole(deviceId, portNumber, name, openConsolePopup(url));
+    // The console that is open here now is this session's own mark: showing it again asks nothing.
+    const mine = inlineConsoleRef.current?.deviceId === deviceId && String(inlineConsoleRef.current?.port) === String(portNumber);
+    if (mine && !newTab) return "inline";
+    if (!port?.in_use || mine) return launchKvmConsole(deviceId, portNumber, name, newTab ? openConsolePopup(url) : null);
     const label = port.label?.trim() || `Port ${portNumber}`;
     let popup = null;
     return confirm({
@@ -324,7 +298,7 @@ function LabManagerApp() {
         const now = portOf(kvmStatusesRef.current)?.label?.trim();
         return now && now !== label ? `Port ${portNumber} on ${name} is ${now} now, not ${label}. Nothing was opened; open the console again.` : null;
       },
-      onAccept: () => { popup = openConsolePopup(url); },
+      onAccept: () => { if (newTab) popup = openConsolePopup(url); },
     }).then(accepted => (accepted ? launchKvmConsole(deviceId, portNumber, name, popup) : "cancelled"));
   }
 
@@ -337,7 +311,7 @@ function LabManagerApp() {
     return popup;
   }
 
-  // A blocked popup must still open a console without discarding app state.
+  // Without a popup (the default, or a blocked one) the console opens inside the page and nothing on it is lost.
   function launchKvmConsole(deviceId, portNumber, name, popup) {
     const base = `/api/kvms/${encodeURIComponent(deviceId)}`;
     const url = `${base}/autologin?port=${encodeURIComponent(portNumber)}`;
@@ -375,7 +349,7 @@ function LabManagerApp() {
     // Back (or a phone's back gesture) closes the console instead of leaving the page.
     if (!prev) {
       // A first page load (start page from preferences, no ?tab=) has no history state, which onPop
-      // reads as Dashboard: record the current page first, so closing the console returns to it.
+      // reads as the Lab page: record the current page first, so closing the console returns to it.
       if (!history.state?.tab) history.replaceState({ ...history.state, tab: mainTab, view, adminSection }, "");
       history.pushState({ ...history.state, kvmConsole: true }, "");
     }
@@ -424,12 +398,11 @@ function LabManagerApp() {
   const closeConsoleRef = useRef(closeInlineConsole);
   closeConsoleRef.current = closeInlineConsole;
 
-  // History listeners kept apart from onPop: Back closes the inline console and re-reads ?rack=;
+  // History listeners kept apart from onPop: Back closes the inline console;
   // leaving the page frees the inline console's port (fetch keepalive carries the CSRF header, sendBeacon cannot).
   useEffect(() => {
     const onHistory = () => {
       if (!history.state?.kvmConsole) closeConsoleRef.current({ fromHistory: true });
-      setRackParam(new URLSearchParams(window.location.search).get("rack"));
     };
     const onPageHide = () => closeConsoleRef.current({ fromHistory: true, keepalive: true });
     window.addEventListener("popstate", onHistory);
@@ -442,44 +415,17 @@ function LabManagerApp() {
 
   const pdus = devices.filter(d => d.kind === "pdu");
   const kvms = devices.filter(d => d.kind === "kvm");
-  const racks = useMemo(() => [...new Set(devices.map(d => d.rack).filter(Boolean))].sort(), [devices]);
-  const inventoryRacks = useMemo(() => [...new Map(devices.filter(d => d.kind === "rack" && d.rack && (d.model === "Storage" || d.rack === MAIN_STORAGE)).map(d => [d.rack, d])).values()], [devices]);
-
-  const refreshRackItems = useRef(null);   // the dashboard's storage cards: reload their units now (live sync)
-  useEffect(() => {
-    if (mainTab !== "dashboard" || inventoryRacks.length === 0) return;
-    let latest = 0, pending = false;
-    const refresh = async signal => {
-      if (signal && pending) return; // A live inventory change can supersede a poll.
-      const id = ++latest;
-      pending = true;
-      try {
-        const items = await loadRackItems();
-        if (id === latest) { setRackItems(items); setRackItemsError(""); }
-      } catch (error) {
-        if (id === latest) { setRackItems(null); setRackItemsError(error.message); }
-      } finally {
-        if (id === latest) pending = false;
-      }
-    };
-    refreshRackItems.current = refresh;
-    const stop = pollWhileVisible(refresh, preferences.refresh_seconds * 1000);
-    return () => { latest++; stop(); if (refreshRackItems.current === refresh) refreshRackItems.current = null; };
-  }, [mainTab, inventoryRacks, preferences.refresh_seconds]);
-
   // Live sync (the owner's rule, 2026-11-10): a change saved anywhere (another browser, the 3D twin, Locations, Scan &
   // Track, the assistant) shows here within seconds, without a reload. The change feed (./api/changes.js) runs once per
-  // page; this page reloads the device list and its labels on "devices", every PDU / KVM reading and maintenance on
-  // "devices" and "power" (a saved outlet label shows in the readings), and the storage cards' units on "inventory".
-  // Each page reloads its own stores (Racks, Ping Monitor, Scan & Track, Locations, Connections). The polls stay as a
-  // fallback.
+  // page; the app reloads the device list and its labels on "devices", and every PDU / KVM reading and maintenance on
+  // "devices" and "power" (a saved outlet label shows in the readings). The window provider reloads what the Lab page
+  // and the windows read; each other page reloads its own stores. The polls stay as a fallback.
   useEffect(() => { startChangeFeed(); }, []);
-  useLiveReload(["devices", "power", "inventory"], async domains => {
+  useLiveReload(["devices", "power"], async domains => {
     const has = domain => domains.includes(domain);
     const jobs = [];
     if (has("devices")) jobs.push(loadDevices());
     if (has("devices") || has("power")) jobs.push(refreshAllStatuses(), pdus.length ? loadMaintenance() : null);
-    if (has("inventory")) jobs.push(refreshRackItems.current?.());
     await Promise.all(jobs);
   });
   // The 3D twin (its own page in the Twin tab's iframe) gets every change too, to reload what it shows (hidden, it
@@ -683,197 +629,64 @@ function LabManagerApp() {
     return status;
   }
 
-  const match = (d) => {
-    if (rackFilter !== "all" && d.rack !== rackFilter) return false;
-    if (!search.trim()) return true;
-    const s = search.toLowerCase();
-    const status = pduStatuses[d.id] || kvmStatuses[d.id];
-    const outletMatch = (status?.outlets || []).some(o => o.label.toLowerCase().includes(s));
-    const portMatch = (status?.ports || []).some(p => p.label.toLowerCase().includes(s));
-    const itemMatch = d.kind === "rack" && (rackItems?.[d.rack] || []).some(item => [item.name, item.serial_number, item.barcode].some(value => value?.toLowerCase().includes(s)));
-    return d.name.toLowerCase().includes(s) || (d.ip || "").includes(s) || (d.rack || "").toLowerCase().includes(s) || outletMatch || portMatch || itemMatch;
-  };
-
-  const stats = useMemo(() => dashboardStats(pdus, kvms, pduStatuses, kvmStatuses), [devices, pduStatuses, kvmStatuses]);
-  // A server removed from the lab shows nowhere: its name still written on an outlet or KVM port reads as the default
-  // name ("Outlet 22", "Port 8") on the PDU / KVM cards and pages.
-  const shownPduStatuses = useMemo(() => withoutRemovedStatuses(pduStatuses, removedHidden), [pduStatuses, removedHidden]);
-  const shownKvmStatuses = useMemo(() => withoutRemovedStatuses(kvmStatuses, removedHidden), [kvmStatuses, removedHidden]);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-zinc-400">
-        <div className="text-center">
-          <div className="text-4xl mb-3 animate-pulse">⠋</div>
-          <div>Connecting to Lab Manager backend…</div>
-          <div className="text-xs text-zinc-600 mt-1">Make sure the FastAPI server is running on port 8000</div>
-        </div>
-      </div>
-    );
-  }
-
-  const pageInfo = {
-    racks: ["Racks", "Shelf layout, equipment and power across Lab 204."],
-    inventory: ["Manage", "Everything in the lab in one list: servers, PDUs, KVMs, units, racks and cooling. Open a row to change, move or delete it; + Add to add."],
-    twin: ["3D Twin", "Explore the lab and its saved rack layout."],
-    changelog: ["Changelog", "Changes and releases in Lab Manager."],
-  }[mainTab];
   // The Admin menu (one place, R1): Users, Engineers, SSH, AI assistant and Help & About, each for the roles that use
   // it. A bare ?tab=admin, or a section this account cannot see, opens the first section it can.
-  const adminMenu = [...(accountMode === "accounts" && canAdmin ? [["users","Users"]] : []),...(canAdmin?[["engineers","Engineers"]]:[]),...(canOperate?[["ssh","SSH"]]:[]),...(canAdmin?[["assistant","AI assistant"]]:[]),["help","Help & About"]];
-  const adminPage = adminMenu.some(([id]) => id === adminSection) ? adminSection : adminMenu[0][0];
-  const updatedText = lastUpdated ? `Last updated ${lastUpdated.toLocaleTimeString()}.` : "Waiting for device readings.";
-  const visiblePdus = pdus.filter(match);
-  const visibleKvms = kvms.filter(match).sort((a, b) => a.name.localeCompare(b.name));
-  const visibleInventoryRacks = inventoryRacks.filter(match).sort((a, b) => a.rack.localeCompare(b.rack));
-  const shownCount = mainTab === "power" ? visiblePdus.length : mainTab === "consoles" ? visibleKvms.length
-    : (filter === "all" || filter === "pdus" ? visiblePdus.length : 0) + (filter === "all" || filter === "kvms" ? visibleKvms.length : 0) + (filter === "all" || filter === "racks" ? visibleInventoryRacks.length : 0);
-  const filtersActive = !!search.trim() || rackFilter !== "all" || (mainTab === "dashboard" && filter !== "all");
-  const itemParam = new URLSearchParams(location.search).get("item");   // ?item=: a Racks unit (WP-5 opens its panel)
-  // Full-height terminal: no footer or assistant panel over it, and terminal text never reaches the assistant.
-  const sshPage = view.kind === "dashboard" && mainTab === "ssh";
+  const adminMenu = adminPages({ canOperate, canAdmin, accounts: accountMode === "accounts" }).map(page => page.id);
+  const adminPage = adminMenu.includes(adminSection) ? adminSection : adminMenu[0];
+  useEffect(() => { document.title = pageTitle(mainTab, adminPage); }, [mainTab, adminPage]);
+  const toggleAssistant = () => setAssistantOpen(open => !open);
+  const lab = mainTab === "lab";
+  // Full-height terminal: no assistant panel over it, and terminal text never reaches the assistant.
+  const sshPage = mainTab === "ssh";
+  const page = name => !loading && mainTab === name;
 
   return (
+    <SearchContext.Provider value={search}>
     <LabWindowProvider devices={devices} pduStatuses={pduStatuses} kvmStatuses={kvmStatuses} maintenance={maintenance}
-      apiRef={labWindowRef} onWindowChange={setWindowTarget}
+      apiRef={labWindowRef} onWindowChange={setWindowTarget} dock={lab}
       app={{ goTo, outletAction: handleOutletAction, turnOnAll: handleTurnOnAll, openMaintenance: (mode, pduId) => setMaintenanceDialog({ mode, pduId }),
         saveLabels, markKvmFree: handleMarkKvmFree, openConsole: openKvmConsole, switchFeeds,
         refresh: async () => { await loadDevices(); await refreshAllStatuses(); } }}>
-    <div className={sshPage ? "h-[100dvh] flex flex-col overflow-hidden" : "min-h-screen flex flex-col"}>
-      <Header activeTab={mainTab} onNavigate={goTo} summary={summary} editMode={editMode} onEditChange={value => setEditMode(canOperate && value)} onHome={() => goTo("dashboard")}
-        onAccount={() => goTo("account")} onUsers={() => navigateAdmin("users")} remoteInstall={pxeConfig?.enabled === true} />
+    <div className="sh-app" data-page={mainTab}>
+      <TopBar page={mainTab} section={adminPage} go={goTo} goAdmin={navigateAdmin} remoteInstall={pxeConfig?.enabled === true} version={version}
+        assistant={assistantShown && !sshPage ? { open: assistantOpen, toggle: toggleAssistant } : null} />
       <WindowBackdrop>
-      {deviceError && <div role="alert" className="mx-4 mb-4 rounded-lg border border-rose-900 bg-rose-950/30 p-3 text-sm text-rose-300">Device list could not load: {deviceError}. <button className="underline" onClick={loadDevices}>Retry</button></div>}
-      {kvmOpenError && <div role="alert" className="mx-4 mb-4 rounded-lg border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200">{kvmOpenError} <button className="underline" onClick={() => setKvmOpenError("")}>Close</button></div>}
-      {mainTab === "admin" && view.kind === "dashboard" && <nav ref={subnavRef} className="app-subnav" aria-label="Administration">{adminMenu.map(([id,label])=><button key={id} aria-current={adminPage===id ? "page" : undefined} onClick={()=>navigateAdmin(id)}>{label}</button>)}</nav>}
-      {view.kind === "dashboard" && pageInfo && <div className="page-intro"><h1>{pageInfo[0]}</h1><p>{pageInfo[1]} {updatedText}</p></div>}
-      {view.kind === "dashboard" && mainTab === "dashboard" && <StatsBar stats={stats} />}
-      {view.kind === "dashboard" && mainTab === "inventory" && (
-        <ManageView editMode={editMode} onSummary={setSummary} rack={rackParam} onRackChange={selectRack} item={itemParam}
-          devices={devices}
-          pduStatuses={pduStatuses}
-          kvmStatuses={kvmStatuses}
-          onOutletAction={async (pduId, outletNumber, action) => {
-            const device = pdus.find(p => p.id === pduId);
-            if (device) await handleOutletAction(device, outletNumber, action);
-          }}
-          onLabelChange={(pduId, newLabels, revision) => saveLabels(pduId, newLabels, revision ?? devices.find(d => d.id === pduId)?.labels_revision)}
-          onRenameOpt={handleRenameOpt}
-          onRefresh={loadDevices}
-          onOpenConsole={openKvmConsole}
-          maintenance={maintenance}
-          onSwitchFeeds={switchFeeds}
-          onRequestEdit={canOperate ? () => setEditMode(true) : null}
-          onShowIn3d={ref => goTo("twin", { ref })}
-        />
-      )}
-      {view.kind === "dashboard" && ["racks", "power", "changelog"].includes(mainTab) && (
-        <DcimView section={mainTab} editMode={editMode} onSummary={setSummary}
-          rack={rackParam} onRackChange={selectRack} item={itemParam}
-          devices={devices}
-          pduStatuses={pduStatuses}
-          kvmStatuses={kvmStatuses}
-          onOutletAction={async (pduId, outletNumber, action) => {
-            const device = pdus.find(p => p.id === pduId);
-            if (device) await handleOutletAction(device, outletNumber, action);
-          }}
-          onLabelChange={(pduId, newLabels, revision) => saveLabels(pduId, newLabels, revision ?? devices.find(d => d.id === pduId)?.labels_revision)}
-          onRenameOpt={handleRenameOpt}
-          onRefresh={loadDevices}
-          onOpenConsole={openKvmConsole}
-          maintenance={maintenance}
-          onSwitchFeeds={switchFeeds}
-          onRequestEdit={canOperate ? () => setEditMode(true) : null}
-          onShowIn3d={ref => goTo("twin", { ref })}
-        />
-      )}
-
-      {view.kind === "dashboard" && mainTab === "pxe" && (canOperate && pxeConfig?.enabled === true
+      <div className="sh-alerts">
+        {deviceError && <div role="alert" className="k-note" data-tone="bad"><span>The devices could not load: {deviceError}</span><Btn size="sm" onClick={loadDevices}>Try again</Btn></div>}
+        {kvmOpenError && <div role="alert" className="k-note" data-tone="warn"><span>{kvmOpenError}</span><Btn size="sm" onClick={() => setKvmOpenError("")}>Close</Btn></div>}
+      </div>
+      {loading && <div className="sh-wait" role="status">Connecting to Lab Manager…<small>Reading the PDUs, the KVMs and the servers</small></div>}
+      {page("lab") && <LabPage lastUpdated={lastUpdated} remoteInstall={pxeConfig?.enabled === true} onRefresh={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
+      {page("inventory") && <EquipmentPage />}
+      {page("power") && <PowerPage lastUpdated={lastUpdated} maintenanceError={maintenanceError} />}
+      {page("consoles") && <ConsolesPage lastUpdated={lastUpdated} />}
+      {page("scan") && <ScanView />}
+      {page("monitoring") && <MonitoringView />}
+      {page("pxe") && (canOperate && pxeConfig?.enabled === true
         ? <RemoteInstallView config={pxeConfig} onOpenConsole={openKvmConsole} kvmNames={Object.fromEntries(kvms.map(k => [k.id, k.name]))} />
-        : <main className="device-page"><h1 className="text-2xl font-bold text-white">Remote install</h1>
-            <p role={pxeConfig === undefined ? "status" : "alert"} className="text-sm text-zinc-400 mt-2">
-              {!canOperate ? "Remote install requires the Operator or Admin role."
+        : <main className="k-page"><header className="k-page-head"><h1>Remote install</h1></header>
+            <p role={pxeConfig === undefined ? "status" : "alert"} className="k-note">
+              {!canOperate ? "Remote install needs the Operator or Admin role."
                 : pxeConfig === undefined ? "Loading remote install settings…"
                 : pxeConfigError ? `Remote install settings could not load: ${pxeConfigError}`
                 : "Remote install is not enabled on this server."}
             </p></main>)}
-      {view.kind === "dashboard" && mainTab === "scan" && <ScanView />}
-      {view.kind === "dashboard" && mainTab === "account" && <AccountSettings />}
-      {view.kind === "dashboard" && mainTab === "admin" && adminPage === "users" && canAdmin && <UsersView />}
-      {view.kind === "dashboard" && mainTab === "admin" && adminPage === "engineers" && canAdmin && <EngineersView />}
-      {view.kind === "dashboard" && mainTab === "admin" && adminPage === "assistant" && <AssistantKeyView />}
-      {view.kind === "dashboard" && mainTab === "monitoring" && <MonitoringView />}
-      {view.kind === "dashboard" && mainTab === "admin" && adminPage === "ssh" && <SshAdmin />}
-      {sshPage && <SshTerminal serverKey={new URLSearchParams(location.search).get("server") || ""} onExit={() => goTo("inventory")} />}
+      {page("changelog") && <ChangelogPage version={version} />}
+      {page("account") && <AccountSettings />}
+      {page("admin") && adminPage === "users" && canAdmin && <UsersView />}
+      {page("admin") && adminPage === "engineers" && canAdmin && <EngineersView />}
+      {page("admin") && adminPage === "assistant" && canAdmin && <AssistantKeyView />}
+      {page("admin") && adminPage === "ssh" && <SshAdmin />}
+      {page("admin") && adminPage === "help" && <HelpPage version={version} refreshSeconds={preferences.refresh_seconds} onOpenChangelog={() => goTo("changelog")} />}
+      {page("ssh") && <SshTerminal serverKey={new URLSearchParams(location.search).get("server") || ""} onExit={() => goTo("lab")} />}
 
       {twinFrameSrc && (
         <iframe ref={twinFrameRef} title="3D Digital Twin" src={twinFrameSrc} hidden={!twinShown} onLoad={twinFrameLoaded}
           className="w-full flex-1 border-0" style={{ minHeight: "calc(100vh - 150px)" }} allow="fullscreen" />
       )}
-
-      {view.kind === "dashboard" && ["dashboard", "power", "consoles"].includes(mainTab) && (
-        <main className="device-page">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4"><div><h1 className="text-2xl font-bold text-white">{mainTab === "consoles" ? "Remote consoles" : mainTab === "power" ? "Power distribution units" : "Dashboard"}</h1><p className="text-sm text-zinc-400 mt-1">{pdus.length} {pdus.length === 1 ? "PDU" : "PDUs"} · {kvms.length} {kvms.length === 1 ? "KVM" : "KVMs"} · {updatedText}</p></div><input aria-label="Search devices" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search devices, ports, IPs…" className="bg-zinc-900 border border-zinc-800 rounded-md px-3 py-2 text-sm w-full sm:w-72"/></div>
-          {mainTab === "dashboard" && <Toolbar filter={filter} setFilter={setFilter} rackFilter={rackFilter} setRackFilter={setRackFilter} racks={racks}
-            count={(filter === "all" || filter === "pdus" ? visiblePdus.length : 0) + (filter === "all" || filter === "kvms" ? visibleKvms.length : 0)}
-            rackCount={filter === "all" || filter === "racks" ? visibleInventoryRacks.length : 0} onAdd={canAdmin ? () => setAddOpen(true) : null} />}
-          <div className={mainTab === "power" ? "flex flex-col xl:flex-row xl:items-start gap-x-4" : undefined}>
-          <div className={mainTab === "power" ? "device-grid flex-1 min-w-0" : "device-grid"}>
-            {(mainTab === "power" || (mainTab === "dashboard" && (filter === "all" || filter === "pdus"))) && visiblePdus.map(p =>
-              <PduCard key={p.id} device={withoutRemovedDevice(p, removedHidden)} status={shownPduStatuses[p.id]}
-                inMaintenance={!!maintenanceStateFor(maintenance, p.id)}
-                onOpen={() => openDetail({ kind: "pdu", id: p.id })}
-                onOutletAction={(n, a) => handleOutletAction(p, n, a)}
-              />
-            )}
-            {(mainTab === "consoles" || (mainTab === "dashboard" && (filter === "all" || filter === "kvms"))) && visibleKvms.map(k =>
-              <KvmCard key={k.id} device={withoutRemovedDevice(k, removedHidden)} status={shownKvmStatuses[k.id]}
-                onOpen={() => openDetail({ kind: "kvm", id: k.id })}
-                onPortClick={(port) => openKvmConsole(k.id, port.number)}
-                onMarkFree={() => handleMarkKvmFree(k.id)}
-              />
-            )}
-            {mainTab === "dashboard" && (filter === "all" || filter === "racks") && visibleInventoryRacks.map(rack =>
-              <InventoryRackCard key={rack.rack} rack={rack} items={rackItems ? rackItems[rack.rack] || [] : null} error={rackItemsError}
-                onOpen={() => goTo("racks", rack.rack)} />
-            )}
-            {shownCount === 0 && filtersActive && pdus.length + kvms.length + inventoryRacks.length > 0 && (
-              <div role="status" className="col-span-full text-center text-zinc-500 py-12">
-                <div className="mb-3">No devices match {search.trim() ? `"${search.trim()}"` : "the selected filters"}.</div>
-                <button className="underline text-nv-300" onClick={() => { setSearch(""); setFilter("all"); setRackFilter("all"); }}>Clear search and filters</button>
-              </div>
-            )}
-            {pdus.length + kvms.length + inventoryRacks.length === 0 && !deviceError && (
-              <div className="col-span-full text-center text-zinc-500 py-16">
-                <div className="text-2xl mb-3">No devices yet</div>
-                <button disabled={!canAdmin} onClick={() => setAddOpen(true)} className="bg-nv-400 hover:bg-nv-300 text-zinc-950 font-medium px-4 py-2 rounded-lg">
-                  + Add your first device
-                </button>
-              </div>
-            )}
-          </div>
-          {mainTab === "power" && pdus.length > 0 && (
-            <MaintenanceColumn pdus={pdus} pduStatuses={pduStatuses} maintenance={maintenance} error={maintenanceError}
-              onShutdown={p => setMaintenanceDialog({ mode: "shutdown", pduId: p.id })}
-              onRestore={p => setMaintenanceDialog({ mode: "restore", pduId: p.id })} />
-          )}
-          </div>
-        </main>
-      )}
-
-      {view.kind === "dashboard" && mainTab === "admin" && adminPage === "help" && <main className="p-6 max-w-3xl text-sm space-y-5">
-        <h1 className="text-xl font-semibold text-white">Help & About</h1><p>Lab Manager connects to your Raritan PDUs and KVMs. Device data refreshes every 15 seconds while the page is open.</p>
-        <p>Racks opens in view mode. Use Edit to rename assets, assign owners or rearrange shelves. Scan & Track supports equipment, shelf and whole-rack barcodes, including main storage.</p>
-        <p>Ping Monitor runs on the backend: every 5 minutes from 07:00–20:00 and every 30 minutes overnight, using Israel time. It includes each server's PDU and KVM connections and email delivery status.</p>
-        <p>Power load percentages are estimates using the existing 16 A rating assumption. Email thresholds use measured inlet values and separate configuration.</p>
-        <p>Access continues to use the VM's existing authentication. Version: <span className="font-mono">{version || "Unknown"}</span> · <span className="whitespace-nowrap">UI build date: {__BUILD_DATE__}</span></p>
-      </main>}
-
       </WindowBackdrop>
 
-      {/* The Dashboard's Add is Manage's Add device dialog (Manage › + Add is the place to add). */}
-      {addOpen && <AddDeviceDialog racks={racks} onClose={() => setAddOpen(false)} onAdded={() => loadDevices()}/>}
-      {inlineConsole && <InlineKvmConsole key={`${inlineConsole.deviceId}:${inlineConsole.port}`} console={inlineConsole} onClose={() => closeInlineConsole()} />}
+      {inlineConsole && <ConsolePane key={`${inlineConsole.deviceId}:${inlineConsole.port}`} console={inlineConsole} onClose={() => closeInlineConsole()} onOpen={openKvmConsole} />}
       {maintenanceDialog && (
         <MaintenanceDialog key={`${maintenanceDialog.mode}-${maintenanceDialog.pduId}`}
           mode={maintenanceDialog.mode}
@@ -886,10 +699,10 @@ function LabManagerApp() {
       )}
 
       <WhatsNew version={version} onOpenChangelog={() => goTo("changelog")} />
-      {!sshPage && assistantShown && <AssistantPanel context={{tab: mainTab, rack: mainTab === "racks" ? rackParam : null, detail: assistantDetail(windowTarget, devices)}} navigate={goTo} openDetail={openDetail} devices={devices} onOpenConsole={openKvmConsole} onDataChanged={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
-      {!sshPage && <footer className="app-footer"><span>Lab Manager · Raritan PX4 + KX III / LX II · Lab 204</span><span>Auto-refreshes every {preferences.refresh_seconds}s{version ? ` · ${version}` : ""} · <span className="whitespace-nowrap">UI build date: {__BUILD_DATE__}</span></span></footer>}
+      {!sshPage && assistantShown && <AssistantPanel open={assistantOpen} onOpenChange={setAssistantOpen} context={{tab: mainTab, rack: null, detail: assistantDetail(windowTarget, devices)}} navigate={goTo} openDetail={openDetail} devices={devices} onOpenConsole={openKvmConsole} onDataChanged={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
     </div>
     </LabWindowProvider>
+    </SearchContext.Provider>
   );
 }
 
@@ -897,34 +710,12 @@ function LabManagerApp() {
 // footer, assistant panel, What's new or dialogs) and reads its own data, so the site's polling does not run behind it.
 const displayRequested = () => new URLSearchParams(window.location.search).get("tab") === "display";
 export default function App() {
-  // An old Admin page's address becomes its Manage address before LabManagerApp reads ?tab= (one place, R1).
-  const [display, setDisplay] = useState(() => { leaveRetiredAdminPage(); return displayRequested(); });
+  // The address of a page that is gone becomes the one that replaced it before LabManagerApp reads ?tab=.
+  const [display, setDisplay] = useState(() => { leaveRetiredPage(); return displayRequested(); });
   useEffect(() => {
     const followUrl = () => setDisplay(displayRequested());
     window.addEventListener("popstate", followUrl);
     return () => window.removeEventListener("popstate", followUrl);
   }, []);
   return display ? <LabDisplay /> : <LabManagerApp />;
-}
-
-function Toolbar({ filter, setFilter, rackFilter, setRackFilter, racks, count, rackCount, onAdd }) {
-  const Btn = ({ v, label }) => (
-    <button onClick={() => setFilter(v)} aria-pressed={filter === v}
-      className={`device-filter ${filter === v ? "active" : ""}`}>
-      {label}
-    </button>
-  );
-  return (
-    <div className="device-toolbar">
-      <div className="flex gap-1.5" role="group" aria-label="Device type"><Btn v="all" label="All" /><Btn v="pdus" label="PDUs" /><Btn v="kvms" label="KVMs" /><Btn v="racks" label="Storage" /></div>
-      <label className="flex items-center gap-2 text-xs text-zinc-500">Rack
-      <select aria-label="Rack" value={rackFilter} onChange={e => setRackFilter(e.target.value)} className="device-rack-filter">
-        <option value="all">All racks</option>
-        {racks.map(r => <option key={r}>{r}</option>)}
-      </select>
-      </label>
-      <span className="device-count" aria-live="polite">{count} {count === 1 ? "device" : "devices"}{rackCount > 0 && ` · ${rackCount} storage ${rackCount === 1 ? "rack" : "racks"}`}</span>
-      {onAdd && <button className="device-add" onClick={onAdd}><span aria-hidden="true">+</span> Add Device</button>}
-    </div>
-  );
 }
