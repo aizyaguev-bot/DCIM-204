@@ -431,18 +431,18 @@ test("one place (R1): PDU and KVM windows delete through the one Delete dialog; 
 test("Mark KVM free names the ports it clears, does nothing on Cancel, and clears nothing when the ports changed", async () => {
   const shown = { ports: [{ number: 1, label: "OPT11", in_use: true }, { number: 2, label: "OPT12", in_use: false }, { number: 4, label: "", in_use: true }] };
   // answer(question) plays the dialog: false (Cancel), true (accept), or "check" (accept only if revalidate passes).
-  const run = async (answer, fresh = shown) => {
-    const calls = { confirm: [], marked: [], status: [], read: [], refusal: null };
+  const run = async (answer, fresh = shown, fails = "") => {
+    const calls = { confirm: [], marked: [], status: [], read: [], said: [], refusal: null };
     const confirm = async question => {
       calls.confirm.push(question);
       if (answer !== "check") return answer;
       calls.refusal = await question.revalidate();
       return !calls.refusal;
     };
-    const free = fn(["devices", "kvmStatuses", "confirm", "api", "loadKvmStatus", "setKvmStatuses"], slice("  async function handleMarkKvmFree(", "  async function handleOutletAction("), "handleMarkKvmFree")(
+    const free = fn(["devices", "kvmStatuses", "confirm", "api", "loadKvmStatus", "setKvmStatuses", "setKvmOpenError", "errorMessage"], slice("  async function handleMarkKvmFree(", "  async function handleOutletAction("), "handleMarkKvmFree")(
       [{ id: "kvm1", name: "KVM 01" }], { kvm1: shown }, confirm,
-      { markKvmFree: async id => { calls.marked.push(id); }, getKvmStatus: async id => { calls.read.push(id); return fresh; } },
-      async id => { calls.status.push(id); }, () => {});
+      { markKvmFree: async id => { if (fails) throw new Error(fails); calls.marked.push(id); }, getKvmStatus: async id => { calls.read.push(id); return fresh; } },
+      async id => { calls.status.push(id); }, () => {}, text => calls.said.push(text), e => e.message);
     await free("kvm1");
     return calls;
   };
@@ -454,7 +454,9 @@ test("Mark KVM free names the ports it clears, does nothing on Cancel, and clear
   assert.doesNotMatch(JSON.stringify(question), /OPT12/);
   assert.deepEqual(cancelled.marked, []);
   const accepted = await run("check");
-  assert.deepEqual([accepted.read, accepted.refusal, accepted.marked, accepted.status], [["kvm1"], null, ["kvm1"], ["kvm1"]]);
+  assert.deepEqual([accepted.read, accepted.refusal, accepted.marked, accepted.status, accepted.said], [["kvm1"], null, ["kvm1"], ["kvm1"], []]);
+  const failed = await run("check", shown, "HTTP 502");
+  assert.deepEqual([failed.marked, failed.said], [[], ["The IN USE marks of KVM 01 were not cleared: HTTP 502"]], "a failure is said, not swallowed");
   const changed = await run("check", { ports: [...shown.ports.slice(0, 2), { number: 3, label: "OPT13", in_use: true }, { number: 4, label: "", in_use: true }] });
   assert.match(changed.refusal, /The ports marked IN USE on KVM 01 changed: OPT11 \(P1\), OPT13 \(P3\), P4\. Nothing was cleared/);
   assert.deepEqual(changed.marked, [], "another set of ports than the one shown clears nothing");

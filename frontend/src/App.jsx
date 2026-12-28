@@ -522,12 +522,6 @@ function LabManagerApp() {
     }
   }
 
-  async function handleRenameOpt(oldName, newName) {
-    await api.renameOpt(oldName, newName);
-    await loadDevices();
-    await refreshAllStatuses();
-  }
-
   async function refreshAllStatuses() {
     await Promise.all([
       ...pdus.map(p => loadPduStatus(p.id)),
@@ -578,7 +572,7 @@ function LabManagerApp() {
     try {
       await api.markKvmFree(id);
       await loadKvmStatus(id);
-    } catch {}
+    } catch (e) { setKvmOpenError(`The IN USE marks of ${name} were not cleared: ${errorMessage(e)}`); }
   }
 
   // confirm_power asks before Off and Cycle (Power on does not ask here); confirmed: the caller asked already (the PDU
