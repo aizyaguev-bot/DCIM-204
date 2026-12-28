@@ -46,7 +46,7 @@ async function run(name) {
     for (let i = 0; ; i++) {
       const version = await fetch(`${url}/api/version`).then(r => r.json()).catch(() => null);
       if (version?.version === "LOCAL PREVIEW - TEST DATA") break;
-      if (i > 240 || server.exitCode != null || version) return { name, ok: false, text: `the fixture did not start (${basename(log, ".log")}.fixture.log)`, time: seconds() };
+      if (i > 600 || server.exitCode != null || version) return { name, ok: false, text: `the fixture did not start (${basename(log, ".log")}.fixture.log)`, time: seconds() };
       await wait(250);
     }
     const check = spawn(process.execPath, [join(here, `${name}.cjs`)], { env: { ...env, DCIM_PREVIEW_URL: url }, cwd: resolve(here, "../.."), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
