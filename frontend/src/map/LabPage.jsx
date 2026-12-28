@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLabData } from "../window/labWindowContext.js";
 import { otherModalOpen } from "../window/useWindowFocus.js";
 import { useMediaQuery, useStoredState } from "../components/racks/hooks.js";
-import { isStorageRack, placeWord } from "../components/racks/floors.js";
+import { isStorageRack } from "../components/racks/floors.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn } from "../ui/kit.jsx";
 import { buildMap, findInMap, foundRows } from "./mapModel.js";
@@ -20,7 +20,6 @@ import TableView from "./TableView.jsx";
 import Dock from "./Dock.jsx";
 import "./map.css";
 
-const placeName = (rack, n) => `${rack}, ${placeWord(rack)} ${n}`;
 const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]");
 // A floor's own button. A storage shelf is that button itself.
 const floorButton = key => { const at = `[data-floor="${CSS.escape(key)}"]`; return document.querySelector(`${at}[data-focus], ${at} [data-focus]`); };
@@ -35,7 +34,7 @@ function focusFloor(key) {
 function buttonOf(map, { floor, server, device, rack }) {
   const at = floor || floorOf(map, server), one = selector => document.querySelector(selector);
   if (device) return one(`[data-device="${CSS.escape(device.id)}"]`);
-  if (rack) return one(`.map-rack[aria-label="${CSS.escape(rack.name)}"] h2 button`);
+  if (rack) return one(`.map-rack[data-rack="${CSS.escape(rack.name)}"] h2 button`);
   return (at && floorButton(at.key)) || (server && one(`.lab-table [data-row="${CSS.escape(server.key)}"] [data-focus]`)) || null;
 }
 
@@ -270,6 +269,6 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     {table ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
       : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? drag : null}/>}
     <Dock {...shared} found={found} results={results} q={text} show={state.show} at={at} folded={strip} view={state.view} remoteInstall={remoteInstall} focusForm={thing.kind === "free" && addAt.key === thing.floor.key ? addAt.n : 0} onFold={fold} onClose={() => leave()} onSelect={choose} onAddServer={addHere}
-      onMove={startMove} onCancelMove={stopMove} onFill={floor => { whole(); setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} onInside={inside => { inBand.current = inside; }} draft={draft} onShow={show => setLook({ show })} placeName={placeName} isStorage={isStorageRack}/>
+      onMove={startMove} onCancelMove={stopMove} onFill={floor => { whole(); setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} onInside={inside => { inBand.current = inside; }} draft={draft} onShow={show => setLook({ show })} isStorage={isStorageRack}/>
   </main>;
 }

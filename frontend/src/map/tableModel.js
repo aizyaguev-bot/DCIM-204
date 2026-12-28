@@ -1,14 +1,14 @@
 // The table view of the Lab page: its columns, their order and its lines. Pure (no React, no DOM): the page, the CSV
 // export and the tests read it. The rows are the map's own servers (mapModel.js), so the two views never disagree.
 import { csvText } from "../api/serversList.js";
-import { placeWord } from "../components/racks/floors.js";
+import { floorName, rackLabel } from "../components/racks/floors.js";
 import { sumKnown } from "../power.js";
 import { shortKvm, wattsText } from "./mapModel.js";
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "unread", "up"];
 
-export const placeText = s => (!s.rack ? "" : s.floor ? `${s.rack}, ${placeWord(s.rack)} ${s.floor}` : s.rack);
+export const placeText = s => (!s.rack ? "" : s.floor ? floorName(s.rack, s.floor) : rackLabel(s.rack));
 // … and that nobody chose it: a floor the site gave because it was the next free one.
 export const placeLong = s => `${placeText(s)}${s.auto ? " (automatic)" : ""}`;
 export const outletText = s => s.feeds.map(f => `${f.pduName} outlet ${f.n}`).join(", ");
@@ -56,7 +56,7 @@ export function groupRows(rows, sort) {
     groups.get(key).push(row);
   }
   return [...groups].map(([key, list]) => ({
-    key: key || "none", title: key || "Not on a rack", rack: key || null, rows: list, watts: sumKnown(list.map(s => s.power.watts)),
+    key: key || "none", title: rackLabel(key) || "Not on a rack", rack: key || null, rows: list, watts: sumKnown(list.map(s => s.power.watts)),
     missing: list.filter(s => s.power.state === "unknown" || s.power.partial).length, problems: list.filter(s => s.problem).length,
   }));
 }

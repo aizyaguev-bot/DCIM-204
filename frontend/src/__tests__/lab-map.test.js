@@ -317,6 +317,11 @@ test("the search finds racks, PDUs, KVMs, named outlets and what stands on no fl
   assert.deepEqual(rows("KVM Power").map(r => [r.kind, r.target]), [["outlet", { kind: "dev", id: "p1", port: 3 }]], "an outlet with a name of its own");
   assert.deepEqual(rows("192.0.2.3").map(r => r.id), ["dev:k1"], "a device by its address");
   assert.deepEqual(rows("pump").map(r => [r.kind, r.target]), [["cooling", { kind: "cooling", id: "c2" }], ["place", { kind: "floor", id: "Rack-02.2" }]]);
+  for (const q of ["main storage", "Storage-Main"]) {      // its name, and its key as it stands in an address
+    assert.deepEqual(ids(q), [...(q === "main storage" ? ["rack:Storage-Main"] : []), "server:opt55", ...(q === "main storage" ? [] : ["rack:Storage-Main"]), "floor:Storage-Main.5"], q);
+    assert.equal(rows(q).find(r => r.kind === "rack").other.name, "Main storage");
+    assert.equal(foundBy(server("opt55"), q), "", "its place did it, so there is nothing to explain");
+  }
   assert.deepEqual(rows("rack level").map(r => r.target), [{ kind: "unit", id: "u4" }], "a unit saved outside the floors");
   assert.equal(rows("260").length, 0, "a sum in a rack's line is no name");
   assert.match(foundTitle(rows("rack-02"), "rack-02"), /^1 rack, 3 servers, 1 PDU, .* for “rack-02”$/);
@@ -483,7 +488,7 @@ test("the page's address: the view, what is under the servers, a filter and the 
 
 test("the table starts in the lab's order, a group per rack with its own sums", () => {
   const groups = groupRows(map.servers, { key: "", dir: 1 });
-  assert.deepEqual(groups.map(g => [g.title, keys(g.rows)]), [["Rack-01", ["opt11", "opt12"]], ["Rack-02", ["opt21", "opt22"]], ["Rack-10", ["opt101"]], [STORE, ["opt55"]], ["Not on a rack", ["opt99"]]]);
+  assert.deepEqual(groups.map(g => [g.title, keys(g.rows)]), [["Rack-01", ["opt11", "opt12"]], ["Rack-02", ["opt21", "opt22"]], ["Rack-10", ["opt101"]], ["Main storage", ["opt55"]], ["Not on a rack", ["opt99"]]]);
   assert.deepEqual(groups.map(g => [g.watts, g.missing]), [[100, 0], [null, 1], [null, 1], [null, 0], [null, 0]], "no reading is told apart from 0 W");
 });
 
@@ -511,7 +516,7 @@ test("the CSV file says what the table says: a reading as a number, a missing on
   const evil = { ...server("opt11"), owner: "=HYPERLINK(\"x\")" };
   assert.match(csvTable([evil], true), /"'=HYPERLINK\(""x""\)"/, "a formula stays text in a spreadsheet");
   assert.equal(placeText(server("opt99")), "");
-  assert.equal(placeText(server("opt55")), `${STORE}, shelf 3`);
+  assert.equal(placeText(server("opt55")), "Main storage, shelf 3");
   assert.equal(placeLong({ ...server("opt11"), auto: true }), "Rack-01, floor 1 (automatic)", "a floor nobody chose is told apart in the file");
   assert.match(lines.find(l => l.startsWith("OPT21,")), /,,,$/, "a floor without a unit: empty cells, no dashes");
 });

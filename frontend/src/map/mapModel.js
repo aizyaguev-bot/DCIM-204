@@ -10,7 +10,7 @@ import { rackNames, deviceReach } from "../lab/labIndex.js";
 import { MAIN_STORAGE } from "../api/inventory.js";
 import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
-import { isStorageRack, placeWord, RACK_FLOORS, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
+import { isStorageRack, placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
 import { stamp } from "../monitor/time.js";
 import { sumKnown } from "../power.js";
@@ -341,8 +341,10 @@ export function buildMap(data, { operate = false } = {}) {
 
 // ── finding ──
 // Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N.
+// Main storage is found by its name and by its key, "Storage-Main".
+const rackWords = rack => (rackLabel(rack) === rack ? rack : `${rackLabel(rack)} ${rack}`);
 const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac, entry.item?.notes];
-export const serverText = s => [s.name, s.key, s.address, s.owner, s.rack, s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word,
+export const serverText = s => [s.name, s.key, s.address, s.owner, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word,
   ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`, f.label]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`, p.label]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
 // The words of a search text, all of which must be found. "floor 2", "outlet 1" and "port 5" are one thing each, not two
@@ -370,17 +372,17 @@ export function findInMap(map, { q = "", show = "" } = {}) {
     const add = (row, more = []) => { if (hit([row.name, row.detail, row.place, ...more])) others.push({ ...row, exact: bare(row.name) === typed || (row.kind === kind && hit([row.name])) }); };
     for (const place of [...map.racks, ...map.storages]) for (const floor of place.floors) {
       if (floor.server && servers.includes(floor.server)) continue;
-      const entry = floor.slot.find(e => hit([...slotText(e), place.name, `${placeWord(place.name)} ${floor.n}`]));
+      const entry = floor.slot.find(e => hit([...slotText(e), rackWords(place.name), `${placeWord(place.name)} ${floor.n}`]));
       if (entry) floors.push({ floor, entry });
     }
-    for (const r of [...map.racks, ...map.storages]) add({ id: `rack:${r.name}`, kind: "rack", name: r.name, detail: "", note: rackLine(r), place: "", target: { kind: "rack", id: r.name } });
+    for (const r of [...map.racks, ...map.storages]) add({ id: `rack:${r.name}`, kind: "rack", name: rackLabel(r.name), detail: "", note: rackLine(r), place: "", target: { kind: "rack", id: r.name } }, [r.name]);
     for (const d of [...map.pdus, ...map.kvms]) add({ id: `dev:${d.id}`, kind: d.device.kind, name: d.name, detail: d.ip, note: d.outlets ? freeText(d) : portsText(d), place: racksText(d), target: { kind: "dev", id: d.id } },
       [d.device.kind, d.model, d.device.notes]);
     for (const [list, word] of [[map.pdus, "outlet"], [map.kvms, "port"]]) for (const d of list) for (const p of d.outlets || d.ports)
       if (p.label && !p.serverKey) add({ id: `${word}:${d.id}:${p.n}`, kind: word, name: p.label, detail: `${d.name} ${word} ${p.n}`, place: racksText(d), target: { kind: "dev", id: d.id, port: p.n } });
     const loose = [...[...map.racks, ...map.storages].flatMap(r => r.other.map(entry => ({ ...entry, rack: r.name }))), ...map.looseCooling.filter(c => !c.rack)];
-    for (const entry of loose) if (entry.kind !== "server") add({ id: `${entry.kind}:${entry.id}`, kind: entry.kind, name: entry.name, detail: entry.sn || entry.pn, place: entry.rack || "Not on a rack",
-      target: { kind: entry.kind, id: entry.id } }, slotText(entry));
+    for (const entry of loose) if (entry.kind !== "server") add({ id: `${entry.kind}:${entry.id}`, kind: entry.kind, name: entry.name, detail: entry.sn || entry.pn, place: rackLabel(entry.rack) || "Not on a rack",
+      target: { kind: entry.kind, id: entry.id } }, [...slotText(entry), entry.rack]);
     return { servers, floors, others };
   }
   const filter = FILTERS.find(f => f.key === show);
@@ -405,7 +407,7 @@ export function foundTitle(rows, q) {
 const bare = value => text(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");      // "PDU rack 04" is PDU-Rack-04
 // "Rack-06 and Rack-07"; from three on, racks that follow each other are "Rack-01 to Rack-04".
 export function racksText(d) {
-  const { racks } = d, at = racks.map(name => /^(.*?)(\d+)$/.exec(name));
+  const racks = d.racks.map(rackLabel), at = racks.map(name => /^(.*?)(\d+)$/.exec(name));
   const row = racks.length > 2 && at.every((m, i) => m && m[1] === at[0][1] && Number(m[2]) === Number(at[0][2]) + i);
   return row ? `${racks[0]} to ${racks.at(-1)}` : racks.join(racks.length > 2 ? ", " : " and ") || "No rack";
 }
@@ -447,7 +449,7 @@ export function devicesNeedLook(map) {
 // What the text found in a server that its row does not show by itself: a unit, its switch, its address, an outlet or a
 // console port. "" when its name, owner or place did it.
 export function foundBy(server, q = "") {
-  const shown = [server.name, server.owner, server.rack, server.floor && `${placeWord(server.rack)} ${server.floor}`].filter(Boolean).join(" ").toLowerCase();
+  const shown = [server.name, server.owner, rackWords(server.rack), server.floor && `${placeWord(server.rack)} ${server.floor}`].filter(Boolean).join(" ").toLowerCase();
   const words = searchWords(q).filter(w => !hasWords(shown, [w])), has = value => !!value && words.some(w => hasWords(String(value).toLowerCase(), [w]));
   // Of several units on its floor the one that has the most of the words.
   const count = u => words.filter(w => hasWords([u.name, u.pn, u.sn].join(" ").toLowerCase(), [w])).length;

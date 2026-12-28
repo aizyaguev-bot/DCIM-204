@@ -5,7 +5,7 @@ import { useEffect, useMemo } from "react";
 import { useLabData } from "../window/labWindowContext.js";
 import { buildMap, findInMap, foundBy, foundRows, wattsText } from "../map/mapModel.js";
 import { placeText } from "../map/tableModel.js";
-import { placeWord } from "../components/racks/floors.js";
+import { floorName } from "../components/racks/floors.js";
 import { Icon, Mark, Name } from "../ui/kit.jsx";
 
 const MOST = 8;
@@ -17,7 +17,7 @@ export function searchRows(lab, q) {
   if (!map.ready || !q.trim()) return { ready: map.ready, rows: [] };
   return { ready: true, rows: foundRows(findInMap(map, { q })).map(({ id, kind, server: s, floor, entry, other, target }) => {
     if (s) return { id, kind, title: s.name, status: s.status, detail: foundBy(s, q) || [s.owner || (s.noOwner && "No owner"), wattsText(s)].filter(Boolean).join(", "), place: placeText(s) || "Not on a rack", target };
-    if (entry) return { id, kind: entry.kind, title: entry.name, detail: [entry.sn && `S/N ${entry.sn}`, entry.pn && `P/N ${entry.pn}`].filter(Boolean).join(", "), place: `${floor.rack}, ${placeWord(floor.rack)} ${floor.n}`, target: { kind: entry.kind, id: entry.id } };
+    if (entry) return { id, kind: entry.kind, title: entry.name, detail: [entry.sn && `S/N ${entry.sn}`, entry.pn && `P/N ${entry.pn}`].filter(Boolean).join(", "), place: floorName(floor.rack, floor.n), target: { kind: entry.kind, id: entry.id } };
     return { id, kind, title: other.name, detail: [other.note, other.detail].filter(Boolean).join(", "), place: other.place, target };
   }) };
 }

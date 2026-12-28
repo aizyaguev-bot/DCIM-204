@@ -62,7 +62,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .racks-field :is(input, select, textarea):hover:not(:disabled, [readonly]), .account-fields :is(input, select):hover:not(:disabled, [readonly]) { background: var(--key-hi); }
 .racks-field :is(input, select, textarea):is(:disabled, [readonly]), .account-fields :is(input, select):is(:disabled, [readonly]) { opacity: 1; background: var(--key-lo); color: var(--ink-3); }
 .racks-field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--bad); }
-.racks-field ::placeholder, .account-fields ::placeholder { color: var(--ink-3); opacity: 1; }
+.racks-field ::placeholder, .account-fields ::placeholder { color: var(--ink-3); opacity: 1; } :is(.racks-field, .account-fields) :hover:not(:disabled, [readonly])::placeholder { color: var(--ink-2); }
 .k-field > small.k-bad { color: var(--bad-ink); }
 .racks-mono { font-family: var(--mono); font-size: .93em; }
 .racks-muted { font-size: 13px; color: var(--ink-3); }

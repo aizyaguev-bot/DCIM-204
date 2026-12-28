@@ -1,6 +1,7 @@
 // The details band of a place (map/Dock.jsx): a free floor, ready to take a new server; a storage shelf with its unit;
 // a whole rack; or an address that names something that is not here.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { floorName, rackLabel } from "../components/racks/floors.js";
 import { floorOutlet } from "../components/racks/serverMove.js";
 import { addKvmPorts, addOutlets, defaultKvm, nameProblem } from "../server/addServerModel.js";
 import { saveNewServer } from "../server/addServerSave.js";
@@ -20,7 +21,7 @@ const SAYS = { anon: "draws power without a name", unknown: "no reading", named:
 // change and no reading ever moves the choice, because the outlet saved here is the one Power switches later.
 // draft (a ref): what is typed; it goes along to another free floor. onHold(key): the form holds text, so it stays when
 // somebody else puts a server on this floor meanwhile (thing.taken).
-export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, onSeat, onHold, onFill, onLabels, placeName }) {
+export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, onSeat, onHold, onFill, onLabels }) {
   const { data, act, can } = lab;
   const rack = map.racks.find(r => r.name === floor.rack);
   const [form, setForm] = useState(() => draft.current || { name: "", address: "", owner: "" });
@@ -67,7 +68,7 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
     setState({ busy: true, error: "", touched: true });
     try {
       const added = await saveNewServer({ act, devices: data.devices, rack: floor.rack, floor: floor.n, outlet, port, name: form.name, engineerId: form.owner || null, address: form.address });
-      const where = `${placeName(floor.rack, floor.n)}, ${outlet.pduName} outlet ${outlet.outlet}${port ? `, ${port.kvmName} port ${port.port}` : ""}`;
+      const where = `${floorName(floor.rack, floor.n)}, ${outlet.pduName} outlet ${outlet.outlet}${port ? `, ${port.kvmName} port ${port.port}` : ""}`;
       act.toast(added.notSaved.length ? `Added ${added.name} (${where}), but ${added.notSaved.join(" Also, ")}` : `Added ${added.name}: ${where}.`, { tone: added.notSaved.length ? "error" : "ok" });
       draft.current = null; onHold("");
       if (added.key) onSelect({ kind: "server", id: added.key });
@@ -80,8 +81,8 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
     units.length > 0 && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: floor.rack, u: floor.n }) },
     { id: "rack", label: `Show ${floor.rack}`, icon: "racks", onSelect: () => onSelect({ kind: "rack", id: floor.rack }) },
   ];
-  const who = rail => <Who name={placeName(floor.rack, floor.n)} rail={rail}>
-    {taken ? <p role="alert" className="k-warn"><span dir="auto">{taken.name}</span> was put on this floor meanwhile. {next ? <><Lk onClick={() => onSelect(floorTarget(next))}>Use {placeName(next.rack, next.n)}</Lk>; what you typed goes along.</> : "No other floor is free."}</p> : <p>Free</p>}
+  const who = rail => <Who name={floorName(floor.rack, floor.n)} rail={rail}>
+    {taken ? <p role="alert" className="k-warn"><span dir="auto">{taken.name}</span> was put on this floor meanwhile. {next ? <><Lk onClick={() => onSelect(floorTarget(next))}>Use {floorName(next.rack, next.n)}</Lk>; what you typed goes along.</> : "No other floor is free."}</p> : <p>Free</p>}
     {units.length > 0 && <p>Here now: <Links items={units} onPick={u => act.open({ kind: u.kind, id: u.id })}/></p>}
     {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
     {blocked && can.operate && <p className="k-warn">{blocked}</p>}
@@ -129,7 +130,7 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
 }
 
 // ── a storage shelf ──
-export function DockShelf({ floor, map, lab, onLabels, placeName }) {
+export function DockShelf({ floor, map, lab, onLabels }) {
   const { act, can, data } = lab, unread = map.known.units ? "" : "The units are not read yet";
   const copyLink = useCopyLink();
   const [first, ...rest] = floor.slot, cooling = first?.kind === "cooling";
@@ -142,18 +143,18 @@ export function DockShelf({ floor, map, lab, onLabels, placeName }) {
   </>;
   const more = () => [
     first && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: floor.rack, u: floor.n }) },
-    { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=floor:${encodeURIComponent(floor.key)}`, placeName(floor.rack, floor.n)) },
+    { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=floor:${encodeURIComponent(floor.key)}`, floorName(floor.rack, floor.n)) },
     first && { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.operate, note: can.operate ? undefined : "Needs the Operator role", onSelect: () => act.openDelete([{ kind: first.kind, id: first.id }]) },
   ];
   return <>
-    <Who name={first?.name || placeName(floor.rack, floor.n)} rail={<>
+    <Who name={first?.name || floorName(floor.rack, floor.n)} rail={<>
       {first && <Btn icon="box" kind="go" data-action="open-unit" onClick={() => open(first)}>Open unit</Btn>}
       {first && can.operate && <Btn icon="move" data-action="move-unit" onClick={() => open(first, "move")}>Move</Btn>}
       {!first && can.operate && add}
       {!can.operate && <ReadOnly/>}
       <MenuBtn icon="more" square className="d-more" label="More" items={more}/>
     </>}>
-      <p>{first ? placeName(floor.rack, floor.n) : unread || "Free"}</p>
+      <p>{first ? floorName(floor.rack, floor.n) : unread || "Free"}</p>
       {first && <p className="k-dim">{cooling ? "Cooling unit" : unitTypeText(first.type)}{owner && <>, <span dir="auto">{owner}</span></>}</p>}
     </Who>
     {first && <>
@@ -180,12 +181,12 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onAddServer, onL
     TWIN_ENABLED && !storage && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d(rackRef(rack.name)) },   // the storage has no place in the 3D
   ];
   return <>
-    <Who name={rack.name} rail={<>
+    <Who name={rackLabel(rack.name)} rail={<>
       {can.operate && !storage && free && <Btn icon="plus" onClick={() => onAddServer(free)}>Add server</Btn>}
       {can.operate && storage && free && <Btn icon="scan" kind="go" onClick={() => scanIn(free.n)}>Scan units in</Btn>}
       {!can.operate && <ReadOnly/>}
       <Btn icon="label" onClick={() => onLabels({ rack: rack.name })}>Shelf labels</Btn>
-      <MenuBtn icon="more" square className="d-more" label={`More for ${rack.name}`} items={more}/>
+      <MenuBtn icon="more" square className="d-more" label={`More for ${rackLabel(rack.name)}`} items={more}/>
     </>}>
       {storage ? <p>{rack.used == null ? "The units are not read yet" : `${rack.used} of ${rack.floors.length} shelves used`}</p> : <>
         <p>{kw(rack.watts)}{rack.partial && rack.watts != null && " at least"}{rack.shared && ", its PDU is shared"}, {rack.free ? many(rack.free, "free floor") : "no free floor"}</p>

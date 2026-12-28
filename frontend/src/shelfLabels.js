@@ -10,7 +10,7 @@
 // One label per server (a floor with two servers gets two); a floor with no server and no unit gets none. Only a rack's
 // floors 1-RACK_FLOORS and a storage rack's shelves 1-STORAGE_SHELVES get labels (never the rack level or old data above
 // them). Cooling units are not products and never name a label.
-import { RACK_FLOORS, STORAGE_SHELVES } from "./components/racks/floors.js";
+import { RACK_FLOORS, rackLabel, STORAGE_SHELVES } from "./components/racks/floors.js";
 import { ownerOfUnit } from "./unitOwner.js";
 
 export const LABEL_NONE = "—";
@@ -22,9 +22,9 @@ export function productName(item) {
   return clean(item?.name) || clean(item?.model) || clean(item?.part_number);
 }
 
-// "Rack-01, floor 2" / "Storage-Main, shelf 3".
+// "Rack-01, floor 2" / "Main storage, shelf 3".
 export function labelWhere(rack, u, storage = false) {
-  return `${rack}, ${storage ? "shelf" : "floor"} ${u}`;
+  return `${rackLabel(rack)}, ${storage ? "shelf" : "floor"} ${u}`;
 }
 
 // racks: [{ rack, storage, rows }], rows as map/ShelfLabels.jsx makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).

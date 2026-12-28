@@ -62,7 +62,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   assert.deepEqual(wide,[],label);
  }
  const floor=(p,rack,n)=>p.locator(`[data-floor="${rack}.${n}"]`);
- const rackOf=(p,name)=>p.locator(`.map-rack[aria-label="${name}"]`);
+ const rackOf=(p,name)=>p.locator(`.map-rack[data-rack="${name}"]`);
  const band=p=>p.locator('.dock');
  const bandOf=(p,name)=>p.locator('.dock .d-who h2',{hasText:name}).waitFor();
  async function select(p,name){await p.locator(`[data-key="${name.toLowerCase()}"] [data-focus]`).click();await bandOf(p,name);}

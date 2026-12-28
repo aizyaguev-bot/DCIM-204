@@ -39,3 +39,8 @@ export const validFloor = (u, rack = null) => Number.isInteger(u) && u >= 1 && u
 // "floor" / "floors" in a rack, "shelf" / "shelves" in a storage rack.
 export const placeWord = rack => (rackHasFloors(rack) ? "floor" : "shelf");
 export const placesWord = rack => (rackHasFloors(rack) ? "floors" : "shelves");
+
+// What people read. "Storage-Main" is only the key of Main storage.
+export const rackLabel = rack => (rack === MAIN_STORAGE ? "Main storage" : rack);
+// "Rack-04, floor 2", "Main storage, shelf 7".
+export const floorName = (rack, n) => `${rackLabel(rack)}, ${placeWord(rack)} ${n}`;

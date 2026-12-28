@@ -50,7 +50,7 @@ const SHELVES=Array.from({length:16},(_,i)=>i+1);
   async function lab(p,query=''){await p.goto(origin+'/?tab=lab'+query);await settled(p);}
   const at=(p,key)=>p.locator(`[data-floor="${key}"]`);                 // "Rack-05.3", "Storage shelf.9"
   const unitOn=(p,key,name)=>at(p,key).locator('.map-unit',{hasText:name});
-  const rack=(p,name)=>p.locator(`.map-rack[aria-label="${name}"]`);
+  const rack=(p,name)=>p.locator(`.map-rack[data-rack="${name}"]`);
   const tab=(p,name)=>p.getByRole('navigation',{name:'Main'}).getByRole('link',{name,exact:true}).click();
   // A click on a floor, on a shelf or on a rack's name selects it; the band under the map is about it then.
   async function pick(p,key){
@@ -203,7 +203,7 @@ const SHELVES=Array.from({length:16},(_,i)=>i+1);
    assert.equal(await shelf(3).locator('.map-xtra').getAttribute('title'),'Shelf3 NIC');
    for(const n of SHELVES){
     const dock=await pick(page,`Storage-Main.${n}`);
-    await dock.locator('.d-who').getByText(new RegExp(`Storage-Main, shelf ${n}( \\(automatic\\))?$`)).first().waitFor();
+    await dock.locator('.d-who').getByText(new RegExp(`Main storage, shelf ${n}( \\(automatic\\))?$`)).first().waitFor();
     for(const action of ['scan-unit','add-unit'])assert.equal(await dock.locator(`[data-action="${action}"]`).count(),1,`shelf ${n}: ${action}`);
     if(n===3)assert.match(await dock.locator('.d-units').innerText(),/Shelf3 NIC/);
    }

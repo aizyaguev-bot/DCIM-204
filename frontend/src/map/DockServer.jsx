@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "../accounts.jsx";
 import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
-import { placeWord } from "../components/racks/floors.js";
+import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { powerItems } from "../server/PowerAction.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
 import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
@@ -35,7 +35,7 @@ function useSettled(value, ms = 300) {
   return settled;
 }
 
-export default function DockServer({ server, map, lab, phone, folded, remoteInstall, onSelect, onMove, onLabels, placeName }) {
+export default function DockServer({ server, map, lab, phone, folded, remoteInstall, onSelect, onMove, onLabels }) {
   const { record, key } = server;
   const { can, data } = lab;
   const act = useServerAct(record, key);
@@ -53,7 +53,7 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
     if (target.sec === "delete" && can.admin) act.openDelete([{ kind: "server", id: key }]);
   }, [target, key]);                                // eslint-disable-line react-hooks/exhaustive-deps
 
-  const place = !server.rack ? "Not on a rack" : server.floor ? placeName(server.rack, server.floor) : `${server.rack}, no floor`;
+  const place = !server.rack ? "Not on a rack" : server.floor ? floorName(server.rack, server.floor) : `${rackLabel(server.rack)}, no ${placeWord(server.rack)}`;
   const ctx = { server, record, map, lab, act, can, data, phone, onSelect, floor };
   const rail = <Rail {...ctx} onMove={onMove} onLabels={onLabels} remoteInstall={remoteInstall} brief={!folded && !phone}/>;
   const dialogs = <ServerDialogs id={key} record={record} can={can} act={act}/>;
@@ -182,7 +182,7 @@ function Power({ server, act, can, data, phone, onSelect }) {
       return <div key={`${f.pduId}:${f.n}`}>
         <p className={i ? undefined : "d-f1"}><Lk onClick={() => onSelect({ kind: "dev", id: f.pduId, port: f.n })}>{f.pduName}</Lk></p>
         <p>Outlet {f.n}, {say(f)}</p>
-        {f.away && <p className="k-warn" title={`${f.pduName} does not serve ${server.rack}`}>PDU of another rack</p>}
+        {f.away && <p className="k-warn" title={`${f.pduName} does not serve ${rackLabel(server.rack)}`}>PDU of another rack</p>}
         {notes.map(n => <p key={n.text} className={n.tone === "bad" ? "k-bad" : "k-warn"} dir="auto">{brief(n.text, f.pduName)}</p>)}
       </div>;
     })}

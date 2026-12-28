@@ -3,6 +3,7 @@
 // now. On a phone it is a sheet right under the grid of racks, so the racks stay in sight. It also holds the two dialogs
 // that put a unit on a floor.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { floorName, rackLabel } from "../components/racks/floors.js";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, IconBtn } from "../ui/kit.jsx";
@@ -18,7 +19,7 @@ import "./dock.css";
 const NAMES = { server: "server", pdu: "PDU", kvm: "KVM", free: "free floor", shelf: "shelf", rack: "rack", missing: "selection" };
 
 export default function Dock(props) {
-  const { map, lab, thing, moving, filling, phone, folded, q, placeName, onFold, onClose, onInside } = props;
+  const { map, lab, thing, moving, filling, phone, folded, q, onFold, onClose, onInside } = props;
   const { act, can, dialog, closeDialog } = lab;
   const root = useRef(null);
   const [labels, setLabels] = useState(null);      // the shelf labels asked for: { rack } | { rack, u }
@@ -62,9 +63,9 @@ export default function Dock(props) {
       case "server": return <DockServer key={key} {...shared} server={thing.server}/>;
       case "pdu": return folded ? strip(device.name, freeText(device)) : <DockPdu key={key} {...shared} device={device} n={thing.n}/>;
       case "kvm": return folded ? strip(device.name, portsText(device)) : <DockKvm key={key} {...shared} device={device} n={thing.n}/>;
-      case "free": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), "Free") : <DockFree key={key} {...shared} floor={thing.floor}/>;
-      case "shelf": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), thing.floor.slot[0]?.name || (map.known.units ? "Free" : "The units are not read yet")) : <DockShelf key={key} {...shared} floor={thing.floor}/>;
-      case "rack": return folded ? strip(thing.rack.name) : <DockRack key={key} {...shared} rack={thing.rack}/>;
+      case "free": return folded ? strip(floorName(thing.floor.rack, thing.floor.n), "Free") : <DockFree key={key} {...shared} floor={thing.floor}/>;
+      case "shelf": return folded ? strip(floorName(thing.floor.rack, thing.floor.n), thing.floor.slot[0]?.name || (map.known.units ? "Free" : "The units are not read yet")) : <DockShelf key={key} {...shared} floor={thing.floor}/>;
+      case "rack": return folded ? strip(rackLabel(thing.rack.name)) : <DockRack key={key} {...shared} rack={thing.rack}/>;
       case "missing": return folded ? strip(thing.name, "Not found") : <DockMissing key={key} {...shared}/>;
       default: return <DockList {...shared}/>;
     }
@@ -85,8 +86,8 @@ export default function Dock(props) {
 }
 
 // A server is being moved, or one is being chosen for a free floor: the question stands where the button was pressed.
-function DockAsk({ lab, moving, filling, view, folded, placeName, onCancelMove }) {
-  const name = moving ? `Move ${moving.name}` : `Move a server to ${placeName(filling.rack, filling.n)}`;
+function DockAsk({ lab, moving, filling, view, folded, onCancelMove }) {
+  const name = moving ? `Move ${moving.name}` : `Move a server to ${floorName(filling.rack, filling.n)}`;
   const say = moving ? "Choose a free floor on the map, or a server to swap with. You can also type its name in the search."
     : `Choose the server ${view === "table" ? "in the table" : "on the map"}, or type its name in the search.`;
   const rail = <>

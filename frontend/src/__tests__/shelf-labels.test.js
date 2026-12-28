@@ -58,10 +58,10 @@ test("storage shelves: Shelf N, shelves 1-16 only", () => {
     { u: 17, items: [server("t", "OPT99")] },
   ], true)], { s: "Owner S" });
   assert.deepEqual(labels.map(l => [l.where, labelText(l)]), [
-    ["Storage-Main, shelf 3", "project: Spare PSU\nowner: Owner S\nOPT72"],
-    ["Storage-Main, shelf 16", "project: Cable box\nowner: —\n—"],
+    ["Main storage, shelf 3", "project: Spare PSU\nowner: Owner S\nOPT72"],
+    ["Main storage, shelf 16", "project: Cable box\nowner: —\n—"],
   ]);
-  assert.equal(labelWhere("Storage-Main", 3, true), "Storage-Main, shelf 3");
+  assert.equal(labelWhere("Storage-Main", 3, true), "Main storage, shelf 3");
 });
 
 test("the product name falls back to the model, then the part number", () => {

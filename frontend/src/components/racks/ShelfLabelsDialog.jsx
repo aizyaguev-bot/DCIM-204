@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { rackLabel } from "./floors.js";
 import useDialogFocus from "./useDialogFocus.js";
 import { LABEL_NONE, labelLines, labelsText, labelWhere, withEdits } from "../../shelfLabels.js";
 import { useLabData } from "../../window/labWindowContext.js";
@@ -57,11 +58,11 @@ export default function ShelfLabelsDialog({ groups, scope, onClose }) {
   if (!startRef.current) startRef.current = labels.length ? copyRef : closeRef;
   useDialogFocus(panelRef, { initialRef: startRef.current, onEscape: onClose });
 
-  const title = floor ? `Shelf label of ${labelWhere(floor.rack, floor.u, storage)}` : rack ? `Shelf labels of ${rack}` : "Shelf labels";
+  const title = floor ? `Shelf label of ${labelWhere(floor.rack, floor.u, storage)}` : rack ? `Shelf labels of ${rackLabel(rack)}` : "Shelf labels";
   const many = !floor || shown.length > 1;
   const titleId = "shelf-labels-title", noteId = "shelf-labels-note";
   const emptyText = floor ? `Nothing on ${storage ? "shelf" : "floor"} ${floor.u} to label: it has no server and no unit.`
-    : rack ? `No server or unit is on the ${storage ? "shelves" : "floors"} of ${rack}.` : "No server or unit is on any floor or shelf.";
+    : rack ? `No server or unit is on the ${storage ? "shelves" : "floors"} of ${rackLabel(rack)}.` : "No server or unit is on any floor or shelf.";
 
   function edit(key, field, value) {
     setStatus(null);
@@ -101,7 +102,7 @@ export default function ShelfLabelsDialog({ groups, scope, onClose }) {
         <label htmlFor="shelf-labels-rack">Racks</label>
         <select id="shelf-labels-rack" value={rackChoice} onChange={e => setRackChoice(e.target.value)}>
           <option value="">All racks</option>
-          {(groups || []).map(g => <option key={g.rack} value={g.rack}>{g.rack} ({g.labels.length})</option>)}
+          {(groups || []).map(g => <option key={g.rack} value={g.rack}>{rackLabel(g.rack)} ({g.labels.length})</option>)}
         </select>
       </div>}
       {many && shown.length > 0 && <p className="shelf-labels-count" data-count={shown.length}>{shown.length} {shown.length === 1 ? "label" : "labels"}</p>}

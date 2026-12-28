@@ -2,13 +2,14 @@
 // one row each with the reason and its console one click away. What the search found besides servers (units, PDUs, KVMs,
 // racks, named outlets) stands in the same list, in the order the arrow keys walk it. Folded it is one line.
 import { useEffect, useMemo, useRef } from "react";
+import { floorName, rackLabel } from "../components/racks/floors.js";
 import { Btn, cx, Icon, Mark, Name, Toggle } from "../ui/kit.jsx";
 import { devicesNeedLook, FILTERS, foundRows, foundTitle, kw, many, needLookText, serversNeedLook, shortPdu, whyFound } from "./mapModel.js";
 
 const ICONS = { rack: "racks", pdu: "bolt", outlet: "bolt", kvm: "console", port: "console", unit: "box", cooling: "snow" };
 const SPLIT = 6;                                    // more rows than this stand in two columns
 
-export default function DockList({ map, lab, found, results, moving, filling, q, show, at, folded, placeName, onSelect, onCancelMove }) {
+export default function DockList({ map, lab, found, results, moving, filling, q, show, at, folded, onSelect, onCancelMove }) {
   const { act, can } = lab, list = useRef(null);
   const text = q.trim(), filter = FILTERS.find(f => f.key === show), asking = moving || filling;
   const devices = found ? [] : devicesNeedLook(map);
@@ -21,14 +22,14 @@ export default function DockList({ map, lab, found, results, moving, filling, q,
   const none = !map.servers.length;                 // racks, but no server yet
   const title = text ? foundTitle(results, text) : none ? "No servers yet" : filter ? `${many(rows.length, "server")}, ${filter.word}`
     : [devices.length && `${many(devices.length, "device")} ${devices.length === 1 ? "has" : "have"} a problem`, needLookText(rows.length, map.known.monitoring)].filter(Boolean).join(", ");
-  const heading = <>{moving && <>Swap <span dir="auto">{moving.name}</span> with: </>}{filling && <>Move to {placeName(filling.rack, filling.n)}: </>}{title}</>;
+  const heading = <>{moving && <>Swap <span dir="auto">{moving.name}</span> with: </>}{filling && <>Move to {floorName(filling.rack, filling.n)}: </>}{title}</>;
   if (folded) return <div className="d-strip"><h2>{heading}</h2>
     <div className="d-names">{rows.slice(0, 12).map(r => <Toggle key={r.id} onClick={() => onSelect(r.target)}>{r.server ? <Mark kind={r.server.status.mark}/> : <Icon name={iconOf(r)} size={13}/>}<span dir="auto">{nameOf(r)}</span></Toggle>)}</div>
     {asking && <div className="d-rail"><Btn onClick={onCancelMove}>Cancel</Btn></div>}</div>;
 
   const row = (r, i) => {
     const s = r.server, port = s?.ports[0], here = r.floor?.server, why = s ? whyFound(s, text) : null;
-    const place = s ? (s.floor ? placeName(s.rack, s.floor) : s.rack || "Not on a rack") : r.floor ? placeName(r.floor.rack, r.floor.n) : r.other.place;
+    const place = s ? (s.floor ? floorName(s.rack, s.floor) : rackLabel(s.rack) || "Not on a rack") : r.floor ? floorName(r.floor.rack, r.floor.n) : r.other.place;
     return <li key={r.id} data-kind={r.kind} className={cx("d-row", text && i === at && "is-at")} onClick={e => { if (!e.target.closest("[data-own]")) onSelect(r.target); }}>
       {s ? <Mark kind={s.status.mark} size={13}/> : <Icon name={iconOf(r)} size={14}/>}
       <button type="button" className="d-nm k-cut" dir="auto" title={nameOf(r)}>{nameOf(r)}</button>

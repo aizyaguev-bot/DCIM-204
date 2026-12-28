@@ -2,6 +2,7 @@
 // where the band is not in sight while a server is being moved, it says what to do instead.
 import { useState } from "react";
 import { useLabWindow } from "../window/labWindowContext.js";
+import { floorName } from "../components/racks/floors.js";
 import { Btn, Icon, IconBtn, Mark, MenuBtn, Seg, Toggle, Updated } from "../ui/kit.jsx";
 import ShelfLabels from "./ShelfLabels.jsx";
 
@@ -14,7 +15,7 @@ export default function StatusLine({ map, state, patch, mover, filling = null, o
     <Btn size="sm" onClick={onCancelMove}>Cancel</Btn>
   </div>;
   if (phone && filling) return <div className="lab-line" data-moving="">
-    <p className="lab-ask" role="status">Choose the server that moves to <b>{filling.rack}, floor {filling.n}</b></p>
+    <p className="lab-ask" role="status">Choose the server that moves to <b>{floorName(filling.rack, filling.n)}</b></p>
     <Btn size="sm" onClick={onCancelMove}>Cancel</Btn>
   </div>;
   const flip = key => patch({ show: state.show === key ? "" : key });

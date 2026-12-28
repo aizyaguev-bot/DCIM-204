@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import SshButton from "../components/SshButton.jsx";
 import { cx, Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
-import { placeWord } from "../components/racks/floors.js";
+import { placeWord, rackLabel } from "../components/racks/floors.js";
 import { feedWords, kw, many, whyFound, wattsText } from "./mapModel.js";
 import { columnsFor, consoleShort, groupRows, placeLong, placeText } from "./tableModel.js";
 import "./table.css";
@@ -59,9 +59,9 @@ function Line({ server: s, selected, grouped, max, can, act, onPick }) {
     <th scope="row"><button type="button" data-focus="" onClick={e => { e.stopPropagation(); onPick(); }}><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name></button></th>
     <td title={s.problem ? whyFound(s).text : s.status.detail} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>
     <td dir="auto" title={s.owner || undefined}>{s.owner || (s.noOwner && <span className="k-dim">No owner</span>)}</td>
-    <td title={placeLong(s) || undefined}>{grouped && s.floor ? <>{where.slice(s.rack.length + 2).replace(/^./, c => c.toUpperCase())}{s.auto && <span className="k-dim">, auto</span>}</> : grouped ? <span className="k-dim">–</span> : where || <span className="k-dim">Not on a rack</span>}</td>
+    <td title={placeLong(s) || undefined}>{grouped && s.floor ? <>{placeWord(s.rack) === "shelf" ? "Shelf" : "Floor"} {s.floor}{s.auto && <span className="k-dim">, auto</span>}</> : grouped ? <span className="k-dim">–</span> : where || <span className="k-dim">Not on a rack</span>}</td>
     <td className="tb-n"><span className="tb-bar">{s.power.watts > 0 && <i style={{ width: `${(s.power.watts / max) * 100}%` }}/>}</span><span title={s.power.off ? wattsText(s) : undefined} className={s.power.off ? "k-warn" : s.power.state === "on" && s.power.watts != null ? undefined : "k-dim"}>{s.power.off ? `${s.power.off} of ${s.feeds.length} off` : wattsText(s)}</span></td>
-    <td className={feeds.away ? "k-warn" : undefined} title={s.feeds.map(f => `${f.pduName} outlet ${f.n}${f.away ? `, a PDU that does not serve ${s.rack || "its place"}` : ""}`).join("; ") || undefined}>{feeds.text || <span className="k-dim">–</span>}</td>
+    <td className={feeds.away ? "k-warn" : undefined} title={s.feeds.map(f => `${f.pduName} outlet ${f.n}${f.away ? `, a PDU that does not serve ${rackLabel(s.rack) || "its place"}` : ""}`).join("; ") || undefined}>{feeds.text || <span className="k-dim">–</span>}</td>
     <td className={port?.inUse ? "k-warn" : undefined} title={s.ports.map(p => `${p.kvmName} port ${p.n}${p.inUse ? ", in use now" : ""}`).join("; ") || undefined}>{port?.inUse ? `Port ${port.n} in use` : consoleShort(s) || <span className="k-dim">–</span>}</td>
     <td title={s.switchPort || undefined}>{s.switchPort || <span className="k-dim">–</span>}</td>
     {can.operate && <td className="k-mono" title={s.address || undefined}>{s.address || <span className="k-dim">–</span>}</td>}

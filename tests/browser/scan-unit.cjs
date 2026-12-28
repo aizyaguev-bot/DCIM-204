@@ -311,9 +311,9 @@ const PASSWORD='test-password-123';
 
   // ── LOC-4 a shelf of Main storage ──
   const S7=SN('S7'),shelf=page.locator('[data-floor="Storage-Main.7"]');
-  assert.equal(await page.locator('.map-store[aria-label="Storage-Main"] [data-floor]').count(),16);
+  assert.equal(await page.locator('.map-store[aria-label="Main storage"] [data-floor]').count(),16);
   // "+" on the shelf shows under the pointer, beside what stands on it, and opens this at once.
-  const plusOn=key=>page.getByRole('button',{name:`Scan a unit into ${key.replace('.',/^Storage/.test(key)?', shelf ':', floor ')}`,exact:true});
+  const plusOn=key=>page.getByRole('button',{name:`Scan a unit into ${key.replace('Storage-Main.','Main storage, shelf ').replace('.',', floor ')}`,exact:true});
   const seen=l=>l.evaluate(e=>getComputedStyle(e).opacity==='1');
   assert.equal(await seen(plusOn('Storage-Main.7')),false);
   await shelf.hover();assert.equal(await seen(plusOn('Storage-Main.7')),true);
@@ -324,7 +324,7 @@ const PASSWORD='test-password-123';
   unit=await unitOf(S7);assert.deepEqual([unit.rack,unit.u,unit.serial_number,unit.name],['Storage-Main',7,S7,'Switch']);
   await done(page);await said(page,'Added Switch to Main storage, shelf 7.').waitFor();
   await shelf.filter({hasText:'Switch'}).filter({hasText:S7}).waitFor();
-  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Scan a unit into Storage-Main, shelf 7',null,{timeout:5000});      // it is still there, for the next unit
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Scan a unit into Main storage, shelf 7',null,{timeout:5000});      // it is still there, for the next unit
   // The same from its details. Their buttons move to another column with the first unit; the focus goes to the new one.
   const S8=SN('S8'),shelf8=page.locator('[data-floor="Storage-Main.8"]');
   await shelf8.click();await scanHere.click();await goesTo(page,'They go to Main storage, shelf 8');

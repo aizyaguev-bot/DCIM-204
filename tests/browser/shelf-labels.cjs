@@ -137,7 +137,7 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   passed.push(`LBL-2 ${RACK}'s details, "Shelf labels": ${rackFloors.length} labels (${rackFloors.join(', ')}), Copy all = labels separated by a blank line`);
 
   // ── LBL-3 the line's menu: All racks covers every rack, and each rack alone ──
-  const racks=await page.locator('section.map-rack').evaluateAll(cs=>cs.map(c=>c.getAttribute('aria-label')));
+  const racks=await page.locator('section.map-rack').evaluateAll(cs=>cs.map(c=>c.dataset.rack));
   const openAll=async p=>{await p.getByRole('button',{name:'Shelf labels, cooling units and more'}).click();await p.getByRole('menuitem',{name:'Print shelf labels',exact:true}).click();await dialogOf(p).waitFor();};
   await openAll(page);
   assert.equal(await dialog.getByRole('heading').innerText(),'Shelf labels');
