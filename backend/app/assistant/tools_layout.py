@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .. import inventory_store
 from ..alerts import UNITS, power_rules
+from ..config import twin_enabled
 from ..models import AssetOwner, Device, Engineer, MonitorDeviceSnapshot, PingTarget
 from ..ping_monitor import next_slot, server_identity
 from .contracts import Source, ToolContext, ToolError, ToolResult, ToolSpec, age, iso, redact_text
@@ -206,6 +207,8 @@ def _shape(name, value):
 
 
 def _store(ctx, sources, name):
+    if name == "twin" and not twin_enabled():
+        return {}   # no page of the site uses the switched-off 3D twin's data, so no answer does either
     path = Path(inventory_store.ITEMS_FILE) if name == "rack_items" else _path(name)
     try:
         # read_layout masks errors; explicitly check and parse before reusing the store reader.
@@ -660,10 +663,20 @@ async def _owners(ctx, sources, inventory):
     return owners
 
 
+RACK_FLOORS = 4   # as the site draws every rack (frontend/src/components/racks/floors.js)
+
+
+def _site_floors(rack, devices):
+    """How many numbered places the site's map draws in a rack: 4 floors, or the 16 shelves of a storage rack."""
+    from ..routers.inventory import MAIN_STORAGE, STORAGE_SHELVES
+    first = next((d for d in devices if d["rack"] == rack and d["kind"] in ("pdu", "rack")), None)
+    return STORAGE_SHELVES if rack == MAIN_STORAGE or (first and first["model"] == "Storage") else RACK_FLOORS
+
+
 async def get_rack_layout(ctx: ToolContext, rack: str) -> ToolResult:
     rack = _argument(rack, "rack")
-    sources = _Sources()
-    _, inventory, catalogue, _ = await _topology(ctx, sources)
+    sources, twin_on = _Sources(), twin_enabled()
+    devices, inventory, catalogue, _ = await _topology(ctx, sources)
     slots = _store(ctx, sources, "rack_slots").get(rack, {})
     positions = _store(ctx, sources, "rack_positions").get(rack, [])
     twin, owners = _store(ctx, sources, "twin"), await _owners(ctx, sources, inventory)
@@ -681,7 +694,12 @@ async def get_rack_layout(ctx: ToolContext, rack: str) -> ToolResult:
                         "shelves": [{"id": s.get("id"), "u": n + 1, "level": s.get("level")} for n, s in enumerate(shelves)]})
     shelf_count = mapping[0]["shelf_count"] if len(mapping) == 1 else None
     confidence = mapping[0]["mapping_confidence"] if len(mapping) == 1 else "unknown"
-    servers = [dict(s) for s in catalogue.values() if any(c["rack"] == rack for c in s["rack_candidates"])]
+    if not twin_on:
+        shelf_count, confidence = _site_floors(rack, devices), "high"
+    # A server is on one rack, as on the site: the one its strongest source names (an override before a PDU label, so a
+    # server fed by the PDU two racks share is counted once). Only equally strong sources that disagree list it on each.
+    servers = [dict(s) for s in catalogue.values()
+               if (s["rack"] == rack if s["rack"] else any(c["rack"] == rack for c in s["rack_candidates"]))]
     twin_slots, item_slots = {}, {}
     for item in inventory.get(rack, []):
         identity = _identity(item.get("name")) if item.get("type") in ("computer", "server") else None
@@ -738,14 +756,15 @@ async def get_rack_layout(ctx: ToolContext, rack: str) -> ToolResult:
     occupied.update(i["u"] for i in items if not i["unplaced"])
     placement_sources = {s.id: s.status for s in sources}
     placement_complete = all(placement_sources.get(name) == "ok"
-                             for name in ("devices", "rack_items", "rack_slots", "rack_overrides", "twin"))
+                             for name in ("devices", "rack_items", "rack_slots", "rack_overrides", *(["twin"] if twin_on else [])))
     free = [u for u in range(1, shelf_count + 1) if u not in occupied] if shelf_count and placement_complete and not sources.truncated else None
     for item in items:
         item["outside_mapped_shelves"] = shelf_count is not None and (item["u"] or 0) > shelf_count
     return _result({"rack": rack, "items": items, "servers": servers, "shelf_count": shelf_count,
                     "mapping_confidence": confidence, "twin_mappings": mapping, "free_shelves": free,
                     "placement_sources_complete": placement_complete,
-                    "free_shelves_confidence": "low", "u_numbering": "Shelf index from the top; U01 is the top shelf."},
+                    "free_shelves_confidence": "low" if twin_on or any(s["auto_placed"] for s in servers) else "medium",
+                    "u_numbering": "Shelf index from the top; U01 is the top shelf."},
                    sources, ["U is a shelf index from the top, not a standard rack-unit height.",
                              "Free shelves and automatic placement have low confidence; verify the physical rack mapping.",
                              "Free shelves are unknown when required inventory or placement sources are missing or unavailable.",
@@ -809,7 +828,7 @@ TOOLS: list[ToolSpec] = [
              _schema({"kind": {"type": "string", "enum": ["pdu", "kvm", "switch", "rack", "server", "item"]}, "id": _STRING}, ("kind", "id")), "Viewer", get_dependencies),
     ToolSpec("get_power_and_environment", "Read persisted outlet observations and cache-only PDU inlet, wattage and environmental readings, optionally filtered by rack and/or PDU id. Preserve unknown values and freshness, deduplicate shared PDUs and label capacity assumptions. Never refresh devices.",
              _schema({"rack": {"type": ["string", "null"], "maxLength": _MAX_ARGUMENT}, "pdu_id": {"type": ["string", "null"], "maxLength": _MAX_ARGUMENT}}), "Viewer", get_power_and_environment),
-    ToolSpec("get_rack_layout", "Read equipment and server shelf indices, placement, owner names and twin shelf count/confidence for one rack. Equipment on a shelf with a server reports that server's owner (owner_from_server names it). U01 means the top shelf, not a standard rack unit. Flag inferred/unplaced items and low-confidence free shelves; dimensions and weight are unavailable.",
+    ToolSpec("get_rack_layout", "Read equipment and server shelf indices, placement, owner names and the number of floors (shelf_count, with its confidence) for one rack. Equipment on a shelf with a server reports that server's owner (owner_from_server names it). U01 means the top shelf, not a standard rack unit. Flag inferred/unplaced items and low-confidence free shelves; dimensions and weight are unavailable.",
              _schema({"rack": _STRING}, ("rack",)), "Viewer", get_rack_layout),
     ToolSpec("search_docs", "Search literal terms only in CHANGELOG and seven allowlisted operational documents. Return file, nearest heading and short untrusted snippets. Query is never a path; team instructions, secrets and other files cannot be searched.",
              _schema({"query": _STRING, "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5}}, ("query",)), "Viewer", search_docs),

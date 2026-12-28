@@ -1114,13 +1114,15 @@ def plan_capacity_data(rack: str, *, layout: Any = None, power: Any = None, depe
         else:
             free = int(free_count)
             verdict = "over" if free < need else "tight" if free == need else "ok"
-            reasons = [f"מדפים פנויים לפי מודל התאום: {free} (נדרשים {need}); רמת ביטחון במיפוי: {confidence}",
+            by_twin = bool(_pick(layout, "twin_mappings"))
+            reasons = [f"מדפים פנויים לפי מודל התאום: {free} (נדרשים {need}); רמת ביטחון במיפוי: {confidence}" if by_twin
+                       else f"קומות פנויות לפי המיקומים באתר: {free} (נדרשות {need})",
                        "U כאן הוא מספר מדף מלמעלה, לא יחידת U תקנית; אין נתוני גובה או עומק לציוד"]
             dims["space"] = _dimension(verdict, reasons, layout_ids, confidence=confidence if confidence else "low",
                                        free_shelves=[_text(v, 20) for v in (free_list or [])][:MAX_LIST],
                                        free_count=free, shelf_count=shelf_count, needed=need)
             if confidence != "high":
-                missing.append("אימות פיזי של המקום הפנוי בארון (מיפוי התאום ברמת ביטחון נמוכה)")
+                missing.append("אימות פיזי של המקום הפנוי בארון" + (" (מיפוי התאום ברמת ביטחון נמוכה)" if by_twin else ""))
 
     # Power -------------------------------------------------------------------------------------------------
     pdus = normalize_pdus(power, rack)

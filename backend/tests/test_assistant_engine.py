@@ -639,8 +639,21 @@ async def test_demo_capacity_for_rack():
     assert "Rack-01" in answer["summary"]
     assert answer["recommendations"] and answer["recommendations"][0]["missing_info"]
     assert any("הנחה" in f["text"] for f in answer["facts"])  # UI constant labelled as an assumption
-    assert any("U03" in f["text"] for f in answer["facts"])
+    assert any(f["text"] == "קומות פנויות: 3, 4 (קומה 1 היא העליונה)." for f in answer["facts"])     # floors, as on the site's map
     assert {"kind": "rack", "id": "Rack-01", "label": "Rack-01"} in answer["entity_refs"]
+
+
+async def test_demo_capacity_for_a_rack_of_the_3d_twin(monkeypatch):
+    layout = next(t for t in TOOLS if t.name == "get_rack_layout")
+
+    async def by_twin(ctx, rack):
+        result = await layout.func(ctx, rack)
+        result.data["twin_mappings"] = [{"setup_id": "SETUP-001"}]
+        return result
+
+    tools = [t for t in TOOLS if t is not layout] + [spec("get_rack_layout", by_twin, {"rack": {"type": "string"}}, ("rack",))]
+    answer = assert_demo(await ask("האם אפשר להוסיף שרת לארון Rack-01?", ctx=make_ctx(assistant_anthropic_api_key=None), tools=tools))
+    assert any("U03" in f["text"] and "ביטחון נמוך" in f["text"] for f in answer["facts"])
 
 
 async def test_demo_dependencies_history_work_and_overview():
@@ -674,10 +687,39 @@ async def test_demo_reports_missing_tools_and_unknown_names():
     ("הכן תכנית תחזוקה", "work"), ("What is down?", "problems"), ("שלום", "overview"),
     ("מה המצב של ה-PDU הזה?", "entity_status"), ("מה המצב של PDU Rack-01?", "entity_status"),
     ("אילו רכיבים מושפעים מתקלה במתג?", "dependencies"), ("איפה אפשר להוסיף שרת חדש?", "capacity"),
-    ("מה המצב במעבדה?", "overview"),
+    ("מה המצב במעבדה?", "overview"), ("מה לא עובד עכשיו?", "problems"), ("איפה יש מקום לשרת חדש?", "capacity"), ("Is there room for a server?", "capacity"),
 ])
 def test_demo_classification(question, intent):
     assert demo.classify(question) == intent
+
+
+@pytest.mark.parametrize("question,first", [
+    ("מי הבעלים של opt207?", "הבעלים הרשום של opt207: Dana."),
+    ("איפה opt207?", "opt207 רשום ב-Rack-01, קומה 1."),
+    ("באיזה שקע opt207?", "opt207 מחובר ל-PDU Rack-01 שקע 4."),
+    ("Which console port has opt207?", "opt207 מחובר ל-KVM Rack-01 פורט 3."),
+])
+async def test_demo_says_first_what_was_asked_about_a_named_server(question, first):
+    answer = assert_demo(await ask(question, ctx=make_ctx(assistant_anthropic_api_key=None)))
+    assert answer["summary"].startswith(f"{demo.DEMO_PREFIX} {first} לפי ניטור ה-ping, opt207 במצב ")
+    assert any("ניטור ICMP: opt207" in f["text"] for f in answer["facts"])     # and the rest of what is known about it
+
+
+async def test_demo_answers_about_named_equipment_never_with_the_general_overview():
+    ctx = make_ctx(assistant_anthropic_api_key=None)
+    unknown = assert_demo(await ask("מי הבעלים של opt999?", ctx=ctx))
+    assert "opt999" in unknown["summary"] and "לא נמצא" in unknown["summary"]
+    device = assert_demo(await ask("ספר לי על pdu-rack01", ctx=ctx))
+    assert "PDU" in device["summary"] and "סקירת מצב" not in device["summary"]
+    why = assert_demo(await ask("למה השרת opt207 לא זמין?", ctx=ctx))
+    assert why["summary"].startswith(f"{demo.DEMO_PREFIX} לפי ניטור ה-ping, opt207")     # nothing else was asked
+
+
+def test_demo_says_when_nothing_is_recorded_for_a_server():
+    import asyncio
+    run = demo._Run(make_ctx(assistant_anthropic_api_key=None), [])
+    said = asyncio.run(demo._asked(run, "מי הבעלים של opt1, איפה הוא ובאיזה שקע?", "opt1", {"server": {"id": "opt1"}}))
+    assert said == "לא רשום בעלים לשרת opt1. לא רשום מקום לשרת opt1. לא רשום שקע ל-opt1."
 
 
 # ---------------------------------------------------------------------------------------------------------------

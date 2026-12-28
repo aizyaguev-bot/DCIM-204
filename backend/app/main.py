@@ -23,7 +23,7 @@ from .assistant.router import router as assistant_router
 from .assistant.actions import runner as action_runner
 from .assistant.actions.router import router as assistant_actions_router
 from . import changes, confirm, inventory_store, name_sync
-from .config import get_settings
+from .config import get_settings, twin_enabled
 from sqlalchemy import select
 
 FRONTEND_DIST = pathlib.Path(__file__).parent.parent.parent / "frontend" / "dist"
@@ -429,8 +429,8 @@ async def save_twin_data(payload: dict, response: Response, if_match: str | None
 # Serve built React frontend if it exists
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
-    # The 3D twin is switched off (2026-11-25) unless TWIN_ENABLED=1: its address then opens the Lab page instead.
-    if TWIN_DIR.exists() and os.environ.get("TWIN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
+    # While the 3D twin is switched off (config.twin_enabled) its address opens the Lab page instead.
+    if TWIN_DIR.exists() and twin_enabled():
         app.mount("/twin", StaticFiles(directory=str(TWIN_DIR), html=True), name="twin")
     else:
         @app.get("/twin", include_in_schema=False)

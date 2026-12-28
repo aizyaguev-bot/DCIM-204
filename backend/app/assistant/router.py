@@ -30,7 +30,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from sqlalchemy.exc import SQLAlchemyError
 
 from .. import accounts, confirm, inventory_store
-from ..config import get_settings
+from ..config import get_settings, twin_enabled
 from ..database import AsyncSessionLocal
 from . import keystore, ratelimit, storage
 from .contracts import (ENTITY_KINDS, PRIORITIES, SOURCE_STATUSES, WORK_ITEM_DRAFT_SCHEMA, Source, ToolContext,
@@ -227,7 +227,7 @@ def _status_sources(settings) -> list[dict]:
                        ("Rack slots", backend / "rack_slots.json"),
                        ("Switch assignments", backend / "switch_assignments.json"),
                        ("Chillers", backend / "chillers.json"),
-                       ("Digital twin data", PROJECT_ROOT / "lab-twin" / "lab-data.json")):
+                       *([("Digital twin data", PROJECT_ROOT / "lab-twin" / "lab-data.json")] if twin_enabled() else [])):
         exists = pathlib.Path(path).exists()
         sources.append({"name": name, "status": "ok" if exists else "missing",
                         "note": "" if exists else "The data file does not exist on the server yet."})

@@ -2,10 +2,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 from typing import Literal
 from pydantic import Field, SecretStr, model_validator
+import os
 import pathlib
 
 # .env lives in the project root (one level above backend/)
 _ENV_FILE = pathlib.Path(__file__).parent.parent.parent / ".env"
+
+
+def twin_enabled() -> bool:
+    """The 3D twin is switched off (2026-11-25) unless the service runs with TWIN_ENABLED=1."""
+    return os.environ.get("TWIN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
 
 class Settings(BaseSettings):
     pdu_username: str = "ftlab"

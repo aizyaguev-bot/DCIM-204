@@ -82,15 +82,16 @@ _RULES = (
     ("history", ("קרה בעבר", "קרתה בעבר", "קרו בעבר", "בעבר", "היסטורי", "history", "happened before",
                  "in the past", "previously")),
     ("work", ("טיוט", "תחזוק", "עבודה", "עבודות", "משימ", "maintenance", "draft", "work item", "task")),
-    ("capacity", ("קיבול", "להוסיף", "הוספת", "עומס", "עמוס", "מקום פנוי", "capacity", "add a ", "add server",
-                  "free shelf", "power load")),
+    ("capacity", ("קיבול", "להוסיף", "הוספת", "עומס", "עמוס", "מקום פנוי", "יש מקום", "מקום לשרת", "קומה פנויה",
+                  "קומות פנויות", "capacity", "add a ", "add server", "free shelf", "free floor", "room for",
+                  "power load")),
     # "מה המצב של <equipment>?" (the panel's first example for the viewed equipment) -> that equipment's status.
     ("entity_status", ("מה המצב של", "מה מצב ה", "מה מצבו", "מה מצבה", "מה קורה עם", "status of", "state of",
                        "how is ")),
     ("dependencies", ("מושפע", "תלוי", "תלות", "מתג", "switch", "depend", "impact", "affected")),
     ("server_status", ("לא זמין", "לא עונה", "לא מגיב", "למה", "סטטוס", "status", "unreachable", "not reachable",
                        "why ")),
-    ("problems", ("נפל", "תקל", "בעי", "התרא", "לבדוק קודם", "down", "outage", "problem", "fault", "alert",
+    ("problems", ("נפל", "תקל", "בעי", "התרא", "לבדוק קודם", "לא עובד", "לא תקין", "not working", "down", "outage", "problem", "fault", "alert",
                   "broken", "failing", "check first")),
     ("capacity", ("ארון", "rack")),
 )
@@ -98,7 +99,7 @@ _RULES = (
 
 def classify(question: str) -> str:
     """Intent of a question: history, work, capacity, entity_status, dependencies, server_status, problems or
-    overview."""
+    overview (`answer` turns an overview that names equipment into an answer about that equipment)."""
     text = f" {str(question).casefold()} "
     for intent, words in _RULES:
         if any(word in text for word in words):
@@ -750,7 +751,7 @@ async def _server_findings(run: _Run, out: _Answer, server: str, label: str, fac
             out.ref(_ref("kvm", k.get("device_id"), k.get("device_name")))
         racks = [r for r in _list(data.get("rack_candidates")) if isinstance(r, dict) and r.get("rack")]
         if racks:
-            out.fact(f"מיקום רשום: {', '.join(_text(r.get('rack'), 30) for r in racks[:4])}"
+            out.fact(f"מיקום רשום: {', '.join(_rack_names(data))}"
                      + (" (המקורות סותרים זה את זה)" if data.get("rack_conflict") else "") + ".",
                      _ids(result, *[str(r.get("source_id") or "") for r in racks]))
             out.ref(_ref("rack", racks[0].get("rack"), racks[0].get("rack")))
@@ -802,6 +803,45 @@ async def _server_findings(run: _Run, out: _Answer, server: str, label: str, fac
     return data
 
 
+# What a question asks about a server; the answer says it first and the facts below it hold the rest.
+_ASKED = {"owner": ("בעלים", "של מי", "שייך", "אחראי", "owner", "owns", "whose"),
+          "place": ("איפה", "היכן", "איזה ארון", "איזו קומה", "איזה מקום", "where", "which rack", "which floor"),
+          "outlet": ("שקע", "outlet"), "console": ("קונסול", "console", "kvm")}
+
+
+async def _asked(run: _Run, question: str, label: str, data: dict) -> str:
+    """The sentence that answers a question about a server's owner, place, outlet or console port ("" for any other)."""
+    text = str(question).casefold()
+    asked = {key for key, words in _ASKED.items() if any(word in text for word in words)}
+    said = []
+    if "owner" in asked:
+        owners = [_text(o, 40) for o in _list(data.get("owner_names")) if o]
+        said.append(f"הבעלים הרשום של {label}: {', '.join(owners)}." if owners else f"לא רשום בעלים לשרת {label}.")
+    if "place" in asked:
+        racks = _rack_names(data)
+        floor = ""
+        if len(racks) == 1 and run.has("get_rack_layout"):
+            layout = await run.call("get_rack_layout", rack=racks[0])
+            ident = str(_dict(data.get("server")).get("id") or label).casefold().removeprefix("server:")
+            row = next((s for s in _list(layout.data.get("servers")) if isinstance(s, dict)
+                        and ident in (str(s.get("id")).casefold(), _text(s.get("label"), 60).casefold())), {}) if layout else {}
+            if isinstance(row.get("u"), int):
+                floor = f", קומה {row['u']}" + (" (מיקום משוער, לא נשמר)" if row.get("auto_placed") else "")
+        said.append(f"{label} רשום ב-{' וגם ב-'.join(racks)}{floor}." if racks else f"לא רשום מקום לשרת {label}.")
+    for key, word, where in (("outlet", "pdu", "שקע"), ("console", "kvm", "פורט")):
+        if key in asked:
+            ports = [f"{_named(word, p.get('device_name') or p.get('device_id'))} {where} {_text(p.get('port'), 10)}"
+                     for p in _list(data.get(word)) if isinstance(p, dict)]
+            said.append(f"{label} מחובר ל-{' ול-'.join(ports)}." if ports else f"לא רשום {where} ל-{label}.")
+    return " ".join(said)
+
+
+def _rack_names(data: dict) -> list[str]:
+    """The racks the sources name for a server, each once, in their order of precedence."""
+    return list(dict.fromkeys(_text(r.get("rack"), 30) for r in _list(data.get("rack_candidates"))[:4]
+                              if isinstance(r, dict) and r.get("rack")))
+
+
 async def _server_status(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
     kind = target.get("kind")
     if target.get("from_context") and kind in ("pdu", "kvm", "item", "rack"):
@@ -842,7 +882,9 @@ async def _server_status(run: _Run, out: _Answer, question: str, target: dict, c
         why = " יש השערה אפשרית לסיבה (ראה השערות), אך היא אינה מאומתת."
     elif icmp.get("status") in ("down", "error"):
         why = " הנתונים אינם מצביעים על סיבה ודאית."
-    out.summary = f"לפי ניטור ה-ping, {label} במצב {state} (נבדק {run.when(icmp.get('checked_at'))}).{why}"
+    asked = await _asked(run, question, label, data)
+    out.summary = (f"{asked} לפי ניטור ה-ping, {label} במצב {state} "
+                   f"(נבדק {run.when(icmp.get('checked_at'))}).{why}").strip()
     out.check(f"בדוק בהיסטוריה אם {label} נפל בעבר באותה שעה או אחרי תחזוקה.")
 
 
@@ -1033,8 +1075,9 @@ async def _list_switches(run: _Run, out: _Answer) -> None:
     out.check("לפני עבודה על מתג, אמת פיזית אילו שרתים מחוברים אליו.")
 
 
-async def _entity_report(run: _Run, out: _Answer, kind: str, ident: str, label: str | None = None) -> None:
-    """Status of one known piece of equipment."""
+async def _entity_report(run: _Run, out: _Answer, kind: str, ident: str, label: str | None = None,
+                         question: str = "") -> None:
+    """Status of one known piece of equipment. question: what was asked, when a server's answer should say it first."""
     if kind in ("pdu", "kvm"):
         await _device_report(run, out, kind, ident, label)
     elif kind == "rack":
@@ -1042,7 +1085,7 @@ async def _entity_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
     elif kind == "switch":
         await _dependency_report(run, out, "switch", ident, label)
     elif kind == "server":
-        await _server_status(run, out, "", {"query": ident}, {})
+        await _server_status(run, out, question, {"query": ident}, {})
     else:
         await _device_status(run, out, kind, ident)
 
@@ -1269,6 +1312,16 @@ async def _entity_status(run: _Run, out: _Answer, question: str, target: dict, c
     await _overview(run, out, question, target, context)
 
 
+async def _about(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
+    """A question in any other words that names equipment ("מי הבעלים של opt40?", "איפה optn85?"): about that equipment."""
+    if not target.get("query"):
+        await _rack_status(run, out, target["rack"])
+        return
+    resolved = await _resolve(run, out, target["query"], ("server", "pdu", "kvm", "rack", "item"))
+    if resolved is not None:   # not found / ambiguous is already reported
+        await _entity_report(run, out, resolved["kind"], resolved["id"], resolved.get("label"), question)
+
+
 async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -> None:
     """"Where can I add a server?" without a rack: plan_capacity over the known racks, ranked by verdict."""
     racks, truncated = await known_racks(run)
@@ -1297,6 +1350,10 @@ async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -
         return (order.get(entry[1].data.get("overall"), 3), values.count("over"),
                 values.count("unknown") + values.count("tight"), _rack_key(entry[0]))
 
+    def free_floors(result):
+        listed = _list(_dict(_dict(result.data.get("dimensions")).get("space")).get("free_shelves"))
+        return f"; קומות פנויות: {', '.join(_text(u, 20) for u in listed)}" if listed else ""
+
     plans.sort(key=rank)
     for rack, result in plans:
         verdicts = _dict(result.data.get("verdicts"))
@@ -1304,7 +1361,7 @@ async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -
         over = [DIMENSION_HE.get(d, _text(d, 20)) for d, v in verdicts.items() if v == "over"]
         text = _text(result.data.get("overall_text") or result.data.get("overall") or "אין הערכה", 200)
         out.fact(f"ארון {rack}: {text}" + (f" (חריגה: {', '.join(over)})" if over else "")
-                 + (f" (לא ידוע: {', '.join(unknown)})" if unknown else "") + ".", _ids(result))
+                 + (f" (לא ידוע: {', '.join(unknown)})" if unknown else "") + free_floors(result) + ".", _ids(result))
         out.ref(_ref("rack", rack, rack))
     best_rack, best = plans[0]
     best_text = _text(best.data.get("overall_text") or best.data.get("overall") or "אין הערכה", 200)
@@ -1320,7 +1377,7 @@ async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -
     power_note = f" (הספק הציוד החדש לפי השאלה: {request['power_w']:g} W)" if "power_w" in request else ""
     out.summary = (f"לא צוין ארון, ולכן נבדקו {len(plans)} ארונות ידועים{power_note}: {counts['yes']} ללא הסתייגות, "
                    f"{counts['conditional']} מותנים ו-{counts['no']} לא מומלצים. המועמד הראשון לפי הנתונים: ארון "
-                   f"{best_rack} - {best_text}. זה דירוג לפי הנתונים הקיימים ולא אישור סופי.")
+                   f"{best_rack} - {best_text}{free_floors(best)}. זה דירוג לפי הנתונים הקיימים ולא אישור סופי.")
     if truncated:
         out.missing(f"נבדקו {_MAX_RACKS} הארונות הראשונים בלבד.")
     out.check(f"שאל על הארון המועמד: האם אפשר להוסיף שרת לארון {best_rack}?")
@@ -1383,16 +1440,22 @@ async def _capacity(run: _Run, out: _Answer, question: str, target: dict, contex
         servers = [s for s in _list(data.get("servers")) if isinstance(s, dict)]
         items = [i for i in _list(data.get("items")) if isinstance(i, dict)]
         free = data.get("free_shelves")
+        by_twin = bool(data.get("twin_mappings"))   # else: the floors as the site's map draws them
         if isinstance(shelf_count, int):
-            shelves_text = f"לפי התאום הדיגיטלי יש בארון {shelf_count} מדפים (ביטחון המיפוי: {confidence})"
-            out.fact(f"{shelves_text}.", _ids(layout, "twin"))
+            shelves_text = (f"לפי התאום הדיגיטלי יש בארון {shelf_count} מדפים (ביטחון המיפוי: {confidence})" if by_twin
+                            else f"בארון {shelf_count} קומות")
+            out.fact(f"{shelves_text}.", _ids(layout, "twin" if by_twin else "devices"))
         out.fact(f"בארון {rack} רשומים {len(servers)} שרתים ו-{len(items)} פריטי ציוד.",
                  _ids(layout, "rack_slots", "rack_items", "devices"))
         if isinstance(free, list):
-            listed = ", ".join(f"U{int(u):02d}" for u in free if isinstance(u, int)) or "אין"
-            out.fact(f"מדפים פנויים לפי הנתונים: {listed} (ביטחון נמוך; U01 הוא המדף העליון).",
-                     _ids(layout, "rack_slots", "twin"))
-            shelves_text += f"; מדפים פנויים לפי הנתונים: {listed}"
+            listed = ", ".join(f"U{int(u):02d}" if by_twin else str(u) for u in free if isinstance(u, int)) or "אין"
+            if by_twin:
+                out.fact(f"מדפים פנויים לפי הנתונים: {listed} (ביטחון נמוך; U01 הוא המדף העליון).",
+                         _ids(layout, "rack_slots", "twin"))
+                shelves_text += f"; מדפים פנויים לפי הנתונים: {listed}"
+            else:
+                out.fact(f"קומות פנויות: {listed} (קומה 1 היא העליונה).", _ids(layout, "rack_slots"))
+                shelves_text += f"; קומות פנויות: {listed}"
         else:
             out.missing("אי אפשר לקבוע מדפים פנויים: חסרים מקורות מיקום או מיפוי מדפים לארון.")
         auto = [s for s in servers if s.get("auto_placed")]
@@ -1634,7 +1697,7 @@ async def _overview(run: _Run, out: _Answer, question: str, target: dict, contex
 
 
 _HANDLERS = {"problems": _problems, "server_status": _server_status, "dependencies": _dependencies,
-             "entity_status": _entity_status,
+             "entity_status": _entity_status, "about": _about,
              "capacity": _capacity, "history": _history, "work": _work, "overview": _overview}
 
 
@@ -1646,6 +1709,8 @@ async def answer(*, question: str, history: list[dict] | None, context: dict | N
     context = clean_context(context)
     intent = classify(question)
     target = _target(question, context)
+    if intent == "overview" and (target.get("query") or (target.get("rack") and not target.get("rack_from_context"))):
+        intent = "about"   # equipment is named: an answer about it, not the general overview
     action, clarification = _location_request(question)
     guidance = _LOCATION_GUIDANCE
     if action is None and clarification is None:
