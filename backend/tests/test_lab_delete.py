@@ -227,7 +227,7 @@ async def test_a_preview_writes_nothing_counts_nothing_and_lists_every_group(lab
     assert {r["key"] for r in plan["consequences"]["servers_deleted"]} == {"opt31", "opt32"}
     assert texts(plan, "twin_deleted") == ["PDU-C (ITEM-PC): 3D record of PDU-C"]
     assert [r["title"] for r in plan["consequences"]["alerts_closed"]] == ["PDU-C: PDU API availability"]
-    assert plan["screens"] == ["Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin", "Ping Monitor"]
+    assert plan["screens"] == ["Lab", "Equipment", "Power", "Lab display (TV)", "3D twin", "Ping monitor"]
     assert set(plan) >= {"plan_revision", "targets", "items", "consequences", "blockers", "screens", "options"}
 
 

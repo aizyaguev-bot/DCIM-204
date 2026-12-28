@@ -91,14 +91,14 @@ RESTORE_CONSEQUENCES = ("devices_restored", "servers_restored", "ports_restored"
                         "units_restored", "units_to_storage", "cooling_restored", "monitors_resumed", "twin_restored",
                         "layout", "owners", "notes")
 SCREENS = {
-    "server": ("Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin", "Ping Monitor"),
-    "device": ("Dashboard / Power", "Racks", "Manage", "Lab display (TV)", "3D twin"),
-    "rack": ("Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin"),
-    "unit": ("Racks", "Manage", "3D twin"),
-    "cooling": ("Racks", "Manage", "3D twin"),
-    "twin": ("3D twin", "Manage"),
+    "server": ("Lab", "Equipment", "Power", "Lab display (TV)", "3D twin", "Ping monitor"),
+    "device": ("Power", "Lab", "Equipment", "Lab display (TV)", "3D twin"),
+    "rack": ("Lab", "Equipment", "Power", "Lab display (TV)", "3D twin"),
+    "unit": ("Lab", "Equipment", "3D twin"),
+    "cooling": ("Lab", "Equipment", "3D twin"),
+    "twin": ("3D twin", "Equipment"),
 }
-SCREEN_ORDER = ("Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin", "Ping Monitor")
+SCREEN_ORDER = ("Lab", "Equipment", "Power", "Lab display (TV)", "3D twin", "Ping monitor")
 
 
 # ── the Deleted list (deleted.json) ─────────────────────────────────────────────────────────────────────────────────
@@ -738,7 +738,7 @@ class Delete(Lab):
         target = self.monitors.get(key)
         if target is not None and target.enabled:
             self.note("monitors_paused", key, key=key, name=name, text=f"{name}: ping monitor paused (history kept)")
-            self.screens.add("Ping Monitor")
+            self.screens.add("Ping monitor")
         if target is not None:
             self.alert_keys.add("network:" + target.id)
         existing = self.removed0["servers"].get(key)
@@ -803,7 +803,7 @@ class Delete(Lab):
                 self.pausing[key] = target
                 self.snap("paused", {"id": target.id, "key": key})
                 self.note("monitors_paused", key, key=key, name=name, text=f"{name}: ping monitor paused (history kept)")
-                self.screens.add("Ping Monitor")
+                self.screens.add("Ping monitor")
                 busy = True
         if not busy:   # titles() decides once it knows whether an open alert closes
             held = any(devices._key_of(label) == key for dev in self.port_devs if dev.id not in self.gone

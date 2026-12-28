@@ -44,7 +44,8 @@ HISTORY_TURNS = 12                 # messages handed to the engine as conversati
 TIMEOUT_GRACE_SECONDS = 5.0        # the engine keeps its own budget; the router stops it only after this grace
 MAX_BODY_BYTES = 64 * 1024
 # Page context (SEC-AI-6): only known tabs and kinds, and short plain ids; anything else is dropped, not echoed.
-CONTEXT_TABS = ("dashboard", "racks", "inventory", "power", "consoles", "pxe", "scan", "monitoring", "twin", "admin",
+# lab: the Lab page (the racks as a map or a table); dashboard and racks are the pages it replaced, sent by a tab that was open.
+CONTEXT_TABS = ("lab", "dashboard", "racks", "inventory", "power", "consoles", "pxe", "scan", "monitoring", "twin", "admin",
                 "changelog", "account")
 CONTEXT_KINDS = ("pdu", "kvm", "server", "item", "rack")
 CONTEXT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}")
