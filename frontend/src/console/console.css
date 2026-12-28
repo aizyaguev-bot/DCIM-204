@@ -1,0 +1,71 @@
+/* The KVM console inside the page (console/ConsolePane.jsx) and the editor that names one KVM port (PortName.jsx).
+   Prefix cn-. The pane fills everything under the bar: above a lab window (55), under every question (60), menu (62) and
+   message (70). While it is open the bar lies over it (58), so its pages, its search and its menus work as always. */
+:root:has([data-console-pane]) { --lm-z-bar: 58; overflow: hidden; }
+/* The assistant and the older dialogs come over the console too. */
+:root:has([data-console-pane]) #assistant-panel { z-index: 59; }
+:root:has([data-console-pane]) .fixed.inset-0.z-50 { z-index: 60; }
+
+.cn { --cn-list: 200px; --cn-line: 44px; position: fixed; inset: var(--bar) 0 0; z-index: var(--lm-z-console, 57); display: grid; grid-template: minmax(0, 1fr) auto / var(--cn-list) minmax(0, 1fr);
+  background: var(--ground); color: var(--ink-2); font: 400 13px/18px var(--sans); }
+.cn:focus { outline: 0; }
+
+/* ── the servers, rack by rack: one click opens the next console ── the rows share the height, so the lab fits */
+.cn-list { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; padding-bottom: 4px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.cn-list > [role="group"] { display: contents; }
+.cn-list > [role="group"] > p { flex: 1 0 21px; display: flex; align-items: flex-end; max-height: 30px; padding: 0 10px 2px 12px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ink-3); }
+.cn-row { flex: 1 0 24px; display: grid; grid-template-columns: 9px 12px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; max-height: 30px; padding: 0 10px 0 12px; color: var(--ink-2); text-align: left; cursor: pointer; }
+.cn-row i { font-style: normal; font-size: 12px; color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
+.cn-row b { font-weight: 500; color: var(--ink); }
+.cn-row em { font-style: normal; font-size: 12px; color: var(--ink-3); } .cn-row em.k-warn { color: var(--warn-ink); }
+.cn-row:hover, .cn-row[data-at] { background: var(--hover); }
+.cn-row:focus-visible { outline-offset: -2px; }
+.cn-row[aria-selected="true"] { background: var(--accent-bg); box-shadow: inset 3px 0 var(--accent); }
+.cn-row[aria-selected="true"] b { font-weight: 700; } .cn-row[aria-selected="true"] > .k-i { color: var(--accent); }
+.cn-row[aria-disabled="true"] { cursor: not-allowed; } .cn-row[aria-disabled="true"] b { font-weight: 400; color: var(--ink-3); } .cn-row[aria-disabled="true"] .k-mark { opacity: .55; }
+.cn-none { display: grid; justify-items: start; gap: 10px; padding: 14px 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+
+/* ── the viewer under its one line ── together they are what goes full screen */
+.cn-stage { grid-column: 2; display: grid; grid-template-rows: var(--cn-line) minmax(0, 1fr); min-width: 0; min-height: 0; background: #000; }
+.cn-line { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 8px 0 14px; background: var(--sheet); white-space: nowrap; }
+.cn-title { flex: 1; display: flex; align-items: center; gap: 14px; min-width: 0; } .cn-title > p { flex: none; } .cn-title > p.k-cut { flex: 0 1 auto; }
+.cn-title h2 { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 16px; line-height: 22px; font-weight: 700; color: var(--ink); }
+.cn-tools { flex: none; display: flex; align-items: center; gap: 2px; }
+.cn-view { position: relative; min-width: 0; min-height: 0; }
+.cn-view > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.cn-view > iframe:focus { outline: 1px solid var(--accent-line); outline-offset: -1px; }      /* the keys go to the server now */
+.cn-say { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; background: #000; color: var(--ink-2); font-size: 14px; line-height: 20px; text-align: center; }
+.cn-say h3 { font-size: 16px; line-height: 22px; font-weight: 700; color: var(--ink); } .cn-say p { max-width: 520px; overflow-wrap: anywhere; }
+.cn-say div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.cn-stage[data-full] .cn-tools > :not(.cn-full, .cn-close) { display: none; }
+
+/* ── what is needed while working on it: whose it is and where, its outlet with its switches, SSH and the rest ── */
+.cn-strip { grid-column: 2; display: flex; align-items: center; gap: 22px; min-width: 0; min-height: 48px; padding: 6px 8px 6px 14px; background: var(--sheet); }
+.cn-facts { flex: 1; display: flex; flex-wrap: wrap; gap: 0 22px; min-width: 0; color: var(--ink); } .cn-facts p { min-width: 0; overflow-wrap: anywhere; }
+.cn-power { display: flex; align-items: center; gap: 5px; min-width: 0; } .cn-power > div { min-width: 0; margin-right: 9px; text-align: right; } .cn-power p { overflow-wrap: anywhere; }
+.cn-do { flex: none; display: flex; align-items: center; gap: 5px; }
+
+/* ── one port's name, typed in its place ── */
+.cn-name { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.cn-name .k-in { flex: 1 1 150px; max-width: 340px; height: 28px; padding: 0 9px; font-size: 13px; }
+.cn-name p { flex: 1 0 100%; font-size: 12px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
+
+/* What was just done, with its Undo: over the viewer's lower right corner, never over the buttons under it. */
+@media (min-width: 1001px) { html:has([data-console-pane]) .lab-toasts.lab-toasts.lab-toasts { left: auto; right: 8px; bottom: 60px; width: min(480px, calc(100vw - 32px)); transform: none; } }
+
+@media (min-width: 1700px) { .cn { --cn-list: 240px; } .cn-list > [role="group"] > p { flex-basis: 28px; } .cn-row { font-size: 14px; } }
+@media (max-height: 800px) and (min-width: 1001px) { .cn { --cn-line: 40px; } .cn-strip { min-height: 42px; padding-block: 4px; } }
+/* A phone: the line and the viewer; the servers lie over the viewer while they are asked for, everything else is in More. */
+.cn .cn-phone { display: none; }
+@media (max-width: 1000px) {
+  .cn { --cn-line: 52px; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .cn .cn-phone { display: inline-flex; } .cn-strip:not([data-naming]), .cn-tools > .cn-wide { display: none; }
+  .cn-stage, .cn-strip { grid-column: 1; } .cn-line { gap: 4px; padding: 0 4px; }
+  .cn-title { display: block; } .cn-title h2 { line-height: 20px; } .cn-title > p { font-size: 12px; line-height: 16px; } .cn-title > p + p { display: none; } .cn-title h2:has(.k-mark) + p { padding-left: 22px; }
+  .cn-list { position: absolute; z-index: 1; inset: var(--cn-line) 0 0; display: none; padding-bottom: 16px; background: var(--ground); } .cn[data-list] .cn-list { display: flex; }
+  .cn-list > [role="group"] > p { flex: none; max-height: none; height: 32px; padding-inline: 16px; }
+  .cn-row { flex: none; max-height: none; height: 44px; grid-template-columns: 12px 14px minmax(0, 1fr) auto; column-gap: 12px; padding-inline: 16px; font-size: 15px; }
+  .cn-none { padding: 16px; } .cn-strip { padding: 10px 12px; }
+  .cn-name { gap: 8px; } .cn-name .k-in { flex-basis: 100%; max-width: none; height: 44px; font-size: 16px; } :is(.cn-name, .cn-none) .k-btn.k-btn { height: 44px; }
+  .cn-stage[data-full] .cn-full { display: inline-flex; } .cn .cn-stage[data-full] .cn-phone { display: none; } .cn-stage[data-full] .cn-line { padding-left: 14px; }
+}
