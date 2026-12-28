@@ -18,9 +18,9 @@ or `plain` for an approved internal relay. TLS validates server certificates.
 SMTP username/password authentication is refused over `plain`.
 
 Set `EMAIL_ALERTS_ENABLED=true` when ready. `PING_MONITOR_ENABLED` must also be true.
-The Ping Monitor page displays the recipient, missing configuration, worker state,
-configured electrical thresholds and recent delivery results. "Accepted by mail
-relay" means SMTP accepted the message; it does not prove inbox delivery.
+The end of the Ping monitor page shows the recipient, what is missing in the settings,
+the worker state, the electrical thresholds and the latest deliveries. "Accepted by the
+mail relay" means SMTP accepted the message; it does not prove inbox delivery.
 
 ## Network alerts
 

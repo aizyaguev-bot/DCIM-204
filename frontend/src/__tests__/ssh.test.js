@@ -611,24 +611,6 @@ test("REST failures carry status and detail; network failures are flagged", asyn
   } finally { m.restore(); }
 });
 
-test("the server's own sentences name the settings as the page is called, with no dash between two of them", async () => {
-  const m = mockFetch(url => url.endsWith("/status") ? json(200, { servers: [{ key: "opt1", name: "Rack - 1", host: "a - an Admin.lab", end_reason: "auth_failed",
-      not_allowed_reason: 'This server is new or its address changed since an Admin last checked the addresses - an Admin must press "Check addresses again" in Admin -> SSH' }],
-      system_ssh: { available: false, reason: "This VM has no ssh command - install the OpenSSH client on the VM" } })
-    : url.endsWith("/config") ? json(200, { vm_keys: [{ name: "id_rsa", usable: false, reason: 'protected by a passphrase; the ssh-agent may hold id_rsa - choose "This VM\'s ssh command" in Admin → SSH to use it' },
-      { name: "id_dsa", usable: false, reason: "The VM's key id_dsa needs its passphrase (ssh-agent); install the Lab Manager key once (Admin → SSH) or start Lab Manager with access to the agent" }] })
-    : json(503, { detail: "The VM's ssh command is not available - an Admin can choose another key source in Admin -> SSH" }));
-  try {
-    const { servers: [server], system_ssh } = await sshApi.status(), { vm_keys } = await sshApi.config();
-    assert.equal(server.not_allowed_reason, 'This server is new or its address changed since an Admin last checked the addresses. An Admin must press "Check addresses again" in the SSH settings');
-    assert.equal(system_ssh.reason, "This VM has no ssh command. Install the OpenSSH client on the VM");
-    assert.deepEqual(vm_keys.map(key => key.reason), ['protected by a passphrase; the ssh-agent may hold id_rsa. Choose "This VM\'s ssh command" in the SSH settings to use it',
-      "The VM's key id_dsa needs its passphrase (ssh-agent); install the Lab Manager key once (SSH settings) or start Lab Manager with access to the agent"]);
-    assert.deepEqual([server.name, server.host, server.end_reason], ["Rack - 1", "a - an Admin.lab", "auth_failed"], "names and codes are not sentences");
-    await assert.rejects(sshApi.sessions(), err => err.detail === "The VM's ssh command is not available. An Admin can choose another key source in the SSH settings" && httpErrorText(err) === SYSTEM_SSH_UNAVAILABLE_TEXT);
-  } finally { m.restore(); }
-});
-
 // ─── v2.42: VM account keys, direct terminal, "allow every server", fixed failure reasons ───────
 test("the backend's fixed failure reasons map to their own kinds", () => {
   assert.deepEqual(Object.keys(FAILURE_REASONS).sort(),
@@ -743,7 +725,7 @@ test("key source system: the VM's ssh command, its availability and its host key
   assert.equal(systemSshReason(null), "");
 
   // The 4503 close when the VM's ssh command cannot be used is told apart from "SSH support not installed".
-  const unavailable = "The VM's ssh command is not available - an Admin can choose another key source in Admin -> SSH";
+  const unavailable = "The VM's ssh command is not available. An Admin can choose another key source in the SSH settings";
   assert.equal(classifyReason(unavailable), "system-unavailable");
   const closed = describeClose({ code: 4503, reason: unavailable, opened: true, server: "Opt106", user: "root", keySource: "system" });
   assert.deepEqual(closed, { tone: "error", kind: "system-unavailable", text: SYSTEM_SSH_UNAVAILABLE_TEXT });
@@ -791,7 +773,7 @@ test("auto-allow: approval states, skipped servers and plain-text reasons", () =
   assert.equal(APPROVAL_LABELS.skipped, "No usable address");
   const status = { ...READY, auto_allow: true, servers: [
     { key: "opt12", name: "opt12", host: "opt12.lab", allowed: true, approval: "auto" },
-    { key: "opt13", name: "opt13", host: "opt13", allowed: false, approval: "skipped", not_allowed_reason: "The VM cannot find an IP address for opt13. Give this server its IP address in Ping Monitor (or fix its name in DNS), then approve it again." },
+    { key: "opt13", name: "opt13", host: "opt13", allowed: false, approval: "skipped", not_allowed_reason: "The VM cannot find an IP address for opt13. Give this server its IP address in the Ping monitor (or fix its name in DNS), then approve it again." },
     { key: "opt14", name: "opt14", host: "opt14.lab", allowed: false, approval: "denied", not_allowed_reason: "SSH is not allowed for this server: an Admin turned it off" },
     { key: "opt15", name: "opt15", host: "opt15.lab", allowed: true, approval: "explicit" },
   ] };
@@ -814,7 +796,7 @@ test("key source system: every lab server automatically, with the lab-network gu
   assert.equal(APPROVAL_LABELS.unresolved, "Address not found");
   assert.deepEqual(ADDRESS_SKIP_STATES, ["skipped", "outside", "unresolved"]);
   const OUTSIDE = "Outside the lab networks (add it to SSH_ALLOWED_NETWORKS)";
-  const UNRESOLVED = "The VM cannot find an IP address for opt13. Give this server its IP address in Ping Monitor (or fix its name in DNS), then approve it again.";
+  const UNRESOLVED = "The VM cannot find an IP address for opt13. Give this server its IP address in the Ping monitor (or fix its name in DNS), then approve it again.";
   const status = { ...READY, key_source: "system", auto_allow: true, servers: [
     { key: "opt12", name: "opt12", host: "opt12.lab", user: "root", allowed: true, approval: "auto" },
     { key: "opt13", name: "opt13", host: "opt13", user: "root", allowed: false, approval: "unresolved", not_allowed_reason: UNRESOLVED },

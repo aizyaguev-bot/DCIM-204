@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const origin = (process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8961').replace(/\/$/, '');
 const PASSWORD = 'test-password-123';
 const FP = 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-const SKIP_REASON = 'The VM cannot find an IP address for opt13. Give this server its IP address in Ping Monitor (or fix its name in DNS), then approve it again.';
+const SKIP_REASON = 'The VM cannot find an IP address for opt13. Give this server its IP address in the Ping monitor (or fix its name in DNS), then approve it again.';
 const OUTSIDE = 'Outside the lab networks (add it to SSH_ALLOWED_NETWORKS)';
 const LABEL = {
   system: "This VM's ssh command (same as typing ssh on the VM)", vm: 'VM account key files', site: 'Only the Lab Manager key',
@@ -373,7 +373,7 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     assert.equal(await term.getByRole('button', { name: 'Connect' }).isDisabled(), true);
     sim.systemSsh = { available: true, reason: '' };
     // ... and the 4503 close for it.
-    sim.nextClose = { code: 4503, reason: "The VM's ssh command is not available - an Admin can choose another key source in Admin -> SSH" };
+    sim.nextClose = { code: 4503, reason: "The VM's ssh command is not available. An Admin can choose another key source in the SSH settings" };
     await term.goto(origin + '/?tab=ssh&server=opt11');
     const down = term.getByRole('alert').filter({ hasText: "cannot run this VM's ssh command" });
     await down.waitFor();

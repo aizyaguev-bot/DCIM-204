@@ -41,13 +41,13 @@ MAX_MESSAGE = MAX_INPUT * 6 + 1024
 SESSION_CHECK_SECONDS = 30
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}", re.ASCII)
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}", re.ASCII)
-ADDRESS_CHANGED_REASON = "Server address changed - an Admin must approve it again"
+ADDRESS_CHANGED_REASON = "Server address changed. An Admin must approve it again"
 NOT_APPROVED_REASON = "An Admin must approve this SSH target first"
 TURNED_OFF_REASON = "SSH is not allowed for this server: an Admin turned it off"
 SAME_ADDRESS_REASON = ("SSH is not allowed for this server: an Admin turned SSH off for another server with the "
                        "same address")
-AUTO_CHECK_REASON = ("This server is new or its address changed since an Admin last checked the addresses - "
-                     "an Admin must press \"Check addresses again\" in Admin -> SSH")
+AUTO_CHECK_REASON = ("This server is new or its address changed since an Admin last checked the addresses. "
+                     "An Admin must press \"Check addresses again\" in the SSH settings")
 RATE_REASON = "SSH connection rate limit reached"
 SOURCE_UNKNOWN_REASON = "Cannot determine the VM source address for this target; verify and replace <VM IP>"
 KEY_DEADLINE_SECONDS = 15     # GET /api/ssh/key: total time for every per-server address/route lookup.
@@ -112,7 +112,7 @@ def enabled():
 
 def username(value):
     if not isinstance(value, str) or not USERNAME.fullmatch(value):
-        raise HTTPException(400, "Use a POSIX user name (at most 32 lowercase letters, digits, underscores or dashes)")
+        raise HTTPException(400, "Use small letters, digits, _ or -, starting with a letter, at most 32 characters.")
     return value
 
 
@@ -764,7 +764,7 @@ def skip_code(detail):
 def skip_text(code, host):
     """Owner-facing reason a server was left unapproved; fixed texts only (no resolver output)."""
     if code == "unresolved":
-        return (f"The VM cannot find an IP address for {host}. Give this server its IP address in Ping Monitor "
+        return (f"The VM cannot find an IP address for {host}. Give this server its IP address in the Ping monitor "
                 "(or fix its name in DNS), then approve it again.")
     if code == "prohibited":
         return f"{host} points to a loopback, link-local, multicast or VM address, which SSH may not use."
@@ -1006,10 +1006,10 @@ async def connect_target(host):
 
 
 # ─── key_source "system": the VM's own OpenSSH client in a PTY ────────────────────────────────────────────────────
-SYSTEM_UNAVAILABLE_REASON = ("The VM's ssh command is not available - an Admin can choose another key source in "
-                             "Admin -> SSH")
+SYSTEM_UNAVAILABLE_REASON = ("The VM's ssh command is not available. An Admin can choose another key source in "
+                             "the SSH settings")
 SYSTEM_NOT_LINUX = "The VM's ssh command can be used only when Lab Manager runs on Linux"
-SYSTEM_NO_CLIENT = "This VM has no ssh command - install the OpenSSH client on the VM"
+SYSTEM_NO_CLIENT = "This VM has no ssh command. Install the OpenSSH client on the VM"
 SYSTEM_BAD_CLIENT = "SSH_CLIENT_PATH does not name an executable ssh command"
 # The service environment the ssh child keeps: what the account's own `ssh` needs to find its config, keys, agent
 # and Kerberos tickets. Everything else (Lab Manager secrets, tokens, passwords, proxies) is left out.

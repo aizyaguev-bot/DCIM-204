@@ -600,10 +600,10 @@ def agent_socket(environ=None) -> str:
 def passphrase_reason(name: str) -> str:
     base = name.split(":", 1)[-1]
     if agent_socket():
-        return (f"protected by a passphrase; the ssh-agent may hold {base} - choose \"This VM's ssh command\" in "
-                "Admin \u2192 SSH to use it")
+        return (f"protected by a passphrase; the ssh-agent may hold {base}. Choose \"This VM's ssh command\" in "
+                "the SSH settings to use it")
     return (f"The VM's key {base} needs its passphrase (ssh-agent); install the Lab Manager key once "
-            "(Admin \u2192 SSH) or start Lab Manager with access to the agent")
+            "(SSH settings) or start Lab Manager with access to the agent")
 
 
 def _load_vm_key(asyncssh, path: Path, name: str):

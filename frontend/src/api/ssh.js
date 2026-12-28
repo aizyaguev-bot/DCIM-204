@@ -4,11 +4,6 @@
 // user names and the terminal stream. Server-supplied reasons are mapped to a fixed English vocabulary
 // and are never written into the terminal.
 
-// The server's own sentences still call the SSH settings "Admin → SSH" and join two sentences with a dash. They are put
-// right here, where they come in, so that every page can show them as they are.
-const serverText = said => said.replace(/\(Admin\s*(?:→|->)\s*SSH\)/g, "(SSH settings)").replace(/Admin\s*(?:→|->)\s*SSH/g, "the SSH settings")
-  .replace(/ [-–—] (an Admin|install the|choose)\b/g, (_, next) => `. ${next[0].toUpperCase()}${next.slice(1)}`);
-
 async function req(method, path, body, headers) {
   let res;
   try {
@@ -29,13 +24,12 @@ async function req(method, path, body, headers) {
     err.status = res.status;
     try {
       const detail = JSON.parse(text).detail;
-      const said = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(e => e?.msg).filter(Boolean).join("; ") : "";
-      if (said) err.detail = serverText(said);
+      err.detail = (typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(e => e?.msg).filter(Boolean).join("; ") : "") || undefined;
     } catch {}
     throw err;
   }
   if (res.status === 204) return null;
-  return JSON.parse(await res.text(), (key, value) => (typeof value === "string" && /reason$/.test(key) ? serverText(value) : value));
+  return res.json();
 }
 
 const hostPath = (key, action) => `/hosts/${encodeURIComponent(key)}/${action}`;

@@ -91,7 +91,7 @@ test("a delete that was refused because the lab changed meanwhile: nothing was d
 
 test("words, the question and the kind of an item", () => {
   assert.equal(deleteWords("PDU-Rack-04 · outlet 18 is on, drawing 46 W"), "PDU-Rack-04 outlet 18 is on, drawing 46 W");
-  assert.equal(deleteWords("KVM-Unit-1 · port 8 is IN USE"), "KVM-Unit-1 port 8 is in use");
+  assert.equal(deleteWords("KVM-Unit-1 · port 8 is in use"), "KVM-Unit-1 port 8 is in use");
   assert.equal(deleteWords("Keep the server's name on its outlets and KVM port"), "Keep the server's name on its outlets and console port");
   assert.equal(screenWords(["Lab", "Equipment", "Power"]), "Lab, Equipment and Power");
   assert.equal(screenWords([]), "");

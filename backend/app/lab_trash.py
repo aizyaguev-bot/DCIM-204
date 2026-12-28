@@ -497,7 +497,7 @@ class Lab:
                 if state == "on" and isinstance(watts, (int, float)) and watts > EVIDENCE_WATTS:
                     out.append(f"{dev.name} · outlet {port} is on, drawing {round(watts)} W")
             elif dev.kind == "kvm" and self.in_use(dev.id, port):
-                out.append(f"{dev.name} · port {port} is IN USE")
+                out.append(f"{dev.name} · port {port} is in use")
         return out
 
     def device_evidence(self, dev):
@@ -520,7 +520,7 @@ class Lab:
             from .routers import kvms
             busy = sorted(p for p in kvms._in_use.get(dev.id, {}) if self.in_use(dev.id, p))
             if busy:
-                evidence.append(f"{len(busy)} port{'s' if len(busy) != 1 else ''} IN USE")
+                evidence.append(f"{len(busy)} port{'s' if len(busy) != 1 else ''} in use")
         if dev.kind in devices._PORT_KINDS and not self.answers(dev):
             since = self.down_since.get(dev.id)
             info.append(f"Unreachable since {removed_local(since)}" if since else "Not answering now")
@@ -1058,7 +1058,7 @@ class Delete(Lab):
                     self.remove_server(key, free=False, why=f"it is only pinged; unit {name}")
                 else:
                     self.note("notes", f"unit-server:{key}",
-                              text=f"{self.server_name(key)} stays in Ping Monitor; an Admin can delete it")
+                              text=f"{self.server_name(key)} stays in the Ping monitor; an Admin can delete it")
 
     # ── cooling ──
     async def _cooling(self, db, entry):

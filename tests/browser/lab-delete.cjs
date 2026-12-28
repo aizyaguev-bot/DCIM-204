@@ -239,7 +239,7 @@ const FIVE_S = 5000;
     await op.goto(origin + '/?tab=dashboard&open=unit:u-pc300');
     await op.locator('[data-window]').waitFor();
     d = await openDelete(op, [{ kind: 'unit', id: 'u-pc300' }]);
-    assert.ok((await d.innerText()).includes('OPT300 stays in Ping Monitor; an Admin can delete it'), 'the Operator is told the server stays');
+    assert.ok((await d.innerText()).includes('OPT300 stays in the Ping monitor; an Admin can delete it'), 'the Operator is told the server stays');
     assert.equal((await deleteButton(op).innerText()).trim(), 'Delete OPT300');
     await deleteButton(op).click();
     await op.locator('.lab-toast', { hasText: 'Deleted OPT300' }).waitFor({ timeout: 15000 });

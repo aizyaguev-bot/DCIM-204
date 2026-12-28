@@ -1261,7 +1261,7 @@ def test_round3_approval_matches_the_current_validated_inventory_host():
     with pytest.raises(HTTPException) as error:
         ssh.approved_host({"key": "local", "host": "127.0.0.1"}, config)
     assert error.value.status_code == 403
-    assert error.value.detail == "Server address changed - an Admin must approve it again"
+    assert error.value.detail == "Server address changed. An Admin must approve it again"
 
 
 async def test_round3_stale_approval_blocks_connection_until_admin_reapproves(api, library, monkeypatch):
@@ -1275,14 +1275,14 @@ async def test_round3_stale_approval_blocks_connection_until_admin_reapproves(ap
         assert not server["allowed"] and not server["approved"] and server["address_changed"]
         with client.websocket_connect("/api/ssh/local/terminal", headers=socket_headers()) as sock:
             authenticate(sock, client)
-            assert until(sock, "closed")["reason"] == "Server address changed - an Admin must approve it again"
+            assert until(sock, "closed")["reason"] == "Server address changed. An Admin must approve it again"
         assert events["connections"] == 0
         # Changing inventory must leave key management available, including S5's fallback row.
         for response in (client.get("/api/ssh/key"), client.post("/api/ssh/key", json={"password": PASSWORD})):
             assert response.status_code == 200
             instruction = response.json()["install"][0]
             assert instruction["source_ip"] == "<VM IP>"
-            assert instruction["reason"] == "Server address changed - an Admin must approve it again"
+            assert instruction["reason"] == "Server address changed. An Admin must approve it again"
         config = client.get("/api/ssh/config")
         body = {**config.json(), "targets": {"local": "localhost"}}
         assert client.put("/api/ssh/config", json=body, headers={"If-Match": config.headers["etag"]}).status_code == 200
@@ -2703,7 +2703,7 @@ def test_vm_keys_follow_the_system_ssh_config_and_its_includes_and_explain_passp
     monkeypatch.setattr(ssh_store, "agent_socket", lambda environ=None: "")
     report, usable = ssh_store.vm_keys(folder, {"host": "opt106", "name": "Opt106", "user": "root"})
     reason = ("The VM's key developer_key needs its passphrase (ssh-agent); install the Lab Manager key once "
-              "(Admin \u2192 SSH) or start Lab Manager with access to the agent")
+              "(SSH settings) or start Lab Manager with access to the agent")
     assert report == [{"name": "config:lab_key", "type": "ssh-ed25519", "usable": True, "reason": ""},
                       {"name": "config:developer_key", "type": "", "usable": False, "reason": reason}]
     assert [(name, kind) for name, kind, _ in usable] == [("config:lab_key", "ssh-ed25519")]

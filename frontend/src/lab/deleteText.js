@@ -17,7 +17,7 @@ const WHAT = {
 const LATER = new Set(["alerts_closed", "twin_deleted", "twin_unplaced", "setups_unmapped", "layout"]);
 
 // "PDU-Rack-04 · outlet 18 is on, drawing 46 W" -> "PDU-Rack-04 outlet 18 is on, drawing 46 W".
-export const deleteWords = value => plain(String(value ?? "").replace(/ · (outlet|port) /g, " $1 ")).replaceAll("KVM port", "console port").replaceAll("IN USE", "in use").replaceAll("Ping Monitor", "Ping monitor");
+export const deleteWords = value => plain(String(value ?? "").replace(/ · (outlet|port) /g, " $1 ")).replaceAll("KVM port", "console port");
 
 // The files behind a saved place (backend devices._LAYOUT_NAMES) in words: one server's entry, or the whole list of a rack.
 const SAVED = { "rack slots": ["floor", "saved floors"], "rack assignments": ["rack", "saved racks"], "switch assignments": ["switch port", "switch ports"], "rack order": ["order in the rack", "order of its servers"] };

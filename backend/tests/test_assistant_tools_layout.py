@@ -728,7 +728,7 @@ SECRET_SETTINGS = (
 ALLOWED_DOCS = (
     "CHANGELOG.md", "docs/ping-monitoring.md", "docs/email-alerts.md",
     "docs/device-api-diagnostics.md", "docs/vm-runbook.md", "docs/user-accounts.md",
-    "docs/barcode-scanning.md", "docs/navigation-and-owners.md", "docs/layout.md",
+    "docs/barcode-scanning.md", "docs/navigation-and-owners.md", "docs/layout.md", "docs/ssh-terminal.md",
 )
 
 

@@ -14,7 +14,7 @@ File references such as `runner.py:39` give the file and line. Short file names 
 |---|---|
 | `backend/app/pxe/` | `runner.py`, `parsers.py`, `rewrite.py`, `mapping.py`, `screen.py`, `sim_driver.py`, `raritan_driver.py` |
 | `backend/app/` | `config.py`, `confirm.py`, `accounts.py`, `models.py`, `crypto.py`, `ping_monitor.py`, `routers/pxe.py` |
-| `frontend/src/` | `App.jsx`, `components/Header.jsx`, `pages/RemoteInstallView.jsx` |
+| `frontend/src/` | `App.jsx`, `pages/RemoteInstallView.jsx`, `install/`, `api/pxe.js` |
 | `scripts/` | `lab-service.py`, `install-monitoring.py` |
 
 ---
@@ -53,7 +53,7 @@ automation for good and opens the KVM console for that port (`runner.py:996-1013
 is offered only for a real console: a failed simulated job has no console, so takeover is refused with
 409 and no event is logged (`runner.py:191,1003-1004`).
 
-If you leave the page before the job has started, the page cancels it (`RemoteInstallView.jsx:345-350`).
+If you leave the page before the job has started, the page cancels it.
 A job that is not started within 15 minutes is cancelled with code `draft_expired`.
 
 ### The owner's fixed decisions and how the code applies them

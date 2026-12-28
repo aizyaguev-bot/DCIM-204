@@ -241,7 +241,7 @@ export function filterRows(rows, q) {
 
 // Why "Reboot and open boot menu" cannot be pressed, or "" when it can.
 const WHY_NOT = { needs_acknowledge: "an Admin has to acknowledge its last job first", active_job: "a job for it is already open",
-  driver_unavailable: "Lab Manager has no working driver for the KVM screens", not_allowlisted: "it is not enabled for remote install", kvm_port_busy: "another job uses its KVM port" };
+  driver_unavailable: "Lab Manager has no working driver for the KVM screens", not_allowlisted: "it is not enabled for remote install", kvm_port_busy: "another job uses its KVM port", run_limit: "another install is running" };
 export function startRefusal({ computer, kvm, method, passwordMode }) {
   if (!computer) return "Choose a computer first.";
   const why = asArray(computer.blockers).map(b => WHY_NOT[b] || blockerText(b)).filter(Boolean);

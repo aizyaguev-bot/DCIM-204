@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     # The OpenSSH client the "system" key source runs (argv only, never a shell); empty = `ssh` found on PATH.
     ssh_client_path: str = ""
     # Extra networks (comma-separated CIDRs) the "system" key source may reach besides the lab networks it derives
-    # from the saved PDU/KVM addresses and Ping Monitor server IPs (their /24, or /64 for IPv6).
+    # from the saved PDU/KVM addresses (their /24, or /64 for IPv6). Ping monitor addresses never count.
     ssh_allowed_networks: str = ""
     ping_monitor_enabled: bool = True
     ping_monitor_timezone: str = "Asia/Jerusalem"

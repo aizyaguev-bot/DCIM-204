@@ -167,7 +167,7 @@ test("the state of a computer: ready, an open job, an Admin is needed, or the se
 test("why the start is refused: the first missing thing, in the order a person fixes it", () => {
   const computer = { key: "a", eligible: true, blockers: [], active_job_id: null, kvm: [{}], pdu: [] }, kvm = { device_id: "k", port: 1 };
   assert.equal(startRefusal({ computer: null }), "Choose a computer first.");
-  assert.equal(startRefusal({ computer: { ...computer, eligible: false, blockers: ["run_limit"] }, kvm, method: "manual" }), "This computer cannot be installed remotely right now: Another install is running.");
+  assert.equal(startRefusal({ computer: { ...computer, eligible: false, blockers: ["run_limit"] }, kvm, method: "manual" }), "This computer cannot be installed remotely right now: another install is running.");
   assert.equal(startRefusal({ computer: { ...computer, eligible: false, blockers: ["needs_acknowledge"], active_job_id: "x" }, kvm, method: "manual" }), "This computer cannot be installed remotely right now: an Admin has to acknowledge its last job first.");
   assert.equal(startRefusal({ computer: { ...computer, eligible: false, blockers: ["active_job"], active_job_id: "x" }, kvm, method: "manual" }), "This computer cannot be installed remotely right now: a job for it is already open.");
   assert.equal(startRefusal({ computer: { ...computer, eligible: false, blockers: ["not_allowlisted", "driver_unavailable"] }, kvm, method: "manual" }),

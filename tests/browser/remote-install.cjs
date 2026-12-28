@@ -231,7 +231,7 @@ const NOT_SENT = 'No install command was sent, but the GRUB menu may have booted
       await route.fulfill({ response, json: list });
     };
     if (!serverLimit) await p.route('**/api/pxe/computers', inject);
-    const refused = picker.getByText('This computer cannot be installed remotely right now: Another install is running.', { exact: true });
+    const refused = picker.getByText('This computer cannot be installed remotely right now: another install is running.', { exact: true });
     await refresh.click();
     await row('OPT14').getByText('Another install is running', { exact: true }).waitFor();
     for (const name of ['OPT11', 'OPT14']) {
