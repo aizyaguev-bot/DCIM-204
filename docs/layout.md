@@ -20,7 +20,7 @@ A menu shows only what your role can use. On a phone the bar has the search and 
 
 ## Lab
 
-- **Map** shows the racks as they stand: floors 4 to 1 with the server and the unit under it, the PDUs above, the KVMs
+- **Map** shows the racks as they stand: floors 1 (top) to 4 (bottom), each with its server and the unit under it, the PDUs above, the KVMs
   below, and the storage shelves at the side. **Table** shows the same servers as rows; click a heading to sort.
 - **The line above the map** counts what needs a look: no reply, check failed, no address, no power reading. A click
   shows only those. **More** has the rest: off, in maintenance, no owner, no console port, not monitored, not on a floor.

@@ -649,7 +649,7 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
       const page = await context.newPage();
       page.on('pageerror', e => errors.push(`viewer 390: ${e.message}`));
       await page.goto(origin + '/?tab=display');
-      assert.equal(await text(page, '[data-testid="display-narrow"]'), 'The lab display is made for a landscape TV. Open the Dashboard on this device.');
+      assert.equal(await text(page, '[data-testid="display-narrow"]'), 'The lab display is made for a landscape TV. Open the Lab page on this device.');
       checks.push('viewer 390x844: landscape-TV notice');
       await context.unrouteAll({ behavior: "ignoreErrors" }); await context.close();
     }
@@ -691,8 +691,8 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
       await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
       const page = await context.newPage();
       page.on('pageerror', e => errors.push(`${role} header: ${e.message}`));
-      await page.goto(origin + '/?tab=dashboard');
-      const link = page.getByRole('link', { name: 'Lab display (TV)' });
+      await page.goto(origin + '/?tab=lab');
+      const link = page.getByRole('link', { name: 'Lab display' });
       assert.equal(await link.getAttribute('href'), '/?tab=display');
       assert.equal(await link.getAttribute('target'), '_blank');
       const [tv] = await Promise.all([context.waitForEvent('page'), link.click()]);
@@ -700,8 +700,8 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
       tv.on('request', r => { if (!['GET', 'HEAD'].includes(r.method())) writes.push(`${role} tv ${r.method()} ${r.url()}`); });
       await tv.locator('.lab-display[data-loaded="true"]').waitFor({ timeout: 20000 });
       assert.equal(new URL(tv.url()).searchParams.get('tab'), 'display');
-      assert.equal(await page.locator('.app-header').count(), 1, 'the original tab stays on the site');
-      checks.push(`${role}: header link "Lab display (TV)" opens the display in a new tab`);
+      assert.equal(await page.locator('.sh-bar').count(), 1, 'the original tab stays on the site');
+      checks.push(`${role}: the bar's link "Lab display" opens the display in a new tab`);
       await context.unrouteAll({ behavior: "ignoreErrors" }); await context.close();
     }
 

@@ -6,11 +6,21 @@ import { api, errorMessage } from "../api/client.js";
 import { labelMoveHints } from "../api/locations.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { outletQuestion } from "../outletConfirm.js";
+import { maintenanceWhy, outletWhy } from "../outletRules.js";
 import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
 import { ActBtn, useCopyLink, Who } from "./dockParts.jsx";
-import { freeText, kw, many } from "./mapModel.js";
+import { deviceTrouble, freeText, kw, many } from "./mapModel.js";
 
 const nativeUrl = device => (device.ip ? `https://${device.ip}` : null);
+
+// What is wrong with a device, in the words of the whole site (mapModel deviceTrouble) and with its own reason; nothing
+// when it answers. A request of Lab Manager itself that failed is not told as a device that is offline.
+function Trouble({ device: d }) {
+  const trouble = deviceTrouble(d);
+  if (!trouble) return null;
+  const why = d.maintenance ? d.maintenance.reason : d.reach === "unavailable" ? `Lab Manager could not read it${d.error ? ` (${d.error})` : ""}` : d.enabled ? d.error : "an Admin can enable it in its window";
+  return <p className={trouble.tone === "bad" ? "k-bad" : "k-warn"} dir="auto">{d.maintenance ? "In maintenance" : d.reach === "unknown" && d.enabled ? "Reading it now" : trouble.word}{why ? `: ${why}` : ""}</p>;
+}
 
 export function DockPdu({ device: pdu, n, map, lab, onSelect }) {
   const { act, can, data } = lab;
@@ -21,18 +31,8 @@ export function DockPdu({ device: pdu, n, map, lab, onSelect }) {
   const loads = pdu.outlets.filter(x => x.kind === "anon").length, named = new Set(pdu.outlets.map(x => x.serverKey).filter(Boolean)).size;
   const open = () => lab.open({ kind: "dev", id: pdu.id, sec: "full" });
   const maintenance = mode => act.app.openMaintenance(mode, pdu.id);
-  const passwords = data.maintenance?.password_mode, noMaintenance = !can.operate ? "Needs the Operator role" : passwords == null ? "The maintenance state is not loaded yet" : passwords === "unavailable" ? "Maintenance needs a configured password" : "";
-
-  // Why an action does nothing: the same rules as server/serverPower.js.
-  const why = action => {
-    if (busy) return "A power request is in progress";
-    if (!pdu.enabled) return `${pdu.name} is disabled; an Admin can enable it in its window`;
-    if (pdu.reach !== "online") return `${pdu.name} is not reachable; its outlets cannot be switched`;
-    if (pdu.maintenance && action !== "off") return `${pdu.name} is in maintenance; restore it first`;
-    if (o.protected && action !== "on") return "This outlet is protected; it is never switched off from Lab Manager";
-    if (o.state === action) return `It is already ${action}`;
-    return action === "cycle" && o.state === "off" ? "It is off; switch it on instead" : "";
-  };
+  const noMaintenance = maintenanceWhy(data.maintenance, { operate: can.operate });
+  const why = action => outletWhy(action, { pdu, outlet: o, operate: can.operate, busy: !!busy, protection: data.maintenance?.protection });
   async function power(action) {
     const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: n, action, reread: () => api.getPduStatus(pdu.id) }));
     if (!accepted) return;
@@ -57,8 +57,7 @@ export function DockPdu({ device: pdu, n, map, lab, onSelect }) {
       <Btn icon="bolt" data-action="open-device" onClick={open}>Open PDU</Btn>
       {pdu.maintenance && <ActBtn why={noMaintenance} onClick={() => maintenance("restore")}>Restore</ActBtn>}
       <MenuBtn icon="more" square className="d-more" label={`More for ${pdu.name}`} items={more}/></>}>
-      {pdu.maintenance ? <p className="k-warn" dir="auto">In maintenance{pdu.maintenance.reason ? `: ${pdu.maintenance.reason}` : ""}</p>
-        : pdu.reach === "offline" ? <p className="k-bad">Not reachable{pdu.error ? `: ${pdu.error}` : ""}</p> : pdu.reach !== "online" && <p className="k-warn">No reading from it yet</p>}
+      <Trouble device={pdu}/>
       {figures && <p>{figures}</p>}
       <p>{freeText(pdu)}</p>
       {(pdu.temperature != null || pdu.leak) && <p>{pdu.temperature != null && `${pdu.temperature} °C`}{pdu.humidity != null && `, ${pdu.humidity}% humidity`}{pdu.leak && <span className="k-bad"> Water leak detected</span>}</p>}
@@ -93,7 +92,7 @@ export function DockKvm({ device: kvm, n, map, lab, onSelect }) {
   ];
   return <>
     <Who name={kvm.name} rail={<><Btn icon="console" data-action="open-device" onClick={() => lab.open({ kind: "dev", id: kvm.id, sec: "full" })}>Open KVM</Btn><MenuBtn icon="more" square className="d-more" label={`More for ${kvm.name}`} items={more}/></>}>
-      {kvm.reach === "offline" ? <p className="k-bad">Not reachable{kvm.error ? `: ${kvm.error}` : ""}</p> : kvm.error ? <p className="k-warn">{kvm.error}</p> : kvm.reach !== "online" && <p className="k-warn">No reading from it yet</p>}
+      <Trouble device={kvm}/>
       <p>{kvm.ports.length - kvm.free} of {many(kvm.ports.length, "port")} used{busy.length > 0 && <span className="k-warn">, {busy.length} in use now</span>}</p>
       <p className="k-dim">{kvm.racks.join(", ") || "No rack"}{kvm.model && `, ${kvm.model}`}{kvm.ip && <>, <span className="k-mono">{kvm.ip}</span></>}</p>
     </Who>

@@ -6,7 +6,7 @@ import { MAIN_STORAGE } from "../../api/inventory.js";
 export const RACK_FLOORS = 4;
 export const STORAGE_SHELVES = 16;
 
-// The storage racks the Racks page knows (setStorageRacks, from each rack's type); Main storage is always one.
+// The storage racks of the lab (setStorageRacks, from each rack's type); Main storage is always one.
 let storageRacks = new Set([MAIN_STORAGE]);
 export function setStorageRacks(names) {
   const next = new Set([MAIN_STORAGE, ...(names || []).filter(name => name != null && name !== "")]);
@@ -17,8 +17,8 @@ export const isStorageRack = rack => rack != null && storageRacks.has(rack);
 // The storage racks among rack stats ({ rack, rackType }): the ones whose type is "storage", and Main storage.
 export const storageRackNames = rackStats => (rackStats || []).filter(rs => rs?.rackType === "storage" || rs?.rack === MAIN_STORAGE).map(rs => rs.rack);
 
-// The storage racks from the device list alone (the lab windows set them when Racks was never opened): Main storage,
-// and every rack whose first PDU or rack device (in list order) has model "Storage", DcimView rackStats' rule.
+// The storage racks from the device list: Main storage, and every rack whose first PDU or rack device (in list order)
+// has model "Storage".
 export function storageRacksFromDevices(devices) {
   const first = new Map();
   for (const d of devices || []) {

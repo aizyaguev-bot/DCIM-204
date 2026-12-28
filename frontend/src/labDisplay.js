@@ -12,11 +12,11 @@ export const ROTATE_MS = 10_000;         // long lists and the rack grid turn a 
 export const REQUEST_TIMEOUT_MS = 12_000; // a request that hangs longer counts as failed; the next cycle retries
 export const TICKER_MAX = 12;            // recent changes kept (never an unbounded list)
 export const INCIDENT_LIMIT = 8;
-// Same thresholds as the Dashboard stats bar (components/StatsBar.jsx).
+// The same thresholds as a PDU's own figures (devices/deviceModel.js pduFacts).
 export const TEMP_WARN_C = 24;
 export const TEMP_ALARM_C = 35;
 export const HUMIDITY_WARN = 70;
-// The Racks page's per-PDU rating assumption (DcimView ratedAmps) and its load bands.
+// The site's assumption for one PDU's rating (map/mapModel.js RATED_AMPS), and the load bands.
 export const RATED_AMPS = 16;
 export const LOAD_WARN_PCT = 60;
 export const LOAD_ALARM_PCT = 80;
@@ -33,7 +33,7 @@ export const LIST_GAP_EM = 0.45;
 // The two one-line strips along the bottom: one entry per this much strip width (em).
 export const STRIP_ITEM_EM = { inUse: 24, changes: 40 };
 
-// The same text as DcimView.jsx NON_SERVER_LABEL / isDefaultOutletLabel (lab-display.test.js keeps them equal).
+// The same text as server/serverKey.js NON_SERVER_LABEL and DEFAULT_PORT_LABEL (server-window.test.js keeps them equal).
 const NON_SERVER_LABEL = /^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$/i;
 const DEFAULT_OUTLET_LABEL = /^(outlet\s*\d+|port\s*\d+|\s*)$/i;
 export function isServerLabel(label) {
@@ -77,7 +77,6 @@ const rackPrefix = rack => (rack ? [typed(rack), own(" · ")] : []);
 // or off; its watts add up over the feeds that report them (null when none does). The PDU and outlet it names are
 // those of the first feed whose state is the server's state (the first feed when unknown), so "Outlet 3 of PDU 05 is
 // on" is always true and an unreachable first PDU never hides a live second one. Name and rack: the first feed's.
-// DcimView's `servers` uses the same rule.
 const FEED_FIELDS = ["pduId", "pduName", "pduIp", "outlet"];
 export function mergeServerFeeds(feeds) {
   const list = asArray(feeds).filter(Boolean);
@@ -90,7 +89,7 @@ export function mergeServerFeeds(feeds) {
   return merged;
 }
 
-// Servers as the Racks page lists them (DcimView `servers`): every PDU outlet whose label names a server. A reachable
+// The servers by their power: every PDU outlet whose label names a server. A reachable
 // PDU's live outlets win over saved labels; a moved server (rack overrides) belongs to its new rack; a server on more
 // than one outlet is one server (mergeServerFeeds).
 export function buildServers(pdus, pduStatuses = {}, rackOverrides = {}) {
@@ -116,7 +115,7 @@ export function buildServers(pdus, pduStatuses = {}, rackOverrides = {}) {
   return [...feeds.values()].map(mergeServerFeeds).sort((a, b) => naturalCompare(a.name, b.name));
 }
 
-// One PDU's draw and estimated load, the Racks page rules: measured inlet current when every inlet reports it, else
+// One PDU's draw and estimated load: measured inlet current when every inlet reports it, else
 // a complete wattage over the inlet voltage (208 V when unknown); load is that current over the 16 A rating.
 export function pduLoad(pdu, status) {
   const reachable = status?.reachable === true;
@@ -144,7 +143,7 @@ export function buildRacks(devices, pduStatuses = {}, servers = [], maintenance 
     const ownDevices = rackDevices.filter(d => d.rack === rack);
     const shared = rackDevices.filter(d => d.kind === "pdu" && d.rack !== rack && String(d.notes || "").split(",").map(s => s.trim()).includes(`shared:${rack}`));
     const pduData = [...ownDevices, ...shared].filter(d => d.kind === "pdu").map(d => ({ id: d.id, name: d.name }));
-    const rackType = rack === MAIN_STORAGE || ownDevices[0]?.model === "Storage" ? "storage" : "compute";   // DcimView rackStats rule
+    const rackType = rack === MAIN_STORAGE || ownDevices[0]?.model === "Storage" ? "storage" : "compute";   // the rule of racks/floors.js storageRacksFromDevices
     const loads = pduData.map(p => pduLoad(p, pduStatuses[p.id]));
     const watts = loads.some(l => l.watts != null) ? loads.reduce((sum, l) => sum + (l.watts ?? 0), 0) : null;
     const wattsComplete = pduData.length > 0 && pduData.every(p => pduStatuses[p.id]?.reachable === true && pduStatuses[p.id]?.watts_complete === true);
@@ -191,7 +190,7 @@ export function buildRacks(devices, pduStatuses = {}, servers = [], maintenance 
   });
 }
 
-// PDU temperature, humidity and leak sensors (reachable PDUs only) with the Dashboard thresholds.
+// PDU temperature, humidity and leak sensors (reachable PDUs only) with the thresholds above.
 export function environment(pdus, pduStatuses = {}) {
   const sensors = [];
   for (const pdu of pdus || []) {
@@ -291,7 +290,7 @@ export function attentionItems({ devices = [], pduStatuses = {}, kvmStatuses = {
       if (state === "offline") add(`pdu:${d.id}`, "alarm", "pdu", d.rack, [name, own(" unreachable")], [...where, impact]);
       else if (state === "unavailable") add(`pdu:${d.id}`, "warn", "pdu", d.rack, [name, own(": status not available")], [...where, impact]);
       else if (state === "error") add(`pdu:${d.id}`, "warn", "pdu", d.rack, [name, own(" reports an error")], [...where, own("Readings may be incomplete")]);
-      // Load near the PDU's rating (Racks page bands): warning from LOAD_WARN_PCT, alarm from LOAD_ALARM_PCT.
+      // Load near the PDU's rating: warning from LOAD_WARN_PCT, alarm from LOAD_ALARM_PCT.
       const load = status == null ? null : pduLoad(d, status);
       if (load?.pct != null && load.pct >= LOAD_WARN_PCT) {
         add(`load:${d.id}`, load.pct >= LOAD_ALARM_PCT ? "alarm" : "warn", "load", d.rack, [name, own(` load ${formatNumber(load.pct, 0)} %`)],

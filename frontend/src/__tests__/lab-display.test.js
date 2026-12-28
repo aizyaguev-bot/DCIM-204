@@ -109,7 +109,7 @@ test("mergeServerFeeds: one server on two feeds is on when any feed is on, watts
   assert.deepEqual([unknownOff.state, unknownOff.watts, unknownOff.pduId, unknownOff.outlet], ["off", 2, "pdu2", 5]);
   const unknown = mergeServerFeeds([feed("pdu1", 3, "unknown", null), feed("pdu2", 5, "unknown", null)]);
   assert.deepEqual([unknown.state, unknown.watts, unknown.pduId, unknown.outlet], ["unknown", null, "pdu1", 3]);
-  // DcimView's feeds carry the PDU's address: it follows the feed that is shown.
+  // A feed may carry the PDU's address: it follows the feed that is shown.
   const withIp = mergeServerFeeds([feed("pdu1", 3, "off", 0, { pduIp: "192.0.2.1" }), feed("pdu2", 5, "on", 9, { pduIp: "192.0.2.2" })]);
   assert.equal(withIp.pduIp, "192.0.2.2");
   assert.equal(mergeServerFeeds([feed("pdu1", 1, "on", 5)]).watts, 5);
