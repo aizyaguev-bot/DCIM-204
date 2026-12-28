@@ -35,6 +35,7 @@ const STORES = {
   rackItems: { domains: ["inventory"], load: () => loadLayout("/api/rack-items") },
   owners: { domains: ["owners"], load: async () => (await loadLayout("/api/opt-owners")).data },
   switches: { domains: ["layout"], load: () => loadLayout("/api/switch-assignments") },
+  rackOrder: { domains: ["layout"], load: async () => (await loadLayout("/api/rack-positions")).data },      // of two servers on one floor, the first here stands for it
   monitoring: { domains: ["monitoring"], load: async () => (await loadLayout("/api/monitoring")).data },
   chillers: { domains: ["inventory"], load: () => loadLayout("/api/chillers") },
   twin: { domains: ["twin"], load: () => loadTwinData() },
@@ -260,6 +261,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     rackItems: stores.rackItems?.data ?? null,
     owners: stores.owners ?? null,
     switches: stores.switches?.data ?? null,
+    rackOrder: stores.rackOrder ?? null,
     monitoring: stores.monitoring ?? null,
     chillers: stores.chillers?.data ?? null,
     twin: stores.twin ?? null,

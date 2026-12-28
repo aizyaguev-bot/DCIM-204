@@ -288,6 +288,9 @@ test("the sentence beside the heading adds up only what is known", () => {
   assert.equal(note("pdu"), "260 W at least, 1 free outlet at least");
   assert.equal(note("unit"), "2 in racks, 1 in storage");
   assert.equal(note("cooling"), "1 not on a floor or a shelf");
+  const moved = build("admin", lab({ chillers: { units: [{ id: "c1", name: "Pump A", rack: "Rack-02", u: 1 }, { id: "c3", name: "Pump C", rack: "Rack-99", u: 2 }] } })).rows, pump = moved.find(r => r.uid === "cooling:c3");
+  assert.deepEqual([pump.mark, mapTarget(pump), note("cooling", moved)], ["Rack-99 is not in the lab", null, "1 not on a floor or a shelf"], "a rack that is gone is said, and nothing leads to it");
+  assert.ok(listRows(moved, { show: "no-location", types: [] }).includes(pump));
   assert.equal(listNote({ show: "free-ports", types: [] }, list({ show: "free-ports" }), ""), "1 outlet and 2 console ports");
   const lonely = { show: "no-owner", types: [] };
   assert.match(listNote(lonely, list(lonely), "server"), /^Click the owner/);

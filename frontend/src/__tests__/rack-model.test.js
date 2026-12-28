@@ -5,7 +5,7 @@ import { buildMap } from "../map/mapModel.js";
 import { kvmLine, pduLine, rackKind, rackOf, rackWords, ranges, serverMark, wiresOf } from "../devices/rackModel.js";
 
 // A small made-up lab: Rack-01 has two servers and a unit, Rack-02 is fed by the PDU of Rack-01, a storage has two units.
-const outlets = [{ number: 1, label: "OPT11", state: "on", watts: 40 }, { number: 2, label: "OPT12", state: "on", watts: 60 }, { number: 3, label: "Outlet 3", state: "off", watts: 0 }];
+const outlets = [{ number: 1, label: "OPT11", state: "on", watts: 40 }, { number: 2, label: "OPT12", state: "on", watts: 60 }, { number: 3, label: "Outlet 3", state: "on", watts: 0 }];
 const online = { device_id: "p1", reachable: true, total_watts: 100, watts_complete: true, inlet_voltage: 230, inlet_readings: [{ current: 0.4 }], outlets };
 const devices = [
   { id: "p1", kind: "pdu", name: "PDU-Rack-01", ip: "192.0.2.1", rack: "Rack-01", model: "Raritan PDU", notes: "shared:Rack-02", enabled: true, labels: { 1: "OPT11", 2: "OPT12" } },
@@ -75,6 +75,8 @@ test("the lines of a PDU and of a KVM", () => {
   const map = mapOf(), pdu = map.pduById.get("p1"), kvm = map.kvmById.get("k1");
   const line = pduLine(pdu, "Rack-01");
   assert.deepEqual([line.load, line.free, line.shared, line.trouble], ["100 W", "1 of 3 outlets free", "Feeds Rack-02 too", null]);
+  const dark = mapOf({ pduStatuses: { p1: { ...online, outlets: outlets.map(o => (o.number === 3 ? { ...o, state: "off" } : o)) } } }).pduById.get("p1");
+  assert.equal(pduLine(dark, "Rack-01").free, "0 of 3 outlets free, 1 off without a name", "an outlet that somebody switched off is not promised");
   assert.match(line.amps, /^0\.4 of 16 A$/);
   assert.equal(pduLine(pdu, "Rack-02").shared, "Feeds Rack-01 too");
   assert.deepEqual([kvmLine(kvm, "Rack-01").free, kvmLine(kvm, "Rack-01").place], ["3 of 4 ports free", ""]);

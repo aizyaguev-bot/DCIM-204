@@ -7,6 +7,7 @@
 import { attentionReasons, deviceProblems } from "../monitorAttention.js";
 import { buildRecord } from "../server/serverRecord.js";
 import { rackNames, deviceReach } from "../lab/labIndex.js";
+import { MAIN_STORAGE } from "../api/inventory.js";
 import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
 import { isStorageRack, placeWord, RACK_FLOORS, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
@@ -16,8 +17,6 @@ import { sumKnown } from "../power.js";
 import { unitTypeText } from "../units/unitModel.js";
 
 export const RATED_AMPS = 16;                 // the lab's own assumption for every PDU inlet
-// The kind of an outlet that is off and has no name: switched off by somebody, so nobody can say that nothing hangs on it.
-const DARK = "free";                          // TODO "dark" as soon as the other pages know it
 const FALLBACK_VOLTS = 208;                   // only to estimate a current when the PDU reports no voltage
 const DEFAULT_LABEL = /^(outlet|port)\s*\d+$/i;
 
@@ -84,9 +83,9 @@ function powerOf(feeds) {
     off: state === "on" ? feeds.filter(f => f.state === "off").length : 0, where: `${shown.pduName} outlet ${shown.n}` };
 }
 // "46 W" ("46 W+" when a feed gave no reading), "Off", "1 of 2 feeds off", "No outlet", or "No reading" when no PDU
-// reported this server's outlet.
+// reported this server's outlet, whatever number came with it. "Reading": its PDU was asked and has not answered yet.
 export const wattsText = ({ power, feeds }) => (power.state === "off" ? "Off" : power.state === "none" ? "No outlet"
-  : power.off ? `${power.off} of ${feeds.length} feeds off` : power.watts == null ? "No reading" : `${Math.round(power.watts)} W${power.partial ? "+" : ""}`);
+  : power.off ? `${power.off} of ${feeds.length} feeds off` : power.waiting ? "Reading" : power.state === "unknown" || power.watts == null ? "No reading" : `${Math.round(power.watts)} W${power.partial ? "+" : ""}`);
 // Its outlets in the map and the table: the number alone while its PDU is the one of its rack, else with the PDU, so
 // nobody pulls the outlet with the same number beside the server. away: a feed of a PDU that does not serve its rack.
 // text: for a column that is called Outlet; long: where nothing else says what the number is.
@@ -237,7 +236,8 @@ export function buildMap(data, { operate = false } = {}) {
   // ── what lies where ──
   const items = data.rackItems && typeof data.rackItems === "object" ? data.rackItems : {};
   const cooling = asArray(data.chillers?.units);
-  const names = new Set([...rackNames(data), ...servers.filter(s => s.drawn).map(s => s.rack)]);
+  // Main storage is a rack only through the units in it, so it keeps its place while the units are not read.
+  const names = new Set([...rackNames(data), ...servers.filter(s => s.drawn).map(s => s.rack), ...(known.units ? [] : [MAIN_STORAGE])]);
   const placed = new Map();                   // "rack.floor" -> { servers, slot }
   const other = new Map();                    // rack -> what is saved outside its floors, so nothing is lost silently
   const spot = (rack, n) => { const key = floorKey(rack, n); if (!placed.has(key)) placed.set(key, { servers: [], slot: [] }); return placed.get(key); };
@@ -277,7 +277,8 @@ export function buildMap(data, { operate = false } = {}) {
       const serverKey = outletOwner.get(`${d.id}:${o.number}`) || null;
       const label = isFreeOutletLabel(o.label) || isRemovedServer(o.label, hidden) ? "" : o.label;
       const known = o.state === "on" || o.state === "off";
-      const kind = !known ? "unknown" : serverKey ? "server" : label ? "named" : o.watts > 0 ? "anon" : o.state === "off" && !isSpareLabel(o.label) ? DARK : "free";
+      // dark: off and without a name. Somebody switched it off, so nobody can say that nothing hangs on it.
+      const kind = !known ? "unknown" : serverKey ? "server" : label ? "named" : o.watts > 0 ? "anon" : o.state === "off" && !isSpareLabel(o.label) ? "dark" : "free";
       return { n: o.number, label, serverKey, state: known ? o.state : "unknown", watts: finite(o.watts) ? o.watts : null, kind, protected: keep.includes(o.number) };
     });
     return { id: d.id, name: text(d.name) || d.id, ip: text(d.ip), model: text(d.model), device: d, status, racks, enabled: d.enabled !== false,
@@ -298,8 +299,11 @@ export function buildMap(data, { operate = false } = {}) {
   }).sort((a, b) => byRack(a.racks[0], b.racks[0]) || natural(a.name, b.name));
 
   known.power = pdus.every(p => !p.enabled || p.reach !== "unknown");       // every PDU answered, or failed to
-  const serves = new Map(pdus.map(p => [p.id, p.racks]));
-  for (const s of servers) for (const f of s.feeds) f.away = !!s.rack && !serves.get(f.pduId)?.includes(s.rack);
+  const serves = new Map(pdus.map(p => [p.id, p.racks])), asked = new Set(pdus.filter(p => p.enabled && p.reach === "unknown").map(p => p.id));
+  for (const s of servers) {
+    for (const f of s.feeds) f.away = !!s.rack && !serves.get(f.pduId)?.includes(s.rack);
+    s.power.waiting = s.power.state === "unknown" && s.feeds.every(f => asked.has(f.pduId));      // the first reading is under way: no fault
+  }
 
   // ── racks ──
   const floorsOf = (rack, count) => Array.from({ length: count }, (_, i) => {
@@ -315,7 +319,7 @@ export function buildMap(data, { operate = false } = {}) {
       status: !own.length ? "nopdu" : own.some(p => p.reach === "offline") ? "offline" : own.every(p => p.reach === "online") ? "online" : "unknown",
       maintenance: own.some(p => p.maintenance), free: floors.filter(f => !f.server).length };
   });
-  const storages = all.filter(name => isStorage(name) && (items[name] || devices.some(d => d?.rack === name) || other.has(name) || servers.some(s => s.rack === name)))
+  const storages = all.filter(name => isStorage(name) && (!known.units || items[name] || devices.some(d => d?.rack === name) || other.has(name) || servers.some(s => s.rack === name)))
     .map(name => { const floors = floorsOf(name, STORAGE_SHELVES); return { name, floors, other: other.get(name) || [], used: known.units ? floors.filter(f => f.server || f.slot.length).length : null }; });
 
   const loads = pdus.flatMap(p => p.outlets.filter(o => o.kind === "anon").map(o => ({ pduId: p.id, pduName: p.name, n: o.n, watts: o.watts }))).sort((a, b) => b.watts - a.watts);
@@ -337,7 +341,7 @@ export function buildMap(data, { operate = false } = {}) {
 // Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N.
 const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac, entry.item?.notes];
 export const serverText = s => [s.name, s.key, s.address, s.owner, s.rack, s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word,
-  ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`]), ...s.units.flatMap(slotText)]
+  ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`, f.label]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`, p.label]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
 // The words of a search text, all of which must be found. "floor 2", "outlet 1" and "port 5" are one thing each, not two
 // words: "outlet 1" finds neither outlet 13 nor something else with a 1 in it. "rack 4", "pdu4" and "kvm 1" are Rack-04,
@@ -369,7 +373,7 @@ export function findInMap(map, { q = "", show = "" } = {}) {
     }
     for (const r of [...map.racks, ...map.storages]) add({ id: `rack:${r.name}`, kind: "rack", name: r.name, detail: "", note: rackLine(r), place: "", target: { kind: "rack", id: r.name } });
     for (const d of [...map.pdus, ...map.kvms]) add({ id: `dev:${d.id}`, kind: d.device.kind, name: d.name, detail: d.ip, note: d.outlets ? freeText(d) : portsText(d), place: racksText(d), target: { kind: "dev", id: d.id } },
-      [d.id, d.device.kind, d.model, d.device.notes]);
+      [d.device.kind, d.model, d.device.notes]);
     for (const [list, word] of [[map.pdus, "outlet"], [map.kvms, "port"]]) for (const d of list) for (const p of d.outlets || d.ports)
       if (p.label && !p.serverKey) add({ id: `${word}:${d.id}:${p.n}`, kind: word, name: p.label, detail: `${d.name} ${word} ${p.n}`, place: racksText(d), target: { kind: "dev", id: d.id, port: p.n } });
     const loose = [...[...map.racks, ...map.storages].flatMap(r => r.other.map(entry => ({ ...entry, rack: r.name }))), ...map.looseCooling.filter(c => !c.rack)];

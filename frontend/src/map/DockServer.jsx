@@ -5,12 +5,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "../accounts.jsx";
 import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
+import { placeWord } from "../components/racks/floors.js";
 import { powerItems } from "../server/PowerAction.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
 import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
-import { perKeyText, scanTarget, switchValue } from "../server/serverIdentity.js";
+import { scanTarget, switchValue } from "../server/serverIdentity.js";
 import { PACKAGES, ServerDialogs, useServerAct } from "../server/serverParts.jsx";
-import { blockWords } from "../server/serverText.js";
+import { blockWords, perKeyWords } from "../server/serverText.js";
 import { saveMonitorAddress } from "../server/monitorAddress.js";
 import { useIncidents } from "../server/useIncidents.js";
 import { useOwnerSave } from "../server/useOwnerSave.js";
@@ -63,18 +64,18 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
   </>;
   // "Optn114 (VM)": the ending is only on its outlet or port, and it is why such a server has no address of its own.
   const label = [...server.feeds, ...server.ports].map(p => p.label).find(l => l && /\([^)]*\)\s*$/.test(l) && l !== server.name);
-  const others = floor ? [floor.server, ...floor.more].filter(s => s && s.key !== key) : [];
+  const others = floor ? [floor.server, ...floor.more].filter(s => s && s.key !== key) : [], word = placeWord(server.rack);
   // What needs a look beyond the ping answer that the first line says already (a console port with no target).
   const extra = server.reasons.filter(r => /^KVM port/.test(r));
   return <>
     <Who mark={<Mark kind={server.status.mark} size={18}/>} name={server.name} rail={rail}
       flag={server.ports.some(p => p.inUse) ? <span className="d-flag" title="Its console port is in use: someone may be working on it">In use</span> : null}>
       <Status server={server}/>
-      <p>{place}{server.auto && <span className="k-dim" title="It is there only because that is the next free floor; pin it in More"> (automatic)</span>}</p>
+      <p>{place}{server.auto && <span className="k-dim" title={`It is there only because that is the next free ${word}; pin it in More`}> (automatic)</span>}</p>
       {label && <p className="k-dim">On its outlet it is <span dir="auto">{label}</span></p>}
       {extra.map(text => <p key={text} className="k-warn">{text}</p>)}
       {server.maintenance && <p className="k-warn">Its PDU is in maintenance</p>}
-      {others.length > 0 && <p>Shares the floor with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })}/></p>}
+      {others.length > 0 && <p>Shares the {word} with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })}/></p>}
     </Who>
     <Owner {...ctx}/>
     <Power {...ctx}/>
@@ -153,7 +154,7 @@ function Owner({ server, record, map, act, can, data, onSelect }) {
   return <Column title="Owner" className="d-line" rail={can.operate && <MenuBtn items={items} data-action="owner" disabled={state.busy || data.owners == null || data.engineers == null} menuLabel={`Owner of ${server.name}`}>{state.busy ? "Saving" : server.owner ? "Change" : "Set owner"}</MenuBtn>}>
     <p className="d-f1" dir="auto">{server.owner || <span className="k-dim">{server.noOwner ? "No owner" : "The owners are not read yet"}</span>}</p>
     {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
-    {record.owner.disagree && <p className="k-warn" dir="auto">Its feeds disagree: {perKeyText(record, record.owner.perKey)}</p>}
+    {record.owner.disagree && <p className="k-warn" dir="auto">Its feeds disagree: {perKeyWords(record, record.owner.perKey)}</p>}
     {also.length > 0 && <p>Also <Links items={also.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })} onMore={() => setQ(server.owner)}/></p>}
   </Column>;
 }
@@ -248,9 +249,9 @@ function Network({ server, record, act, can, data, lab, onSelect }) {
 function Units({ server, record, floor, act, can, data }) {
   const entries = floor ? floor.slot : server.units, [first, ...rest] = entries;
   const none = data.rackItems == null || data.chillers == null ? "The units are not read yet" : "No unit";
-  const place = scanTarget(record);
+  const place = scanTarget(record), word = placeWord(server.rack);
   const open = entry => act.open({ kind: entry.kind, id: entry.id });
-  return <Column title={entries.length > 1 ? `Units on this floor, ${entries.length}` : "Unit on this floor"} className="d-two d-units" rail={<>
+  return <Column title={entries.length > 1 ? `Units on this ${word}, ${entries.length}` : `Unit on this ${word}`} className="d-two d-units" rail={<>
     {first && <Btn data-action="open-unit" onClick={() => open(first)}>Open</Btn>}
     {can.operate && place.target && <>
       <Btn icon="scan" data-action="scan-unit" onClick={() => act.openDialog("scan-unit", { target: place.target })}>Scan barcode</Btn>

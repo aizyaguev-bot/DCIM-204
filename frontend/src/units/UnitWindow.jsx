@@ -24,7 +24,6 @@ import DeletedNotice from "./DeletedNotice.jsx";
 import { useDeletedEntry } from "./deletedList.js";
 import History from "./History.jsx";
 import MoveDialog from "./MoveDialog.jsx";
-import { useRackOrder } from "./rackOrder.js";
 import UnitForm, { putRackItems } from "./UnitForm.jsx";
 import { findUnit, unitOwner, unitU } from "./unitModel.js";
 import { moveTask, saveList, undoMoveTask } from "./unitSave.js";
@@ -100,7 +99,6 @@ export default function UnitWindow({ target, onClose }) {
   const copyLink = useCopyLink();
   const busyRef = useRef(false), root = useRef(null), dirtyRef = useRef(false);
   const [dialog, setDialog] = useState("");                  // "move" | "scan"
-  const rackOrder = useRackOrder();
   const found = findUnit(data.rackItems, target.id);
   const seen = useRef(null);                                 // the unit as it was shown last: its name when it is gone
   if (found) seen.current = found;
@@ -136,7 +134,7 @@ export default function UnitWindow({ target, onClose }) {
   }
 
   const { item, rack } = found, name = item.name || item.id, u = unitU(item), where = unitWhere(item, rack), storage = isStorageRack(rack);
-  const { owner, server } = unitOwner(item, rack, { ...data, rackOrder });
+  const { owner, server } = unitOwner(item, rack, data);
   // true, or what could not be read ("servers", "owners"), or "" while it is read.
   const known = data.locations && data.owners ? true : errors?.locations && !data.locations ? "servers" : errors?.owners && !data.owners ? "owners" : "";
   const last = seenWords(item), type = typeWords(item.type), at = { rack, u, position: item.shelf_position || "" };

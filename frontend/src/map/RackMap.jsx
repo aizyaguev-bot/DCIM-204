@@ -37,7 +37,7 @@ export default function RackMap({ map, lab, thing, hits, moving, filling, peek, 
   const common = f => ({ floor: f, selected: selectedFloor === f.key, hit: isHit(hits, f), moving: !!moving, self: !!moving && [f.server, ...f.more].some(s => s?.key === moving.key), tabStop: tabStop === f.key,
     drag: can.operate && !!onDragServer, adds: can.operate && !moving && !filling, known: map.known.units, on });
   const edges = useMemo(() => [["switch", "Switch"], ["ups", "UPS"], ["cooling", "Cooling"]].filter(([type]) => [...map.racks, ...map.storages].some(r => r.floors.some(f => f.slot[0] && (f.slot[0].kind === "cooling" ? "cooling" : f.slot[0].type) === type))), [map]);
-  return <section className="lab-map" ref={root} data-map="" data-dim={hits ? "" : undefined} data-soft={soft ? "" : undefined} aria-label="Map of the lab" style={{ "--n": columns }}
+  return <section className="lab-map" ref={root} data-map="" data-dim={hits ? "" : undefined} data-soft={soft ? "" : undefined} aria-label="Map of the lab" style={{ "--n": columns, "--racks": map.racks.length }}
     onPointerOver={trace} onPointerLeave={() => onPeek(null)}>
     <div className="map-grid">
       <div className="map-racks">
@@ -123,13 +123,13 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
   const units = floor.slot, unit = units[0], others = floor.more.length, drop = moving && !self, place = sayHere(floor);
   const long = !!s && s.name.length > LONG, label = s?.feeds.find(f => f.label && f.label !== s.name)?.label;        // "Optn114 (VM)" as its outlet names it
   const draw = s && (s.power.state === "unknown" ? "– W" : s.power.off ? `${s.power.off} of ${s.feeds.length} off` : wattsText(s)), who = s && (s.owner || (s.noOwner ? "No owner" : ""));
-  const watts = s && <span className={cx("map-w", s.power.off > 0 && "k-warn")} title={s.power.state === "unknown" ? "The PDU gave no reading for its outlet" : s.power.off ? wattsText(s) : s.power.partial ? "At least: one of its outlets gave no reading" : undefined}>{draw}</span>;
+  const watts = s && <span className={cx("map-w", s.power.off > 0 && "k-warn")} title={s.power.waiting ? "Its outlet is being read now" : s.power.state === "unknown" ? "The PDU gave no reading for its outlet" : s.power.off ? wattsText(s) : s.power.partial ? "At least: one of its outlets gave no reading" : undefined}>{draw}</span>;
   const auto = s?.auto && <span className="map-auto">auto</span>, tip = s && [label || s.name, s.auto && autoTip("floor")].filter(Boolean).join("\n");
   const feeds = s && feedWords(s);
   return <div className={cx("map-floor", !s && "is-free", selected && "is-sel", hit && "is-hit", drop && "is-target", self && "is-self")} data-tone={tone} data-off={off ? "" : undefined} data-floor={floor.key} data-key={s?.key || undefined}
     onClick={e => { if (!e.target.closest("[data-own]")) on.floor(floor); }} {...dropped(floor, moving, drop, on)}>
     <button type="button" className="map-srv" data-focus="" tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
-      aria-label={s ? said([s.name, !long && auto && "auto", others > 0 && `+${others}`, !long && draw, who, bad ? s.status.word : long && draw], place, s.auto && "automatic floor", !bad && s.status.word, !who && "owner not read yet", s.power.state === "unknown" && "no power reading",
+      aria-label={s ? said([s.name, !long && auto && "auto", others > 0 && `+${others}`, !long && draw, who, bad ? s.status.word : long && draw], place, s.auto && "automatic floor", !bad && s.status.word, !who && "owner not read yet", s.power.waiting ? "power is being read" : s.power.state === "unknown" && "no power reading",
         others > 0 && `shares the floor with ${floor.more.map(x => x.name).join(", ")}`) : said([moving ? "Move here" : "Free"], place)} {...dragged(s, drag, on)}>
       {s ? <>
         <span className="map-ln" title={tip}>{mark && <Mark kind={mark} size={13}/>}<Mid as="b" className={cx("map-nm", long && "is-long")}>{s.name}</Mid>{!long && auto && <span className="map-way">{auto}</span>}<Plus of={floor.more}/>{!long && watts}</span>

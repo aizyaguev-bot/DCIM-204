@@ -3,7 +3,7 @@
 // model (map/mapModel.js); which record needs what comes from the record index (lab/labIndex.js).
 //
 //   ?tab=inventory[&type=server,unit,...][&show=<check>][&rack=<name>][&q=<text>]
-import { ADMIN_ONLY, OPERATOR_ONLY, PROBLEMS } from "../lab/labIndex.js";
+import { ADMIN_ONLY, hasRack, OPERATOR_ONLY, PROBLEMS } from "../lab/labIndex.js";
 import { showParam, typeChoice } from "../api/serversList.js";
 import { devicesNeedLook, deviceTrouble, feedWords, FILTERS, floorKey, freeText, hasWords, kw, many, portsText, searchWords, serverText, shortKvm, wattsText } from "../map/mapModel.js";
 import { placeWord, validFloor } from "../components/racks/floors.js";
@@ -130,8 +130,6 @@ function outletsBrief(s) {
   return [own.length && `Outlet${own.length > 1 ? "s" : ""} ${andList(own.map(f => f.n))}`, ...s.feeds.filter(f => !own.includes(f)).map(f => `${f.pduName} outlet ${f.n}`)].filter(Boolean).join(", ");
 }
 
-// "46 W", "Off", "No outlet" as on the Lab page; an outlet without a reading is never a number, whatever its PDU sent with it.
-const powerText = s => (s.power.state === "unknown" ? "No reading" : wattsText(s));
 const feedsOff = s => (s?.power.off > 0 ? `${s.power.off} of ${s.feeds.length} feeds off` : "");
 // Two feeds of one server may be saved with different owners or switch ports: all of them, the one that is shown first.
 const switchText = v => `${v.switch}${v.port ? `:${v.port}` : ""}`;
@@ -192,7 +190,7 @@ export function equipmentRows(index, map, data = {}) {
       const rack = s.rack || kept?.rack || "", owners = allOf(s.owner, s.record.owner?.perKey), switches = allOf(s.switchPort, s.record.switch?.perKey, switchText);
       Object.assign(r, { server: s, status: s.status, look: s.problem, rack, floor: kept ? unitU(kept.item) || null : s.floor, racks: rack ? [rack] : [], place: kept ? unitPlace(rack, kept.item) : serverPlace(s.rack, s.floor),
         owner: s.owner, owners, switches, serverKey: s.key, address: s.address, addressNote: others.length ? `${others.join(", ")} ${others.length === 1 ? "is" : "are"} checked at the same address` : "",
-        watts: s.power.state === "on" ? s.power.watts : s.power.state === "off" ? 0 : null, powerText: powerText(s), pn: unit?.pn || "", sn: unit?.sn || "",
+        watts: s.power.state === "on" ? s.power.watts : s.power.state === "off" ? 0 : null, powerText: wattsText(s), pn: unit?.pn || "", sn: unit?.sn || "",
         details: [outletText(s), consolesShort(s)].filter(Boolean).join(", "), brief: [outletsBrief(s), consolesShort(s)].filter(Boolean).join(", "), outlets: feeds.text, away: feeds.away,
         marks: [row.open.kind === "unit" && "Also a unit", row.problems.has("not-in-lm") && "Only monitored", s.maintenance && IN_MAINTENANCE].filter(Boolean),
         searchText: `${serverText(s)} ${owners.slice(1).join(" ")} ${switches.slice(1).join(" ")} ${r.searchText}` });
@@ -217,7 +215,7 @@ export function equipmentRows(index, map, data = {}) {
         : [`${d.on} of ${many(d.outlets.length, "outlet")} on`, `${d.free} free`, d.dark && `${d.dark} off without a name`].filter(Boolean).join(", ");
     } else if (row.type === "unit") {
       const { item, rack } = unitItem.get(row.id) || { item: {}, rack: row.rack };
-      const n = unitU(item), server = floorServer(data.locations, rack, n, data.hidden);
+      const n = unitU(item), server = floorServer(data.locations, rack, n, data.hidden, data.rackOrder);
       const stale = row.badges.find(b => /^Not seen/.test(b));
       Object.assign(r, { item, typeText: `Unit, ${unitTypeText(item.type).toLowerCase()}`, kindText: unitTypeText(item.type), rack, racks: [rack], floor: n || null, place: unitPlace(rack, item), owner: row.owner, serverKey: server?.key || "", serverName: server?.name || "",
         pn: text(item.part_number), sn: text(item.serial_number) || text(item.barcode), model: text(item.model), mac: text(item.mac), seen: item.last_seen_at || "", notes: text(item.notes),
@@ -227,7 +225,9 @@ export function equipmentRows(index, map, data = {}) {
     } else if (row.type === "cooling") {
       const unit = cooling.get(row.id) || {}, n = Number(unit.u) || 0, rack = text(unit.rack);
       const server = rackAt.get(rack)?.floors.find(f => f.n === n)?.server || null;
-      Object.assign(r, { unit, rack, racks: rack ? [rack] : [], floor: n || null, place: unitPlace(rack, unit), serverKey: server?.key || "", serverName: server?.name || "", model: text(unit.model), sn: text(unit.serial_number), notes: text(unit.notes) });
+      const lost = rack && !hasRack(data, rack) ? `${rack} is not in the lab` : "";      // its rack was deleted or renamed
+      Object.assign(r, { unit, rack, racks: rack ? [rack] : [], floor: n || null, place: unitPlace(rack, unit), serverKey: server?.key || "", serverName: server?.name || "", model: text(unit.model), sn: text(unit.serial_number), notes: text(unit.notes),
+        lost: !!lost, marks: lost ? [lost] : [], mark: lost });
       r.details = [server && `On the floor of ${server.name}`, r.model].filter(Boolean).join(", ");
       r.searchText = `${r.searchText} ${r.place} ${r.serverName}`;
     } else if (row.type === "rack") {
@@ -397,7 +397,7 @@ export function listNote(view, rows, type, { edit = true } = {}) {
     return [counted(rows.reduce((n, r) => n + r.free, 0), "free port", rows.some(r => r.unread), "no free port", "no port is known to be free"), used ? `${used} in use now${silent ? " at least" : ""}` : silent ? "none known to be in use" : "none in use now"].join(", ");
   }
   if (type === "rack") { const free = rows.filter(r => r.kindText === "Compute").reduce((n, r) => n + (r.floors || 0), 0); return `${many(free, "free floor")} in the compute racks`; }
-  if (type === "cooling") { const loose = rows.filter(r => !r.rack || !validFloor(r.floor, r.rack)).length; return loose ? `${loose} not on a floor or a shelf` : "Every one has its place"; }
+  if (type === "cooling") { const loose = rows.filter(r => !r.rack || r.lost || !validFloor(r.floor, r.rack)).length; return loose ? `${loose} not on a floor or a shelf` : "Every one has its place"; }
   return "";
 }
 
@@ -464,7 +464,7 @@ export function mapTarget(row) {
   if (row.type === "server" && (row.server.rack || !row.rack)) return { kind: "server", id: row.id };
   if (row.kind === "dev") return { kind: "dev", id: row.id };
   if (row.type === "rack") return { kind: "rack", id: row.id };
-  if (["server", "unit", "cooling"].includes(row.type) && row.rack) return validFloor(row.floor, row.rack) ? { kind: "floor", id: floorKey(row.rack, row.floor) } : { kind: "rack", id: row.rack };
+  if (["server", "unit", "cooling"].includes(row.type) && row.rack && !row.lost) return validFloor(row.floor, row.rack) ? { kind: "floor", id: floorKey(row.rack, row.floor) } : { kind: "rack", id: row.rack };
   return null;
 }
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { saveLayout } from "../api/layout.js";
 import { assertKeepsUnits, coolingChange, normalizeChillers, undoCoolingChange, updateChiller, validShelf } from "../components/racks/chillers.js";
 import { isStorageRack, placeWord, validFloor } from "../components/racks/floors.js";
+import { hasRack } from "../lab/labIndex.js";
 import { Lk, useCopyLink } from "../map/dockParts.jsx";
 import { ownerOf } from "../server/ownerKey.js";
 import { InlineEdit, Section, Value } from "../server/sections/parts.jsx";
@@ -15,7 +16,6 @@ import WindowShell from "../window/WindowShell.jsx";
 import DeletedNotice from "./DeletedNotice.jsx";
 import { useDeletedEntry } from "./deletedList.js";
 import MoveDialog from "./MoveDialog.jsx";
-import { useRackOrder } from "./rackOrder.js";
 import { floorServer } from "./unitModel.js";
 import { mapTarget, placeWords } from "./unitText.js";
 import "./units.css";
@@ -28,7 +28,6 @@ const coolingPlace = unit => (unit?.rack ? placeWords(unit.rack, validShelf(unit
 export default function CoolingWindow({ target, onClose }) {
   const { data, act, can, open } = useLabWindow();
   const copyLink = useCopyLink();
-  const rackOrder = useRackOrder();
   const busyRef = useRef(false), seen = useRef(null);
   const [dialog, setDialog] = useState(""), [renaming, setRenaming] = useState(false);
   const unit = asArray(data.chillers?.units).find(u => u && String(u.id) === String(target.id)) || null;
@@ -54,7 +53,8 @@ export default function CoolingWindow({ target, onClose }) {
   }
 
   const name = unit.name || unit.id, place = coolingPlace(unit), onFloor = !!unit.rack && validShelf(unit.u), word = placeWord(unit.rack);
-  const server = unit.rack && validFloor(unit.u, unit.rack) ? floorServer(data.locations, unit.rack, unit.u, data.hidden, rackOrder) : null;
+  const lost = !!unit.rack && !hasRack(data, unit.rack);      // its rack was deleted or renamed: nothing to show on the map
+  const server = unit.rack && validFloor(unit.u, unit.rack) ? floorServer(data.locations, unit.rack, unit.u, data.hidden, data.rackOrder) : null;
   const saveOn = change => act.during(() => saveLayout("/api/chillers", doc => { const next = change(doc); assertKeepsUnits(doc, next); return next; }));
 
   // One change to this unit, on the list as it is saved now. said: what the message says.
@@ -95,7 +95,7 @@ export default function CoolingWindow({ target, onClose }) {
     </>}
     more={[
       unit.rack && unit.u != null && unit.u !== "" && { id: "off", label: `Take off the ${word}`, icon: "blank", onSelect: takeOff },
-      unit.rack && { id: "map", label: "Show on the map", icon: "map", anyone: true, onSelect: showOnMap },
+      unit.rack && !lost && { id: "map", label: "Show on the map", icon: "map", anyone: true, onSelect: showOnMap },
       { id: "link", label: "Copy link", icon: "link", anyone: true, onSelect: () => copyLink(`open=cooling:${encodeURIComponent(unit.id)}`, name) },
     ]}
     deleteTarget={{ kind: "cooling", id: String(unit.id) }} deleteRole="admin">
@@ -105,9 +105,10 @@ export default function CoolingWindow({ target, onClose }) {
     <Section title="Place" id="place">
       <div className="sv-line">
         <Value text={place} action={`Move ${name}`} className={unit.rack ? "" : "k-dim"} data-action="place" onEdit={can.operate ? () => setDialog("move") : null}/>
-        {unit.rack && <Btn size="sm" icon="map" className="sv-end sv-map" data-action="show-on-map" onClick={showOnMap}>Show on the map</Btn>}
+        {unit.rack && !lost && <Btn size="sm" icon="map" className="sv-end sv-map" data-action="show-on-map" onClick={showOnMap}>Show on the map</Btn>}
       </div>
-      {onFloor && !validFloor(unit.u, unit.rack) && <p className="k-dim">{unit.rack} has no {isStorageRack(unit.rack) ? "shelf" : "floor"} {unit.u}. The old number is kept until it is moved.</p>}
+      {lost && <p className="k-warn">{unit.rack} is not in the lab any more. Move the cooling unit to where it stands now.</p>}
+      {onFloor && !lost && !validFloor(unit.u, unit.rack) && <p className="k-dim">{unit.rack} has no {isStorageRack(unit.rack) ? "shelf" : "floor"} {unit.u}. The old number is kept until it is moved.</p>}
     </Section>
     {server && <Section title={word === "floor" ? "On this floor" : "On this shelf"} id="floor">
       <div className="sv-line"><Lk dir="auto" onClick={() => act.openServer(server.key)}>{server.name}</Lk><span className="k-dim" dir="auto">{ownerOf(server, data.owners).value || (data.owners ? "No owner" : "")}</span></div>

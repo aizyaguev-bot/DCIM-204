@@ -55,6 +55,10 @@ export function rackNames(data) {
   return [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
+// Whether the lab has this rack: a device, a unit or a server is in it. A list that was not read says nothing (true).
+export const hasRack = (data, rack) => data?.rackItems == null || data?.locations == null || rackNames(data).includes(rack)
+  || asArray(data.locations.servers).some(s => s?.drawn?.rack === rack && s.removed !== true);
+
 // The live side of the 3D link rule (twinRecords.js classifyTwin).
 export function liveForTwin(data) {
   const devices = asArray(data?.devices);
@@ -202,7 +206,7 @@ function deviceRows(data, who, linksTo) {
       uid: `dev:${id}`, kind: "dev", type: d.kind, id, name: text(d.name) || id, typeText: noun,
       rack: d.rack || null, place: d.rack || "No location", connection, state, stateTone, owner: "", address: text(d.ip),
       badges: badges.slice(0, 2), problems, twinIds, free: { [d.kind]: freePorts },
-      searchText: search([d.name, id, noun, d.rack, d.ip, d.model, d.notes, ...twinIds, ...labels]),
+      searchText: search([d.name, noun, d.rack, d.ip, d.model, d.notes, ...twinIds, ...labels]),
       open: { kind: "dev", id },
       deleteTarget: { kind: "device", id },
       deleteRole: "admin",
@@ -218,7 +222,7 @@ function unitRows(data, who, linksTo, skip, now) {
     for (const item of asArray(list)) {
       if (!item || item.id == null || skip.has(String(item.id))) continue;
       const id = String(item.id);
-      const { owner, server } = unitOwner(item, rack, { locations: data?.locations, owners: data?.owners, hidden: data?.hidden });
+      const { owner, server } = unitOwner(item, rack, { locations: data?.locations, owners: data?.owners, hidden: data?.hidden, rackOrder: data?.rackOrder });
       const stale = staleDays(item, now);
       const problems = new Set();
       if (stale !== null) problems.add("maybe-gone");
@@ -249,7 +253,7 @@ function coolingRows(data, who, linksTo) {
     const u = Number(unit.u);
     const place = !unit.rack ? "No location" : validFloor(u, unit.rack) ? `${unit.rack} · ${placeWord(unit.rack)} ${u}` : String(unit.rack);
     const problems = new Set();
-    if (!unit.rack) problems.add("no-location");
+    if (!unit.rack || !hasRack(data, unit.rack)) problems.add("no-location");
     const twinIds = linksTo.get(`cooling:${id}`) || [];
     rows.push({
       uid: `cooling:${id}`, kind: "cooling", type: "cooling", id, name: text(unit.name) || "Cooling unit", typeText: "Cooling",

@@ -174,7 +174,7 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onAddServer, onL
   const rows = (storage ? rack.floors.filter(f => f.server || f.slot.length) : rack.floors).flatMap(f => (f.server ? [f.server, ...f.more].map(s => ({ f, s })) : [{ f, s: null }]));
   const more = () => [
     { id: "details", label: "All details", icon: "racks", onSelect: () => lab.open({ kind: "rack", id: rack.name, sec: "full" }) },
-    { id: "equipment", label: "Its equipment as a list", icon: "table", onSelect: () => act.goTo("inventory", { params: { q: rack.name } }) },
+    { id: "equipment", label: "Its equipment as a list", icon: "table", onSelect: () => act.goTo("inventory", { params: { rack: rack.name } }) },
     TWIN_ENABLED && !storage && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d(rackRef(rack.name)) },   // the storage has no place in the 3D
   ];
   return <>
