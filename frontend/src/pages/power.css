@@ -1,8 +1,167 @@
-/* Power (pages/PowerPage.jsx): prefix pw-. */
-.pw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.pw-pdu header { display: flex; align-items: baseline; gap: 12px; } .pw-pdu h2 { font-size: 15px; font-weight: 700; color: var(--ink); } .pw-pdu header > span { color: var(--ink-3); } .pw-pdu header p { margin-left: auto; color: var(--ink-3); } .pw-pdu header p b { color: var(--ink); font-size: 15px; }
-.pw-bar { height: 4px; margin: 8px 0 10px; border-radius: 2px; background: var(--raised-2); overflow: hidden; } .pw-bar i { display: block; height: 100%; background: #788570; }
-.pw-outs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; } .pw-outs button { display: flex; align-items: center; gap: 7px; min-width: 0; height: 28px; padding: 0 8px; border-radius: 3px; background: var(--raised-2); font-size: 12px; text-align: left; }
-.pw-outs button:hover { background: var(--hover); } .pw-outs i { width: 16px; font-style: normal; color: var(--ink-3); text-align: right; } .pw-outs b { flex: 1; font-weight: 500; color: var(--ink); } .pw-outs span { color: var(--ink-3); }
-.pw-outs [data-kind="free"] { background: none; box-shadow: inset 0 0 0 1px var(--line); } .pw-outs :is([data-kind="free"], [data-kind="unknown"]) b { font-weight: 400; color: var(--ink-3); } .pw-outs [data-kind="anon"] b { color: var(--warn-ink); }
-@media (max-width: 1000px) { .pw-grid { grid-template-columns: minmax(0, 1fr); } .pw-outs { grid-template-columns: 1fr 1fr; } .pw-outs button { height: 44px; } .pw-pdu header { flex-wrap: wrap; } }
+/* The Power page (pages/PowerPage.jsx). Desktop: it fills the window like the Lab page: the line, one strip per PDU, the
+   band. The strips and the band share one grid (a label, then twelve columns), so the columns of the band stand under
+   the outlets. Phone and tablet: the strips under each other, the band after them, the chosen outlet in a sheet.
+   Prefix: pw-. The band's own parts are the Lab page's (map/dock.css, d-). */
+.pw {
+  --pw-label: 186px; --pw-gut: 18px; --pw-gap: 5px; --pw-line: 48px; --dock: 196px; --dock-pad: 14px; --row: 24px; --n: 6; --gut: 0px; --gap: var(--pw-gap);
+  --srv: #242a24; --srv-hi: #2e352d; --full: #6d7868; --none: #1b201b; --own: #4a5347; --anon: #b1821f;
+}
+.pw b { font-weight: 700; color: var(--ink); }
+:where(.pw) button { font: inherit; text-align: left; cursor: pointer; }
+.pw :is(ul, ol, dl, dd) { margin: 0; padding: 0; list-style: none; }
+
+/* ── the line ── */
+.pw-filters { display: flex; align-items: center; gap: 4px; }
+.pw-updated { min-width: 108px; }
+
+.pw-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+
+/* ── one PDU: its label, its outlets ── */
+.pw-pdu { display: grid; grid-template-columns: var(--pw-label) minmax(0, 1fr); column-gap: var(--pw-gut); min-width: 0; min-height: 0; }
+.pw-l { position: relative; display: flex; flex-direction: column; justify-content: center; min-width: 0; margin: 0 -8px; padding: 0 8px; border-radius: 5px; font-size: 12px; line-height: 17px; color: var(--ink-3); }
+.pw-l:hover { background: var(--raised); }
+.pw-l[data-on] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pw-l h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 19px; font-size: 14px; line-height: 19px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+.pw-l h2 button { display: flex; align-items: center; min-width: 0; height: 24px; } .pw-l h2 button::after { content: ""; position: absolute; inset: 0; border-radius: 5px; }
+.pw-w { font-variant-numeric: tabular-nums; }
+.pw-l p { display: flex; justify-content: space-between; gap: 8px; min-width: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pw-l p > :first-child { color: var(--ink-2); } .pw-l p > .k-bad { color: var(--bad-ink); } .pw-l p > .k-warn { color: var(--warn-ink); }
+.pw .k-mark { display: inline-block; vertical-align: -1px; } .pw-l .k-mark, .pw-o .k-mark, .pw-mrow .k-mark, .pw-log .k-mark, :is(.pw-maint, .d-who) .d-b .k-mark { margin-right: 6px; }
+.pw-l .pw-air { justify-content: flex-start; gap: 8px; overflow: hidden; } .pw-air .k-mark { margin-right: 5px; }
+.pw-bar { flex: none; height: 4px; margin: 4px 0; border-radius: 2px; background: #2a302a; overflow: hidden; } .pw-bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink-3); }
+.pw-bar[data-tone="warn"] i { background: var(--warn); } .pw-bar[data-tone="bad"] i { background: var(--bad); }
+.pw-bar[data-none] { background: repeating-linear-gradient(90deg, var(--line-2) 0 5px, transparent 5px 9px); }
+
+.pw-cells { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 3px var(--pw-gap); min-width: 0; min-height: 0; }
+/* An outlet: its number and what it draws, its name below. The letters are as large as the name fits on one line, between
+   --min and --max (--w: its width in em, nameWidth in powerModel.js). A longer one goes on in a second line where the cell
+   is high enough, else it ends in "…": the cell knows its own size (@container). The row of the number gives way first. */
+.pw-o { display: grid; grid-template: minmax(12px, 19px) max-content minmax(0, 6px) / auto minmax(0, 1fr); min-width: 0; min-height: 0; padding: 4px 7px 1px; border: 0; border-radius: 4px; background: var(--srv); color: var(--ink-2); font-size: 12px; line-height: 15px; overflow: hidden; }
+.pw-o:hover { background: var(--srv-hi); }
+.pw-o i { font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.pw-o em { padding-left: 4px; font-style: normal; text-align: right; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pw-o strong { --min: 12px; --max: 13px; --mark: 0px; --lh: 15px; grid-area: 2 / 1 / 3 / 3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: max(0px, .57em - var(--lh) / 2); font-size: clamp(var(--min), (100cqi - var(--mark)) / var(--w), var(--max)); line-height: var(--lh); font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.pw-o strong:has(.k-mark) { --mark: 17px; }
+.pw-o[data-kind="free"] { background: var(--hole); } .pw-o[data-kind="free"]:hover { background: var(--raised); }
+.pw-o[data-kind="anon"] { background: #453409; } .pw-o[data-kind="anon"]:hover { background: #55420f; } .pw-o[data-kind="anon"] :is(i, em, strong) { color: var(--warn-ink); }
+.pw-o[data-kind="unknown"] { background: none; box-shadow: inset 0 0 0 1px var(--own); }
+.pw-o[data-kind="dark"] strong { font-weight: 400; color: var(--ink-3); }          /* off and without a name: nobody knows what hangs on it */
+.pw-o[data-off] { background: repeating-linear-gradient(135deg, var(--srv) 0 6px, var(--ground) 6px 12px); }
+.pw-o[data-kind="free"][data-off] { background: repeating-linear-gradient(135deg, var(--raised) 0 6px, var(--hole) 6px 12px); }
+.pw-o[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pw-o:focus-visible, .pw-l h2 button:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 1px; } .pw-l h2 button:focus-visible { outline: 0; }
+.pw :is(.pw-o, .pw-l)[data-dim]:not([aria-pressed="true"], [data-on]) { opacity: .32; }
+.pw-noout { grid-column: 1 / -1; align-self: center; }
+
+/* ── the band ── rows start under their heading; what lights up under the pointer stands 6 px out of the text */
+.pw-x.pw-x { position: absolute; z-index: 1; top: 8px; right: calc(var(--pad) - 6px); }
+.pw-dock > .d-list > .d-b, .pw-fed > .d-b { margin-inline: -6px; padding-inline: 6px; }
+.pw-dock .d-list > h3 { display: block; } .pw-dock h3 small { padding-left: 8px; font-size: 12px; line-height: 1; font-weight: 400; color: var(--ink-3); }
+.pw-dock .d-load, .pw-row, .pw-mrow { width: calc(100% + 12px); margin-inline: -6px; }
+.pw-row, .pw-mrow { display: grid; align-items: center; gap: 8px; height: var(--row); padding: 0 6px; border-radius: 4px; color: var(--ink-2); font-size: 13px; line-height: 18px; white-space: nowrap; }
+.pw-row { grid-template-columns: 107px 97px minmax(0, 1fr); font-variant-numeric: tabular-nums; } button.pw-row:hover { background: var(--hover); }
+.pw-row.pw-free { grid-template-columns: 116px 184px auto minmax(0, 1fr); gap: 16px; } .pw-free .pw-nums { display: grid; grid-template-columns: repeat(24, 26px); grid-auto-columns: 26px; grid-auto-flow: column; } .pw-free > .k-cut:first-child { height: 24px; } .pw-free > .k-cut:first-child:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pw-two { display: grid; grid-template: repeat(var(--n), var(--row)) / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 28px; }
+.pw-top .pw-two { grid-template-rows: repeat(5, var(--row)); column-gap: 24px; } .pw-all .pw-two { grid-template-columns: none; grid-auto-columns: 186px; column-gap: 40px; } .pw-all .d-load { font-size: 13px; }
+.pw-fed .d-load { display: grid; grid-template-columns: 16px minmax(0, 1.5fr) minmax(0, 1fr); gap: 10px; font-size: 13px; } .pw-fed .d-load b { font-weight: 700; } .pw-fed :is(i, span) { font-style: normal; color: var(--ink-3); } .pw-fed i { text-align: right; font-variant-numeric: tabular-nums; }
+.pw-server { display: flex; align-items: center; gap: 8px; }
+.pw-side .d-b p { line-height: 19px; }
+.pw-dock .d-b :is(.d-load, .pw-row, .k-btn, .pw-nums button):focus-visible { outline-offset: -2px; }          /* the columns cut what stands out of them */
+.pw-name label { display: block; }
+.pw-nums { display: inline-flex; flex-wrap: wrap; } .pw-nums button { min-width: 26px; height: 24px; padding: 0 4px; border-radius: 4px; color: var(--ink); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; } .pw-nums button:hover { background: var(--key-hi); }
+.pw-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; padding-top: 3px; font-size: 13px; line-height: 24px; } .pw-dl dt { color: var(--ink-3); } .pw-dl dt.k-warn { color: var(--warn-ink); }
+.pw-dl .pw-nums { gap: 3px; } .pw-dl .pw-nums button { background: var(--key-lo); } .pw-dl .pw-nums button:hover { background: var(--key-hi); } .pw-dl .pw-plain { padding: 3px 0; line-height: 18px; }
+.pw-hits { display: grid; grid-template: repeat(var(--rows), var(--row)) / repeat(4, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 28px; }
+.pw-hits .d-load { display: grid; grid-template-columns: minmax(0, 1fr) 126px 68px; gap: 10px; } .pw-hits .d-load.is-at { background: var(--hover); } .pw-hits .d-load :is(b, em) { font-style: normal; text-align: right; } .pw-hits .d-load em { color: var(--ink-3); }
+.pw-hit { font-weight: 700; color: var(--ink); } .pw-hit:is([data-kind="free"], [data-kind="unknown"], [data-kind="dark"]) { font-weight: 400; color: var(--ink-3); } .pw-hit[data-kind="anon"] { color: var(--warn-ink); }
+.pw-mrow { grid-template-columns: 113px minmax(0, 1fr) 100px; gap: 12px; } .pw-mrow:hover { background: var(--hover); }
+.pw-mrow .k-btn { width: 100%; padding: 0 6px; background: none; } .pw-mrow .k-btn:not([aria-disabled="true"]) { color: var(--ink-2); } .pw-mrow:is(:hover, :has(:focus-visible)) .k-btn:not([aria-disabled="true"]) { background: var(--key-hi); color: var(--ink); } .pw-mrow[data-maintenance] .k-btn:not([aria-disabled="true"]) { background: var(--key); color: var(--ink); }
+.pw-log { display: grid; font-size: 12px; } .pw-log li { display: grid; grid-template-columns: 78px minmax(0, 1fr) 84px; gap: 12px; height: 22px; line-height: 22px; white-space: nowrap; } .pw-log time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* ── desktop: one window ── */
+@media (min-width: 1181px) {
+  .sh-app[data-page="power"] { height: 100vh; height: 100dvh; overflow: hidden; }
+  .k-page.pw { flex: 1; min-height: 0; display: grid; grid-template-rows: var(--pw-line) minmax(0, 1fr) var(--dock); padding: 0; }
+  .k-page.pw:has(> .pw-note) { grid-template-rows: var(--pw-line) auto minmax(0, 1fr) var(--dock); } .pw-note { margin: 0 var(--pad) 10px; padding: 5px 6px 5px 12px; }
+  .k-page.pw-wait { grid-template-rows: var(--pw-line) minmax(0, 1fr); align-items: center; justify-items: center; } .k-page.pw-wait > header { width: 100%; }
+  .pw > .k-page-head { flex-wrap: nowrap; gap: 14px; margin: 0; padding: 0 var(--pad); white-space: nowrap; }
+  .pw .k-page-tools { flex-wrap: nowrap; gap: 6px; }
+  .pw-filters { margin-right: 14px; }
+  .pw-pdus { min-height: 0; display: grid; align-content: start; gap: 9px; padding: 0 var(--pad) 12px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  .pw-o { container: outlet / size; }
+  @container outlet (max-height: 42.4px) { .pw-o strong { --lh: 12.5px; } }
+  @container outlet (max-height: 36.8px) { .pw-o strong { display: block; white-space: nowrap; text-overflow: ellipsis; } }
+  @container outlet (max-width: 70px) { .pw-o strong { --min: 11px; } }
+  .pw-dock.dock { grid-template-columns: var(--pw-label) calc(var(--pw-gut) - 2 * var(--pw-gap)) repeat(12, minmax(0, 1fr)); }
+  .pw-dock > .d-c { padding-right: 18px; }
+  .pw-dock > .d-who { grid-column: 1 / 6; } .pw-side { grid-column: span 3; }
+  .pw-connect { grid-column: 1 / 5; } .pw-loads { grid-column: 5 / 9; } .pw-top { grid-column: 9 / 12; } .pw-maint { grid-column: 12 / 15; }
+  .pw-dock[data-dock="pdu"] > .d-who { grid-column: 1 / 4; } .pw-pmaint { grid-column: span 2; }
+  .pw-dock[data-dock="maintenance"] > .d-who { grid-column: 1 / 4; } .pw-mpdus { grid-column: 4 / 9; } .pw-mlog { grid-column: 9 / 15; }
+  .pw-dock[data-dock="missing"] > .d-who, .pw-all { grid-column: 1 / 15; } .pw-dock > .pw-all { padding-right: 30px; }
+  html:has(.pw) .lab-toasts { inset: 4px var(--pad) auto auto; width: min(420px, calc(100vw - 32px)); transform: none; }          /* over no outlet, as on the Lab page */
+}
+@media (min-width: 1700px) {
+  .pw { --pw-label: 220px; --pw-gut: 24px; --pw-gap: 6px; }
+  .pw-l { font-size: 13px; line-height: 19px; } .pw-l h2 { font-size: 16px; line-height: 22px; height: 22px; }
+  .pw-o { font-size: 13px; padding: 4px 9px 1px; grid-template-rows: minmax(12px, 21.5px) max-content minmax(0, 6px); } .pw-o strong { --max: 14.5px; }
+  @container outlet (min-height: 42.5px) { .pw-o strong { --min: 13.5px; } }
+  .pw-row { grid-template-columns: 124px 106px minmax(0, 1fr); font-size: 14px; } .pw-row.pw-free { grid-template-columns: 124px 200px auto minmax(0, 1fr); }
+  .pw-hits .d-load { grid-template-columns: minmax(0, 1fr) 138px 74px; } .pw-all .d-load, .pw-fed .d-load { font-size: 14px; } .pw-all .pw-two { grid-auto-columns: 210px; }
+}
+@media (max-width: 1360px) and (min-width: 1181px) {
+  .pw { --pw-label: 164px; --pw-gut: 16px; --pw-gap: 4px; } .pw-l h2 { font-size: 13px; } .pw-o { padding-inline: 6px; }
+  .pw-o[data-kind="unknown"] em { padding-left: 0; font-size: 11px; } .pw-o .k-mark { margin-right: 3px; } .pw-o strong:has(.k-mark) { --mark: 14px; }
+  .pw-row { grid-template-columns: 99px 90px minmax(0, 1fr); font-size: 12px; } .pw-row.pw-free { grid-template-columns: 99px 156px auto minmax(0, 1fr); } .pw-two { column-gap: 20px; } .pw-hits .d-load { grid-template-columns: minmax(0, 1fr) 118px 64px; } .pw-all .d-load, .pw-fed .d-load { font-size: 12px; } .pw-all .pw-two { grid-auto-columns: 170px; }
+}
+/* The band is as high as on the Lab page (map.css), so it keeps its place from page to page: eight lines in a high window
+   (HIGH in PowerBand.jsx), tighter in a low one, where a long name needs the height for its second line. */
+@media (min-height: 1000px) and (min-width: 1181px) and (max-width: 1699px) { .pw { --dock: 264px; --n: 8; } }
+@media (min-height: 1060px) and (min-width: 1700px) { .pw { --pw-line: 52px; --dock: 264px; --dock-pad: 18px; --row: 25px; --n: 8; } }
+@media (max-height: 904px) and (min-width: 1181px) { .pw { --pw-line: 42px; --dock: 178px; --dock-pad: 8px; } .pw-pdus { gap: 7px; padding-bottom: 8px; } .pw-o { padding-top: 2px; } .pw-dock .d-list > h3 { line-height: 17px; } }
+@media (max-height: 800px) and (min-width: 1181px) {
+  .pw-l { line-height: 15px; } .pw-l:has(.pw-air) { line-height: 14px; } .pw-l:has(.pw-air) > .pw-bar { margin: 2px 0; } .pw-l h2 { height: 17px; line-height: 17px; font-size: 13px; } .pw-bar { margin: 3px 0; }
+}
+
+/* ── phone and tablet ── The strips under each other: every outlet in its order, a free one as a small cell with its
+   number, a used one twice as wide. What is chosen stands in a sheet at the bottom edge; what a filter or the search
+   leaves stands above the strips (on a phone instead of them). The page's own padding is 12 px here (kit.css). */
+@media (max-width: 1180px) {
+  .pw { --row: 44px; }
+  .k-page.pw { display: flex; flex-direction: column; }
+  .pw > .k-page-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 6px; margin-bottom: 10px; } .pw .k-page-tools { display: contents; }
+  .pw > .k-page-head > p { grid-area: 2 / 1 / 3 / 5; } .pw-filters { grid-area: 3 / 1 / 4 / 5; margin: 2px -12px 0; padding: 0 2px; overflow-x: auto; scrollbar-width: none; } .pw-updated { grid-area: 1 / 2; padding-right: 6px; text-align: right; } .pw .k-page-tools > .k-btn { grid-area: 1 / 4; } .pw .k-page-tools > .pw-updated + .k-btn { grid-column: 3; }
+  .pw-pdus { display: grid; gap: 18px; } .pw.is-finding .pw-pdus { order: 3; margin-top: 18px; }
+  .pw-pdu { display: block; }
+  .pw-l { margin-bottom: 4px; padding-block: 5px; font-size: 13px; line-height: 19px; } .pw-l h2 { font-size: 16px; line-height: 22px; height: 24px; } .pw-bar { margin: 5px 0; }
+  .pw-cells { grid-template-columns: repeat(auto-fill, minmax(43px, 1fr)); grid-auto-rows: minmax(50px, auto); gap: 3px; margin-inline: -4px; }
+  .pw-o { grid-column: span 2; padding: 6px 7px 0; grid-template-rows: 16px auto; } .pw-o strong { padding-top: 2px; margin-bottom: 5px; }
+  .pw-o:is([data-kind="free"], [data-kind="dark"]:not(:has(strong))) { grid-column: span 1; grid-template: 16px 16px / minmax(0, 1fr); padding-inline: 6px; } .pw-o:is([data-kind="free"], [data-kind="dark"]:not(:has(strong))) em { padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  .pw-dock.dock { margin: 20px -12px -32px; padding: 16px 12px 32px; } .pw.is-finding .pw-dock { margin: 0 -12px; padding-block: 14px 18px; }
+  .pw-two, .pw-top .pw-two, .pw-hits { grid-template: none / minmax(0, 1fr); grid-auto-rows: var(--row); grid-auto-flow: row; } .pw-all .pw-two { grid-auto-columns: auto; } .pw-dock .d-load { height: 44px; font-size: 14px; }
+  .pw-dock .d-list > h3 { padding-right: 44px; white-space: normal; } .pw-dock .pw-all > h3 small { display: block; padding: 2px 0 4px; line-height: 16px; }
+  .pw-row { grid-template-columns: 110px 96px minmax(0, 1fr); height: 44px; }
+  .pw-row.pw-free { grid-template: auto auto auto / minmax(0, 1fr) auto; align-content: start; gap: 0 12px; height: auto; padding-block: 0 14px; font-size: 14px; } .pw-free > :nth-child(1) { height: 44px; } .pw-free > :nth-child(3) { grid-area: 3 / 1 / 4 / 3; } .pw-free > :nth-child(4) { grid-area: 2 / 1 / 3 / 3; padding-bottom: 6px; }
+  .pw-free .pw-nums { display: flex; gap: 4px; } .pw-free .pw-nums button { background: var(--key-lo); }
+  .pw-mrow { grid-template: auto auto / minmax(0, 1fr) auto; gap: 0 12px; height: auto; padding-block: 8px; white-space: normal; } .pw-mrow > p { grid-area: 2 / 1; white-space: normal; } .pw-mrow > .k-btn { grid-area: 1 / 2 / 3 / 3; align-self: center; height: 44px; padding: 0 12px; background: var(--key-lo); } .pw-mrow > .k-btn.k-btn:not([aria-disabled="true"]) { background: var(--key); color: var(--ink); }
+  .pw-log { font-size: 13px; } .pw-log li { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; height: auto; padding: 6px 0; line-height: 18px; white-space: normal; } .pw-log time { grid-area: 1 / 2; } .pw-log .k-cut { white-space: normal; } .pw-log li > :last-child { grid-column: 1 / 3; color: var(--ink-3); }
+  :is(.pw-o, .pw-l) { scroll-margin: 64px 0 16px; } .pw.is-open { padding-bottom: 66dvh; } .pw.is-open :is(.pw-o, .pw-l) { scroll-margin: 64px 0 calc(64dvh + 14px); }
+  .pw.is-open .pw-dock { position: fixed; z-index: var(--lm-z-sticky); inset: auto 0 0; display: flex; flex-direction: column; max-height: 64dvh; margin: 0; padding: 14px 12px 18px; border-top: 1px solid var(--line-2); overflow-y: auto; overscroll-behavior: contain; } .pw.is-open .pw-dock > .d-c { flex: none; }
+  .pw.is-open .d-who > h2 { font-size: 20px; line-height: 26px; padding-right: 44px; white-space: normal; } .pw.is-open .d-who > .d-rail { gap: 8px; padding-top: 12px; } .pw.is-open .d-who > .d-rail .k-btn:not(.sq) { flex: 1; height: 48px; font-size: 15px; } .pw.is-open .d-who > .d-rail .k-btn.sq { height: 48px; }
+  .pw-dock > .k-btn.pw-x.pw-x { top: 4px; right: 4px; width: 44px; height: 44px; }
+  .pw-dock .d-b .k-in { height: 44px; font-size: 16px; } .pw-dock .k-lk { padding-block: 12px; margin-block: -12px; } .pw-nums button { min-width: 44px; height: 44px; font-size: 15px; } .pw-dl { line-height: 44px; } .pw-dl .pw-plain { padding: 13px 0; }
+}
+@media (max-width: 699px) {
+  .pw.is-finding .pw-pdus { display: none; } .pw.is-finding .pw-dock { flex: 1; margin-bottom: -32px; }
+  .pw.is-open .pw-dock { padding-top: 0; } .pw.is-open .pw-dock > .d-who { display: contents; } .pw.is-open .d-who > * { flex: none; }          /* its name and Close stay while the sheet scrolls */
+  .pw.is-open .d-who > h2 { position: sticky; z-index: 1; top: 0; flex: none; margin: 0 -12px; padding: 12px 56px 6px 12px; background: var(--sheet); }
+  .pw.is-open .pw-dock > .k-btn.pw-x.pw-x { position: sticky; z-index: 2; order: -1; flex: none; align-self: flex-end; top: 4px; right: auto; margin: 4px -8px -48px 0; }
+}
+@media (min-width: 700px) and (max-width: 1180px) {
+  .pw-l { display: grid; grid-template-columns: minmax(208px, 1fr) minmax(0, 1.3fr) 178px 164px; align-items: center; column-gap: 18px; } .pw-l .pw-air { grid-column: 3 / 5; }      /* its head on one line */
+  .pw-two, .pw-top .pw-two { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; } .pw-hits, .pw-connect ul, .pw-all ul:has(.pw-free) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .pw-mpdus, .pw-mlog { grid-column: 1 / -1; } .pw-mpdus ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 36px; }
+  .pw.is-open :is(.pw-o, .pw-l) { scroll-margin-bottom: calc(52dvh + 14px); }
+  .pw.is-open .pw-dock { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; max-height: 52dvh; } .pw.is-open .pw-dock > .d-c { margin-top: 0; } .pw.is-open .pw-dock > .d-who { grid-column: 1 / -1; } .pw.is-open .d-who > .d-rail .k-btn:not(.sq) { flex: 0 1 180px; }
+}
+@media (min-width: 1100px) and (max-width: 1180px) { .pw-cells { grid-template-columns: repeat(12, minmax(0, 1fr)); } .pw-o.pw-o { grid-column: auto; } }

@@ -173,10 +173,10 @@ test("the header tools: Console through App's openKvmConsole (it marks IN USE an
   assert.match(read("../server/serverParts.jsx"), /openConsole: kvmPort => base\.app\.openConsole\(kvmPort\.device_id, Number\(kvmPort\.port\)\)/, "one act for the window and the details band");
 });
 
-test("Ping Monitor: a server's monitor opens its window on Activity; other monitors keep the side panel", () => {
+test("Ping monitor: every monitor opens in the panel beside the list, and a server's own window is one button away", () => {
   const view = read("../pages/MonitoringView.jsx");
-  assert.match(view, /if \(target\?\.server_key\) \{ openServer\(target\.server_key, \{ sec: "activity" \}\); return; \}/);
-  assert.match(view, /<ServerHistory key=\{selected\.id\}/, "the side panel stays for monitors with no server key");
+  assert.match(view, /<ServerPanel row=\{open\}/);
+  assert.match(read("../monitor/MonitorSide.jsx"), /act\.openServer\(row\.key\)/);
   assert.match(view, /MonitorDetails/);
   assert.match(view, /TargetSettings/);
   assert.match(view, /isPlaceholderMonitor/, "the released placeholder filter stays");

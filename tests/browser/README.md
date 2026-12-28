@@ -1,55 +1,40 @@
-Browser regression checks use real FastAPI routes and temporary SQLite/JSON data.
-Hardware access is mocked or rejected. The server binds only to 127.0.0.1 and the
-tests refuse to mutate anything without the `LOCAL PREVIEW - TEST DATA` marker.
+# Browser checks
 
-Install backend requirements in a test environment, and make Playwright's Node
-package and Microsoft Edge available (or set NODE_PATH to your existing runtime).
-From the repository root, start the fixture in one terminal:
+They drive the built site in Microsoft Edge against real FastAPI routes with temporary data. Every PDU, KVM and SSH
+target is simulated or refused, the server listens only on 127.0.0.1, and a check does nothing without the marker
+`LOCAL PREVIEW - TEST DATA`. No live site and no hardware is ever used, so a console check does not prove that the
+picture and the keyboard of a real KVM work.
 
-```sh
-DCIM_TEST_ACCOUNTS=1 python tests/browser/preview-server.py 8770
-```
+## Run them
 
-Then run in a second terminal:
+They need Python with the backend's requirements, Node, Microsoft Edge and Playwright's Node package.
 
 ```sh
-node tests/browser/navigation.cjs
-node tests/browser/owners-monitor.cjs
-node tests/browser/selection-move.cjs
-DCIM_PREVIEW_URL=http://127.0.0.1:8770 node tests/browser/kvm-launch.cjs
+cd frontend && npx vite build --outDir <folder> --emptyOutDir     # the working tree, without touching frontend/dist
+node tests/browser/run.mjs --dist <folder>                        # every check, two at a time
+node tests/browser/run.mjs --dist <folder> scan live-sync         # only these
 ```
 
-For a fixture on another port, set `DCIM_PREVIEW_URL` for every check; without it
-the checks use port 8770 (`kvm-launch.cjs` uses 8774).
+`run.mjs` starts a fresh fixture for every check with the settings it needs (the list `SUITES` at its top), prints one
+line per check and keeps the logs. `PYTHON` names another Python, `NODE_PATH` the folder with Playwright, `--jobs 1`
+runs one at a time, `--limit 300` is the time in seconds one check may take.
 
-The Racks page check `racks-ui.cjs` needs protected outlets on its fixture, started fresh:
-`DCIM_TEST_ACCOUNTS=1 POWER_PROTECTED_OUTLETS=pdu1:4 python tests/browser/preview-server.py 8951`, then
-`node tests/browser/racks-ui.cjs` (default port 8951; `RACKS_UI_ONLY=4,5` runs some sections). It undoes its
-changes but adds four cooling units that are never deleted.
+## Look into one
 
-The device name sync check `name-sync.cjs` needs its own fixture, started fresh for every run (it changes
-labels and the in-memory fake devices): `DCIM_TEST_ACCOUNTS=1 DCIM_FAKE_NAME_DEVICES=1 python tests/browser/preview-server.py 8840`,
-then `node tests/browser/name-sync.cjs` (default port 8840). No real PDU or KVM is contacted.
+Start its fixture by hand, with the settings of `SUITES`, then the check:
 
-The live sync check `live-sync.cjs` (two browser contexts: Admin changes, Operator watches Racks, Dashboard, Server
-health and the lab display) needs a fresh fixture with `DCIM_TEST_ACCOUNTS=1` and the backend change feed
-(`GET /api/changes`); it swaps and moves servers on Racks (outlet and KVM port labels follow the floor, units move
-with their server), undoes everything and checks the fixture is restored. Default port 8930.
+```sh
+DCIM_TEST_ACCOUNTS=1 DCIM_PREVIEW_DIST=<folder> python tests/browser/preview-server.py 8770
+DCIM_PREVIEW_URL=http://127.0.0.1:8770 node tests/browser/scan.cjs
+```
 
-`move-unchecked.cjs` needs a fresh fixture with `DCIM_TEST_ACCOUNTS=1 DCIM_FIXTURE_KVM_DOWN=1` (KVM 01 does not
-answer): a Racks swap warns that the KVM ports were not checked instead of claiming them, an empty floor without a
-free-labelled outlet of its number asks which outlet feeds it, and a Locations move takes the floor units along
-(`units_follow`). It changes fixture data without undoing it, so start a new fixture for each run. Default port 8930.
+The accounts are `admin`, `operator` and `viewer`, with the test password written in every check. Most checks undo what
+they change; start a new fixture for every run all the same. The comment at the top of a check says what it protects.
 
-To check frontend source changes without rebuilding `frontend/dist`, build into a
-temporary folder (`npx vite build --outDir <folder> --emptyOutDir` from `frontend/`)
-and start the fixture with `DCIM_PREVIEW_DIST=<folder>`.
+## The 3D view
 
-The checks mark the fixture version as already seen, so the What's new dialog does
-not cover the page. Restart the fixture before repeating `owners-monitor.cjs`; it renames/disables a
-test engineer. The move check writes only the fixture's placement files. The
-navigation check saves an optional screenshot to the system temporary directory
-(override with DCIM_QA_SCREENSHOT). No live lab site or hardware is used.
+It is switched off in the site, so its checks run only by name (`navigation`, `selection-move`, `twin-*`), and they
+still look for the pages of the layout before v3.0.0.
 
 The 3D twin checks: `twin-safety.cjs` (power / console safety, KVM leases, moves, saves; it writes fixture
 data, so use a fresh fixture per run), `twin-overlays.cjs` (read-only; overlays, outlet counts, search keys at
@@ -66,8 +51,3 @@ keep-in-view after a canvas click, the hover tip, the camera cluster clear of ev
 phones down to 360 × 560). All default to port
 8770; `twin-v3.cjs` saves screenshots to `DCIM_QA_SHOTS` (default `C:/t/tv3-after`), `twin-shelves.cjs` too
 (default `C:/t/twin-shelves`) and `twin-nav.cjs` too (default `C:/t/twin-nav`).
-
-The KVM launch check covers a normal console tab, blocked/throwing popup APIs
-from both a device card and its details, per-port in-use cleanup, and explicit
-Viewer restrictions. It exercises the built frontend with a simulated console;
-it does not claim that video/input works against real KVM firmware.

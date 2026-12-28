@@ -1,3 +1,6 @@
+// Maintenance on the Power page (?tab=power&focus=maintenance), on the isolated fixture: every PDU has its row and its
+// button, the dialog names what loses power and warns about outlets whose state is not known, shutdown and restore switch
+// the fixture's simulated outlets, and what was done stands in the log beside the rows, with its reason.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
@@ -39,11 +42,11 @@ const WARNING = /unknown or cycling state and will not be switched off/;
     });
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(origin + '/?tab=power');
+    await page.goto(origin + '/?tab=power&focus=maintenance');
     await page.getByLabel('Username', { exact: true }).fill('admin');
     await page.getByLabel('Password', { exact: true }).fill('test-password-123');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.getByRole('heading', { name: 'Power distribution units' }).waitFor();
+    await page.getByRole('heading', { name: 'Every PDU', exact: true }).waitFor();
     const state = await (await context.request.get(origin + '/api/pdus/maintenance')).json();
     assert.equal(state.password_mode, 'account');
     assert.equal(state.pdus.pdu1, undefined, 'PDU 01 must start outside maintenance; restart the fixture');
@@ -62,9 +65,10 @@ const WARNING = /unknown or cycling state and will not be switched off/;
     }
     const desc = dialog => dialog.locator('#maint-dialog-desc');
 
-    // Wait until the column shows the routed states, so the dialog is opened with them.
-    await page.locator('aside li').filter({ hasText: 'PDU 01' }).getByText('2 / 4 outlets on', { exact: true }).waitFor();
-    await page.locator('aside li').filter({ hasText: 'PDU 03' }).getByText('2 / 4 outlets on', { exact: true }).waitFor();
+    // Wait until the rows show the routed states, so the dialog is opened with them.
+    const row = pdu => page.locator('.pw-mrow').filter({ hasText: pdu });
+    await row('PDU 01').getByText('2 of 4 on', { exact: true }).waitFor();
+    await row('PDU 03').getByText('2 of 4 on', { exact: true }).waitFor();
     let dialog = await openDialog('Shut down all outlets', 'PDU 01', 'Shut down all outlets');
     assert.match(await desc(dialog).innerText(), /2 of 4 outlets are on and will be switched off\./);
     const warning = desc(dialog).getByRole('alert');
@@ -88,6 +92,9 @@ const WARNING = /unknown or cycling state and will not be switched off/;
     await dialog.getByRole('button', { name: 'Shut down all outlets', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     checks.push('Shutdown with the warning shown still submits and closes');
+    await row('PDU 01').getByText(/^In maintenance since \d\d:\d\d$/).waitFor();
+    await page.locator('.pw-log li').first().filter({ hasText: /PDU 01 shut down, .*: Browser check B20/ }).waitFor();
+    checks.push('The row says since when, and the log what was done and why');
 
     dialog = await openDialog('Restore power', 'PDU 01', 'Restore power');
     assert.match(await desc(dialog).innerText(), /4 outlets that were on before maintenance will be switched on\./);
@@ -98,6 +105,7 @@ const WARNING = /unknown or cycling state and will not be switched off/;
     await dialog.getByRole('button', { name: 'Restore power', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Shut down all outlets on PDU 01', exact: true }).waitFor();
+    await page.locator('.pw-log li').first().filter({ hasText: /PDU 01 restored, 4 outlets/ }).waitFor();
     checks.push('Restore submits and returns PDU 01 to normal');
 
     for (const [pdu, expected] of [['PDU 03', /2 of 4 outlets are on/], ['PDU 02', /4 of 4 outlets are on/]]) {

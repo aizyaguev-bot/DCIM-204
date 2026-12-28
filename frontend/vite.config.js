@@ -16,6 +16,9 @@ export default defineConfig({
     __BUILD_DATE__: JSON.stringify(buildDate),
   },
   plugins: [react()],
+  // One style file: the rules of a module come after those of the modules it imports. Split per page, their order would
+  // depend on which page was opened first, and a page would look different here than in development.
+  build: { cssCodeSplit: false },
   server: {
     port: 5173,
     proxy: {

@@ -17,7 +17,7 @@ const ONE_PLACE = { DCIM_FIXTURE_ONE_PLACE: "1" }, PROTECTED = { POWER_PROTECTED
 export const SUITES = {
   accounts: {}, "add-device": {}, "add-server": ONE_PLACE, "kvm-launch": {}, "kvm-shared-port": {}, "lab-delete": { ...ONE_PLACE, ...PROTECTED, FIXTURE_PXE_HOLD: "1" },
   "lab-display": {}, "live-sync": {}, maintenance: {}, manage: { ...ONE_PLACE, ...PROTECTED }, "move-unchecked": { DCIM_FIXTURE_KVM_DOWN: "1" }, "name-sync": { DCIM_FAKE_NAME_DEVICES: "1" },
-  "no-twin": {}, "owners-monitor": {}, pages: ONE_PLACE, "pdu-kvm-detail": {}, racks: {}, "racks-ui": PROTECTED, "remote-install": {}, "remove-server": {}, "rename-everywhere": {}, scan: {},
+  "no-twin": {}, "owners-monitor": {}, pages: ONE_PLACE, "pdu-kvm-detail": {}, power: {}, racks: {}, "racks-ui": PROTECTED, "remote-install": {}, "remove-server": {}, "rename-everywhere": {}, scan: {}, "scan-unit": {},
   "server-window-identity": ONE_PLACE, "server-window-move": ONE_PLACE, "server-window-ops": ONE_PLACE, "server-window-shell": ONE_PLACE, "shelf-labels": {}, "sn-details": {}, "ssh-ui": {},
   "unit-owner": {}, "unit-window": ONE_PLACE, "webpe-auto": {},
   assistant: { fixture: "assistant_fixture.py" }, "assistant-actions": { fixture: "assistant_fixture.py", ASSISTANT_ACTIONS_ENABLED: "true", ...PROTECTED },

@@ -146,14 +146,15 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9742';
     checks.push(`PG-5 ${OLD.length} old addresses open what replaced them`);
 
     // ── PG-6: from another page to a server, and back ──
-    await page.goto(origin + '/?tab=power'); await titled(page, 'Power');
+    // Help has no list of its own for the search box to filter (Power, Equipment and others use it for theirs).
+    await page.goto(origin + '/?tab=admin&section=help'); await titled(page, 'Help & About');
     await page.locator('body').press('/');
     await page.keyboard.type('opt21');
     const option = page.getByRole('option').filter({ hasText: 'OPT21' }).first();
     await option.waitFor(); await option.click();
     await lab(); await shows('server', 'OPT21');
     assert.deepEqual([at(page).tab, at(page).srv], ['lab', 'opt21'], 'a result opens on the Lab page');
-    await page.goBack(); await titled(page, 'Power'); assert.equal(at(page).tab, 'power', 'Back returns to the page the search was made on');
+    await page.goBack(); await titled(page, 'Help & About'); assert.equal(at(page).section, 'help', 'Back returns to the page the search was made on');
     checks.push('PG-6 the search on another page opens the server on the Lab page; Back returns');
 
     assert.deepEqual(writes, [], 'going around the site writes nothing');
