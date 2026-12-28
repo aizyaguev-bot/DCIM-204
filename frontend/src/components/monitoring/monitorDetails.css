@@ -1,0 +1,26 @@
+/* One ping monitor in detail (MonitorDetails.jsx, TargetSettings.jsx): prefix mon-. The same parts stand in the Ping
+   monitor's side panel and in the server window, so they follow the width of what holds them, not the screen's. */
+.mon { container-type: inline-size; display: grid; gap: 18px; min-width: 0; color: var(--ink-2); font: 400 13px/19px var(--sans); }
+.mon :is(h3, h4, p, dl, dd, ol, ul) { margin: 0; } .mon :is(ol, ul) { padding: 0; list-style: none; } .mon section { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.mon .k-btn.quiet { justify-self: start; margin-left: -10px; }
+
+.mon-now { display: grid; gap: 10px; } .mon-now > p { overflow-wrap: anywhere; }
+.mon-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; font-size: 15px; line-height: 21px; } .mon-status b { font-weight: 700; color: var(--ink); } .mon-status b.k-bad { color: var(--bad-ink); } .mon-status b.k-warn { color: var(--warn-ink); }
+.mon-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; } .mon-facts dt { font-size: 12px; line-height: 17px; color: var(--ink-3); } .mon-facts dd { color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* The last 60 checks: a short bar answered, a tall one did not, so the strip reads without its colours. */
+.mon-strip { display: flex; align-items: flex-end; gap: 1px; height: 26px; } .mon-strip i { flex: 1; min-width: 0; height: 9px; border-radius: 1px; background: var(--line-2); }
+.mon-strip i[data-s="up"] { background: #5d8a12; } .mon-strip i[data-s="down"] { height: 26px; background: var(--bad); } .mon-strip i[data-s="error"] { height: 18px; background: var(--warn); }
+.mon-scale { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; line-height: 17px; color: var(--ink-3); font-variant-numeric: tabular-nums; } .mon-scale span:nth-child(2) { color: var(--ink-2); }
+.mon-checks li { display: grid; grid-template-columns: 92px 12px minmax(0, 1fr) auto; align-items: center; gap: 0 9px; min-height: 26px; font-variant-numeric: tabular-nums; } .mon-checks time, .mon-checks em { color: var(--ink-3); font-style: normal; } .mon-checks small { grid-column: 3 / -1; padding-bottom: 4px; font-size: 12px; line-height: 17px; color: var(--ink-3); overflow-wrap: anywhere; }
+
+.mon-links { display: grid; gap: 14px 24px; } .mon-link { display: grid; gap: 1px; } .mon-link > p { display: flex; justify-content: space-between; gap: 12px; } .mon-link b { min-width: 0; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; } .mon-link > p span { flex: none; } .mon-link small { font-size: 12px; line-height: 17px; color: var(--ink-3); overflow-wrap: anywhere; }
+
+.mon-form { display: grid; gap: 10px; min-width: 0; } .mon-form .k-check { align-items: center; min-height: 24px; } .mon-form .k-check input { margin: 0; }
+.mon-hint { font-size: 12px; line-height: 17px; color: var(--ink-3); } .mon-save { display: flex; align-items: center; gap: 12px; }
+.mon-form .k-note { display: grid; gap: 8px; } .mon-form .k-note p + p { color: var(--ink-2); } .mon-form .k-note > div { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@container (min-width: 520px) {
+  .mon-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); } .mon-links { grid-template-columns: 1fr 1fr; } .mon-form.mon-form { grid-template-columns: 1fr 1fr; column-gap: 24px; align-items: start; } .mon-form > :is(.k-note, .mon-save, .mon-hint, [role="alert"]) { grid-column: 1 / -1; }
+}
+@media (max-width: 1000px) { .mon-form .k-check { min-height: 40px; } .mon-checks li { min-height: 30px; } }

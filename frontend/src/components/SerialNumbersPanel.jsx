@@ -1,221 +1,163 @@
-import { useEffect, useId, useRef, useState } from "react";
+// Scan & Track, Serial numbers: every unit's serial number (switches first) to copy or export and look up elsewhere, for
+// example as "Switch" on the SN analysis page, and the import of the product names and part numbers found there.
+// Everybody sees and exports the list; the import is for Operators and Admins and always shows a preview first.
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAccounts } from "../accounts";
 import { useLiveReload } from "../api/useLiveReload";
 import { applyDetails, CHANGE_LABELS, COLUMN_LABELS, downloadSerialsCsv, loadSerials, parseDetails, previewDetails, requestItems, serialsText } from "../api/serialDetails";
-import { webpeStatusText } from "../api/webpeStatus.js";
 import { useWebpeStatus } from "../api/useWebpeStatus.js";
+import { OVERWRITE_LABEL, STATUS_WORDS, keptNotes, reportText, unitPlace, webpeLine } from "../scan/serials.js";
+import { typeLabel } from "../scan/unitList.js";
+import { copyText } from "../ui/copyText.js";
+import { Btn, Name } from "../ui/kit.jsx";
+import "../scan/scan.css";
 
-// Scan & Track > Serial numbers: export every unit's serial number (switches first) to look the units up elsewhere,
-// for example as "Switch" on the SN analysis page, then import the product name and part number found there.
-// Everyone can see and export the list; importing is for Operators and Admins and always shows a preview first.
-const input = "w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-nv-400 disabled:opacity-50";
-const primary = "rounded-lg px-4 py-2.5 text-sm font-semibold bg-nv-400 text-zinc-950 hover:bg-nv-300 disabled:opacity-40";
-const secondary = "rounded-lg px-4 py-2.5 text-sm border border-zinc-700 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40";
-const SOURCE = "webpe SN analysis";
+const SOURCE = "webpe SN analysis", FILE_MAX = 5 * 1024 * 1024, LEFT_OUT_MAX = 20;
 const READ_ONLY = "Importing details requires the Operator or Admin role.";
-const OVERWRITE_LABEL = "Also replace names and models set by hand";
-const STATUS_TEXT = { updated: "Will change", unchanged: "No change", not_found: "Not found", ambiguous: "Ambiguous" };
-const STATUS_DONE = { updated: "Updated", unchanged: "No change", not_found: "Not found", ambiguous: "Ambiguous" };
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const placeOf = unit => unit ? `${unit.rack}${unit.u ? ` · U${unit.u}` : ""}${unit.position ? ` · ${unit.position}` : ""}` : "";
-const failure = e => e instanceof TypeError ? "Could not reach the server. Check the connection and try again." : e?.message || "Something went wrong.";
+const many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const failure = e => (e instanceof TypeError ? "Could not reach the server. Check the connection and try again." : e?.message || "Something went wrong.");
 
-// The automatic webpe lookup on the lab laptop (tools/webpe-sync): whether it runs, signed in to webpe or stopped.
-const WEBPE_TONE = { active: "text-nv-400", problem: "text-amber-300", signin: "text-amber-300", stopped: "text-zinc-400" };
-function WebpeStatusLine({ status, className = "" }) {
-  const line = webpeStatusText(status);
-  if (!line) return null;
-  return <p data-webpe-status={line.state} aria-live="polite" className={`text-xs ${WEBPE_TONE[line.state]} ${className}`}>{line.text}</p>;
-}
-
-function summary(counts, applied) {
-  const parts = [`${counts.updated} ${applied ? "updated" : "will change"}`, `${counts.unchanged} unchanged`];
-  if (counts.not_found) parts.push(`${counts.not_found} not found`);
-  if (counts.ambiguous) parts.push(`${counts.ambiguous} ambiguous`);
-  return parts.join(" · ");
-}
-
-// The server's name_kept note names its API option; here it names the checkbox that does the same.
-const NAME_KEPT = `Name kept: the unit already has its own name. Turn on "${OVERWRITE_LABEL}" to replace it.`;
-const MARK_SWITCH_LABEL = "Mark unidentified units as switches (looked up as Switch; a NIC, PDU, cable or any unit with its own type keeps it)";
-// The server's type_kept note ("kept type other: it is a NIC or adapter ...") says why a unit was not made a switch.
-const typeKept = note => note ? note[0].toUpperCase() + note.slice(1) + "." : "";
-
-function ChangeList({ entry }) {
-  const notes = [entry.name_kept && NAME_KEPT, typeKept(entry.type_kept)].filter(Boolean);
-  if (entry.status !== "updated") return <span className="text-zinc-400">{entry.detail || (notes.length ? notes.join(" ") : "Already up to date")}</span>;
-  return <ul className="space-y-0.5">
-    {Object.entries(entry.changes).map(([field, { before, after }]) => <li key={field} className="break-words">
-      <span className="text-zinc-400">{CHANGE_LABELS[field] || field}:</span> <span className="line-through text-zinc-500">{before || "empty"}</span> → <span className="text-zinc-100">{after}</span>
-    </li>)}
-    {notes.map(note => <li key={note} className="text-xs text-zinc-500">{note}</li>)}
-  </ul>;
-}
-
-export default function SerialNumbersPanel({ onChanged }) {
+// filter: the bar's search text; onFound(n): how many fit it; onChanged(): details were imported, so the page reads its
+// list again.
+export default function SerialNumbersPanel({ onChanged, filter = "", onFound = null }) {
   const { canOperate } = useAccounts();
-  const [list, setList] = useState(null);
-  const [listError, setListError] = useState("");
-  const [copied, setCopied] = useState("");
-  const [text, setText] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [markSwitch, setMarkSwitch] = useState(true);
-  const [overwrite, setOverwrite] = useState(false);
-  const [parsed, setParsed] = useState(null);
-  const [preview, setPreview] = useState(null);
-  const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const mounted = useRef(true);
-  const listId = useId();
-  const webpe = useWebpeStatus();
-  const items = list?.items || [];
-  const switches = items.filter(item => item.type === "switch").length;
+  const [list, setList] = useState(null), [listError, setListError] = useState("");
+  const [copied, setCopied] = useState(""), [byHand, setByHand] = useState(false);
+  const [importing, setImporting] = useState(false), [error, setError] = useState("");
+  const mounted = useRef(true), areaRef = useRef(null), titleId = useId();
+  const webpe = webpeLine(useWebpeStatus());
+  const items = list?.items || [], switches = items.filter(i => i.type === "switch").length;
+  const rows = useMemo(() => {
+    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? items.filter(i => { const t = [i.serial, i.barcode, i.name, typeLabel(i.type), i.part_number, i.model, unitPlace(i)].join(" ").toLowerCase(); return words.every(w => t.includes(w)); }) : items;
+  }, [items, filter]);
+
+  const shown = list ? rows.length : null;
+  useEffect(() => { onFound?.(shown); }, [onFound, shown]);
 
   async function refresh() {
-    try {
-      const { data } = await loadSerials();
-      if (mounted.current) { setList(data); setListError(""); }
-    } catch (e) { if (mounted.current) setListError(failure(e)); }
+    try { const { data } = await loadSerials(); if (mounted.current) { setList(data); setListError(""); } }
+    catch (e) { if (mounted.current) setListError(failure(e)); }
   }
   useEffect(() => { mounted.current = true; refresh(); return () => { mounted.current = false; }; }, []);
-  // Live sync: serial numbers saved anywhere (Racks, a scan, the webpe tool) show here at once.
+  // Live sync: serial numbers saved anywhere (the Lab page, a scan, the webpe tool) show here at once.
   useLiveReload(["inventory"], refresh);
-
-  // Any edit of the import makes the shown preview stale: it is dropped, so Apply always sends what was previewed.
-  function edited(value) { setText(value); setPreview(null); setParsed(null); setResult(null); setError(""); }
 
   async function exportCsv() {
     setError("");
     try {
-      const blob = await downloadSerialsCsv();
-      const url = URL.createObjectURL(blob);
-      const anchor = Object.assign(document.createElement("a"), { href: url, download: "serial-numbers.csv" });
-      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      const url = URL.createObjectURL(await downloadSerialsCsv());
+      const link = Object.assign(document.createElement("a"), { href: url, download: "serial-numbers.csv" });
+      document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) { setError(failure(e)); }
   }
-
+  // Without a clipboard the list is shown and selected, so Ctrl+C copies it.
   async function copyList() {
     const value = serialsText(items);
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(`Copied ${plural(value ? value.split("\n").length : 0, "serial number")}.`);
-    } catch {
-      // No clipboard permission (or not a secure page): select the list so Ctrl+C copies it.
-      const area = document.getElementById(listId);
-      area?.focus(); area?.select();
-      setCopied("Press Ctrl+C to copy the selected list.");
-    }
+    if (await copyText(value)) { setByHand(false); setCopied(`${many(value.split("\n").length, "serial number")} copied, one per line.`); return; }
+    setByHand(true); setCopied("Press Ctrl+C to copy the selected list.");
+    requestAnimationFrame(() => { areaRef.current?.focus(); areaRef.current?.select(); });
   }
 
+  return <section className="sc-serials" aria-labelledby={titleId}>
+    <div className="sc-serialhead">
+      <div><h2 id={titleId} className="k-h2">{list ? many(items.length, "serial number") : "Serial numbers"}</h2>
+        <p>Every unit with a serial number or a barcode{switches ? `, ${switches === items.length ? "all switches" : `the ${many(switches, "switch").replace("switchs", "switches")} first`}` : ""}. Look them up as Switch in SN analysis, then import the names and part numbers.</p>
+        {webpe && <p data-webpe-status={webpe.state} aria-live="polite" className={webpe.state === "active" ? "k-ok" : webpe.state === "stopped" ? "k-dim" : "k-warn"}>{webpe.text}</p>}</div>
+      <div className="sc-row"><Btn onClick={copyList} disabled={!items.length}>Copy serial numbers</Btn>
+        <Btn onClick={exportCsv} disabled={!list}>Export serial numbers</Btn>
+        {canOperate && <Btn aria-expanded={importing} onClick={() => setImporting(i => !i)}>Import details</Btn>}</div>
+    </div>
+    {(listError || error) && <p role="alert" className="k-note" data-tone="bad">{listError || error}</p>}
+    {copied && <p className="k-ok" aria-live="polite">{copied}</p>}
+    {byHand && <textarea ref={areaRef} className="k-in k-mono" aria-label="Serial number list" readOnly rows={8} value={serialsText(items)}/>}
+    {!canOperate && <p role="note" className="sc-hint">{READ_ONLY}</p>}
+    {importing && canOperate && <ImportDetails onApplied={async () => { await refresh(); onChanged?.(); }}/>}
+    <div className="k-table-wrap"><table className="k-table sc-sn" aria-label="Units with serial numbers">
+      <thead><tr><th scope="col">Serial number</th><th scope="col">Unit</th><th scope="col">Type</th><th scope="col">Part number</th><th scope="col">Place</th></tr></thead>
+      <tbody>{rows.map((item, n) => <tr key={`${item.serial}-${item.barcode}-${n}`}>
+        <td className="k-mono" dir="auto">{item.serial || <>{item.barcode} <span className="k-dim">barcode</span></>}</td><td><Name as="b">{item.name}</Name></td><td>{typeLabel(item.type)}</td>
+        <td className="k-mono" dir="auto">{item.part_number}</td><td dir="auto">{unitPlace(item) || item.place}</td></tr>)}</tbody>
+    </table>
+      {list && !rows.length && <p className="sc-none">{items.length ? "No serial number fits the search." : "No unit has a serial number or barcode yet."}</p>}</div>
+  </section>;
+}
+
+function ImportDetails({ onApplied }) {
+  const [text, setText] = useState(""), [fileName, setFileName] = useState("");
+  const [markSwitch, setMarkSwitch] = useState(true), [overwrite, setOverwrite] = useState(false);
+  const [parsed, setParsed] = useState(null), [preview, setPreview] = useState(null), [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const mounted = useRef(true), fileRef = useRef(null);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  // Any edit makes the shown preview stale: it is dropped, so Apply always sends what was previewed.
+  function edited(value, file = "") { setText(value); setFileName(file); setPreview(null); setParsed(null); setResult(null); setError(""); }
   async function chooseFile(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { setError("This file is larger than 5 MB. Choose a smaller CSV or TSV file."); return; }
-    edited(await file.text());
-    setFileName(file.name);
+    if (file.size > FILE_MAX) { setError("This file is larger than 5 MB. Choose a smaller CSV or TSV file."); return; }
+    edited(await file.text(), file.name);
   }
-
   async function runPreview(options = {}) {
     const current = parseDetails(text);
     setParsed(current); setPreview(null); setResult(null); setError("");
     if (current.error) return;
-    const items = requestItems(current.rows, { source: SOURCE });
-    const settings = { markSwitch: options.markSwitch ?? markSwitch, overwrite: options.overwrite ?? overwrite };
+    const items = requestItems(current.rows, { source: SOURCE }), settings = { markSwitch: options.markSwitch ?? markSwitch, overwrite: options.overwrite ?? overwrite };
     setBusy(true);
-    try {
-      const { data, revision } = await previewDetails(items, settings);
-      if (mounted.current) setPreview({ data, revision, items, settings });
-    } catch (e) { if (mounted.current) setError(failure(e)); }
+    try { const { data, revision } = await previewDetails(items, settings); if (mounted.current) setPreview({ data, revision, items, settings }); }
+    catch (e) { if (mounted.current) setError(failure(e)); }
     finally { if (mounted.current) setBusy(false); }
   }
-
-  // An option change re-runs a shown preview, so the table always says what Apply would do.
-  function option(setter, key) {
-    return event => { const value = event.target.checked; setter(value); setResult(null); if (preview) runPreview({ [key]: value }); };
-  }
-
+  // An option change runs a shown preview again, so the table always says what Apply would do.
+  const option = (setter, key) => event => { const value = event.target.checked; setter(value); setResult(null); if (preview) runPreview({ [key]: value }); };
   async function apply() {
     setBusy(true); setError("");
     try {
       const { data } = await applyDetails(preview.items, preview.settings, preview.revision);
       if (!mounted.current) return;
       setResult(data); setPreview(null);
-      await refresh();
-      onChanged?.();
+      await onApplied();
     } catch (e) { if (mounted.current) setError(failure(e)); }
     finally { if (mounted.current) setBusy(false); }
   }
 
-  const report = result || preview?.data;
-  const changes = preview?.data.counts.updated || 0;
+  const report = result || preview?.data, changes = preview?.data.counts.updated || 0;
+  return <div className="k-card sc-import">
+    <h3 className="k-h2">Import details</h3>
+    <p>Choose a CSV or TSV file, or paste rows copied from Excel or a web table. The first row names the columns: SN or Serial Number, P/N or Part Number, Name, Description or Product, Model, Type. Units are matched by serial number or barcode. A unit's name is replaced only when it is still a general one, like its type or its serial number.</p>
+    <textarea aria-label="Paste details" rows={5} value={text} disabled={busy} spellCheck={false} placeholder={"SN\tP/N\tDescription\nMT2614X00001\tMQM9700-NS2F\tQuantum-2 QM9700 switch"} onChange={e => edited(e.target.value)} className="k-in k-mono"/>
+    <label className="k-check"><input type="checkbox" checked={markSwitch} disabled={busy} onChange={option(setMarkSwitch, "markSwitch")}/><span>Mark unidentified units as switches <small>They were looked up as Switch. A NIC, a PDU, a cable or any unit with its own type keeps it.</small></span></label>
+    <label className="k-check"><input type="checkbox" checked={overwrite} disabled={busy} onChange={option(setOverwrite, "overwrite")}/><span>{OVERWRITE_LABEL}</span></label>
+    <div className="sc-row">
+      <input ref={fileRef} type="file" aria-label="Details file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" hidden onChange={chooseFile} disabled={busy}/>
+      <Btn disabled={busy} onClick={() => fileRef.current?.click()}>Choose file</Btn>
+      <Btn kind={preview ? "" : "go"} disabled={busy || !text.trim()} onClick={() => runPreview()}>{busy && !preview ? "Checking" : "Preview changes"}</Btn>
+      {preview && <Btn kind="go" disabled={busy || !changes} onClick={apply}>{busy ? "Applying" : `Apply ${many(changes, "change")}`}</Btn>}
+      {fileName && <span className="k-dim" dir="auto">{fileName}</span>}
+    </div>
+    {parsed && !parsed.error && <p>Columns found: {Object.keys(parsed.columns).map(field => COLUMN_LABELS[field]).join(", ")}. {many(parsed.rows.length, "row")} to check{parsed.problems.length ? `, ${many(parsed.problems.length, "row")} left out` : ""}.</p>}
+    {parsed?.problems.length > 0 && <ul aria-label="Rows left out" className="k-warn">{parsed.problems.slice(0, LEFT_OUT_MAX).map(p => <li key={p.line}>Line {p.line}: {p.reason}</li>)}{parsed.problems.length > LEFT_OUT_MAX && <li>and {parsed.problems.length - LEFT_OUT_MAX} more</li>}</ul>}
+    {(parsed?.error || error) && <p role="alert" className="k-note" data-tone="bad">{parsed?.error || error}</p>}
+    {report && <>
+      <p role="status" className="k-ok">{result ? "Applied: " : "Preview: "}{reportText(report.counts, !!result)}.{!result && !changes ? " Nothing to apply." : ""}</p>
+      <div className="sc-report"><table className="k-table" aria-label={result ? "Import result" : "Import preview"}>
+        <thead><tr><th scope="col">Serial number</th><th scope="col">Unit</th><th scope="col">Status</th><th scope="col">Changes</th></tr></thead>
+        <tbody>{report.results.map((entry, n) => <tr key={`${entry.serial}-${n}`}>
+          <td className="k-mono" dir="auto">{entry.serial}</td>
+          <td dir="auto">{entry.unit ? <><b>{entry.unit.name}</b> <span className="k-dim">{unitPlace(entry.unit)}</span></> : entry.units ? entry.units.map(u => `${u.name} (${unitPlace(u)})`).join("; ") : ""}</td>
+          <td>{STATUS_WORDS[entry.status]?.[result ? 1 : 0] || entry.status}</td>
+          <td><Changes entry={entry}/></td></tr>)}</tbody>
+      </table></div>
+    </>}
+  </div>;
+}
 
-  return <section aria-labelledby={`${listId}-title`} className="rounded-2xl border border-zinc-800 p-5 space-y-4">
-    <div className="flex flex-wrap justify-between gap-3 items-start">
-      <div>
-        <h2 id={`${listId}-title`} className="font-medium">Serial numbers · {items.length}</h2>
-        <p className="text-xs text-zinc-400 mt-1">Every unit with a serial number or barcode{items.length ? `, switches first (${switches})` : ""}. Look each one up as <strong className="text-zinc-200">Switch</strong> in SN analysis, then import the product name and P/N it shows.</p>
-        <WebpeStatusLine status={webpe} className="mt-1"/>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={secondary} onClick={exportCsv} disabled={!list}>Export serial numbers</button>
-        <button type="button" className={secondary} onClick={copyList} disabled={!items.length}>Copy serial numbers</button>
-      </div>
-    </div>
-    {listError && <p role="alert" className="text-sm text-rose-300">{listError}</p>}
-    {copied && <p className="text-xs text-nv-400" aria-live="polite">{copied}</p>}
-    <div className="grid lg:grid-cols-[240px_1fr] gap-4">
-      <label className="block space-y-1.5"><span className="block text-xs text-zinc-400">One serial number per line</span>
-        <textarea id={listId} aria-label="Serial number list" readOnly rows={8} value={serialsText(items)} className={`${input} font-mono text-xs`}/></label>
-      <div className="min-w-0 max-h-56 overflow-auto rounded-lg border border-zinc-800">
-        <table aria-label="Units with serial numbers" className="w-full text-xs">
-          <thead className="text-zinc-400 bg-zinc-900 sticky top-0"><tr><th className="text-left p-2">Serial number</th><th className="text-left p-2">Name</th><th className="text-left p-2">Type</th><th className="text-left p-2">Part number</th><th className="text-left p-2">Place</th></tr></thead>
-          <tbody>{items.map((item, n) => <tr key={`${item.serial}-${item.barcode}-${n}`} className="border-t border-zinc-800">
-            <td className="p-2 font-mono whitespace-nowrap" dir="auto">{item.serial || <span className="text-zinc-500">{item.barcode} (barcode)</span>}</td>
-            <td className="p-2 min-w-[8rem]" dir="auto">{item.name}</td><td className="p-2 whitespace-nowrap">{item.type}</td>
-            <td className="p-2 font-mono whitespace-nowrap" dir="auto">{item.part_number}</td><td className="p-2 whitespace-nowrap">{item.place}</td></tr>)}</tbody>
-        </table>
-        {list && !items.length && <p className="p-3 text-sm text-zinc-500">No unit has a serial number or barcode yet.</p>}
-      </div>
-    </div>
-
-    <div className="border-t border-zinc-800 pt-4 space-y-3">
-      <h3 className="font-medium">Import details</h3>
-      {!canOperate ? <p role="note" className="text-xs text-amber-300">{READ_ONLY}</p> : <>
-        <p className="text-xs text-zinc-400">Choose a CSV or TSV file, or paste rows copied from Excel or a web table. The first row names the columns: SN / Serial Number, P/N / Part Number, Name / Description / Product, Model, Type. Units are matched by serial number (or barcode). A unit's name is replaced only when it is still a generic name, like its type or its serial number.</p>
-        <div className="flex flex-wrap gap-3 items-center">
-          <label className={`${secondary} cursor-pointer`}>Choose file<input type="file" aria-label="Details file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" className="sr-only" onChange={chooseFile} disabled={busy}/></label>
-          {fileName && <span className="text-xs text-zinc-400">{fileName}</span>}
-        </div>
-        <textarea aria-label="Paste details" rows={6} value={text} disabled={busy} spellCheck={false} placeholder={"SN\tP/N\tDescription\nMT2614X00001\tMQM9700-NS2F\tQuantum-2 QM9700 switch"}
-          onChange={e => { edited(e.target.value); setFileName(""); }} className={`${input} font-mono text-xs`}/>
-        <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" className="accent-nv-400" checked={markSwitch} disabled={busy} onChange={option(setMarkSwitch, "markSwitch")}/>{MARK_SWITCH_LABEL}</label>
-          <label className="flex items-center gap-2"><input type="checkbox" className="accent-nv-400" checked={overwrite} disabled={busy} onChange={option(setOverwrite, "overwrite")}/>{OVERWRITE_LABEL}</label>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={secondary} disabled={busy || !text.trim()} onClick={() => runPreview()}>{busy && !preview ? "Checking…" : "Preview changes"}</button>
-          {preview && <button type="button" className={primary} disabled={busy || !changes} onClick={apply}>{busy ? "Applying…" : `Apply ${plural(changes, "change")}`}</button>}
-        </div>
-        {parsed && !parsed.error && <p className="text-xs text-zinc-400">Columns found: {Object.keys(parsed.columns).map(field => COLUMN_LABELS[field]).join(", ")} · {plural(parsed.rows.length, "row")} to check{parsed.problems.length ? ` · ${plural(parsed.problems.length, "row")} left out` : ""}.</p>}
-        {parsed?.problems.length > 0 && <ul aria-label="Rows left out" className="text-xs text-amber-300 space-y-0.5">{parsed.problems.slice(0, 20).map(p => <li key={p.line}>Line {p.line}: {p.reason}</li>)}{parsed.problems.length > 20 && <li>…and {parsed.problems.length - 20} more</li>}</ul>}
-        {(parsed?.error || error) && <div role="alert" className="rounded-xl border border-rose-800 bg-rose-950/30 text-rose-200 p-3 text-sm">{parsed?.error || error}</div>}
-      </>}
-      {report && <div className="space-y-2">
-        <p role="status" className="text-sm text-nv-400">{result ? "Applied: " : "Preview: "}{summary(report.counts, Boolean(result))}.{!result && !changes ? " Nothing to apply." : ""}</p>
-        <div className="max-h-96 overflow-auto rounded-lg border border-zinc-800">
-          <table aria-label={result ? "Import result" : "Import preview"} className="w-full text-xs">
-            <thead className="text-zinc-400 bg-zinc-900 sticky top-0"><tr><th className="text-left p-2">Serial number</th><th className="text-left p-2">Unit</th><th className="text-left p-2">Status</th><th className="text-left p-2">Changes</th></tr></thead>
-            <tbody>{report.results.map((entry, n) => <tr key={`${entry.serial}-${n}`} className="border-t border-zinc-800 align-top">
-              <td className="p-2 font-mono whitespace-nowrap" dir="auto">{entry.serial}</td>
-              <td className="p-2 min-w-[8rem]" dir="auto">{entry.unit ? <>{entry.unit.name}<div className="text-zinc-500 whitespace-nowrap">{placeOf(entry.unit)}</div></> : entry.units ? entry.units.map(u => `${u.name} (${placeOf(u)})`).join("; ") : "—"}</td>
-              <td className="p-2 whitespace-nowrap">{(result ? STATUS_DONE : STATUS_TEXT)[entry.status]}</td>
-              <td className="p-2 min-w-[12rem]"><ChangeList entry={entry}/></td></tr>)}</tbody>
-          </table>
-        </div>
-      </div>}
-    </div>
-  </section>;
+function Changes({ entry }) {
+  const notes = keptNotes(entry);
+  if (entry.status !== "updated") return <span className="k-dim">{entry.detail || notes.join(" ") || "Already up to date"}</span>;
+  return <ul>{Object.entries(entry.changes).map(([field, { before, after }]) => <li key={field}><span className="k-dim">{CHANGE_LABELS[field] || field}: </span><s>{before || "empty"}</s> <b dir="auto">{after}</b></li>)}
+    {notes.map(note => <li key={note} className="k-dim">{note}</li>)}</ul>;
 }
