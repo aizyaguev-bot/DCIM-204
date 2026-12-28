@@ -24,7 +24,7 @@ File references such as `runner.py:39` give the file and line. Short file names 
 ### Who can use it
 
 - The **Remote install** page (Equipment menu) appears only when `PXE_ENABLED=true`, and only for Operator and Admin
-  accounts (`Header.jsx:9,18`, `App.jsx:384`). With user accounts on, every `/api/pxe/*` call needs
+  accounts (`shell/nav.js`, `App.jsx`). With user accounts on, every `/api/pxe/*` call needs
   the Operator role, and **Acknowledge** needs Admin (`accounts.py:82-83`).
 - The server must have a password configured: either user accounts are on, or the shared Lab Manager
   password is set. Without one, the page says "Remote install requires a configured password", and
@@ -65,7 +65,7 @@ A job that is not started within 15 minutes is cancelled with code `draft_expire
 - **PDU power cycle only after a separate, explicit confirmation.** It is never chosen automatically.
   It can be chosen only when a PDU outlet is mapped to the computer. When it is chosen, the page shows a
   red warning that names the outlets, and the reboot dialog is marked as dangerous and needs the
-  password (`RemoteInstallView.jsx:110-114,582-588`). The power cycle turns off **every outlet that
+  password. The power cycle turns off **every outlet that
   carries the computer's label**, waits 5 seconds and turns them back on. It refuses to run while the
   PDU is in maintenance mode (`raritan_driver.py:34,231-295`). If Ctrl+Alt+Del is ignored, the job does
   not switch to PDU by itself. A "Retry with PDU power cycle" offer is **(planned)**.
@@ -239,8 +239,8 @@ password).
    - `"reboot_methods": ["kvm_cad", "manual", "pdu_cycle"]`, `"max_active_jobs": 1`, the `"timeouts"` from
      section 1, the list of `"scenarios"`, and `"default_scenario": "happy"`
 
-   (`routers/pxe.py:127-137`). Then open **Equipment › Remote install**. It shows "Simulation mode — jobs
-   run against a simulated computer" (`RemoteInstallView.jsx:567`).
+   (`routers/pxe.py:127-137`). Then open **Equipment › Remote install**. It shows "Simulation mode: jobs
+   run against a simulated computer. No KVM, PDU or real computer is touched."
 
 **To turn it off:** set `PXE_ENABLED=false` (or remove the lines), then run `lab-service.py restart`
 again. `/api/pxe/config` then returns `{"enabled": false}`.
@@ -363,7 +363,6 @@ These are open. Fixes are **(planned)** and not yet in the code.
 - **No PDU offer after Ctrl+Alt+Del is ignored (planned).** Start a new job with another method instead
   (section 6).
 - **No console check without keys yet (planned).**
-- **Status labels are in Hebrew** in this build. English is **(planned)**.
 - Screen recognition is tuned to the simulator's text: the boot menu title and footer, the GRUB header
   and footer, and the installer messages (`parsers.py:35-121`). It needs calibration against real
   screenshots. A short GRUB countdown can run out before the menu is recognised.
@@ -379,8 +378,8 @@ These are open. Fixes are **(planned)** and not yet in the code.
 
 ## 6. Troubleshooting
 
-Find the code in the red **Failed** box on the job, after "Failed at …". The **Events** list shows each
-step with its time.
+The job says why it stopped, at which step, and what to do now. The code stands below that, with the
+server's own sentence. The list of events shows each step with its time.
 
 **Blocked** means `needs_acknowledge`: `install_may_have_started` is set and the failed or taken-over job
 still holds the computer. The computer cannot get a new job until an Admin clicks **Acknowledge (Admin)**
@@ -388,12 +387,12 @@ still holds the computer. The computer cannot get a new job until an Admin click
 already sent, or when the job was in `waiting_for_grub` (where an install entry could boot without any
 key), unless the code says otherwise.
 
-The job's failure box tells these two cases apart by `install_sent_at`. When it is set, the box says
+The failed job's page tells these two cases apart by `install_sent_at`. When it is set, the page says
 "The install command may already have been sent." When it is not, it says "No install command was sent,
-but the GRUB menu may have booted an entry on its own." Both go on with "Do not retry automatically —
-check the console." The last sentence says a new job for the computer needs Admin acknowledgement, or,
+but the GRUB menu may have booted an entry on its own." Both go on with "Do not start again before you
+looked at the console." The last sentence says a new job for the computer needs Admin acknowledgement, or,
 after an Admin acknowledged the job, that the computer is released for new installs
-(`frontend/src/api/pxe.js`, `blockedNotice`).
+(`frontend/src/install/installModel.js`, `heldText`).
 
 ### Failure codes
 
@@ -430,14 +429,14 @@ after an Admin acknowledged the job, that the computer is released for new insta
 
 | Status shown | Code | What to do |
 |---|---|---|
-| Another job is active | `active_job` | Open that job from the list, finish it or cancel it. |
-| Waiting for Admin acknowledge | `needs_acknowledge` | An Admin opens the failed job, checks the computer and clicks **Acknowledge (Admin)**. |
-| Not enabled for remote install | `not_allowlisted` | Add the computer to `PXE_ALLOWED_COMPUTERS` (with the owner's approval) and restart. |
+| Job (number) is open | `active_job` | Open that job from the list, finish it or cancel it. |
+| Needs an Admin | `needs_acknowledge` | An Admin opens the failed job, checks the computer and clicks **Acknowledge (Admin)**. |
+| Not enabled | `not_allowlisted` | Add the computer to `PXE_ALLOWED_COMPUTERS` (with the owner's approval) and restart. |
 | KVM port in use | `kvm_port_busy` | Another job holds that KVM port. |
 | Another install is running | `run_limit` | `PXE_MAX_ACTIVE_JOBS` jobs are already running on the server. Wait until one finishes or is cancelled. Drafts do not count, and a computer with its own job shows that job instead. |
-| Remote install driver unavailable | `driver_unavailable` | `raritan` without the browser or screen reader. See section 4.1, item 4. |
+| No driver | `driver_unavailable` | `raritan` without the browser or screen reader. See section 4.1, item 4. |
 
-Sources: `routers/pxe.py:151-166`, `RemoteInstallView.jsx:22-28`.
+Sources: `routers/pxe.py:151-166`, `computerState` in `install/installModel.js`.
 
 ### Common refusals
 

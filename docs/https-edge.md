@@ -110,9 +110,9 @@ From each client type, check the staged front door: `https://ftlab.nvidia.com/` 
 The cutover restarts the backend once. Pick an agreed window and, from an Admin browser session on the current site, confirm right before it:
 
 - Remote installs (PXE): the Remote install view, or `GET /api/pxe/jobs`: no job in progress.
-- PDU maintenance: the Maintenance column on Power, or `GET /api/pdus/maintenance`: no shutdown or restore in progress and none planned for the window.
+- PDU maintenance: Power, or `GET /api/pdus/maintenance`: no shutdown or restore in progress and none planned for the window.
 - Assistant actions: `GET /api/assistant/actions/proposals`: nothing approved or running.
-- SSH terminals: Admin, SSH, or `GET /api/ssh/sessions`: no open session (a restart ends them).
+- SSH terminals: Admin, SSH settings, or `GET /api/ssh/sessions`: no open session (a restart ends them).
 - KVM consoles: Consoles, or `GET /api/kvms/<id>/status` for each KVM: no port `in_use`.
 - Installs: `backend/.venv/bin/python scripts/vm-auto-update.py status` shows no install running. Pause automatic updates for the window with `scripts/vm-auto-update.py remove`, and install them again afterwards (section 7).
 
