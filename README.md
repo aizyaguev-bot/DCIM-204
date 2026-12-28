@@ -3,9 +3,8 @@
 Deployment repository: [DCIM-204](https://github.com/aizyaguev-bot/DCIM-204).
 Additional private copy: [DCIM-204-Lab-Manager](https://github.com/A7asaf-cloud/DCIM-204-Lab-Manager).
 
-The v3.1 update includes stable Twin navigation, an engineer directory and Owner selection, synchronized monitor names, PDU failure details and automatic KVM sign-in through the site proxy. See [verification and deployment notes](docs/navigation-and-owners.md).
-
 What is on which page, and the addresses that can be shared: [where everything is](docs/layout.md).
+What changed in each version: [CHANGELOG.md](CHANGELOG.md). Engineers, owners and the console sign-in: [navigation and owners](docs/navigation-and-owners.md).
 
 ## Server ping monitoring
 
@@ -22,7 +21,7 @@ See [setup, schedule, and monitoring limitations](docs/ping-monitoring.md).
 
 The **Scan & Track** page supports USB / Bluetooth keyboard scanners, existing
 serial numbers, barcode linking, rack and shelf positions, printable shelf labels
-and movement history shared with DCIM and the 3D Twin.
+and the movement history of every unit.
 See [scanner setup, installation and API compatibility](docs/barcode-scanning.md).
 
 The Phase 1 notes below describe the original mockup; the current application is

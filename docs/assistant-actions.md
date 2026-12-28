@@ -29,9 +29,9 @@ The assistant never switches anything itself. It works in four steps:
 | `תעשה ריסט לשרת <server> ותפתח KVM` | `server_cycle` + console | All power feeds of the server off, wait, all back on. Then an **open KVM** button for the server. |
 | `כבה את <server>` / `תדליק את <server>` | `server_off` / `server_on` | Every PDU outlet whose label is that server (all feeds, for example PSU1 and PSU2). |
 | `תפתח לי KVM של <server>` | `open_console` | No power change. One **open KVM** button for each KVM port labelled with the server. |
-| `תכניס את <pdu> לתחזוקה` | `pdu_shutdown` | One PDU into maintenance mode, exactly like the Maintenance column (protected outlets stay on). |
+| `תכניס את <pdu> לתחזוקה` | `pdu_shutdown` | One PDU into maintenance mode, exactly like **Shut down** on the Power page (protected outlets stay on). |
 | (language model only) "turn outlet `<n>` on `<pdu>` off/on/reset" | `outlet_off` / `outlet_on` / `outlet_cycle` | One outlet by PDU and outlet number. |
-| (language model only) "take `<pdu>` out of maintenance" | `pdu_restore` | Restore one PDU, exactly like **Restore power** in the Maintenance column. |
+| (language model only) "take `<pdu>` out of maintenance" | `pdu_restore` | Restore one PDU, exactly like **Restore power** on the Power page. |
 | `כבה את ארון <rack>` | `rack_shutdown` | Every PDU in the rack into maintenance mode, protected outlets kept on. Runs in the background. |
 | `כבה חשמל לכל המעבדה` | `lab_shutdown` | Every PDU in the lab into maintenance mode, protected outlets kept on. Runs in the background. |
 | `תחזיר חשמל` | `batch_restore` | Turns back on exactly what one rack or lab shutdown switched off, one PDU at a time. |
@@ -93,8 +93,8 @@ Typed phrases:
 Password:
 
 - It is the signed-in user's own account password, checked on the server. The model never sees it.
-- Wrong passwords are limited to 10 in 5 minutes per user. This budget is shared with the Maintenance column
-  and Remote install. Beyond it the server answers 429 "Too many attempts. Try again in five minutes."
+- Wrong passwords are limited to 10 in 5 minutes per user. This budget is shared with the maintenance of
+  the Power page and with Remote install. Beyond it the server answers 429 "Too many attempts. Try again in five minutes."
 
 Other rules:
 
@@ -138,9 +138,10 @@ How the actions behave:
   `ASSISTANT_ACTION_CYCLE_OFF_SECONDS` (default 5), then switches them all back on and reads them back. A feed
   that was already off stays off. If every feed is already off, the reset is refused (ask to turn the server on
   instead). If switching off fails part way, the server switches back on what it already switched off. If
-  power cannot be restored, the card says so: open the PDU page and switch the outlets on there.
-- **Rack and lab shutdown**: each PDU goes into maintenance mode in turn, through the same code as the
-  Maintenance column. Its restore list (the outlets that were on) is saved before any outlet is switched, so
+  power cannot be restored, the card says so: open the server on the Lab page, or its PDU on the Power page,
+  and switch the outlets on there.
+- **Rack and lab shutdown**: each PDU goes into maintenance mode in turn, through the same code as
+  **Shut down** on the Power page. Its restore list (the outlets that were on) is saved before any outlet is switched, so
   a restore is always possible. PDUs already in maintenance, disabled or unreachable at proposal time are
   skipped. If a PDU that is next in line cannot be reached during the job, the job stops there; PDUs after it
   are left untouched and the status is `partial` or `failed`.
@@ -150,8 +151,8 @@ How the actions behave:
   `ASSISTANT_ACTION_RESTORE_STAGGER_SECONDS` (default 3) between PDUs to limit inrush current. A PDU whose
   outlets do not all come back stays in maintenance with only the outlets still off, so the restore can be
   repeated.
-- **Open KVM**: the button opens the same console as the KVM page. It opens only on your click; if the
-  browser blocks the new tab, the console opens inside the page. After a reset, the screen can stay black
+- **Open KVM**: the button opens the same console as the Consoles page, inside the site. It opens only on
+  your click. On a port that is marked in use it asks first. After a reset, the screen can stay black
   for about a minute while the server starts.
 
 ---
@@ -208,8 +209,7 @@ POWER_PROTECTED_OUTLETS=<pdu-id-1>:4,<pdu-id-1>:5,<pdu-id-2>:12
   entry that is not `<PDU>:<number>`, one that names no PDU or a PDU name that two PDUs share, or one that names
   an outlet beyond the PDU's outlet count. A silently skipped entry
   could be the outlet that feeds the site, so nothing is guessed. While the list is invalid, PDU, rack and
-  lab shutdowns by the assistant, and **Turn off all outlets** in the Maintenance column, are refused until
-  it is fixed.
+  lab shutdowns by the assistant, and **Shut down** on the Power page, are refused until it is fixed.
 - Review the list after any PDU is added, removed, renamed, re-addressed or re-cabled.
 
 ### 4.4 Check the list without switching anything
@@ -225,16 +225,17 @@ After the restart in section 5:
 
 If the request is refused with `protected_unset`, the setting is empty or invalid: fix it and restart.
 
-### 4.5 Effect on the Maintenance column and outlet buttons
+### 4.5 Effect on the Power page and the outlet buttons
 
 The setting also applies outside the assistant, whether or not `ASSISTANT_ACTIONS_ENABLED` is on:
 
-- **Turn off all outlets** in the Maintenance column keeps protected outlets on. They are not on the restore
-  list, because they were never switched off.
-- With an invalid list, **Turn off all outlets** is refused ("Protected outlets configuration is invalid").
-- The **Off** and **Cycle** buttons of a protected outlet on the PDU page are refused. **On** still works.
+- **Shut down** on the Power page keeps protected outlets on. They are not on the restore list, because they
+  were never switched off.
+- With an invalid list, **Shut down** is refused ("Protected outlets configuration is invalid").
+- **Off** and **Cycle** of a protected outlet are refused on every page. **On** still works. The Power page marks
+  the outlet as protected.
 
-With the setting empty, the Maintenance column and the outlet buttons behave exactly as before.
+With the setting empty, the maintenance of the Power page and the outlet buttons switch every outlet.
 
 ---
 
@@ -285,10 +286,10 @@ With the setting empty, the Maintenance column and the outlet buttons behave exa
 Set `ASSISTANT_ACTIONS_ENABLED=false` (or remove the line) and restart as in 5.2. Then the assistant no
 longer offers actions, every action request answers 403 `disabled` (only `/api/assistant/actions/config`
 still answers), and pending proposals can no longer be confirmed. PDUs that an assistant shutdown left in
-maintenance stay in the Maintenance column and are restored there with **Restore power**.
+maintenance stay on the Power page and are restored there with **Restore power**.
 
-Turning actions off does not remove protected outlets: keep `POWER_PROTECTED_OUTLETS` so the Maintenance
-column keeps protecting them.
+Turning actions off does not remove protected outlets: keep `POWER_PROTECTED_OUTLETS` so the Power page
+keeps protecting them.
 
 ---
 
@@ -301,7 +302,7 @@ Choose a server that:
 
 - nobody is using and that holds no work that can be lost;
 - is not a VM host, storage, switch, firewall, KVM or anything from section 4.1;
-- has every power feed labelled with its name on the PDU page, and a KVM port labelled with its name.
+- has every power feed labelled with its name on the Power page, and a KVM port labelled with its name.
 
 Steps:
 
@@ -337,18 +338,19 @@ The normal path, in the assistant (Admin):
 3. Type the phrase (`LAB ON`, or `<rack> ON`) and your password. The job restores one PDU at a time and
    shows progress.
 4. If the result is `partial`, the PDUs that did not fully come back stay in maintenance with only the
-   outlets still off. Ask for the restore again, or restore those PDUs from the Maintenance column.
+   outlets still off. Ask for the restore again, or restore those PDUs on the Power page.
 
 The fallback, always available (Operator, also when actions are turned off or the job was interrupted): on
-the **Power** tab, **Maintenance** column, click **Restore power** for each PDU and confirm with your password.
-It switches on exactly the outlets on that PDU's restore list. Restore PDUs one at a time.
+the **Power** page, press **Restore** in **Maintenance**, below the PDUs, and choose the PDU; or click the PDU
+and press **Restore power**. Confirm with your password. It switches on exactly the outlets on that PDU's
+restore list. Restore PDUs one at a time.
 
 If the site itself went down (the protected list missed something), the remote path is gone: someone has to
 restore power in the lab. Once the VM is back, every PDU's restore list is still in the database and the
-Maintenance column restores it as usual.
+Power page restores it as usual.
 
 Restoring outlet power does not always start the servers. Whether a server powers on when power returns
-depends on its own power-restore setting. Check the Monitoring page, the PDU pages and the KVM consoles.
+depends on its own power-restore setting. Check the Lab page, the Ping monitor and the KVM consoles.
 
 ---
 
@@ -360,15 +362,15 @@ rack or lab shutdown is not continued after the restart.
 
 At startup, every proposal still `executing` is marked `interrupted` (event `interrupted` by `system`):
 
-- **Rack or lab shutdown**: PDUs already processed are in maintenance with their restore lists and show in
-  the Maintenance column. PDUs not reached yet were not touched. The interrupted card still offers the
-  restore (section 7), and each PDU can be restored from the Maintenance column.
+- **Rack or lab shutdown**: PDUs already processed are in maintenance with their restore lists and are
+  marked so on the Power page. PDUs not reached yet were not touched. The interrupted card still offers the
+  restore (section 7), and each PDU can be restored on the Power page.
 - **Restore**: PDUs not restored yet stay in maintenance. Ask for the restore again from the original
-  shutdown, or use the Maintenance column.
+  shutdown, or use the Power page.
 - **Reset of a server or outlet**: outlets switched off less than 10 minutes before the restart are switched
-  back on at startup. If that fails, or the action was older, open the PDU page and switch the server's
+  back on at startup. If that fails, or the action was older, open the server on the Lab page and switch the server's
   outlets on there.
-- **Off or on of a server or outlet**: check the PDU page; the outlets may have been switched only partly.
+- **Off or on of a server or outlet**: check the Power page; the outlets may have been switched only partly.
 
 Avoid restarts and pushes to the deployment branch while a rack, lab or restore job runs.
 
@@ -387,8 +389,9 @@ contain credentials or device addresses:
   (one PDU result), `aborted`, `finished`, `cancelled`, `expired`, `interrupted`. The actor is the user name,
   or `system` for startup recovery. Events are kept for 365 days; `denied` and `throttled` events are capped
   separately (newest 2,000) so they never push out execution history.
-- PDU shutdowns and restores done by an action are also written to the **maintenance log**, like the
-  Maintenance column's own, with the user's name. The column shows the latest 15 entries.
+- PDU shutdowns and restores done by an action are also written to the **maintenance log**, like
+  those of the Power page, with the user's name. **History** in **Maintenance** on that page shows the latest
+  entries.
 
 Where to look:
 
@@ -432,7 +435,7 @@ Where to look:
 - **Accounts only.** With the shared site password there are no individual users or roles, so actions are
   refused.
 - The **KVM in-use mark** is only a hint. The card warns, but cannot tell who is on the console.
-- The plain outlet buttons on the PDU page still need no password (unchanged in this version; whether they
+- The plain outlet buttons of the site still need no password (unchanged in this version; whether they
   should is an owner decision still pending), except that protected outlets refuse **Off** and **Cycle**.
 - Maintenance mode is not a physical lockout. Disconnect power physically before hands-on work.
 
@@ -452,19 +455,19 @@ shows a Hebrew message for each code.
 | `password` | 403 | "Password is incorrect". Nothing was switched. | Use your own account password. |
 | `throttled` | 429 | Too many wrong passwords in 5 minutes. | Wait for the time shown. |
 | `not_found` | 404 | No such proposal, or it belongs to another user. | Ask the assistant again. |
-| `not_resolved` | 404 | No server, PDU or KVM port matches the name. `details` lists the closest names. | Use the exact name from the PDU or KVM page. |
+| `not_resolved` | 404 | No server, PDU or KVM port matches the name. `details` lists the closest names. | Use the exact name from the Lab, Power or Consoles page. |
 | `ambiguous` | 409 | Several servers or PDUs match. `details` lists them. | Use the full name, or the PDU id. |
-| `protected` | 409 | The server or outlet action includes a protected outlet. | Switch it from the PDU page only if you are sure. |
+| `protected` | 409 | The server or outlet action includes a protected outlet. | It is on the protected list (section 4). Change the list first, and only if you are sure. |
 | `protected_unset` | 409 | `POWER_PROTECTED_OUTLETS` is empty or invalid. | Section 4.3, then restart. |
-| `no_targets` | 409 | Nothing left to switch in this scope (everything off, protected, in maintenance or unreachable), or nothing left to restore. | Check the PDU pages. |
+| `no_targets` | 409 | Nothing left to switch in this scope (everything off, protected, in maintenance or unreachable), or nothing left to restore. | Check the Power page. |
 | `drift` | 409 | The re-check found a change; status `refused`, nothing switched. `details` lists what changed. | Ask for a new proposal and review it. |
 | `busy` | 409 | Another rack, lab or restore job is running, or you have too many pending proposals. | Wait, or cancel your other proposals. |
 | `not_pending` | 409 | The proposal was already used, cancelled or refused. | Ask for a new one. |
 | `expired` | 410 | Not confirmed in time. | Ask for a new one. |
-| `invalid` | 400 / 409 | A malformed request, or a target PDU that is disabled, unreachable, already in maintenance, or not in maintenance for a restore. | Read `detail`; check the PDU page. |
+| `invalid` | 400 / 409 | A malformed request, or a target PDU that is disabled, unreachable, already in maintenance, or not in maintenance for a restore. | Read `detail`; check the Power page. |
 
-A PDU shut down from the Maintenance column before an outlet was protected can have that outlet on its
-restore list. If the assistant refuses to restore it, use **Restore power** in the Maintenance column.
+A PDU shut down on the Power page before an outlet was protected can have that outlet on its restore list. If
+the assistant refuses to restore it, use **Restore power** on the Power page.
 
 ---
 
