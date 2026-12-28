@@ -108,7 +108,7 @@ export function Menu({ anchor, items, label, onClose }) {
       if (item === "-") return <hr key={i}/>;
       if (typeof item === "string") return <p key={i} dir="auto">{item}</p>;
       const inside = <>{(item.icon || item.checked != null) && <Icon name={item.checked ? "check" : item.icon || "blank"} size={16}/>}<span dir="auto">{item.label}{item.note && <small>{item.note}</small>}</span>{item.hint != null && <em>{item.hint}</em>}</>;
-      const props = { role: "menuitem", tabIndex: -1, "data-tone": item.tone || undefined, "data-item": item.id || undefined, "aria-disabled": item.disabled ? "true" : undefined };
+      const props = { role: "menuitem", tabIndex: -1, "data-tone": item.tone || undefined, "data-item": item.id || undefined, "aria-disabled": item.disabled ? "true" : undefined, "aria-current": item.checked ? (item.href ? "page" : "true") : undefined };
       const choose = e => {
         if (item.disabled) { e.preventDefault(); return; }
         // A link opened in a new tab (Ctrl, Shift or the middle button) is the browser's; a plain click is the app's.

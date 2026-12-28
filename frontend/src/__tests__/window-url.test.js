@@ -150,6 +150,7 @@ test("the twin's Add server here: twin:open with an add-server target (rack and 
   assert.match(app, /labWindowRef\.current\?\.open\(\{ \.\.\.request\.target/);
   // ?add=server is read on load, on Back / Forward and after every render, and dropped from the address on close.
   assert.match(provider, /window\.addEventListener\("popstate", readAddUrl\)/);
+  assert.match(provider, /if \(!asked\) \{ if \(addUrlSeen\.current\) setAdding\(null\);/, "Back from that address closes the dialog too");
   assert.match(provider, /addServerSearch\(window\.location\.search, null\)/);
 });
 

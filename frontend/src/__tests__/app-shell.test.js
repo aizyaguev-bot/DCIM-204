@@ -278,6 +278,23 @@ test("closing the inline console frees its port and leaves its history entry", (
   assert.equal(calls.back, 1);
 });
 
+test("a console's history step without its console is an ordinary step of its page", () => {
+  const left = state => {
+    const seen = [], window = { history: { state, replaceState: next => seen.push(next) } };
+    fn(["window"], slice("function leaveConsoleStep(", "const OPEN_ASSISTANT"), "leaveConsoleStep")(window)();
+    return seen;
+  };
+  assert.deepEqual(left({ tab: "consoles", kvmConsole: true }), [{ tab: "consoles" }]);
+  assert.deepEqual([left({ tab: "consoles" }), left(null)], [[], []], "every other step stays as it is");
+  assert.match(app, /useState\(leaveConsoleStep\);/, "the site was loaded again with a console open");
+  assert.match(slice("    const onHistory =", "    const onPageHide ="), /else if \(!inlineConsoleRef\.current\) \{ leaveConsoleStep\(\);/, "Forward onto a closed console");
+});
+
+test("a menu tells a screen reader which entry is the open page or the present choice, not only with a picture", () => {
+  const kit = readFileSync(new URL("../ui/kit.jsx", import.meta.url), "utf8");
+  assert.match(kit, /"aria-current": item\.checked \? \(item\.href \? "page" : "true"\) : undefined/);
+});
+
 function devicesHarness() {
   const state = { devices: [], sets: 0, error: "x", loading: true };
   const pending = [];

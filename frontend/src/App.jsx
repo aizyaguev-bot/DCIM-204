@@ -73,12 +73,19 @@ function leaveRetiredPage() {
   const next = retiredAdminSearch(search) ?? labAddress(search, { twin: TWIN_ENABLED });
   if (next != null) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
 }
+// The history step of a console that is not open any more (the site was loaded again, or Forward onto a closed one) is an
+// ordinary step of its page: the page's own search works on it, and one Back closes the next console.
+function leaveConsoleStep() {
+  const { kvmConsole, ...state } = window.history.state || {};
+  if (kvmConsole) window.history.replaceState(state, "");
+}
 const OPEN_ASSISTANT = "dcim-assistant-open";     // the assistant's own key: open or closed, per browser
 
 function LabManagerApp() {
   const { mode: accountMode, canOperate, canAdmin, preferences } = useAccounts();
   // The lab assistant appears only when a language model is connected or assistant actions are on.
   const assistantShown = useAssistantUseful();
+  useState(leaveConsoleStep);        // before a page reads it
   const [devices, setDevices] = useState([]);
   const search = useSearchState();   // the top bar's search box (shell/searchContext.js)
   const [pduStatuses, setPduStatuses] = useState({});   // { id: PduStatus }
@@ -412,6 +419,7 @@ function LabManagerApp() {
   useEffect(() => {
     const onHistory = () => {
       if (!history.state?.kvmConsole) closeConsoleRef.current({ fromHistory: true });
+      else if (!inlineConsoleRef.current) { leaveConsoleStep(); setVisit(n => n + 1); }
     };
     const onPageHide = () => closeConsoleRef.current({ fromHistory: true, keepalive: true });
     window.addEventListener("popstate", onHistory);

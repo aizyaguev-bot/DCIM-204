@@ -100,4 +100,4 @@
   .lab[data-open] .d-who > .d-rail .k-btn:not(.d-more) { flex: 0 1 200px; }
 }
 /* a rack's floors: number, name, owner or P/N, watts */
-.d-rows > button { width: 100%; text-align: left; } .d-row.d-place { grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) 84px; } .d-place > :last-child { text-align: right; font-variant-numeric: tabular-nums; } .d-all { padding: 2px 6px; color: var(--ink-3); }
+.d-rows > button { width: 100%; text-align: left; } .d-row.d-place { grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) minmax(84px, max-content); } .d-place > :last-child { text-align: right; font-variant-numeric: tabular-nums; } .d-all { padding: 2px 6px; color: var(--ink-3); }

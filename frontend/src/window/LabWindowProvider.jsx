@@ -189,7 +189,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const readAddUrl = useCallback(() => {
     const search = window.location.search;
     const asked = parseAddServer(search);
-    if (!asked) { addUrlSeen.current = null; return; }
+    if (!asked) { if (addUrlSeen.current) setAdding(null); addUrlSeen.current = null; return; }      // Back from the address that opened it
     if (addUrlSeen.current === search) return;
     addUrlSeen.current = search;
     openAddServer(asked);
