@@ -226,6 +226,9 @@ test("a PDU's figures: measured at the inlet, else an estimate, else nothing", (
   assert.deepEqual([estimate.amps, estimate.ampsEstimated], [8, true]);
   const partial = pduFigures({ reachable: true, inlet_voltage: 230, total_watts: 1840, watts_complete: false });
   assert.deepEqual([partial.amps, partial.headroomAmps, partial.partial], [null, null, true], "no current from a total that misses outlets");
+  const some = (...outlets) => { const f = pduFigures({ reachable: true, total_watts: outlets.some(o => o.watts != null) ? 40 : null, watts_complete: false, outlets }); return [f.watts, f.partial]; };
+  assert.deepEqual([some({ state: "off", watts: null }, { state: "on", watts: 40 }), some({ state: "off", watts: null }), some({ state: "on", watts: null }, { state: "on", watts: 40 }), some({ state: "unknown", watts: null })],
+    [[40, false], [0, false], [40, true], [null, true]], "an outlet that is off is not missing from the total");
   assert.deepEqual([pduFigures(null).watts, pduFigures(null).amps, pduFigures({ reachable: false, total_watts: 5 }).watts], [null, null, null]);
 });
 

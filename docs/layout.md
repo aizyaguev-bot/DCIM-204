@@ -30,6 +30,8 @@ A menu shows only what your role can use. On a phone the bar has the search and 
   can do there: Console, SSH, Power, Move, owner, address, switch port, units, history. **All details** in its More menu
   opens the whole window.
 - **A free floor** shows the form that adds a server there, and the outlets and console ports that are free for it.
+- **+** on a floor or a shelf, under the pointer, scans units into it. **Scan barcode** and **Add unit** in its details do
+  the same; see [barcode scanning](barcode-scanning.md).
 - **Move**: choose Move and then a floor on the map, or drag the server to it. A free floor moves it, a floor with a
   server swaps the two. Every move is shown first and saved only when you confirm.
 - **Keyboard**: the arrow keys walk over the floors, Enter opens the console of the selected server, Escape goes back one
@@ -46,7 +48,7 @@ port without a name is **Free**. A name that is no server of the lab says **Not 
 - **Click a server** to open its console. **Click a free port** to type the name of the server on it; what the name does
   is said before you save. **Open** on a free port opens its console all the same.
 - **The menu of a port** has Open in a new tab (also Ctrl and a click), Rename or Name, and Show on the map.
-- **The menu of a KVM** has Mark all free, Its own web page, Details and Show on the map.
+- **The menu of a KVM** has Mark all free, Web page, Details and Show on the map.
 - **The search field** in the bar leaves only the ports that match: a server, an owner, a rack, `port 5`, `free` or
   `in use`. Enter does the same as a click on the marked port.
 - A Viewer sees the page. Opening a console and changing a name need the Operator role.
@@ -79,6 +81,7 @@ then asks first. Lab Manager does not record who it is or since when.
 | Racks, a rack | **Lab**; a click on the rack's name shows the rack |
 | Racks, Edit and drag | **Lab**: a drag or Move works at once, and always asks before it saves |
 | Racks, owner and switch port on a server | The server's details band: Owner, Console and network |
+| Racks, **+** and Scan barcode | **Lab**: **+** on a floor or a shelf, or Scan barcode in its details. **Save** writes the list |
 | Racks, Cooling units | **Equipment › Cooling units** |
 | Racks, Print shelf labels | **Lab**, More |
 | Manage | **Equipment**, every record in one list |

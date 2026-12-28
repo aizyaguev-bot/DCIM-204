@@ -30,7 +30,7 @@ export function Who({ mark = null, name, flag = null, rail = null, children }) {
 export function ActBtn({ why = "", onClick, title, children, ...rest }) {
   const { act } = useLabWindow();
   return <Btn {...rest} aria-disabled={why ? "true" : undefined} title={why || title}
-    onClick={e => { if (why) act.toast(why, { tone: "error", timeout: 6000 }); else onClick(e); }}>{children}</Btn>;
+    onClick={e => { if (why) act.toast(why, { tone: "info", timeout: 6000 }); else onClick(e); }}>{children}</Btn>;
 }
 
 // What was pressed is disabled while it saves, and what is disabled loses the focus: hold() remembers it, and after the

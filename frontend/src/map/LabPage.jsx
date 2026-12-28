@@ -171,7 +171,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     if (moving) {
       const other = next.kind === "server" ? map.byKey.get(next.id) : null, floor = other ? floorOf(map, other) : null;
       if (floor) moveTo(floor, other);
-      else if (other && other.key !== moving) act.toast(`${other.name} is on no floor, so there is no place to swap with.`, { tone: "error", timeout: 6000 });
+      else if (other && other.key !== moving) act.toast(`${other.name} is on no floor, so there is no place to swap with.`, { tone: "info", timeout: 6000 });
       return;
     }
     select(next, options);

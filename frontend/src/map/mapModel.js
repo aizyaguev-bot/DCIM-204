@@ -100,8 +100,10 @@ export function pduFigures(status) {
   const live = status?.reachable === true;
   const volts = live ? status.inlet_voltage ?? null : null;
   const base = volts > 0 ? volts : FALLBACK_VOLTS;
-  const watts = live ? status.total_watts ?? null : null;
-  const complete = live && status.watts_complete === true;
+  // An outlet that is off draws nothing, also when the PDU sends no number for it: then the total misses nothing.
+  const silent = live ? asArray(status.outlets).filter(o => o.watts == null) : [], off = silent.length > 0 && silent.every(o => o.state === "off");
+  const complete = live && (status.watts_complete === true || off);
+  const watts = live ? status.total_watts ?? (off ? 0 : null) : null;
   const inlets = live ? asArray(status.inlet_readings) : [];
   const measured = inlets.length > 0 && inlets.every(i => i.current != null);
   const amps = measured ? inlets.reduce((sum, i) => sum + i.current, 0) : complete && watts != null ? watts / base : null;

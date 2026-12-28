@@ -66,6 +66,25 @@ computers. Servers that are known from outlet names, and their cable, power and 
 connections, are managed on the Lab page. Moves of units do not issue power commands
 or change those connections.
 
+## Scan units into a floor on the Lab page
+
+For units that stand in one place, the Lab page is quicker: point at the floor or the shelf on the map and press **+**,
+or press **Scan barcode** in its details. For a whole rack or a storage use **Scan units in** in its details.
+
+1. Scan the units one after the other. Each code is looked up and joins a list that says what saving will do: the unit is
+   new and is added here, it moves here from another place, or it is here already.
+2. **Save**, or Enter in the empty field, writes the list. Nothing is written before that.
+3. Every saved unit has its own **Undo**, and the message after the dialog was closed has one for the last save.
+
+- A unit that the lab knows is moved, never added a second time. What its label says and the record does not have yet
+  (S/N, P/N, model, MAC address) is added to it.
+- A code that cannot be used stays in the list with the reason: it fits two units, it contradicts the unit it finds, or
+  it only names a product.
+- When the dialog was opened for a rack or a storage, the label of one of its floors or shelves chooses that floor.
+- A new unit can get another type in the list before it is saved. **Add by hand** opens the form for a unit that has no
+  barcode.
+- On a phone or a computer with a camera, **Use the camera** reads the barcode, where the browser supports it.
+
 ## Location labels
 
 Open the tab **Location labels**, choose **Floors or shelves**, **Whole rack** or **Main

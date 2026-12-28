@@ -33,7 +33,7 @@ const Text = ({ kit }) => <>{kit && <Icon name="ssh"/>}SSH</>;
 function Unavailable({ name, cls, reason, kit = false }) {
   const { act } = useLabWindow(), why = PLAIN[reason] || reason;
   return <button type="button" aria-disabled="true" title={why} aria-label={`SSH to ${name} unavailable: ${why}`}
-    onClick={e => { e.preventDefault(); e.stopPropagation(); act.toast?.(why, { tone: "error", timeout: 6000 }); }}
+    onClick={e => { e.preventDefault(); e.stopPropagation(); act.toast?.(why, { tone: "info", timeout: 6000 }); }}
     className={kit ? cls : `${cls} border-zinc-800 text-zinc-600 cursor-not-allowed`}><Text kit={kit}/></button>;
 }
 
