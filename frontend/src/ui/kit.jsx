@@ -25,11 +25,19 @@ export function Name({ children, className = "", as: Tag = "span", ...rest }) {
   return <Tag className={cx("k-cut", className)} dir="auto" title={text} {...rest}>{text}</Tag>;
 }
 
-// One choice of a few: options [[value, label] | { value, label, icon }].
-export function Seg({ label, value, options, onChange, className = "" }) {
+// One choice of a few: options [[value, label] | { value, label }]. disabled: the whole choice waits (a save is running).
+export function Seg({ label, value, options, onChange, disabled = false, className = "" }) {
   return <div className={cx("k-seg", className)} role="group" aria-label={label}>
-    {options.map(o => { const [v, text] = Array.isArray(o) ? o : [o.value, o.label]; return <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>; })}
+    {options.map(o => { const [v, text] = Array.isArray(o) ? o : [o.value, o.label]; return <button key={v} type="button" disabled={disabled} aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>; })}
   </div>;
+}
+
+// "Updated 14:05:12": when a PDU or a KVM last answered; amber once nothing arrived for more than two minutes.
+export function Updated({ at, className = "" }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const timer = setInterval(() => tick(n => n + 1), 15000); return () => clearInterval(timer); }, []);
+  const old = !!at && Date.now() - at.getTime() > 120000;
+  return <span className={cx("k-updated", old && "k-warn", className)} title="When a PDU or a KVM last answered">{at ? `Updated ${at.toLocaleTimeString("en-GB")}` : "Waiting for the devices"}</span>;
 }
 
 // A filter with its count. on: pressed.
@@ -79,7 +87,7 @@ export function Menu({ anchor, items, label, onClose }) {
       const all = list(), i = all.indexOf(document.activeElement);
       const go = n => { e.preventDefault(); e.stopPropagation(); all[(n + all.length) % all.length]?.focus(); };
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRef.current(true); }
-      else if (e.key === "Tab") closeRef.current(false);
+      else if (e.key === "Tab") { anchor?.focus?.({ preventScroll: true }); closeRef.current(false); }      // the Tab goes on from its button
       else if (e.key === "ArrowDown") go(i + 1);
       else if (e.key === "ArrowUp") go(i < 0 ? all.length - 1 : i - 1);
       else if (e.key === "Home") go(0);

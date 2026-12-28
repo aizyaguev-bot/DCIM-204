@@ -4,6 +4,9 @@
 @media (min-width: 1181px) { .sh-app[data-page="lab"] { height: 100vh; height: 100dvh; overflow: hidden; } }
 .sh-app[data-page="ssh"] { height: 100dvh; overflow: hidden; }
 
+/* What the keyboard reaches on a page that scrolls stops below the bar, not under it. */
+html { scroll-padding-top: calc(var(--bar) + 44px); }
+
 .sh-bar { position: sticky; top: 0; z-index: var(--lm-z-bar); flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(200px, 520px) minmax(max-content, 1fr); align-items: center; gap: 16px; height: var(--bar); padding: 0 var(--pad); background: var(--bg); }
 .sh-left, .sh-right { display: flex; align-items: center; min-width: 0; } .sh-right { justify-content: flex-end; gap: 2px; }
 .sh-brand { display: flex; align-items: center; gap: 12px; height: 34px; color: var(--ink); font-size: 15px; white-space: nowrap; text-decoration: none; border-radius: 4px; } .sh-brand b { font-weight: 700; }
@@ -34,7 +37,7 @@
 @media (max-width: 1360px) and (min-width: 1001px) { .sh-bar { gap: 10px; grid-template-columns: minmax(max-content, 1fr) minmax(200px, 380px) minmax(max-content, 1fr); } .sh-nav, .k-btn.quiet.sh-nav { padding: 0 8px; } .sh-left nav { margin-left: 10px; } .sh-me span { display: none; } }
 @media (max-height: 800px) and (min-width: 1001px) { .sh-nav, .k-btn.quiet.sh-nav, .sh-right .k-btn { height: 30px; } .sh-find input { height: 32px; } }
 @media (max-width: 1000px) {
-  .sh-bar { display: flex; justify-content: space-between; gap: 0; padding: 0 4px 0 12px; }
+  .sh-bar { display: flex; justify-content: space-between; gap: 0; padding: 0 4px 0 12px; } .sh-brand { height: 44px; }
   .sh-left nav, .sh-wide.sh-wide { display: none; } .sh-phone.sh-phone { display: inline-flex; } .sh-right .k-btn { padding: 0; }
   .sh-find { display: none; } .is-finding .sh-left, .is-finding .sh-right { display: none; } .is-finding .sh-find { display: flex; flex: 1; gap: 4px; }
   .sh-find input { height: 44px; padding-right: 84px; font-size: 16px; } .sh-find kbd, .sh-find > .k-btn.sm { display: none; } .sh-find output { right: 56px; }

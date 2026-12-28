@@ -8,11 +8,11 @@ import { useMediaQuery, useStoredState } from "../components/racks/hooks.js";
 import { isStorageRack, placeWord } from "../components/racks/floors.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn } from "../ui/kit.jsx";
-import { buildMap, findInMap } from "./mapModel.js";
+import { buildMap, findInMap, foundRows } from "./mapModel.js";
 import { labSearch, parseLabState } from "./mapState.js";
 import { csvTable, sortRows } from "./tableModel.js";
 import { saveText } from "../ui/saveText.js";
-import { floorTarget, selectedThing, stepFloor, targetOf } from "./selection.js";
+import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, targetOf } from "./selection.js";
 import StatusLine from "./StatusLine.jsx";
 import RackMap from "./RackMap.jsx";
 import TableView from "./TableView.jsx";
@@ -20,11 +20,21 @@ import Dock from "./Dock.jsx";
 import "./map.css";
 
 // What the page reads beside the devices, as a person calls it: for the note when one of them could not be read.
-const LISTS = { monitoring: "ping monitors", owners: "owners", rackItems: "units", switches: "switch ports", chillers: "cooling units", shelves: "storage shelves" };
+const LISTS = { locations: "servers and their places", monitoring: "ping monitors", owners: "owners", rackItems: "units", switches: "switch ports", chillers: "cooling units", shelves: "storage shelves" };
 const placeName = (rack, n) => `${rack}, ${placeWord(rack)} ${n}`;
 const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]");
+// A floor's own button. A storage shelf is that button itself.
+const floorButton = key => { const at = `[data-floor="${CSS.escape(key)}"]`; return document.querySelector(`${at}[data-focus], ${at} [data-focus]`); };
+function focusFloor(key) {
+  const el = floorButton(key);
+  if (!el) return false;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  return true;
+}
 
-export default function LabPage({ lastUpdated = null, onRefresh = null, remoteInstall = false }) {
+// visit: App counts every way to this page (the bar's Lab, Show on the map), also while it is open already.
+export default function LabPage({ lastUpdated = null, onRefresh = null, remoteInstall = false, visit = 0 }) {
   const lab = useLabData("all");
   const { data, can, act, current, docked, errors, open, close } = lab;
   const phone = useMediaQuery("(max-width: 1180px)");       // tiles and a sheet: phones and tablets (map.css)
@@ -34,27 +44,60 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
   const [state, setState] = useState(() => parseLabState(window.location.search));
   const [sort, setSort] = useState({ key: "", dir: 1 });      // the table's order; "": the lab's own
   const [folded, setFolded] = useStoredState("lab.dock.folded", false);
+  const [listed, setListed] = useState(false);      // the table's own band (what needs a look) was opened
   const [at, setAt] = useState(0);                  // the result the keyboard is on
   const { q: text, setQ } = useSearch();
   const found = useMemo(() => (map.ready ? findInMap(map, { q: text, show: state.show }) : null), [map, text, state.show]);
-  const results = useMemo(() => (found ? [...found.servers.map(s => ({ kind: "server", id: s.key })), ...found.floors.map(f => floorTarget(f.floor))] : []), [found]);
+  const results = useMemo(() => foundRows(found), [found]);        // in the order the band lists them
 
   // ── the selection ──
-  const target = docked ? current : null;
-  const thing = useMemo(() => selectedThing(map, target), [map, target]);
   const [moving, setMoving] = useState(null);       // the key of the server that is being moved
   const [filling, setFilling] = useState(null);     // the free floor a server is being chosen for
-  const [addAt, setAddAt] = useState("");           // the free floor whose form takes the focus (Add server)
+  const [held, setHeld] = useState("");             // the free floor whose form holds typed text: it stays what it is
+  const last = useRef(null);
+  if (docked) last.current = current; else if (!current) last.current = null;
+  const target = last.current;                      // a window over the page (a unit's) keeps the selection under it
+  const thing = useMemo(() => selectedThing(map, target, held), [map, target, held]);
+  const [addAt, setAddAt] = useState({ key: "", n: 0 });     // the free floor whose form takes the focus (Add server)
   const [seat, setSeat] = useState({});             // a free floor's chosen outlet and port, lit on the map: { outlet, port }
   const [peek, setPeek] = useState(null);           // the server the pointer is on
-  useEffect(() => { setSeat({}); setPeek(null); }, [thing.id]);
+  const draft = useRef(null);                       // what is typed for a new server: it goes along to another free floor
+  useEffect(() => { setPeek(null); if (thing.kind !== "free") draft.current = null; }, [thing.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (moving && !map.byKey.has(moving)) setMoving(null); }, [map, moving]);
+  // The page was asked for again (Lab in the bar, Show on the map): it is what the address says now.
+  const [seen, setSeen] = useState(visit);
+  if (seen !== visit) { setSeen(visit); setState(parseLabState(window.location.search)); setMoving(null); setFilling(null); }
 
-  // Leaving the selection for a filter or a search: going back over its history step must not bring the old filter back.
-  const holding = useRef(false);
-  const clearSelection = useCallback(() => { if (close() === "back") holding.current = true; }, [close]);
+  // ── a Back of the page itself ──
+  // Closing the selection goes back to the address before it, which may name another view, another filter or an older
+  // text. What is on the screen stays, and is written into that address: the view and the filter always, the text when
+  // it was typed (or cleared) while the selection was open.
+  const back = useRef(false);                       // such a Back is under way
+  const keepText = useRef(false);                   // … and the text on the screen counts (shell/searchContext.js hold)
+  const look = useRef(state), words = useRef(text);
+  look.current = state; words.current = text;
+  const write = useCallback(q => {
+    const next = labSearch(window.location.search, { ...look.current, q });
+    if (next !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
+  }, []);
+  const leave = useCallback((withText = false) => {
+    if (close() !== "back") return;
+    back.current = true;
+    if (withText) keepText.current = true;
+  }, [close]);
   const patch = useCallback(next => setState(old => ({ ...old, ...next })), []);
-  usePageSearch({ id: "lab", placeholder: "Find server, owner, P/N, S/N", found: text.trim() && found ? found.servers.length + found.floors.length : null, onKey: onSearchKey, hold: holding });
+  useEffect(() => { write(text); }, [state, text, write]);
+  useEffect(() => {
+    const onPop = () => {
+      if (!back.current) { setState(parseLabState(window.location.search)); setMoving(null); setFilling(null); return; }
+      write(keepText.current ? words.current : parseLabState(window.location.search).q);
+      setTimeout(() => { back.current = false; keepText.current = false; }, 0);      // after every other listener of this Back
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [write]);
+
+  usePageSearch({ id: "lab", placeholder: "Find server, owner, P/N, S/N", found: text.trim() && found ? results.length : null, onKey: onSearchKey, hold: keepText });
   const typed = useRef(text);
   useEffect(() => {
     if (text === typed.current) return;
@@ -62,58 +105,82 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     setAt(0);
     if (!text.trim()) return;
     if (state.show) patch({ show: "" });
-    if (docked) clearSelection();
+    if (docked && !moving && !filling) leave(true);
   }, [text]);                                       // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const next = labSearch(window.location.search, { ...state, q: text });
-    if (next !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
-  }, [state, text]);
-  useEffect(() => {
-    const onPop = () => { if (holding.current) holding.current = false; else setState(parseLabState(window.location.search)); };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  // A filter that has nothing left to show ends by itself (not one that was not read yet: null).
+  const left = map.filters.find(f => f.key === state.show)?.n;
+  useEffect(() => { if (left === 0) patch({ show: "" }); }, [left, patch]);
 
-  const select = useCallback(next => {
+  // Enter in the search selects and goes on in the band: its first button is the console.
+  const toBand = useRef(false);
+  const select = useCallback((next, { band = false } = {}) => {
     if (!next) return;
+    if (["unit", "cooling"].includes(next.kind)) { act.open(next); return; }
+    if (back.current) keepText.current = true;      // the address behind it must not bring its text back
+    toBand.current = band;
     typed.current = "";
     setQ("");
     open(next);
-  }, [open, setQ]);
+  }, [act, open, setQ]);
+  useEffect(() => {
+    if (!toBand.current || !thing.kind) return;
+    toBand.current = false;
+    if (thing.kind !== "free") document.querySelector(".dock .d-who .d-rail .k-btn, .dock .d-strip .d-rail .k-btn")?.focus({ preventScroll: true });
+  }, [thing.id, target]);                           // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── moving a server: pick a floor on the map; the move is previewed and saved by the move dialog ──
-  const mover = moving ? map.byKey.get(moving) : null;
+  const mover = moving ? map.byKey.get(moving) || null : null;
   // In the table there is no floor to point at, so its Move opens the dialog with the list of places.
   function startMove(key) {
     if (state.view === "table") { act.openDialog("move", { key, mode: "move" }); return; }
     setFilling(null); setMoving(key);
     if (phone) window.scrollTo(0, 0);
+    // The arrows walk from its floor; without one, from the first.
+    const from = floorOf(map, map.byKey.get(key))?.key || map.racks[0]?.floors[0]?.key;
+    if (from && !phone) requestAnimationFrame(() => focusFloor(from));
   }
-  function moveTo(floor) {
-    if (!mover || floor.server?.key === mover.key) return;
+  // other: the server to swap with; on a floor two servers share, the one that was named.
+  function moveTo(floor, other = floor.server) {
+    if (!mover) return;
+    if ([floor.server, ...floor.more].some(s => s?.key === mover.key)) { setMoving(null); return; }    // its own place: nothing to do
     const key = mover.key;
     setMoving(null);
-    if (target?.kind !== "server" || target.id !== key) open({ kind: "server", id: key });
-    act.openDialog("move", floor.server ? { key, mode: "swap", swapWith: floor.server.key, fixed: true } : { key, mode: "move", moveTo: { rack: floor.rack, u: floor.n }, fixed: true });
+    if (target?.kind !== "server" || target.id !== key) select({ kind: "server", id: key }); else { typed.current = ""; setQ(""); }
+    act.openDialog("move", other ? { key, mode: "swap", swapWith: other.key, fixed: true } : { key, mode: "move", moveTo: { rack: floor.rack, u: floor.n }, fixed: true });
   }
   // "Move a server here": the next server chosen, on the map, in the table or in the list, is moved to that floor.
   function fill(key) {
     const floor = filling;
     setFilling(null);
-    open({ kind: "server", id: key });
+    select({ kind: "server", id: key });
     act.openDialog("move", { key, mode: "move", moveTo: { rack: floor.rack, u: floor.n }, fixed: true });
   }
-  const choose = next => { if (filling) { if (next.kind === "server") fill(next.id); return; } select(next); };
-  function onFloor(floor, extra) {
-    if (moving) moveTo(floor); else choose(extra || targetOf(floor));
+  // Everything that is chosen, on the map, in the table, in a list or in the search.
+  function choose(next, options) {
+    if (!next) return;
+    if (filling) { if (next.kind === "server") fill(next.id); return; }
+    if (moving) {
+      const other = next.kind === "server" ? map.byKey.get(next.id) : null, floor = other ? floorOf(map, other) : null;
+      if (floor) moveTo(floor, other);
+      else if (other && other.key !== moving) act.toast(`${other.name} is on no floor, so there is no place to swap with.`, { tone: "error", timeout: 6000 });
+      return;
+    }
+    select(next, options);
   }
+  function onFloor(floor, extra) {
+    if (moving) { moveTo(floor); return; }
+    // Of two servers on one floor the search found the second: a click there means that one.
+    const second = !extra && found ? floor.more.find(s => found.servers.includes(s) && !found.servers.includes(floor.server)) : null;
+    choose(extra || (second ? { kind: "server", id: second.key } : targetOf(floor)));
+  }
+  const stopMove = useCallback(() => { setMoving(null); setFilling(null); }, []);
   useEffect(() => { if (filling && thing.floor?.key !== filling.key) setFilling(null); }, [thing.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── the keyboard: the arrows walk the floors, Enter opens the selected server's console, Escape goes back one step ──
   function onSearchKey(e) {
     if (e.key === "Escape") { e.preventDefault(); if (text) setQ(""); else e.currentTarget.blur(); return true; }
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && results.length) { e.preventDefault(); setAt(i => Math.max(0, Math.min(results.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))); return true; }
-    if (e.key === "Enter" && results.length) { e.preventDefault(); e.currentTarget.blur(); choose(results[Math.min(at, results.length - 1)]); return true; }
+    if (e.key === "Enter" && results.length) { e.preventDefault(); e.currentTarget.blur(); choose(results[Math.min(at, results.length - 1)].target, { band: true }); return true; }
     return false;
   }
   const keys = useRef(null);
@@ -122,12 +189,14 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     const onMap = e.target === document.body || !!e.target.closest?.("[data-map]");
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (step && onMap && state.view === "map" && !phone) {
-      const next = stepFloor(map, thing, ...step);
-      if (next) { e.preventDefault(); if (!moving) choose(targetOf(next)); requestAnimationFrame(() => document.querySelector(`[data-floor="${CSS.escape(next.key)}"] [data-focus]`)?.focus({ preventScroll: true })); }
+      // While a server is moved the arrows only point at a floor, so they start at the one that has the focus.
+      const here = moving || filling ? e.target.closest?.("[data-floor]")?.dataset.floor : null;
+      const next = stepFloor(map, here ? { floor: floorAt(map, here) } : thing, ...step);
+      if (next) { e.preventDefault(); if (!moving && !filling) select(targetOf(next)); requestAnimationFrame(() => focusFloor(next.key)); }
     } else if (e.key === "Escape") {
-      if (moving) setMoving(null); else if (filling) setFilling(null); else if (docked) close(); else if (state.show) patch({ show: "" }); else return;
+      if (moving || filling) stopMove(); else if (docked) leave(); else if (state.show) patch({ show: "" }); else return;
       e.preventDefault();
-    } else if (e.key === "Enter" && can.operate && thing.kind === "server" && !moving && (e.target === document.body || e.target.closest?.(".is-sel [data-focus]"))) {
+    } else if (e.key === "Enter" && can.operate && thing.kind === "server" && !moving && !filling && (e.target === document.body || e.target.closest?.('.is-sel [data-focus], .is-sel[data-focus], [aria-selected="true"] [data-focus]'))) {
       const port = thing.server.ports[0];
       if (port) { e.preventDefault(); act.app.openConsole(port.kvmId, port.n); }
     }
@@ -138,14 +207,19 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Add server: the first free floor of a rack with a PDU of its own, ready to fill in; without one the dialog explains.
+  // ── Add server ── on a free floor: its form in the band, the name first. From the line above: the first free floor of a
+  // rack with a PDU of its own; a phone and a full lab get the dialog.
+  const addHere = useCallback(floor => {
+    stopMove();
+    setFolded(false);
+    setAddAt(old => ({ key: floor.key, n: old.n + 1 }));
+    select(floorTarget(floor));
+  }, [select, setFolded, stopMove]);
   const addServer = () => {
-    const own = new Set(map.pdus.map(p => p.device.rack));
-    const free = map.racks.filter(r => own.has(r.name)).flatMap(r => r.floors).find(f => !f.server);
+    const [free] = freeFloors(map);
     if (!free || phone) { act.openAddServer({}); return; }
-    setMoving(null); setFilling(null); patch({ view: "map", show: "" });
-    if (folded) setFolded(false);
-    setAddAt(free.key); select(floorTarget(free));
+    patch({ view: "map", show: "" });
+    addHere(free);
   };
 
   if (!map.ready) return <main className="lab lab-wait" data-page-lab=""><h1 className="k-sr">Lab 204</h1>
@@ -154,19 +228,27 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
   </main>;
 
   const rows = found ? found.servers : map.servers;
-  const hits = found ? new Set([...found.servers.map(s => s.key), ...found.floors.map(f => f.floor.key)]) : null;
+  const hits = found ? new Set([...found.servers.map(s => s.key), ...found.floors.map(f => f.floor.key), ...found.others.filter(o => o.target.kind === "dev").map(o => (o.target.port ? `${o.target.id}:${o.target.port}` : o.target.id))]) : null;
   const missed = Object.keys(LISTS).filter(name => errors[name]);
+  const table = state.view === "table", asking = !!(mover || filling);
+  // The table says itself what is wrong with every server, so its band is one line until something is selected.
+  const idle = table && !thing.kind, strip = !phone && (idle ? !listed : folded);
+  const fold = () => (idle ? setListed(open => !open) : setFolded(f => !f));
   const shared = { map, lab, thing, hits, moving: mover, filling, peek, seat, phone };
-  return <main className="lab" data-page-lab="" data-view={state.view} data-fold={folded && !phone ? "" : undefined} data-open={thing.kind && !moving && !filling ? "" : undefined} data-moving={moving || filling ? "" : undefined} data-note={missed.length ? "" : undefined}>
+  const setLook = next => {
+    if (next.show) { setQ(""); typed.current = ""; if (docked) leave(true); }
+    patch(next);
+  };
+  return <main className="lab" data-page-lab="" data-view={state.view} data-fold={strip ? "" : undefined} data-open={thing.kind && !asking ? "" : undefined} data-moving={asking ? "" : undefined} data-note={missed.length ? "" : undefined}>
     <h1 className="k-sr">Lab 204</h1>
-    <StatusLine map={map} state={state} patch={next => { if (next.show && docked) clearSelection(); if (next.show) setQ(""); patch(next); }} mover={mover} filling={filling} onCancelMove={() => { setMoving(null); setFilling(null); }}
+    <StatusLine map={map} state={state} patch={setLook} mover={mover} filling={filling} onCancelMove={stopMove}
       lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}
       onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate))}/>
     {missed.length > 0 && <div role="alert" className="k-note lab-note" data-tone="warn"><p>Could not be read: {missed.map(name => LISTS[name]).join(", ")} ({errors[missed[0]]}). What is shown of them may be old or missing.</p>
       <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
-    {state.view === "table" ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
-      : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onPeek={setPeek} onDragServer={can.operate ? setMoving : null}/>}
-    <Dock {...shared} found={found} q={text} show={state.show} at={at} folded={folded && !phone} remoteInstall={remoteInstall} focusForm={!!addAt && thing.floor?.key === addAt} onFold={() => setFolded(f => !f)} onClose={close} onSelect={choose}
-      onMove={startMove} onFill={floor => { setMoving(null); setFilling(floor); }} onSeat={setSeat} placeName={placeName} isStorage={isStorageRack}/>
+    {table ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
+      : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? setMoving : null}/>}
+    <Dock {...shared} found={found} results={results} q={text} show={state.show} at={at} folded={strip} view={state.view} remoteInstall={remoteInstall} focusForm={thing.kind === "free" && addAt.key === thing.floor.key ? addAt.n : 0} onFold={fold} onClose={() => leave()} onSelect={choose} onAddServer={addHere}
+      onMove={startMove} onCancelMove={stopMove} onFill={floor => { setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} draft={draft} onShow={show => setLook({ show })} placeName={placeName} isStorage={isStorageRack}/>
   </main>;
 }

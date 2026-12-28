@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { MONITOR_FILTERS, consoleCell, findRows, linkState, monitorRows, powerCell } from "../monitor/monitorModel.js";
 import { attentionReasons, deviceProblems, hasDeviceFailure, isUnlinked, matchesMonitorFilter, needsAttention } from "../monitorAttention.js";
 
 // Ping Monitor's "Needs attention": a problem of the server itself, never a KVM that only lists the port, a monitor
@@ -33,11 +34,11 @@ test("the server's own problems are counted, each with its reason", () => {
   assert.deepEqual(attentionReasons(target("a", "stale")), ["Ping check overdue"]);
   assert.deepEqual(attentionReasons(target("a", "unconfigured")), ["No address to ping"]);
   assert.deepEqual(attentionReasons(target("a", "pending")), [], "a first check that has not run yet is no problem");
-  assert.deepEqual(attentionReasons(target("a", "up", [link("pdu4", 7, "off")])), ["PDU outlet off (PDU4 · outlet 7)"]);
-  assert.deepEqual(attentionReasons(target("a", "up", [], [link("kvm2", 3, "empty")])), ["KVM port has no target (KVM2 · port 3)"]);
+  assert.deepEqual(attentionReasons(target("a", "up", [link("pdu4", 7, "off")])), ["PDU outlet off (PDU4 outlet 7)"]);
+  assert.deepEqual(attentionReasons(target("a", "up", [], [link("kvm2", 3, "empty")])), ["KVM port has no target (KVM2 port 3)"]);
   // a second feed that is off is a problem even when the first is on
   assert.equal(needsAttention(target("a", "up", [link("pdu4", 1, "on"), link("pdu5", 1, "off")])), true);
-  assert.deepEqual(attentionReasons(target("a", "down", [link("pdu4", 7, "off")])), ["No ping reply", "PDU outlet off (PDU4 · outlet 7)"]);
+  assert.deepEqual(attentionReasons(target("a", "down", [link("pdu4", 7, "off")])), ["No ping reply", "PDU outlet off (PDU4 outlet 7)"]);
 });
 
 test("a paused monitor is never counted", () => {
@@ -99,20 +100,32 @@ test("the table filter: all, attention, device, unlinked, or a ping status", () 
 });
 
 test("Ping Monitor uses the shared rules, lists a failed device once and keeps a row's explanation in its tooltip", () => {
-  const page = read("../pages/MonitoringView.jsx");
-  assert.match(page, /import \{ deviceProblems, matchesMonitorFilter, needsAttention \} from "\.\.\/monitorAttention\.js";/);
-  assert.match(page, /matchesMonitorFilter\(t, filter\)/);
-  assert.match(page, /targets\.filter\(needsAttention\)\.length/);
-  assert.match(page, /const failing = deviceProblems\(targets\);/);
-  assert.match(page, /data-device-problems=""/);
-  assert.doesNotMatch(page, /"pending"\]\.includes\(t\.status\)/, "the old rule (everything unverified needs attention) is gone");
-  for (const option of ['<option value="attention">Needs attention</option>', '<option value="device">PDU / KVM check failed</option>', '<option value="unlinked">No PDU or KVM link</option>'])
-    assert.ok(page.includes(option), option);
-  const details = read("../components/monitoring/MonitorDetails.jsx");
-  assert.match(details, /\{expanded && <p className="text-xs text-zinc-400 mt-1 max-w-64">\{link\.detail\}<\/p>\}/, "the explanation is printed only when expanded");
-  assert.doesNotMatch(details, /link\.status === "error"\) && <p/);
-  assert.match(details, /title=\{`\$\{link\.detail\} Checked: /, "a row still has it in its tooltip");
-  assert.match(details, /configured: \["Configured · unverified", "text-zinc-300 bg-zinc-800"\]/, "no fault, so not amber");
+  const page = read("../pages/MonitoringView.jsx"), model = read("../monitor/monitorModel.js");
+  assert.match(page, /import \{ deviceProblems \} from "\.\.\/monitorAttention\.js";/);
+  assert.match(model, /import \{ attentionReasons, matchesMonitorFilter \} from "\.\.\/monitorAttention\.js";/);
+  // the filters answer what the shared rules answer, and a filter's number is the number of its lines
+  const failed = target("b", "up", [link("pdu5", 1, "error", TIMEOUT)], [link("kvm1", 2, "configured")]);
+  const targets = [target("a", "down", [link("pdu4", 1, "on")], [link("kvm1", 1, "configured")]), failed, target("c", "up"), target("d", "up", [link("pdu4", 2, "off")], [link("kvm1", 3, "configured")]),
+    target("e", "pending", [link("pdu4", 3, "unknown")], [link("kvm1", 4, "unknown")]), target("f", "paused", [link("pdu5", 2, "error", TIMEOUT)])];
+  const rows = monitorRows({ targets });
+  for (const key of ["attention", "device", "unlinked"]) assert.deepEqual(findRows(rows, { show: key }).map(r => r.id).sort(), targets.filter(t => matchesMonitorFilter(t, key)).map(t => t.id), key);
+  assert.deepEqual(findRows(rows, { show: "attention" }).map(r => r.id).sort(), targets.filter(needsAttention).map(t => t.id));
+  assert.match(page, /const counts = key => rows\.filter\(monitorFilter\(key\)\.test\)\.length;/);
+  assert.deepEqual(["attention", "device", "unlinked"].map(key => MONITOR_FILTERS.find(f => f.key === key).label), ["Need a look", "On a PDU or KVM that could not be read", "No PDU or KVM link"]);
+  assert.doesNotMatch(page + model, /"pending"\]\.includes\(t\.status\)/, "the old rule (everything unverified needs attention) is gone");
+  // a failed device: one list, one place
+  assert.equal(page.match(/deviceProblems\(targets\)/g).length, 1);
+  assert.equal(page.match(/<DeviceProblems devices=\{failing\}/g).length, 1);
+  assert.match(read("../monitor/DeviceProblems.jsx"), /data-device-problems=""/);
+  // a row has the explanation in its tooltip only; the details beside the list print it
+  const table = read("../monitor/MonitorTable.jsx"), details = read("../components/monitoring/MonitorDetails.jsx");
+  assert.doesNotMatch(table, /\.detail\b/, "the list never prints an explanation");
+  assert.match(table, /data-c="power" title=\{c\.tip \|\| undefined\}/);
+  assert.match(table, /data-c="console" title=\{tip \|\| undefined\}/);
+  assert.equal(powerCell(rows.find(r => r.id === "b"), { timeZone: "UTC", now: Date.parse("2026-12-23T09:00:00Z") }).tip, `PDU5 outlet 1: Could not be read. ${TIMEOUT} Checked 08:00.`, "a row still has it in its tooltip");
+  assert.match(details, /\{link\.detail && <small>\{link\.detail\}<\/small>\}/);
+  assert.deepEqual(linkState("kvm", "configured"), { word: "Set up, no live state", tone: null }, "no fault, so not amber");
+  assert.equal(consoleCell(rows.find(r => r.id === "a")).tone, null);
 });
 
 test("Racks: a server with no reading and a PDU with partial readings are issues, so the summary is not All clear", () => {

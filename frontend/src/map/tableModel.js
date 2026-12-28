@@ -1,31 +1,36 @@
 // The table view of the Lab page: its columns, their order and its lines. Pure (no React, no DOM): the page, the CSV
 // export and the tests read it. The rows are the map's own servers (mapModel.js), so the two views never disagree.
 import { csvText } from "../api/serversList.js";
+import { placeWord } from "../components/racks/floors.js";
 import { sumKnown } from "../power.js";
 import { shortKvm, wattsText } from "./mapModel.js";
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "unread", "up"];
 
-export const placeText = s => (!s.rack ? "" : s.floor ? `${s.rack}, floor ${s.floor}` : s.rack);
+export const placeText = s => (!s.rack ? "" : s.floor ? `${s.rack}, ${placeWord(s.rack)} ${s.floor}` : s.rack);
+// … and that nobody chose it: a floor the site gave because it was the next free one.
+export const placeLong = s => `${placeText(s)}${s.auto ? " (automatic)" : ""}`;
 export const outletText = s => s.feeds.map(f => `${f.pduName} outlet ${f.n}`).join(", ");
 export const portText = s => s.ports.map(p => `${p.kvmName} port ${p.n}`).join(", ");
 const unitOf = s => s.units[0] || null;
+// One value per unit of its floor; "-" only between the others, so a cell without anything stays empty.
+const perUnit = (s, key) => (s.units.some(u => u[key]) ? s.units.map(u => u[key] || "-").join("; ") : "");
 
 // key, label; sort: the value the column is ordered by ("" and null go last in both directions); csv: what the file says.
 export const COLUMNS = [
   { key: "name", label: "Server", sort: s => s.name, csv: s => s.name },
   { key: "status", label: "Status", sort: s => STATUS_ORDER.indexOf(s.status.key), csv: s => s.status.word },
   { key: "owner", label: "Owner", sort: s => s.owner, csv: s => s.owner },
-  { key: "place", label: "Place", sort: s => placeText(s), csv: s => placeText(s) },
+  { key: "place", label: "Place", sort: placeText, csv: placeLong },
   { key: "power", label: "Power", num: true, sort: s => s.power.watts, csv: s => (s.power.state === "on" && s.power.watts != null ? String(s.power.watts) : wattsText(s)) },
   { key: "outlet", label: "Outlet", sort: outletText, csv: outletText },
   { key: "console", label: "Console", sort: portText, csv: portText },
   { key: "switch", label: "Switch", sort: s => s.switchPort, csv: s => s.switchPort },
   { key: "address", label: "Address", operate: true, sort: s => s.address, csv: s => s.address },
-  { key: "unit", label: "Unit", sort: s => unitOf(s)?.name || "", csv: s => s.units.map(u => u.name).join("; ") },
-  { key: "pn", label: "P/N", sort: s => unitOf(s)?.pn || "", csv: s => s.units.map(u => u.pn || "-").join("; ") },
-  { key: "sn", label: "S/N", sort: s => unitOf(s)?.sn || "", csv: s => s.units.map(u => u.sn || "-").join("; ") },
+  { key: "unit", label: "Unit", sort: s => unitOf(s)?.name || "", csv: s => perUnit(s, "name") },
+  { key: "pn", label: "P/N", sort: s => unitOf(s)?.pn || "", csv: s => perUnit(s, "pn") },
+  { key: "sn", label: "S/N", sort: s => unitOf(s)?.sn || "", csv: s => perUnit(s, "sn") },
 ];
 export const columnsFor = operate => COLUMNS.filter(c => operate || !c.operate);
 
@@ -41,7 +46,7 @@ export function sortRows(rows, sort) {
 }
 
 // The lab's order: a group per rack with its sums. In any other order: one group without a heading.
-// watts: the sum of the servers' readings (null when none answered); missing: how many gave no reading.
+// watts: the sum of the servers' readings (null when none answered); missing: how many gave none, or only a part of it.
 export function groupRows(rows, sort) {
   if (sort?.key) return [{ key: "", title: "", rows: sortRows(rows, sort) }];
   const groups = new Map();
@@ -52,7 +57,7 @@ export function groupRows(rows, sort) {
   }
   return [...groups].map(([key, list]) => ({
     key: key || "none", title: key || "Not on a rack", rack: key || null, rows: list, watts: sumKnown(list.map(s => s.power.watts)),
-    missing: list.filter(s => s.power.state === "unknown").length, problems: list.filter(s => s.problem).length,
+    missing: list.filter(s => s.power.state === "unknown" || s.power.partial).length, problems: list.filter(s => s.problem).length,
   }));
 }
 

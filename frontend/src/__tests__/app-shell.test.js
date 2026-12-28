@@ -28,10 +28,14 @@ test("device windows remount for each device so a label draft never carries over
   assert.match(read("../devices/DeviceWindow.jsx"), /This device was removed\./);
 });
 
-test("navigate and onPop know nothing about racks or consoles: the address holds the selection, the console has its own listeners", () => {
+test("navigate and onPop know nothing about racks: the address holds the selection, the console has its own listeners", () => {
   const nav = slice("  function navigate(", "  function openDetail(");
   const pop = slice("    const onPop =", '    window.addEventListener("popstate"');
-  for (const region of [nav, pop]) assert.doesNotMatch(region, /inlineConsole|kvmConsole/);
+  assert.doesNotMatch(pop, /inlineConsole|kvmConsole|closeInlineConsole/);
+  // An open console is a history step of its own: leaving for another page takes its place, so Back does not land on it.
+  assert.doesNotMatch(nav, /inlineConsole/);
+  assert.match(nav, /overConsole = !!history\.state\?\.kvmConsole;/);
+  assert.match(nav, /if \(overConsole && same\) closeInlineConsole\(\);\s*else if \(overConsole\) history\.replaceState\(state, "", url\);/);
   // A rack, a floor or a server is the address's window (window/windowUrl.js); App keeps no copy that could disagree.
   assert.doesNotMatch(app, /rackParam|selectRack|editMode/);
   // The extra listeners come after the original popstate registration, which the region ends at.
@@ -409,21 +413,20 @@ test("one place (R1): PDU and KVM windows delete through the one Delete dialog; 
   const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
   for (const file of ["../devices/PduWindow.jsx", "../devices/KvmWindow.jsx"]) {
     const source = read(file);
-    assert.match(source, /deleteTarget=\{\{ kind: "device", id: device\.id \}\} deleteRole="admin"/, file);
-    assert.match(source, /act\.openDelete\(\[\{ kind: "device", id: device\.id \}\]\)/, file);
-    assert.match(source, /onDelete=\{openDelete\}/, file);
+    assert.equal(source.match(/deleteTarget=\{\{ kind: "device", id: device\.id \}\} deleteRole="admin"/g)?.length, 1, `${file}: one Delete, in More`);
+    assert.doesNotMatch(source, /openDelete/, file);
     assert.doesNotMatch(source, /deleteDevice/, `${file}: the legacy DELETE answers 409`);
   }
   assert.doesNotMatch(app, /handleDeleteDevice|deleteDevice:/);
   const deviceWindow = read("../devices/DeviceWindow.jsx");
   assert.match(deviceWindow, /withoutRemovedDevice\(found, data\.hidden\)/);
   assert.match(deviceWindow, /withoutRemovedStatus\(reading, data\.hidden\)/);
-  // The Dashboard's Add is Manage's Add device dialog.
-  assert.match(app, /<AddDeviceDialog racks=\{racks\}/);
-  assert.doesNotMatch(app, /<AddDeviceModal /);
+  // A device is added in one place, the Equipment page.
+  assert.match(read("../equipment/EquipmentPage.jsx"), /<AddDeviceDialog kind=\{dialog\} rack=\{rack\} racks=\{racks\}/);
+  assert.doesNotMatch(app, /AddDevice(Dialog|Modal)/);
   // A read-only window (a removed server) keeps Delete… for a role that may delete.
   const shell = read("../window/WindowShell.jsx");
-  assert.match(shell, /<span className="lab-window-readonly">\{readOnlyText\}<\/span>\s*\{mayDelete && <button[^>]*onClick=\{openDelete\}>Delete…<\/button>\}/);
+  assert.match(shell, /<span className="lab-window-readonly">\{readOnlyText\}<\/span>\s*\{mayDelete && <button[^>]*onClick=\{openDelete\}>Delete<\/button>\}/);
   // RestoreDialog's toast says when the server stays removed.
   assert.match(read("../server/RemoveAction.jsx"), /act\.toast\(deleted \? restoredText\(/);
 });
@@ -432,46 +435,49 @@ test("Mark KVM free names the ports it clears, does nothing on Cancel, and clear
   const shown = { ports: [{ number: 1, label: "OPT11", in_use: true }, { number: 2, label: "OPT12", in_use: false }, { number: 4, label: "", in_use: true }] };
   // answer(question) plays the dialog: false (Cancel), true (accept), or "check" (accept only if revalidate passes).
   const run = async (answer, fresh = shown, fails = "") => {
-    const calls = { confirm: [], marked: [], status: [], read: [], said: [], refusal: null };
+    const calls = { confirm: [], marked: [], status: [], read: [], said: [], toast: [], refusal: null };
     const confirm = async question => {
       calls.confirm.push(question);
       if (answer !== "check") return answer;
       calls.refusal = await question.revalidate();
       return !calls.refusal;
     };
-    const free = fn(["devices", "kvmStatuses", "confirm", "api", "loadKvmStatus", "setKvmStatuses", "setKvmOpenError", "errorMessage"], slice("  async function handleMarkKvmFree(", "  async function handleOutletAction("), "handleMarkKvmFree")(
+    const free = fn(["devices", "kvmStatuses", "confirm", "api", "loadKvmStatus", "setKvmStatuses", "setKvmOpenError", "errorMessage", "labWindowRef"], slice("  async function handleMarkKvmFree(", "  async function handleOutletAction("), "handleMarkKvmFree")(
       [{ id: "kvm1", name: "KVM 01" }], { kvm1: shown }, confirm,
       { markKvmFree: async id => { if (fails) throw new Error(fails); calls.marked.push(id); }, getKvmStatus: async id => { calls.read.push(id); return fresh; } },
-      async id => { calls.status.push(id); }, () => {}, text => calls.said.push(text), e => e.message);
+      async id => { calls.status.push(id); }, () => {}, text => calls.said.push(text), e => e.message, { current: { toast: text => calls.toast.push(text) } });
     await free("kvm1");
     return calls;
   };
   const cancelled = await run(false);
   const question = cancelled.confirm[0];
-  assert.equal(question.title, "Mark KVM 01 free?");
-  assert.deepEqual(question.targets, ["OPT11 (P1)", "P4"]);
-  assert.match(question.impact, /OPT11 \(P1\), P4/);
+  assert.equal(question.title, "Mark all ports of KVM 01 free?");
+  assert.equal(question.action, "Mark all free");
+  assert.deepEqual(question.targets, ["Port 1, OPT11", "Port 4"]);
+  assert.match(question.impact, /stays connected, but its port shows as free/);
   assert.doesNotMatch(JSON.stringify(question), /OPT12/);
-  assert.deepEqual(cancelled.marked, []);
+  assert.deepEqual([cancelled.marked, cancelled.toast], [[], []]);
   const accepted = await run("check");
   assert.deepEqual([accepted.read, accepted.refusal, accepted.marked, accepted.status, accepted.said], [["kvm1"], null, ["kvm1"], ["kvm1"], []]);
+  assert.deepEqual(accepted.toast, ["KVM 01: every port shows as free now"]);
   const failed = await run("check", shown, "HTTP 502");
-  assert.deepEqual([failed.marked, failed.said], [[], ["The IN USE marks of KVM 01 were not cleared: HTTP 502"]], "a failure is said, not swallowed");
+  assert.deepEqual([failed.marked, failed.said, failed.toast], [[], ["The ports of KVM 01 were not marked free: HTTP 502"], []], "a failure is said, not swallowed");
   const changed = await run("check", { ports: [...shown.ports.slice(0, 2), { number: 3, label: "OPT13", in_use: true }, { number: 4, label: "", in_use: true }] });
-  assert.match(changed.refusal, /The ports marked IN USE on KVM 01 changed: OPT11 \(P1\), OPT13 \(P3\), P4\. Nothing was cleared/);
+  assert.match(changed.refusal, /The ports in use on KVM 01 changed\. Now: Port 1, OPT11; Port 3, OPT13; Port 4\. Nothing was marked free\./);
   assert.deepEqual(changed.marked, [], "another set of ports than the one shown clears nothing");
 });
 
 test("a page change is one history step that drops the last page's window, filter and selection; a target opens with it", () => {
   const harness = (href = "https://example.test/?tab=lab") => {
-    const calls = { push: [], view: [], tab: [], section: [], search: [], scrolled: 0, twin: [] };
+    const calls = { push: [], replace: [], view: [], tab: [], section: [], search: [], scrolled: 0, twin: [], visits: 0, consoleClosed: 0 };
     const window = { location: { href }, scrollTo: () => { calls.scrolled++; } };
-    const history = { state: null, pushState(state, title, url) { this.state = state; window.location.href = String(url); calls.push.push({ state, url: new URL(url) }); }, replaceState(state) { this.state = state; } };
+    const history = { state: null, pushState(state, title, url) { this.state = state; window.location.href = String(url); calls.push.push({ state, url: new URL(url) }); }, replaceState(state, title, url) { this.state = state; if (url) window.location.href = String(url); calls.replace.push(state); } };
     const source = `${slice("  function navigate(", "  // PDU and KVM details are")}${slice("  // Every way to another page", "  useEffect(() => {\n    const onPop")}`;
     const deps = { window, history, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch, pageOfTab, TWIN_ENABLED: false, isTwinRef: () => true, showInTwin: ref => calls.twin.push(ref), twinFocusRef: { current: false },
+      setVisit: () => { calls.visits++; }, closeInlineConsole: () => { calls.consoleClosed++; },
       adminSection: "ssh", setView: v => calls.view.push(v), setMainTab: v => calls.tab.push(v), setAdminSection: v => calls.section.push(v), search: { setQ: v => calls.search.push(v) } };
     const api = fn(Object.keys(deps), source, "{ navigate, navigateAdmin, goTo }")(...Object.values(deps));
-    return { ...api, calls, last: () => calls.push.at(-1).url.search.replace(/%3A/g, ":") };
+    return { ...api, calls, history, window, last: () => calls.push.at(-1).url.search.replace(/%3A/g, ":") };
   };
   let h = harness("https://example.test/?tab=lab&view=table&show=down&srv=opt11&sec=move&q=x&rack=Rack-01&shelf=2&add=server");
   h.goTo("power");
@@ -496,6 +502,21 @@ test("a page change is one history step that drops the last page's window, filte
   h.navigateAdmin("users");
   assert.equal(h.last(), "?tab=admin&section=users");
   assert.equal(h.calls.section.at(-1), "users");
+  h.goTo("admin", { params: { section: "engineers" } });
+  assert.deepEqual([h.last(), h.calls.section.at(-1), h.history.state.adminSection], ["?tab=admin&section=engineers", "engineers", "engineers"], "asked for by its address: the same section shows");
+  // Asked for where it is already: no step, and an open Lab page is told to read its address again.
+  const steps = h.calls.push.length, visits = h.calls.visits;
+  h.goTo("admin", { params: { section: "engineers" } });
+  assert.deepEqual([h.calls.push.length, h.calls.visits], [steps, visits + 1]);
+  // From an open console: its step becomes the new page's; the page under it only closes the console.
+  h = harness("https://example.test/?tab=consoles");
+  h.history.state = { tab: "consoles", kvmConsole: true };
+  h.goTo("power");
+  assert.deepEqual([h.calls.push.length, h.window.location.href, h.history.state.kvmConsole], [0, "https://example.test/?tab=power", undefined], "no empty step for the first Back");
+  h = harness("https://example.test/?tab=consoles");
+  h.history.state = { tab: "consoles", kvmConsole: true };
+  h.goTo("consoles");
+  assert.deepEqual([h.calls.push.length, h.calls.replace.length, h.calls.consoleClosed], [0, 0, 1]);
   // The terminal's server id stays only on the terminal's own page.
   h = harness("https://example.test/?tab=ssh&server=opt11");
   h.goTo("lab");

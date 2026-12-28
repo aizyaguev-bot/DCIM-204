@@ -6,7 +6,9 @@ const NOTHING = { kind: "", id: "" };
 // { kind: "server", id, server, floor? } | { kind: "pdu" | "kvm", id, device, n } | { kind: "free", id, floor } |
 // { kind: "shelf", id, floor } (a storage shelf, or a floor that holds only units) | { kind: "rack", id, rack } |
 // { kind: "missing", id, what } (the address names something that is not here) | { kind: "" }
-export function selectedThing(map, target) {
+// held: the key of a free floor whose form holds typed text. It stays that form when somebody else puts a server there
+// meanwhile; taken says which.
+export function selectedThing(map, target, held = "") {
   if (!target || !map.ready) return NOTHING;
   if (target.kind === "server") {
     const server = map.byKey.get(target.id);
@@ -25,6 +27,7 @@ export function selectedThing(map, target) {
   if (target.kind === "floor") {
     const floor = floorAt(map, target.id);
     if (!floor) return { kind: "missing", id: `floor:${target.id}`, what: "floor", name: target.id };
+    if (floor.server && held === floor.key) return { kind: "free", id: `floor:${floor.key}`, floor, taken: floor.server };
     if (floor.server) return { kind: "server", id: `server:${floor.server.key}`, server: floor.server, floor };
     return { kind: map.storages.some(s => s.name === floor.rack) ? "shelf" : "free", id: `floor:${floor.key}`, floor };
   }
@@ -39,6 +42,12 @@ export function floorAt(map, key) {
 
 export const floorTarget = floor => ({ kind: "floor", id: floor.key });
 export const targetOf = floor => (floor.server ? { kind: "server", id: floor.server.key } : floorTarget(floor));
+// The free floors a new server can get, in the order they are offered: the racks with a PDU of their own (a server is
+// drawn on the rack of its outlet), near: that rack first.
+export function freeFloors(map, near = "") {
+  const own = new Set(map.pdus.map(p => p.device.rack)), racks = map.racks.filter(r => own.has(r.name));
+  return [...racks.filter(r => r.name === near), ...racks.filter(r => r.name !== near)].flatMap(r => r.floors).filter(f => !f.server);
+}
 export const floorOf = (map, server) => (server?.floor ? floorAt(map, `${server.rack}.${server.floor}`) : null);
 
 // The next floor from the selected one, a column or a row away: the racks, then the storage shelves (four of them beside

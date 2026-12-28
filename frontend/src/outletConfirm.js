@@ -1,18 +1,27 @@
 // The in-app questions before an outlet is switched (components/ConfirmDialog.jsx options) and the result of Turn on all
-// outlets: App's PDU cards (confirm_power), the PDU window (always asks) and its Turn on all outlets. Plain functions.
+// outlets: the Lab page's band, the Power page, the PDU window. Plain functions.
+import { isSpareLabel } from "./components/racks/serverMove.js";
+import { isServerLabel } from "./server/serverKey.js";
 
 const VERB = { on: "Power on", off: "Power off", cycle: "Power cycle" };
 const STATE = state => (state === "on" ? "On" : state === "off" ? "Off" : "Unknown");
 const AFTER = { on: "On", off: "Off", cycle: "Off → On" };
-// The Racks power confirmation's words for what switching off means (PowerConfirmDialog).
-const IMPACT = {
-  on: "The outlet is switched on; the equipment on it powers up.",
-  off: "The server loses power immediately; unsaved work on it is lost.",
-  cycle: "The server is switched off and on again; unsaved work on it is lost.",
-};
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const outletOf = (status, number) => status?.outlets?.find(o => String(o.number) === String(number)) || null;
 const named = label => !!label && !/^Outlet \d+$/.test(label);
+const drawn = o => (typeof o?.watts === "number" ? Math.round(o.watts) : null);
+// "On, 46 W": its watts too, so that an outlet that feeds something is never taken for a free one.
+const stateOf = o => `${STATE(o?.state)}${o?.state === "on" && drawn(o) != null ? `, ${drawn(o)} W` : ""}`;
+
+// What the switch does to what is on the outlet: a server, something else that has a name, or nobody wrote what.
+function impactOf(o, action) {
+  if (action === "on") return "The outlet is switched on; the equipment on it powers up.";
+  const label = named(o?.label) ? String(o.label).trim() : "", again = action === "cycle";
+  if (isServerLabel(label)) return again ? "The server is switched off and on again; unsaved work on it is lost." : "The server loses power immediately; unsaved work on it is lost.";
+  if (label && !isSpareLabel(label)) return again ? `${label} is switched off and on again.` : `${label} loses power immediately.`;
+  const who = label ? `Its name is only “${label}”.` : "Nobody named this outlet.", watts = drawn(o);
+  return `${who} ${watts ? `It draws ${watts} W now, so something runs on it.` : watts === 0 ? "It draws no power now." : "Its power is not known now."}`;
+}
 
 // "OPT13 (PDU 01 · outlet 3)" for an outlet that names a server, else "PDU 01, outlet 3".
 export function outletTarget(device, status, number) {
@@ -34,12 +43,12 @@ export function outletChange(device, before, now, number) {
 
 // One outlet. shown: the reading the window shows (its text); before: App's reading (compared with reread()).
 export function outletQuestion({ device, shown, before = shown, number, action, reread }) {
-  const target = outletTarget(device, shown, number);
+  const target = outletTarget(device, shown, number), outlet = outletOf(shown, number);
   return {
     title: `Power ${action} ${target}?`,
     action: VERB[action] || `Power ${action}`, tone: action === "on" ? "primary" : "danger",
-    targets: [`${target} · ${STATE(outletOf(shown, number)?.state)} → ${AFTER[action] || action}`],
-    impact: IMPACT[action] || "",
+    targets: [`${target} · ${stateOf(outlet)} → ${AFTER[action] || action}`],
+    impact: VERB[action] ? impactOf(outlet, action) : "",
     revalidate: reread ? async () => outletChange(device, before, await reread(), number) : undefined,
   };
 }

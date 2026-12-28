@@ -2,7 +2,9 @@
    can be done with it, one fact per column after them. Phone: a sheet under the grid of tiles. Prefix: d-. */
 .dock { position: relative; display: grid; grid-template-columns: var(--gut) repeat(8, minmax(0, 1fr)); column-gap: var(--gap); grid-template-rows: minmax(0, 1fr); padding: var(--dock-pad) var(--pad); background: var(--sheet); min-height: 0; }
 .d-c { grid-column: span 1; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
-.d-who { grid-column: 1 / 4; } .d-two { grid-column: span 2; } .d-three { grid-column: span 3; } .d-six { grid-column: span 6; } .d-five { grid-column: 1 / 7; }
+.d-who { grid-column: 1 / 4; } .d-two { grid-column: span 2; } .d-three { grid-column: span 3; } .d-six { grid-column: span 6; } .d-five { grid-column: 1 / 7; } .d-wide { grid-column: 1 / -1; }
+.dock:has(form.d-c.d-two) .d-hush { display: none; }              /* the form for an address takes the room of the activity */
+[data-dock="ask"] > .d-who { grid-column: 1 / 7; }
 .d-c > h3 { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--ink-3); padding-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d-c > h2 { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 26px; line-height: 32px; font-weight: 700; color: var(--ink); padding-bottom: 5px; white-space: nowrap; }
 .d-b { min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; overflow-wrap: anywhere; }
@@ -16,17 +18,17 @@
 .d-flag { padding: 1px 6px; border-radius: 4px; background: var(--warn-fill); color: var(--warn-ink); font-size: 11px; line-height: 16px; font-weight: 700; white-space: nowrap; }
 
 /* Fold and Close sit on the band's top edge, at the right. */
-.d-ctl { position: absolute; z-index: 3; right: var(--pad); bottom: 100%; display: flex; padding: 2px 2px 0; border-radius: 6px 6px 0 0; background: var(--sheet); }
-.d-ctl .k-btn.k-btn { height: 26px; background: none; color: var(--ink-2); } .d-ctl .k-btn.k-btn.sq { width: 26px; } .d-ctl .k-btn.k-btn:hover { background: var(--key); color: var(--ink); }
+.d-ctl { position: absolute; z-index: 3; right: var(--pad); bottom: 100%; display: flex; padding: 0 2px; border-radius: 6px 6px 0 0; background: var(--sheet); }
+.d-ctl .k-btn.k-btn { height: 24px; background: none; color: var(--ink-2); } .d-ctl .k-btn.k-btn.sq { width: 26px; } .d-ctl .k-btn.k-btn:hover { background: var(--key); color: var(--ink); }
 
 /* Rows: what needs a look, the search's results */
-.d-list > h3 { font-size: 14px; font-weight: 700; color: var(--ink); } .d-five { padding-right: 14px; }
+.d-list > h3 { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; color: var(--ink); } .d-five { padding-right: 14px; }
 .d-rows { overflow-y: auto; margin-inline: -6px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .d-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(0, 2.500fr) minmax(0, .750fr) minmax(0, .800fr) 84px; align-items: center; column-gap: 12px; height: var(--row); padding: 0 6px; border-radius: 4px; cursor: pointer; }
-.d-row:hover, .d-row.is-at { background: var(--hover); }
+.d-row:hover, .d-row.is-at { background: var(--hover); } .d-row > .k-i { color: var(--ink-3); }
+.d-rows[data-half] { display: grid; grid-template: repeat(var(--half), var(--row)) / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 26px; } .d-rows[data-half] .d-row { grid-template-columns: 14px minmax(0, 1.300fr) minmax(0, 1.700fr) minmax(0, .800fr) minmax(0, 1.100fr) 84px; }
 .d-row .d-nm { font-size: 14px; line-height: 24px; font-weight: 700; color: var(--ink); text-align: left; cursor: pointer; }
 .d-row .k-btn { background: none; color: var(--ink-2); } .d-row:hover .k-btn, .d-row .k-btn:focus-visible { background: var(--key-hi); color: var(--ink); }
-.d-unit { width: 100%; grid-template-columns: minmax(0, 1.400fr) minmax(0, 1fr) auto; text-align: left; color: var(--ink-2); }
 .d-loads { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(6, var(--row)); grid-auto-flow: column; column-gap: var(--gap); }
 .d-load { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: var(--row); padding: 0 6px; margin-inline: -6px; border-radius: 4px; color: var(--ink-2); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .d-load:hover { background: var(--hover); } .d-load b { font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -43,23 +45,21 @@
 .d-cell[data-off] { background: repeating-linear-gradient(135deg, var(--key-lo) 0 6px, var(--ground) 6px 12px); }
 .d-cell[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
 .d-six > .d-rail > p { margin-right: 10px; } .d-six > .d-rail .k-in { width: 200px; height: 32px; }
+/* its name being written: what saving it does stands beside the buttons */
+.d-six > .d-rail > p.d-note { flex: 1; max-height: 32px; margin: 0 0 0 6px; overflow: hidden auto; font-size: 12px; line-height: 16px; }
 
 /* A free floor: the new server's facts, one per column */
 .d-chips { display: flex; flex-wrap: wrap; gap: 4px; align-content: start; }
 .d-chips button { min-width: 29px; height: 25px; padding: 0 5px; border-radius: 4px; background: var(--key); color: var(--ink); font-size: 12px; text-align: center; cursor: pointer; }
 .d-chips button:hover { background: var(--key-hi); } .d-chips button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; } .d-chips button:disabled { opacity: .5; cursor: default; }
 .d-chips button:is([data-kind="anon"], [data-kind="unknown"]):not([aria-pressed="true"]) { background: none; box-shadow: inset 0 0 0 1.5px var(--anon); } .d-chips button[data-kind="unknown"]:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1.5px var(--full); }
-.d-hint { padding-top: 4px; }
+.d-chips button[data-kind="dark"]:not([aria-pressed="true"]) { background: repeating-linear-gradient(135deg, var(--key-hi) 0 4px, var(--key-lo) 4px 9px); }
+.d-hint { padding-top: 4px; } .d-ask:not(:has([aria-pressed="true"])) > h3 { color: var(--ink); }
 .d-free .d-b .k-in { height: 32px; }
 .dock .k-in:focus-visible { outline-offset: -2px; }              /* the columns cut what stands out of them */
 
-/* What was just done, with its Undo (window/LabWindowProvider.jsx): above the band, never over its buttons. */
-@media (min-width: 1181px) {
-  html:has(.lab) .lab-toasts { left: auto; right: var(--pad); bottom: 236px; width: min(480px, calc(100vw - 32px)); transform: none; }
-  html:has(.lab[data-fold]) .lab-toasts.lab-toasts { bottom: 88px; }
-}
-@media (min-width: 1700px) { html:has(.lab) .lab-toasts { bottom: 252px; } }
-@media (max-height: 800px) and (min-width: 1181px) { html:has(.lab) .lab-toasts { bottom: 214px; } }
+/* What was just done, with its Undo (window/LabWindowProvider.jsx): at the top right, over no floor and no button of the band. */
+@media (min-width: 1181px) { html:has(.lab) .lab-toasts { inset: 4px var(--pad) auto auto; width: min(420px, calc(100vw - 32px)); transform: none; } }
 
 /* Folded: one line */
 .lab[data-fold] .dock { padding-block: 0; }
@@ -68,20 +68,27 @@
 
 @media (min-width: 1700px) { .d-b p, .d-row { font-size: 14px; line-height: 21px; } .d-b p.d-f1 { font-size: 15px; } .d-c > h2 { font-size: 28px; } .d-load { font-size: 13px; } }
 @media (max-width: 1360px) and (min-width: 1181px) { .d-rail .k-btn { padding: 0 7px; } .d-who > .d-rail .k-btn:not(.go, .sq) > .k-i:first-child { display: none; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
-@media (max-height: 800px) and (min-width: 1181px) {
+@media (max-height: 904px) and (min-width: 1181px) {
   .d-c > h2 { font-size: 22px; line-height: 26px; padding-bottom: 2px; } .d-b p { line-height: 18px; } .d-c > h3 { padding-bottom: 1px; } .d-rail .k-btn, .d-free .d-b .k-in { height: 28px; } .d-rail .k-btn.sq { width: 28px; } .d-cell { padding-block: 3px; } .d-cell strong { line-height: 12px; }
 }
 @media (max-width: 1180px) {
   .dock { order: 2; display: block; padding: 14px 12px; margin-top: 14px; }
   .d-c { display: block; } .d-c + .d-c { margin-top: 18px; } .d-b { overflow: visible; } .d-rail .k-btn { height: 44px; } .d-rail .k-btn.sq { width: 44px; } .dock .k-lk { padding-block: 12px; margin-block: -12px; } .d-loads-c { display: none; }
-  .d-five { padding: 0; } .d-rows { margin: 0 -6px -6px; } .d-row { grid-template: 22px 20px / 14px auto minmax(0, 1fr) auto 44px; align-content: center; gap: 0 8px; height: 56px; }
-  .d-row > .k-mark { grid-area: 1 / 1; } .d-row .d-nm { grid-area: 1 / 2; } .d-row .d-own { grid-area: 1 / 3; } .d-row .d-pl { grid-area: 1 / 4; color: var(--ink-3); font-size: 12px; } .d-row .d-why { grid-area: 2 / 2 / 3 / 5; font-size: 12px; } .d-row .k-btn { grid-area: 1 / 5 / 3 / 6; width: 44px; height: 44px; padding: 0; background: var(--key); color: var(--ink); } .d-row .k-btn span { display: none; }
-  .d-unit { grid-template: none / minmax(0, 1fr) auto; height: 48px; } .d-unit code { display: none; }
+  .d-five { padding: 0; } .d-rows { margin: 0 -6px -6px; } .d-rows[data-half] { display: block; } .d-rows .d-row, .d-rows[data-half] .d-row { grid-template: 22px 20px / 14px auto minmax(0, 1fr) auto 44px; align-content: center; gap: 0 8px; height: 56px; }
+  .d-row > :is(.k-mark, .k-i) { grid-area: 1 / 1; } .d-row > span:empty { display: none; } .d-row .d-nm { grid-area: 1 / 2; } .d-row .d-own { grid-area: 1 / 3; } .d-row .d-pl { grid-area: 1 / 4; color: var(--ink-3); font-size: 12px; } .d-row .d-why { grid-area: 2 / 2 / 3 / 5; font-size: 12px; } .d-row .k-btn { grid-area: 1 / 5 / 3 / 6; width: 44px; height: 44px; padding: 0; background: var(--key); color: var(--ink); } .d-row .k-btn span { display: none; }
+  .d-rows .d-row.d-place { grid-template: 44px / 22px minmax(0, 1fr) minmax(0, 1fr) 84px; height: 48px; } .d-rows .d-row.d-place:has(> :last-child:empty) { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1.100fr); }
   .d-ctl { display: none; } .lab[data-open] .d-ctl { display: flex; inset: 6px 4px auto auto; padding: 0; background: none; } .d-ctl .k-btn.k-btn.sq { width: 44px; height: 44px; } .d-ctl .d-fold { display: none; }
   .lab[data-open] .dock { position: fixed; inset: var(--at, 340px) 0 0; margin: 0; overflow-y: auto; z-index: var(--lm-z-sticky); }
   .lab[data-open] .d-who > h2 { font-size: 24px; padding-right: 96px; } .lab[data-open] .d-who > .d-rail { margin-top: 12px; gap: 8px; } .lab[data-open] .d-who > .d-rail .k-btn { flex: 1; height: 48px; font-size: 15px; } .d-who > .d-rail .d-move { display: none; } .lab[data-open] .d-who > .d-rail .k-btn.d-more { position: absolute; top: 6px; right: 48px; flex: none; width: 44px; height: 44px; background: none; }
   .lab[data-open] .d-c:not(.d-who, .d-six, .d-list, .d-free) { display: grid; grid-template: auto / 84px minmax(0, 1fr); gap: 0 10px; align-items: start; margin-top: 13px; } .lab[data-open] .d-c:not(.d-who, .d-six, .d-list, .d-free) > h3 { line-height: 20px; padding: 0; white-space: normal; } .lab[data-open] .d-c:not(.d-who, .d-six, .d-list, .d-free) > .d-rail { grid-column: 2; } .lab[data-open] .d-hush > .d-rail { display: none; }
-  .d-cells { grid-template: none / repeat(4, minmax(0, 1fr)); } .d-cell { min-height: 58px; } .lab[data-open] .d-six { margin-top: 14px; } .d-six > .d-rail { flex-wrap: wrap; position: sticky; bottom: -14px; padding: 10px 0 14px; margin-top: 8px; background: var(--sheet); } .d-six > .d-rail .k-in { width: 100%; height: 44px; }
+  /* Change stands at the end of its line, as a link; the unit's three buttons take the whole width */
+  .lab[data-open] section.d-c.d-line { grid-template-columns: 84px minmax(0, 1fr) auto; } .lab[data-open] section.d-c.d-line > .d-rail { grid-column: 3; gap: 12px; padding: 0; }
+  section.d-line > .d-rail .k-btn.k-btn { height: 44px; margin-block: -12px; padding: 0 2px; background: none; color: var(--ink-2); font-weight: 400; text-decoration: underline; text-decoration-color: #5f695b; text-underline-offset: 3px; } section.d-line > .d-rail .k-i { display: none; }
+  .lab[data-open] .d-c.d-c.d-units > .d-rail { grid-column: 1 / -1; } .d-units > .d-rail .k-btn { flex: 1; padding: 0 6px; }
+  .d-cells { grid-template: none / repeat(4, minmax(0, 1fr)); } .d-cell { min-height: 44px; padding: 4px 6px; scroll-margin-bottom: 130px; } .lab[data-open] .d-six { margin-top: 14px; } .d-six > .d-rail { flex-wrap: wrap; position: sticky; bottom: -14px; padding: 10px 0 14px; margin-top: 8px; background: var(--sheet); } .d-six > .d-rail .k-in { width: 100%; height: 44px; font-size: 16px; }
+  .d-six > .d-rail > p, .d-six > .d-rail > p.d-note { flex: 1 1 100%; max-height: none; margin: 0; } .d-six > .d-rail > .k-btn { flex: 1; padding: 0 6px; } .d-six > .d-rail > .k-btn:not(.go) > .k-i { display: none; } .d-name > p.d-note { order: 1; } .d-name > .k-btn { order: 2; }
+  /* a new server: its button stays in sight under the form */
+  .lab[data-open] .dock:has([data-action="create-server"]) { padding-bottom: 84px; } .lab[data-open] .d-who > .d-rail:has([data-action="create-server"]) { position: fixed; z-index: 2; inset: auto 0 0; margin: 0; padding: 10px 12px; background: var(--sheet); } .lab[data-open] .d-who > .d-rail:has([data-action="create-server"]) .k-btn.d-more { position: static; width: 48px; height: 48px; background: var(--key); }
   .lab[data-moving] .dock { display: none; }
   .d-chips button { width: 44px; height: 44px; } .d-free .d-b .k-in, .d-form .k-in { height: 44px; font-size: 16px; } .d-strip { white-space: normal; }
 }
@@ -93,4 +100,4 @@
   .lab[data-open] .d-who > .d-rail .k-btn:not(.d-more) { flex: 0 1 200px; }
 }
 /* a rack's floors: number, name, owner or P/N, watts */
-.d-rows > button { width: 100%; text-align: left; } .d-row.d-place { grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) 84px; } .d-place > :last-child { text-align: right; font-variant-numeric: tabular-nums; } .d-all { color: var(--ink-3); }
+.d-rows > button { width: 100%; text-align: left; } .d-row.d-place { grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) 84px; } .d-place > :last-child { text-align: right; font-variant-numeric: tabular-nums; } .d-all { padding: 2px 6px; color: var(--ink-3); }

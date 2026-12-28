@@ -103,7 +103,7 @@ function outletHarness({ confirmPower = true, answer = true, fail = null } = {})
   return { run, calls };
 }
 
-test("App: confirm_power asks before Off and Cycle only; Power on and confirmed switches do not ask; Cancel sends nothing", async () => {
+test("App: every switch asks, on, off and cycle, whatever the account's confirm_power says; only a confirmed one does not; Cancel sends nothing", async () => {
   let h = outletHarness({ answer: false });
   assert.equal(await h.run(pdu, 3, "off"), undefined);
   assert.equal(h.calls.asked[0].title, "Power off OPT13 (PDU 01 · outlet 3)?");
@@ -114,13 +114,13 @@ test("App: confirm_power asks before Off and Cycle only; Power on and confirmed 
   assert.deepEqual([h.calls.asked.length, h.calls.power, h.calls.loaded], [1, [["pdu1", 1, "cycle"]], ["pdu1"]]);
   h = outletHarness();
   await h.run(pdu, 2, "on");
-  assert.deepEqual([h.calls.asked.length, h.calls.power], [0, [["pdu1", 2, "on"]]], "Power on bypasses the question");
+  assert.deepEqual([h.calls.asked.length, h.calls.power], [1, [["pdu1", 2, "on"]]], "Power on asks too");
   h = outletHarness();
   await h.run(pdu, 3, "off", true);
   assert.deepEqual([h.calls.asked.length, h.calls.power.length], [0, 1], "confirmed: the PDU window asked already, no second question");
   h = outletHarness({ confirmPower: false });
   await h.run(pdu, 3, "off");
-  assert.deepEqual([h.calls.asked.length, h.calls.power.length], [0, 1], "confirm_power off: no question");
+  assert.deepEqual([h.calls.asked.length, h.calls.power.length], [1, 1], "confirm_power off: it asks all the same");
   h = outletHarness({ fail: Object.assign(new Error("502"), { detail: "PDU did not answer" }) });
   assert.deepEqual(await h.run(pdu, 2, "on"), { ok: false, error: "Action failed: PDU did not answer" }, "the failure goes to the notice");
   assert.deepEqual(h.calls.loaded, [], "a failed switch is not followed by a reading, as before");
@@ -143,7 +143,7 @@ test("callers: the PDU window always asks and passes confirmed; the details ask 
   assert.match(detail, /async function turnOnAll\(\) \{\n    if \(turnOnBlocked\) return;/, "the guard is checked again on click");
   assert.match(detail, /turnOnAllQuestion\(\{ device, status, numbers: toTurnOn, reread: \(\) => api\.getPduStatus\(device\.id\)/);
   assert.match(detail, /<Notice tone=\{turnOnResult\.tone\} data-notice-for="turn-on-all"/);
-  assert.match(detail, /<Notice tone="error" className="mb-3 text-sm text-rose-300" data-notice-for="outlet">\{outletError\}<\/Notice>/);
+  assert.match(detail, /<Notice tone="error" [^>]*data-notice-for="outlet"[^>]*>\{outletError\}<\/Notice>/);
   const card = read("../components/PduCard.jsx");
   assert.match(card, /<Notice tone="error" data-notice-for="outlet"/);
   assert.match(card, /onAction=\{a => switchOutlet\(o\.number, a\)\}/);

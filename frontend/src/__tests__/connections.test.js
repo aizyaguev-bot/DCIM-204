@@ -22,8 +22,8 @@ function navigationHarness(adminSection = "devices") {
     replaceState(value) { this.state = value; },
   };
   const setters = ["view", "mainTab", "adminSection"].map(key => value => { state[key] = value; });
-  const actions = () => new Function("window", "history", "setView", "setMainTab", "setAdminSection", "adminSection", "leavePage", "WINDOW_DROP_PARAMS", "PAGE_DROP_PARAMS", "windowSearch",
-    `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection, () => {}, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch);
+  const actions = () => new Function("window", "history", "setView", "setMainTab", "setAdminSection", "adminSection", "leavePage", "WINDOW_DROP_PARAMS", "PAGE_DROP_PARAMS", "windowSearch", "setVisit", "closeInlineConsole",
+    `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection, () => {}, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch, () => {}, () => {});
   const pop = new Function("location", "setView", "setMainTab", "setAdminSection", "leaveRetiredPage", "pageOfTab", "TWIN_ENABLED", "linkedAdminSection", "twinRefToReplay", "twinRefRef", "showInTwin",
     `${popSource}; return onPop;`)(window.location, ...setters, () => {}, pageOfTab, false, () => "", () => null, { current: null }, () => {});
   return { state, window, history, actions, pop };

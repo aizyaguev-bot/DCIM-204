@@ -134,8 +134,12 @@ function LabManagerApp() {
     // The twin loading again (a reload or a new src): a "Show in 3D" meanwhile goes into its address instead.
     try { event.currentTarget.contentWindow.addEventListener("pagehide", () => { twinLoadedRef.current = false; }); } catch { /* not readable */ }
   }
+  // How often a page was asked for: the Lab page that is open already then reads its address again (LabPage visit).
+  const [visit, setVisit] = useState(0);
   // One history step to a page. params: the page's own parameters (type, show, section…); target: what it opens with
-  // (a server, a rack, a floor: window/windowUrl.js); select: the 3D twin's ref.
+  // (a server, a rack, a floor: window/windowUrl.js); select: the 3D twin's ref. Asked for where it is already: no step.
+  // Left from an open console, whose step lies over the page's own: the new page takes that step's place, so the first
+  // Back leads to the page under the console, not to an empty step; asked for that page itself, the console closes.
   function navigate(tab, { params = {}, target = null, select = null } = {}) {
     const url = new URL(window.location.href);
     url.searchParams.set("tab", tab);
@@ -145,16 +149,20 @@ function LabManagerApp() {
     if (select) url.searchParams.set("select", select);
     for (const [name, value] of Object.entries(params)) if (value) url.searchParams.set(name, value);
     url.search = windowSearch(url.search, target);
-    const section = ({ assistant: "assistant" })[tab];
-    history.pushState({ tab, view: {kind:"dashboard"}, adminSection: section || adminSection }, "", url);
+    const section = ({ assistant: "assistant", admin: params.section })[tab];
+    const state = { tab, view: {kind:"dashboard"}, adminSection: section || adminSection };
+    const same = url.href === window.location.href, overConsole = !!history.state?.kvmConsole;
+    if (overConsole && same) closeInlineConsole();
+    else if (overConsole) history.replaceState(state, "", url);
+    else if (same) history.replaceState({ ...history.state, ...state }, "", url);
+    else history.pushState(state, "", url);
+    setVisit(n => n + 1);
     setView({kind:"dashboard"}); setMainTab(section ? "admin" : tab);
     if (section) setAdminSection(section);
   }
   function navigateAdmin(section) {
     leavePage();
     navigate(section === "assistant" ? section : "admin", section === "assistant" ? {} : { params: { section } });
-    setAdminSection(section);
-    history.replaceState({ ...history.state, adminSection: section }, "");
   }
   // PDU and KVM details are device windows now (?open=dev:<id>), over the current tab (the assistant and the cards).
   function openDetail(newView) {
@@ -554,34 +562,34 @@ function LabManagerApp() {
   async function handleMarkKvmFree(id) {
     const name = devices.find(d => d.id === id)?.name || "KVM";
     const inUse = status => (status?.ports || []).filter(p => p.in_use)
-      .map(p => p.label?.trim() ? `${p.label.trim()} (P${p.number})` : `P${p.number}`);
+      .map(p => (p.label?.trim() && !/^port\s*\d+$/i.test(p.label.trim()) ? `Port ${p.number}, ${p.label.trim()}` : `Port ${p.number}`));
     const ports = inUse(kvmStatuses[id]);
     const accepted = await confirm({
-      title: `Mark ${name} free?`, action: "Mark free",
-      targets: ports, noun: "port marked IN USE", plural: "ports marked IN USE",
-      impact: `The IN USE mark is cleared on every port: ${ports.join(", ") || "—"}. Anyone on a console stays connected, but the port shows as free.`,
+      title: `Mark all ports of ${name} free?`, action: "Mark all free",
+      targets: ports, noun: "port in use", plural: "ports in use",
+      impact: "Whoever is on a console stays connected, but its port shows as free.",
       revalidate: async () => {
         const fresh = await api.getKvmStatus(id);
         setKvmStatuses(s => ({ ...s, [id]: fresh }));
         const now = inUse(fresh);
         return now.join("\n") === ports.join("\n") ? null
-          : `The ports marked IN USE on ${name} changed: ${now.join(", ") || "none"}. Nothing was cleared; close this and try again.`;
+          : `The ports in use on ${name} changed. Now: ${now.join("; ") || "none"}. Nothing was marked free. Close this and try again.`;
       },
     });
     if (!accepted) return;
     try {
       await api.markKvmFree(id);
       await loadKvmStatus(id);
-    } catch (e) { setKvmOpenError(`The IN USE marks of ${name} were not cleared: ${errorMessage(e)}`); }
+      labWindowRef.current?.toast(`${name}: every port shows as free now`);
+    } catch (e) { setKvmOpenError(`The ports of ${name} were not marked free: ${errorMessage(e)}`); }
   }
 
-  // confirm_power asks before Off and Cycle (Power on does not ask here); confirmed: the caller asked already (the PDU
-  // window always asks). The outlet is read again before it is switched. Resolves to { ok } or { ok: false, error } for
-  // the notice next to the outlet, or undefined when nothing was sent.
+  // Every switch asks first; confirmed: the caller asked already (the PDU window, the Lab page and the Power page do). The
+  // outlet is read again before it is switched. Resolves to { ok } or { ok: false, error } for the notice next to the
+  // outlet, or undefined when nothing was sent.
   async function handleOutletAction(device, outletNumber, action, confirmed = false) {
     if (!canOperate) return;
-    if (!confirmed && preferences.confirm_power && ["off", "cycle"].includes(action)
-      && !(await confirm(outletQuestion({ device, shown: pduStatuses[device.id], number: outletNumber, action, reread: () => rereadPdu(device.id) })))) return;
+    if (!confirmed && !(await confirm(outletQuestion({ device, shown: pduStatuses[device.id], number: outletNumber, action, reread: () => rereadPdu(device.id) })))) return;
     try {
       await api.outletPower(device.id, outletNumber, action);
       await loadPduStatus(device.id);
@@ -650,7 +658,7 @@ function LabManagerApp() {
         {kvmOpenError && <div role="alert" className="k-note" data-tone="warn"><span>{kvmOpenError}</span><Btn size="sm" onClick={() => setKvmOpenError("")}>Close</Btn></div>}
       </div>
       {loading && <div className="sh-wait" role="status">Connecting to Lab Manager…<small>Reading the PDUs, the KVMs and the servers</small></div>}
-      {page("lab") && <LabPage lastUpdated={lastUpdated} remoteInstall={pxeConfig?.enabled === true} onRefresh={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
+      {page("lab") && <LabPage visit={visit} lastUpdated={lastUpdated} remoteInstall={pxeConfig?.enabled === true} onRefresh={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
       {page("inventory") && <EquipmentPage />}
       {page("power") && <PowerPage lastUpdated={lastUpdated} maintenanceError={maintenanceError} />}
       {page("consoles") && <ConsolesPage lastUpdated={lastUpdated} />}

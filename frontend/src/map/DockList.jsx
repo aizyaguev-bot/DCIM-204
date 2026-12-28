@@ -1,43 +1,66 @@
 // The details band when nothing is selected (map/Dock.jsx): what needs a look now, or what the search or a filter found,
-// one row each with the reason and its console one click away. Beside it: outlets that draw power without a name, or the
-// units the search found in storage. Folded it is one line.
-import { Btn, cx, Mark, Name, Toggle } from "../ui/kit.jsx";
-import { devicesNeedLook, FILTERS, kw, many, needLookText, serversNeedLook, whyFound } from "./mapModel.js";
-import { floorTarget } from "./selection.js";
+// one row each with the reason and its console one click away. What the search found besides servers (units, PDUs, KVMs,
+// racks, named outlets) stands in the same list, in the order the arrow keys walk it. Folded it is one line.
+import { useEffect, useMemo, useRef } from "react";
+import { Btn, cx, Icon, Mark, Name, Toggle } from "../ui/kit.jsx";
+import { devicesNeedLook, FILTERS, foundRows, foundTitle, kw, many, needLookText, serversNeedLook, shortPdu, whyFound } from "./mapModel.js";
 
-export default function DockList({ map, lab, found, q, show, at, folded, placeName, onSelect }) {
-  const { act, can } = lab;
-  const text = q.trim(), filter = FILTERS.find(f => f.key === show);
-  const servers = found ? found.servers : serversNeedLook(map), floors = found?.floors || [], devices = found ? [] : devicesNeedLook(map);
-  const quoted = `“${text}”`;
-  const title = text ? servers.length ? `${many(servers.length, "server")} for ${quoted}` : floors.length ? `No server for ${quoted}` : `Nothing found for ${quoted}`
-    : filter ? `${many(servers.length, "server")}, ${filter.word}` : [devices.length && `${many(devices.length, "device")} ${devices.length === 1 ? "has" : "have"} a problem`, needLookText(servers.length, map.known.monitoring)].filter(Boolean).join(", ");
-  if (folded) return <div className="d-strip"><h2>{title}</h2>
-    <div className="d-names">{servers.slice(0, 12).map(s => <Toggle key={s.key} onClick={() => onSelect({ kind: "server", id: s.key })}><Mark kind={s.status.mark}/><span dir="auto">{s.name}</span></Toggle>)}</div></div>;
-  const row = (s, i) => {
-    const why = whyFound(s, text), port = s.ports[0];
-    return <li key={s.key} className={cx("d-row", text && i === at && "is-at")} onClick={e => { if (!e.target.closest("[data-own]")) onSelect({ kind: "server", id: s.key }); }}>
-      <Mark kind={s.status.mark} size={13}/>
-      <button type="button" className="d-nm k-cut" dir="auto" title={s.name}>{s.name}</button>
-      <span className={cx("d-why k-cut", { bad: "k-bad", warn: "k-warn" }[why.tone])} title={why.text}>{why.text}</span>
-      <span className="d-own k-cut" dir="auto">{s.owner || (s.noOwner && <span className="k-dim">No owner</span>)}</span>
-      <span className="d-pl k-cut">{s.floor ? placeName(s.rack, s.floor) : s.rack || "Not on a rack"}</span>
-      {can.operate && port ? <Btn size="xs" icon="console" data-own="" aria-label={`Console of ${s.name}`} title={`${port.kvmName}, port ${port.n}${port.inUse ? ", marked IN USE" : ""}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}><span>Console</span></Btn> : <span/>}
+const ICONS = { rack: "racks", pdu: "bolt", outlet: "bolt", kvm: "console", port: "console", unit: "box", cooling: "snow" };
+const SPLIT = 6;                                    // more rows than this stand in two columns
+
+export default function DockList({ map, lab, found, results, moving, filling, q, show, at, folded, placeName, onSelect, onCancelMove }) {
+  const { act, can } = lab, list = useRef(null);
+  const text = q.trim(), filter = FILTERS.find(f => f.key === show), asking = moving || filling;
+  const devices = found ? [] : devicesNeedLook(map);
+  // The servers the map cannot show (they stand on no floor) come first: nobody sees them anywhere else.
+  const look = useMemo(() => { const all = serversNeedLook(map); return foundRows({ servers: [...all.filter(s => !s.floor), ...all.filter(s => s.floor)], floors: [], others: [] }); }, [map]);
+  const rows = found ? results : look;
+  useEffect(() => { if (text) list.current?.querySelector(".is-at")?.scrollIntoView({ block: "nearest" }); }, [at, text]);
+
+  if (!map.servers.length && !map.racks.length && !found) return <Empty lab={lab} folded={folded}/>;
+  const none = !map.servers.length;                 // racks, but no server yet
+  const title = text ? foundTitle(results, text) : none ? "No servers yet" : filter ? `${many(rows.length, "server")}, ${filter.word}`
+    : [devices.length && `${many(devices.length, "device")} ${devices.length === 1 ? "has" : "have"} a problem`, needLookText(rows.length, map.known.monitoring)].filter(Boolean).join(", ");
+  const heading = <>{moving && <>Swap <span dir="auto">{moving.name}</span> with: </>}{filling && <>Move to {placeName(filling.rack, filling.n)}: </>}{title}</>;
+  if (folded) return <div className="d-strip"><h2>{heading}</h2>
+    <div className="d-names">{rows.slice(0, 12).map(r => <Toggle key={r.id} onClick={() => onSelect(r.target)}>{r.server ? <Mark kind={r.server.status.mark}/> : <Icon name={iconOf(r)} size={13}/>}<span dir="auto">{nameOf(r)}</span></Toggle>)}</div>
+    {asking && <div className="d-rail"><Btn onClick={onCancelMove}>Cancel</Btn></div>}</div>;
+
+  const row = (r, i) => {
+    const s = r.server, port = s?.ports[0], here = r.floor?.server, why = s ? whyFound(s, text) : null;
+    const place = s ? (s.floor ? placeName(s.rack, s.floor) : s.rack || "Not on a rack") : r.floor ? placeName(r.floor.rack, r.floor.n) : r.other.place;
+    return <li key={r.id} data-kind={r.kind} className={cx("d-row", text && i === at && "is-at")} onClick={e => { if (!e.target.closest("[data-own]")) onSelect(r.target); }}>
+      {s ? <Mark kind={s.status.mark} size={13}/> : <Icon name={iconOf(r)} size={14}/>}
+      <button type="button" className="d-nm k-cut" dir="auto" title={nameOf(r)}>{nameOf(r)}</button>
+      {s ? <span className={cx("d-why k-cut", { bad: "k-bad", warn: "k-warn" }[why.tone])} title={why.text}>{why.text}</span>
+        : <Name className="d-why">{r.floor ? [here ? `With ${here.name}` : "Without a server", r.entry.sn ? `S/N ${r.entry.sn}` : r.entry.pn && `P/N ${r.entry.pn}`].filter(Boolean).join(", ") : [r.other.note, r.other.detail].filter(Boolean).join(", ")}</Name>}
+      <span className="d-own k-cut" dir="auto">{s || here ? (s || here).owner || ((s || here).noOwner && <span className="k-dim">No owner</span>) : r.entry?.owner}</span>
+      <span className="d-pl k-cut">{place}</span>
+      {can.operate && port ? <Btn size="xs" icon="console" data-own="" aria-label={`Console of ${s.name}`} title={`${port.kvmName}, port ${port.n}${port.inUse ? ", in use now" : ""}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}><span>Console</span></Btn> : <span/>}
     </li>;
   };
+  const total = rows.length + devices.length, wide = !!found, half = wide && total > SPLIT ? Math.ceil(total / 2) : 0;
   return <>
-    <section className="d-c d-list d-five"><h3><span role="status">{title}</span></h3><ul className="d-rows">
-      {devices.map(d => <li key={d.id} className="d-row" onClick={() => onSelect({ kind: "dev", id: d.id })}>
-        <Mark kind={d.mark} size={13}/><button type="button" className="d-nm k-cut">{d.name}</button><span className={cx("d-why k-cut", d.tone === "bad" ? "k-bad" : "k-warn")} title={d.text}>{d.text}</span><span className="d-own">{d.servers > 0 && many(d.servers, "server")}</span><span className="d-pl"/><span/></li>)}
-      {servers.map(row)}
-      {!found && !servers.length && !devices.length && map.known.monitoring && <li className="d-all">Every server that is monitored answers, and every PDU and KVM can be reached.</li>}
-    </ul></section>
-    {floors.length > 0 ? <section className="d-c d-list d-three"><h3>{many(floors.length, "unit")} without a server</h3><div className="d-rows">{floors.map((f, i) =>
-      <button key={f.floor.key} type="button" className={cx("d-row d-unit", text && servers.length + i === at && "is-at")} onClick={() => onSelect(floorTarget(f.floor))}><Name as="b">{f.entry.name}</Name><code className="k-cut k-mono">{f.entry.sn || f.entry.pn}</code><span>{placeName(f.floor.rack, f.floor.n)}</span></button>)}</div></section>
-      : !text && map.loads.length > 0 && <section className="d-c d-list d-three d-loads-c"><h3>{many(map.loads.length, "outlet")} {map.loads.length === 1 ? "draws" : "draw"} {kw(map.totals.loadsWatts)} without a name</h3>
-        <div className="d-loads">{map.loads.slice(0, 18).map(l => <button key={`${l.pduId}:${l.n}`} type="button" className="d-load" title={`${l.pduName}, outlet ${l.n}`} onClick={() => onSelect({ kind: "dev", id: l.pduId, port: l.n })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{Math.round(l.watts)} W</b></button>)}</div></section>}
+    <section className={cx("d-c d-list", wide ? "d-wide" : "d-five")}><h3><span role="status">{heading}</span>{asking && <Btn size="xs" onClick={onCancelMove}>Cancel</Btn>}</h3>
+      <ul ref={list} className="d-rows" data-half={half ? "" : undefined} style={half ? { "--half": half } : undefined}>
+        {devices.map(d => <li key={d.id} className="d-row" onClick={() => onSelect({ kind: "dev", id: d.id })}>
+          <Mark kind={d.mark} size={13}/><button type="button" className="d-nm k-cut">{d.name}</button><span className={cx("d-why k-cut", d.tone === "bad" ? "k-bad" : "k-warn")} title={d.text}>{d.text}</span><span className="d-own">{d.servers > 0 && many(d.servers, "server")}</span><span className="d-pl"/><span/></li>)}
+        {rows.map(row)}
+        {!found && !total && (none || map.known.monitoring) && <li className="d-all">{none ? "Add the first one on a free floor." : "Every server that is monitored answers, and every PDU and KVM can be reached."}</li>}
+      </ul></section>
+    {!found && map.loads.length > 0 && <section className="d-c d-list d-three d-loads-c"><h3>{many(map.loads.length, "outlet")} {map.loads.length === 1 ? "draws" : "draw"} {kw(map.totals.loadsWatts)} without a name</h3>
+      <div className="d-loads">{map.loads.slice(0, 18).map(l => <button key={`${l.pduId}:${l.n}`} type="button" className="d-load" title={`${l.pduName}, outlet ${l.n}`} onClick={() => onSelect({ kind: "dev", id: l.pduId, port: l.n })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{Math.round(l.watts)} W</b></button>)}</div></section>}
   </>;
 }
 
-// "PDU-Raritan-05" -> "Raritan-05"-like short names where the common word only costs room.
-const shortPdu = name => String(name).replace(/^PDU[-_\s]*/i, "") || name;
+const nameOf = r => (r.server || r.entry || r.other).name;
+const iconOf = r => ICONS[r.kind === "place" ? r.entry.kind : r.kind] || "box";
+
+// A lab without anything in it yet: a server stands on the rack of its outlet, so a PDU comes first.
+function Empty({ lab, folded }) {
+  const { act, can } = lab;
+  const add = can.operate && <Btn icon="plus" kind="go" data-action="first-pdu" onClick={() => act.goTo("inventory", { params: { type: "pdu" } })}>Add the first PDU</Btn>;
+  const say = "A server stands in the rack of its power outlet, so the first thing to add is a PDU.";
+  return folded ? <div className="d-strip"><h2>The lab is empty</h2><p>{say}</p><div className="d-rail">{add}</div></div>
+    : <section className="d-c d-who"><h2>The lab is empty</h2><div className="d-b"><p>{say}</p></div><div className="d-rail">{add}</div></section>;
+}

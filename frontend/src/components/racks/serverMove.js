@@ -52,7 +52,8 @@ export const unitsConflict = e => e?.status === 409 && String(e?.detail || "").s
 const PLACEHOLDER_LABEL = /^(empty|free|spare|n\/a|-+)$/i;
 const DEFAULT_LABEL = /^((outlet|port)\s*\d+)?$/i;
 
-export const isFreeOutletLabel = label => { const text = String(label ?? "").trim(); return DEFAULT_LABEL.test(text) || PLACEHOLDER_LABEL.test(text); };
+export const isSpareLabel = label => PLACEHOLDER_LABEL.test(String(label ?? "").trim());      // somebody wrote that it is free
+export const isFreeOutletLabel = label => DEFAULT_LABEL.test(String(label ?? "").trim()) || isSpareLabel(label);
 
 // The PDUs that feed a rack: its own and those shared with it ("shared:<rack>" in the PDU's notes).
 export const rackPdus = (pdus, rack) => (pdus || []).filter(p => p && p.kind !== "rack" && (p.rack === rack ||

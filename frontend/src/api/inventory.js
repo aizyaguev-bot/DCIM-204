@@ -114,7 +114,7 @@ export function parseLocationCode(code) {
   }
   if (!/^LOC:/i.test(code)) return null;
   const pieces = code.split(":");
-  if (pieces.length !== 4) throw new Error("This shelf label is incomplete. Print a new label from Shelf labels.");
+  if (pieces.length !== 4) throw new Error("This label is incomplete. Print a new one under Location labels.");
   try {
     const rack = decodeURIComponent(pieces[1]);
     const u = Number(pieces[2]);

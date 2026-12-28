@@ -96,7 +96,7 @@ test("goTo('twin', { ref }) writes ?select= and shows the ref in the twin; an ol
 test("navigate() sets ?select= only when given and drops it on every other navigation", () => {
   const run = (href, args) => {
     const pushed = [];
-    const deps = { window: { location: { href } }, history: { pushState: (state, title, url) => pushed.push(String(url)) }, setView() {}, setMainTab() {}, setAdminSection() {}, adminSection: "users", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
+    const deps = { window: { location: { href } }, history: { pushState: (state, title, url) => pushed.push(String(url)) }, setView() {}, setMainTab() {}, setAdminSection() {}, setVisit() {}, closeInlineConsole() {}, adminSection: "users", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
     fn(Object.keys(deps), slice(app, "  function navigate(", "  function navigateAdmin("), "navigate")(...Object.values(deps))(...args);
     return new URL(pushed[0]).searchParams;
   };

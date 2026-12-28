@@ -3,15 +3,16 @@ import { useLabWindow } from "../window/labWindowContext.js";
 import { copyText } from "../ui/copyText.js";
 import { Btn, cx } from "../ui/kit.jsx";
 
-// One column: its title, its facts, its buttons. onSubmit makes it a form (its buttons then are Save and Cancel).
-export function Column({ title, className = "", rail = null, onSubmit = null, children }) {
+// One column: its title, its facts, its buttons. onSubmit makes it a form (its buttons then are Save and Cancel; Escape
+// anywhere in it is onCancel, and stays in it).
+export function Column({ title, className = "", rail = null, onSubmit = null, onCancel = null, children }) {
   const inside = <>
     <h3>{title}</h3>
     <div className="d-b">{children}</div>
     <div className="d-rail">{rail}</div>
   </>;
   return onSubmit
-    ? <form className={cx("d-c", className)} noValidate onSubmit={e => { e.preventDefault(); onSubmit(); }}>{inside}</form>
+    ? <form className={cx("d-c", className)} noValidate onSubmit={e => { e.preventDefault(); onSubmit(); }} onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onCancel?.(); } }}>{inside}</form>
     : <section className={cx("d-c", className)}>{inside}</section>;
 }
 

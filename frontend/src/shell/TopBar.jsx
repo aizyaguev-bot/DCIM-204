@@ -33,7 +33,7 @@ export default function TopBar({ page, section, go, goAdmin, remoteInstall = fal
     { id: "sign-out", label: "Sign out", icon: "signout", onSelect: () => logout().catch(e => act.toast?.(`Not signed out: ${e.message}`, { tone: "error" })) }];
   const everything = () => ["Lab 204", { id: "lab", label: "Lab", icon: "map", href: "/?tab=lab", checked: entry === "lab" || undefined, onSelect: () => go("lab") }, tool({ id: "power", label: "Power", icon: "bolt" }),
     TWIN_ENABLED && tool({ id: "twin", label: "3D twin", icon: "box" }),
-    canOperate && { id: "add-server", label: "Add server", icon: "plus", onSelect: () => act.openAddServer({}) }, "-", ...equipment(), "-", ...admin(), "-",
+    canOperate && { id: "add-server", label: "Add server", icon: "plus", onSelect: () => act.openAddServer({}) }, "-", "Equipment", ...equipment(), "-", "Admin", ...admin(), "-",
     { id: "display", label: "Lab display (TV)", icon: "tv", href: TV, newTab: true },
     assistant && { id: "assistant-panel", label: "Lab assistant", icon: "chat", onSelect: assistant.toggle }, ...(accounts && user ? ["-", ...account()] : [])];
 
@@ -87,10 +87,12 @@ function SearchBox({ go, onDone }) {
     if (shown && !seen.current) focus();
     seen.current = shown;
   });
+  // … and is gone again once it is empty and nobody is in it, also when the page itself emptied it.
+  useEffect(() => { if (!q && !active) onDone(); }, [q, active]);   // eslint-disable-line react-hooks/exhaustive-deps
   function choose(row) {
     if (!row) return;
     setQ(""); setActive(false); inputRef.current?.blur(); onDone();
-    if (["server", "pdu", "kvm", "rack"].includes(row.kind)) go("lab", { target: row.target }); else open(row.target);
+    if (["unit", "cooling"].includes(row.target.kind)) open(row.target); else go("lab", { target: row.target });
   }
   function onKeyDown(e) {
     if (e.nativeEvent.isComposing) return;
@@ -104,7 +106,7 @@ function SearchBox({ go, onDone }) {
     <Icon name="search" size={16}/>
     <input ref={inputRef} type="text" value={q} autoComplete="off" spellCheck="false" aria-label="Search the lab" placeholder={owner?.placeholder || "Find server, owner, P/N, S/N"}
       role="combobox" aria-expanded={listing} aria-controls={listing ? listId : undefined} aria-autocomplete="list" aria-activedescendant={listing && rows.current.length ? `${listId}-${at}` : undefined}
-      onChange={e => { setAt(0); setQ(e.target.value); }} onFocus={() => setActive(true)} onBlur={() => { setActive(false); if (!q) onDone(); }} onKeyDown={onKeyDown}/>
+      onChange={e => { setAt(0); setQ(e.target.value); }} onFocus={() => setActive(true)} onBlur={() => setActive(false)} onKeyDown={onKeyDown}/>
     {q.trim() ? <>{owner?.found != null && <output aria-live="polite">{owner.found} found</output>}<IconBtn kind="quiet" size="sm" icon="close" label="Clear the search" onPointerDown={e => e.preventDefault()} onClick={() => { setQ(""); focus(); }}/></>
       : <kbd className="k-kbd" aria-hidden="true">/</kbd>}
     <IconBtn kind="quiet" icon="close" label="Close the search" className="sh-phone" onClick={() => { setQ(""); onDone(); }}/>

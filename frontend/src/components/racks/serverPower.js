@@ -8,6 +8,7 @@ import { serverIdentity } from "../../api/locations.js";
 export const BLOCK = {
   offline: "PDU is unreachable; outlet power actions are unavailable",
   noStatus: "Outlet states are not available",
+  waiting: "Waiting for the first PDU reading",
   unknown: "Outlet state is unknown",
   disabled: "This PDU is disabled; an Admin can enable it in the PDU window (Edit details).",
   maintenance: "PDU is in maintenance mode; restore it first",
@@ -31,7 +32,7 @@ function protectedOutlets(maintenance, pduId) {
 function feedBlocks({ device, status, state, inMaintenance, isProtected, protection }) {
   const all = reason => ({ on: reason, off: reason, cycle: reason });
   if (device?.enabled === false) return all(BLOCK.disabled);
-  if (!status) return all(BLOCK.noStatus);
+  if (!status) return all(BLOCK.waiting);
   const reach = deviceState(status);
   if (reach === "offline") return all(BLOCK.offline);
   if (reach === "unavailable") return all(BLOCK.noStatus);

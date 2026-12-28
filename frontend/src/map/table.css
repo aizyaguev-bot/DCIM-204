@@ -1,7 +1,7 @@
 /* The Lab page's table (map/TableView.jsx): prefix tb-. A line is quiet; a problem tints it; green is the selection. */
-.lab-table { min-height: 0; margin: 0 var(--pad) 14px; overflow: auto; border-radius: 8px; background: var(--panel); outline-offset: -2px; }
+.lab-table { min-height: 0; margin: 0 var(--pad) 14px; overflow: auto; scroll-padding: 64px 0 16px; border-radius: 8px; background: var(--panel); outline-offset: -2px; }
 .lab-table.is-empty { display: grid; place-content: center; }
-.tb { width: 100%; min-width: 1180px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.tb { width: 100%; min-width: 1180px; margin-bottom: 14px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .tb :is(th, td) { height: 28px; padding: 0 10px 0 0; overflow: hidden; font-weight: 400; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .tb :is(th, td):first-child { padding-left: 10px; }
 .tb thead th { position: sticky; top: 0; z-index: 3; height: 32px; background: var(--panel); box-shadow: inset 0 -1px var(--line-2); }
@@ -9,12 +9,12 @@
 .tb thead button:hover, .tb thead [aria-sort] button { color: var(--ink); }
 .tb thead th[data-c="name"] button { padding-left: 20px; }
 .tb thead th[data-c="power"], .tb .tb-n { text-align: right; padding-right: 22px; font-variant-numeric: tabular-nums; }
-.tb col[data-c="name"] { width: 11%; } .tb col[data-c="status"] { width: 100px; } .tb col[data-c="place"] { width: 124px; } .tb[data-grouped] col[data-c="place"] { width: 76px; } .tb col[data-c="pn"] { width: 144px; } .tb col[data-c="sn"] { width: 110px; } .tb col[data-c="power"] { width: 112px; } .tb col[data-c="outlet"] { width: 52px; } .tb col[data-c="console"] { width: 108px; }
+.tb col[data-c="name"] { width: 11%; } .tb col[data-c="status"] { width: 100px; } .tb col[data-c="place"] { width: 124px; } .tb[data-grouped] col[data-c="place"] { width: 96px; } .tb col[data-c="pn"] { width: 144px; } .tb col[data-c="sn"] { width: 110px; } .tb col[data-c="power"] { width: 112px; } .tb col[data-c="outlet"] { width: 76px; } .tb col[data-c="console"] { width: 132px; }
 .tb col[data-c="address"] { width: 112px; } .tb col[data-c="switch"] { width: 88px; } .tb col[data-c="do"] { width: 98px; }
 .tb-g :is(th, td) { position: sticky; top: 32px; z-index: 2; height: 30px; background: #1d221d; color: var(--ink-3); }
 .tb-g .tb-n { color: var(--ink); font-weight: 500; }
 .tb-g button { display: inline-flex; align-items: center; gap: 9px; height: 28px; color: var(--ink-3); } .tb-g button .k-i { margin-left: -2px; } .tb-g [aria-expanded="false"] .k-i { transform: rotate(-90deg); }
-.tb tbody tr[data-row] { --fill: var(--panel); cursor: pointer; }
+.tb tr[data-row] { --fill: var(--panel); cursor: pointer; }
 .tb tr[data-row] > * { background: var(--fill); box-shadow: inset 0 -1px #1f241f; }
 .tb tr[data-row]:hover { --fill: var(--raised-2); }
 .tb tr[data-tone="bad"] { --fill: #2c1713; } .tb tr[data-tone="bad"]:hover { --fill: #3a1e19; }
@@ -26,10 +26,19 @@
 .tb-bar { flex: 1; } .tb-bar i { display: block; height: 5px; border-radius: 1px; background: #6d7868; }
 .tb-do > div { display: flex; justify-content: flex-end; gap: 2px; opacity: 0; } .tb-do .k-btn { flex: none; } .tb tr:is(:hover, :focus-within, [aria-selected="true"]) .tb-do > div { opacity: 1; }
 @media (hover: none) { .tb-do > div { opacity: 1; } }
+/* Up to 1560: narrower columns, so that names stay whole; "in use" is then only the colour, its tooltip and what is read out. */
+@media (max-width: 1560px) and (min-width: 1181px) {
+  .tb col[data-c="name"] { width: 140px; } .tb col[data-c="power"] { width: 104px; } .tb col[data-c="console"] { width: 104px; } .tb col[data-c="switch"] { width: 80px; } .tb col[data-c="address"] { width: 100px; } .tb col[data-c="sn"] { width: 104px; } .tb col[data-c="do"] { width: 92px; }
+  .tb-busy { position: absolute; clip-path: inset(50%); width: 1px; }
+}
+@media (max-width: 1360px) and (min-width: 1181px) {
+  .tb :is(th, td) { padding-right: 8px; } .tb thead th[data-c="power"], .tb .tb-n { padding-right: 16px; }
+  .tb col[data-c="name"] { width: 118px; } .tb col[data-c="status"] { width: 98px; } .tb[data-grouped] col[data-c="place"] { width: 92px; } .tb col[data-c="power"] { width: 92px; } .tb col[data-c="outlet"] { width: 74px; } .tb col[data-c="console"] { width: 98px; } .tb col[data-c="switch"] { width: 50px; } .tb col[data-c="address"] { width: 84px; } .tb col[data-c="pn"] { width: 138px; } .tb col[data-c="sn"] { width: 96px; } .tb col[data-c="do"] { width: 82px; }
+}
 
 @media (max-width: 1180px) {
-  /* the search's servers are the table's own lines here: the list under it keeps only what the table has not (units in storage) */
-  .lab[data-view="table"]:not([data-open]) :is(.d-five, .d-loads-c) { display: none; } .lab[data-view="table"]:not([data-open]) .dock:not(:has(.d-unit)) { display: none; }
+  /* the search's servers are the table's own lines here: the list under it keeps only what the table has not (units, PDUs) */
+  .lab[data-view="table"]:not([data-open]) :is(.d-row[data-kind="server"], .d-loads-c) { display: none; } .lab[data-view="table"]:not([data-open]) .dock:not(:has(.d-row[data-kind]:not([data-kind="server"]))) { display: none; }
   .lab-table { order: 1; margin: 0; overflow: visible; border-radius: 0; background: none; }
   .tb-gh { display: flex; align-items: baseline; gap: 10px; padding: 18px 12px 6px; font-size: 15px; line-height: 20px; font-weight: 700; color: var(--ink); } .tb-gh span { font-size: 12px; font-weight: 400; color: var(--ink-3); }
   .lab-table li button { display: grid; gap: 1px; width: 100%; min-height: 52px; padding: 7px 12px; border-top: 1px solid var(--line); text-align: left; } .lab-table li button > span { display: flex; align-items: center; gap: 8px; min-width: 0; }

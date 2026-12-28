@@ -60,7 +60,7 @@ const withoutConsole = state => { const { kvmConsole, labWindow, ...rest } = sta
 //   app      { goTo(tab, target), outletAction(device, n, action, confirmed), turnOnAll(device, numbers),
 //              openMaintenance(mode, pduId), saveLabels(id, labels, revision), markKvmFree(id),
 //              openConsole(deviceId, port), deleteDevice(id), switchFeeds(targets, action, opts), refresh() }
-//   apiRef   App's handle: apiRef.current = { open, openServer, close, current }
+//   apiRef   App's handle: apiRef.current = { open, openServer, close, current, openAddServer, toast }
 //   onWindowChange(target | null)   App's assistant context
 //   dock     the Lab page is shown: a server, a PDU or KVM, a rack and a floor are its selection (the details band shows
 //            them, windowUrl.js isDocked), not a window over the page. value.docked says so for the open target.
@@ -81,10 +81,16 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const seq = useRef(0);
   const lastSearch = useRef(window.location.search);
   const openAddServerRef = useRef(null);       // act.openAddServer, for open() (declared below)
+  // A Back that close() started and that has not arrived yet: { next } (what open() was asked for meanwhile, or null).
+  // A second history.back() in that time would leave the page, or the site.
+  const leaving = useRef(null);
   const dockRef = useRef(dock);
   dockRef.current = dock;
   const adopt = useCallback(next => {
-    setCurrent(prev => (prev && next && sameWindow(prev, next) && prev.sec === next.sec && prev.port === next.port ? prev : next));
+    const prev = currentRef.current;
+    if (prev && next && sameWindow(prev, next) && prev.sec === next.sec && prev.port === next.port) return;
+    currentRef.current = next;
+    setCurrent(next);
   }, []);
   const sync = useCallback(() => {
     const legacy = legacyViewTarget(window.history.state);
@@ -98,8 +104,14 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   }, [adopt]);
   useEffect(() => {
     if (legacyViewTarget(window.history.state)) sync();
-    window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
+    const onPop = () => {
+      const next = leaving.current?.next;
+      leaving.current = null;
+      sync();
+      if (next) openRef.current(...next);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, [sync]);
   // navigate() and selectRack() change the address with pushState (no event): read it after every render of the page.
   useEffect(() => { if (window.location.search !== lastSearch.current) sync(); });
@@ -109,6 +121,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     if (target?.kind === ADD_SERVER_KIND) { openAddServerRef.current?.(target); return; }
     const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port);
     if (!clean) return;
+    if (leaving.current) { leaving.current.next = [target, { replace }]; return; }      // opened when the Back has arrived
     // On the Lab page the first selection is a history step and the next ones replace it, so Back clears the selection
     // (or leaves the page) instead of walking through every server that was looked at.
     if (dockRef.current && isDocked(clean) && isDocked(currentRef.current)) replace = true;
@@ -127,15 +140,27 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
       window.history.pushState({ ...state, labWindow: token }, "", href);
     }
     lastSearch.current = window.location.search;
+    // At once, not with the next render: a scanner's Enter selects and types on in the same moment.
+    currentRef.current = full;
     setCurrent(full);
   }, []);
+  const openRef = useRef(open);
+  openRef.current = open;
   const openServer = useCallback((key, { sec, moveTo, swapWith, replace } = {}) => open({ kind: "server", id: key, sec, moveTo, swapWith }, { replace }), [open]);
+  // -> "back" (the history step of the window is left; popstate → sync) or "replaced" (it had none of its own).
   const close = useCallback(() => {
+    if (leaving.current) { leaving.current.next = null; return "back"; }
     const token = window.history.state?.labWindow;
-    if (token && pushed.current.has(token)) { window.history.back(); return "back"; }   // popstate → sync
+    if (token && pushed.current.has(token)) {
+      const mine = leaving.current = { next: null };
+      setTimeout(() => { if (leaving.current === mine) leaving.current = null; }, 3000);   // a Back that never arrives must not block the page
+      window.history.back();
+      return "back";
+    }
     const { labWindow, ...state } = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
     window.history.replaceState(state, "", windowHref(window.location.href, null));
     lastSearch.current = window.location.search;
+    currentRef.current = null;
     setCurrent(null);
     return "replaced";
   }, []);
@@ -303,7 +328,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     },
   }), [open, openServer, close, openDelete, openDialog, closeDialog, toast, showResult, showOnRacks, openAddServer, live.during, reload, powerApi]);
 
-  if (apiRef) apiRef.current = { open, openServer, close, current, openAddServer };
+  if (apiRef) apiRef.current = { open, openServer, close, current, openAddServer, toast };
 
   const docked = !!current && (current.kind === "floor" || (dock && isDocked(current)));
   const value = useMemo(() => ({

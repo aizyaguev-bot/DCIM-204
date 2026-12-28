@@ -174,7 +174,7 @@ test("navigate() drops the window, a unit, a highlighted row and how the last pa
   const pushed = [];
   const history = { pushState: (state, title, url) => pushed.push(String(url)) };
   const deps = { window: { location: { href: "https://lab.test/?tab=lab&view=table&under=connections&show=down&q=x&type=pdu&rack=Rack-01&section=ssh&srv=opt11&sec=units&item=ci-1&focus=opt11&open=dev:pdu1&port=3&add=server&shelf=2#h" } },
-    history, setView: () => {}, setMainTab: () => {}, setAdminSection: () => {}, adminSection: "ssh", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
+    history, setView: () => {}, setMainTab: () => {}, setAdminSection: () => {}, setVisit: () => {}, closeInlineConsole: () => {}, adminSection: "ssh", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
   const navigate = new Function(...Object.keys(deps), `${slice("  function navigate(", "  function navigateAdmin(")}; return navigate;`)(...Object.values(deps));
   navigate("power");
   assert.equal(new URL(pushed[0]).search, "?tab=power");

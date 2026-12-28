@@ -51,7 +51,7 @@ test("every block reason", () => {
   const w2 = world();
   delete w2.pduStatuses.pdu1;
   w2.devices[0].labels = { 1: "OPT11" };
-  assert.equal(serverPowerGroup("OPT11", w2).feeds[0].blocked.on, BLOCK.noStatus);
+  assert.equal(serverPowerGroup("OPT11", w2).feeds[0].blocked.on, BLOCK.waiting, "nothing was read yet: no fault of the PDU");
   w2.pduStatuses.pdu1 = { requestFailed: true, outlets: [] };
   assert.equal(serverPowerGroup("OPT11", w2).feeds[0].blocked.on, BLOCK.noStatus);
   w2.pduStatuses.pdu1 = { reachable: false, outlets: [] };

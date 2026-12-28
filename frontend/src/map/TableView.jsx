@@ -3,8 +3,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import SshButton from "../components/SshButton.jsx";
 import { cx, Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
-import { kw, many, whyFound, wattsText } from "./mapModel.js";
-import { columnsFor, consoleShort, groupRows, placeText } from "./tableModel.js";
+import { placeWord } from "../components/racks/floors.js";
+import { feedWords, kw, many, whyFound, wattsText } from "./mapModel.js";
+import { columnsFor, consoleShort, groupRows, placeLong, placeText } from "./tableModel.js";
 import "./table.css";
 
 // sort { key, dir }, onSort(next): kept by the page, so the CSV file has the order on the screen.
@@ -33,7 +34,7 @@ export default function TableView({ map, lab, thing, rows, sort, onSort, filtere
       {g.title && <h2 className="tb-gh">{g.title}<span>{many(g.rows.length, "server")}, {kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</span></h2>}
       <ul>{g.rows.map(s => <li key={s.key} data-row={s.key}><button type="button" data-focus="" data-tone={s.problem ? s.status.tone : undefined} aria-pressed={selected === s.key} onClick={() => pick(s)}>
         <span><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name><em>{wattsText(s)}</em></span>
-        <span><span className="k-cut" dir="auto">{[s.owner || (s.noOwner ? "No owner" : ""), sort.key ? placeText(s) : s.floor ? `floor ${s.floor}` : ""].filter(Boolean).join(", ")}</span><em>{s.status.word}</em></span></button></li>)}</ul>
+        <span><span className="k-cut" dir="auto">{[s.owner || (s.noOwner ? "No owner" : ""), sort.key ? placeText(s) : s.floor ? `${placeWord(s.rack)} ${s.floor}` : ""].filter(Boolean).join(", ")}</span><em>{s.status.word}</em></span></button></li>)}</ul>
     </Fragment>)}
   </section>;
   return <section className="lab-table" ref={root} aria-label="Table of the servers" onKeyDown={onKeyDown}>
@@ -45,7 +46,7 @@ export default function TableView({ map, lab, thing, rows, sort, onSort, filtere
       {groups.map(g => <tbody key={g.key}>
         {g.title && <tr className="tb-g"><th scope="rowgroup" colSpan={4}>
           <button type="button" aria-expanded={!folded.has(g.key)} onClick={() => fold(g.key)}><Icon name="down" size={14}/><b>{g.title}</b>{many(g.rows.length, "server")}{g.problems > 0 && <span className="k-bad">{g.problems} to look at</span>}</button></th>
-          <td className="tb-n" title={g.missing ? `${many(g.missing, "server")} gave no reading` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - (can.operate ? 4 : 5)}/></tr>}
+          <td className="tb-n" title={g.missing ? `At least: ${many(g.missing, "server")} gave no reading, or only a part of it` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - (can.operate ? 4 : 5)}/></tr>}
         {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} onPick={() => pick(s)}/>)}
       </tbody>)}
     </table>
@@ -53,15 +54,15 @@ export default function TableView({ map, lab, thing, rows, sort, onSort, filtere
 }
 
 function Line({ server: s, selected, grouped, max, can, act, onPick }) {
-  const unit = s.units[0], port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone);
+  const unit = s.units[0], port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone), feeds = feedWords(s), where = placeText(s);
   return <tr data-row={s.key} data-tone={bad ? s.status.tone : undefined} aria-selected={selected} onClick={e => { if (!e.target.closest("[data-own]")) onPick(); }}>
     <th scope="row"><button type="button" data-focus="" onClick={e => { e.stopPropagation(); onPick(); }}><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name></button></th>
-    <td title={whyFound(s).text} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>
+    <td title={s.problem ? whyFound(s).text : s.status.detail} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>
     <td dir="auto" title={s.owner || undefined}>{s.owner || (s.noOwner && <span className="k-dim">No owner</span>)}</td>
-    <td title={placeText(s) || undefined}>{(grouped && s.floor ? `Floor ${s.floor}` : placeText(s)) || <span className="k-dim">Not on a rack</span>}</td>
-    <td className="tb-n"><span className="tb-bar">{s.power.watts > 0 && <i style={{ width: `${(s.power.watts / max) * 100}%` }}/>}</span><span className={s.power.state === "on" && s.power.watts != null ? undefined : "k-dim"}>{wattsText(s)}</span></td>
-    <td title={s.feeds.map(f => `${f.pduName} outlet ${f.n}`).join(", ")}>{s.feeds.length ? s.feeds.map(f => f.n).join(", ") : <span className="k-dim">–</span>}</td>
-    <td title={s.ports.map(p => `${p.kvmName} port ${p.n}`).join(", ")}>{consoleShort(s) || <span className="k-dim">–</span>}{port?.inUse && <span className="k-warn"> in use</span>}</td>
+    <td title={placeLong(s) || undefined}>{grouped && s.floor ? <>{where.slice(s.rack.length + 2).replace(/^./, c => c.toUpperCase())}{s.auto && <span className="k-dim">, auto</span>}</> : grouped ? <span className="k-dim">–</span> : where || <span className="k-dim">Not on a rack</span>}</td>
+    <td className="tb-n"><span className="tb-bar">{s.power.watts > 0 && <i style={{ width: `${(s.power.watts / max) * 100}%` }}/>}</span><span title={s.power.off ? wattsText(s) : undefined} className={s.power.off ? "k-warn" : s.power.state === "on" && s.power.watts != null ? undefined : "k-dim"}>{s.power.off ? `${s.power.off} of ${s.feeds.length} off` : wattsText(s)}</span></td>
+    <td className={feeds.away ? "k-warn" : undefined} title={s.feeds.map(f => `${f.pduName} outlet ${f.n}${f.away ? `, a PDU that does not serve ${s.rack || "its place"}` : ""}`).join("; ") || undefined}>{feeds.text || <span className="k-dim">–</span>}</td>
+    <td className={port?.inUse ? "k-warn" : undefined} title={s.ports.map(p => `${p.kvmName} port ${p.n}${p.inUse ? ", in use now" : ""}`).join("; ") || undefined}>{consoleShort(s) || <span className="k-dim">–</span>}{port?.inUse && <span className="tb-busy"> in use</span>}</td>
     <td title={s.switchPort || undefined}>{s.switchPort || <span className="k-dim">–</span>}</td>
     {can.operate && <td className="k-mono" title={s.address || undefined}>{s.address || <span className="k-dim">–</span>}</td>}
     <td dir="auto" title={s.units.map(u => u.name).join(", ") || undefined}>{unit ? <>{unit.name}{s.units.length > 1 && <span className="k-dim"> +{s.units.length - 1}</span>}</> : <span className="k-dim">–</span>}</td>

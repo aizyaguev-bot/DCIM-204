@@ -31,7 +31,7 @@ export function attentionReasons(target) {
   for (const kind of KINDS) {
     for (const link of links(target, kind)) {
       const reason = LINK_REASONS[kind][link.status];
-      if (reason) reasons.push(`${reason} (${link.device_name || link.device_id} · ${kind === "pdu" ? "outlet" : "port"} ${link.port})`);
+      if (reason) reasons.push(`${reason} (${link.device_name || link.device_id} ${kind === "pdu" ? "outlet" : "port"} ${link.port})`);
     }
   }
   return reasons;

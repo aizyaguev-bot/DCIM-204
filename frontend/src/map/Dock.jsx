@@ -1,11 +1,13 @@
 // The details band of the Lab page (dock.css): what is selected and everything that can be done with it, without leaving
-// the map. With nothing selected: what needs a look, or what the search found. On a phone it is a sheet right under the
-// grid of racks, so the racks stay in sight. It also holds the two dialogs that put a unit on a floor.
+// the map. With nothing selected: what needs a look, or what the search found. While a server is being moved: what to do
+// now. On a phone it is a sheet right under the grid of racks, so the racks stay in sight. It also holds the two dialogs
+// that put a unit on a floor.
 import { useLayoutEffect, useRef, useState } from "react";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, IconBtn } from "../ui/kit.jsx";
-import { freeText } from "./mapModel.js";
+import { Who } from "./dockParts.jsx";
+import { freeText, portsText } from "./mapModel.js";
 import DockList from "./DockList.jsx";
 import DockServer from "./DockServer.jsx";
 import { DockKvm, DockPdu } from "./DockDevice.jsx";
@@ -16,11 +18,12 @@ import "./dock.css";
 const NAMES = { server: "server", pdu: "PDU", kvm: "KVM", free: "free floor", shelf: "shelf", rack: "rack", missing: "selection" };
 
 export default function Dock(props) {
-  const { lab, thing, moving, phone, folded, placeName, onFold, onClose } = props;
+  const { map, lab, thing, moving, filling, phone, folded, q, placeName, onFold, onClose } = props;
   const { act, can, dialog, closeDialog } = lab;
   const root = useRef(null);
   const [labels, setLabels] = useState(null);      // the shelf labels asked for: { rack } | { rack, u }
-  const sheet = phone && !!thing.kind && !moving;
+  const asking = !!(moving || filling), finding = !!q.trim();
+  const sheet = phone && !!thing.kind && !asking;
 
   // The sheet starts right under the racks (or under the line, in the table), and the page behind it keeps its place.
   useLayoutEffect(() => {
@@ -38,30 +41,53 @@ export default function Dock(props) {
   }, [sheet]);
   useLayoutEffect(() => { if (sheet) root.current.scrollTop = 0; }, [sheet, thing.id]);
 
+  // The scan dialog lists its results itself, so its message (with the Undo) comes when it is closed, not over it.
+  const scanning = dialog?.type === "scan-unit" && can.operate, scanOpen = useRef(false), said = useRef(null);
+  scanOpen.current = scanning;
+  const sayScan = (text, tone, undo) => {
+    const message = [text, { tone: tone === "error" ? "error" : "ok", undo: undo || null }];
+    if (scanOpen.current && tone !== "error") said.current = message; else act.toast(...message);
+  };
+  const closeScan = () => { const last = said.current; said.current = null; closeDialog(); if (last) act.toast(...last); };
+
   const shared = { ...props, onLabels: setLabels };
   const device = thing.device, key = thing.id;
   const strip = (name, text = "") => <div className="d-strip"><h2><span className="k-cut" dir="auto">{name}</span></h2><p>{text}</p></div>;
   const body = () => {
+    if (asking) return finding ? <DockList {...shared}/> : <DockAsk {...shared}/>;
     switch (thing.kind) {
       case "server": return <DockServer key={key} {...shared} server={thing.server}/>;
       case "pdu": return folded ? strip(device.name, freeText(device)) : <DockPdu key={key} {...shared} device={device} n={thing.n}/>;
-      case "kvm": return folded ? strip(device.name, `${device.ports.length - device.free} of ${device.ports.length} ports used`) : <DockKvm key={key} {...shared} device={device} n={thing.n}/>;
+      case "kvm": return folded ? strip(device.name, portsText(device)) : <DockKvm key={key} {...shared} device={device} n={thing.n}/>;
       case "free": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), "Free") : <DockFree key={key} {...shared} floor={thing.floor}/>;
-      case "shelf": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), thing.floor.slot[0]?.name || "Free") : <DockShelf key={key} {...shared} floor={thing.floor}/>;
+      case "shelf": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), thing.floor.slot[0]?.name || (map.known.units ? "Free" : "The units are not read yet")) : <DockShelf key={key} {...shared} floor={thing.floor}/>;
       case "rack": return folded ? strip(thing.rack.name) : <DockRack key={key} {...shared} rack={thing.rack}/>;
       case "missing": return folded ? strip(thing.name, "Not found") : <DockMissing key={key} {...shared}/>;
       default: return <DockList {...shared}/>;
     }
   };
-  return <section ref={root} className="dock" data-dock={thing.kind || "list"} aria-label={thing.kind ? `Details of the ${NAMES[thing.kind]}` : "What needs a look"}>
+  return <section ref={root} className="dock" data-dock={asking ? "ask" : thing.kind || "list"} data-finding={finding ? "" : undefined} aria-label={asking ? "Moving a server" : thing.kind ? `Details of the ${NAMES[thing.kind]}` : "What needs a look"}>
     <div className="d-ctl">
-      <Btn size="xs" className="d-fold" icon={folded ? "up" : "down"} aria-expanded={!folded} onClick={onFold}>{folded ? "Unfold" : "Fold"}</Btn>
-      {thing.kind && <IconBtn size="sm" icon="close" label="Close the details" onClick={() => onClose()}/>}
+      {/* the second click of a double click on × must not fold the band that is left */}
+      <Btn size="xs" className="d-fold" icon={folded ? "up" : "down"} aria-expanded={!folded} onClick={e => { if (e.detail < 2) onFold(); }}>{folded ? "Unfold" : "Fold"}</Btn>
+      {thing.kind && !asking && <IconBtn size="sm" icon="close" label="Close the details" onClick={() => onClose()}/>}
     </div>
     {body()}
-    {dialog?.type === "scan-unit" && can.operate && <ScanUnitDialog target={dialog.target} floorChoices={dialog.floors || null} onClose={closeDialog} onItemsChanged={() => { act.reload(["inventory"]); }}
-      onToast={(text, tone, undo) => act.toast(text, { tone: tone === "error" ? "error" : "ok", undo: undo || null })}/>}
+    {scanning && <ScanUnitDialog target={dialog.target} floorChoices={dialog.floors || null} onClose={closeScan} onItemsChanged={() => { act.reload(["inventory"]); }} onToast={sayScan}/>}
     {dialog?.type === "add-unit" && can.operate && <AddUnitDialog rack={dialog.rack} u={dialog.u} onClose={closeDialog} onAdded={() => closeDialog()}/>}
     {labels && <ShelfLabels scope={labels} onClose={() => setLabels(null)}/>}
   </section>;
+}
+
+// A server is being moved, or one is being chosen for a free floor: the question stands where the button was pressed.
+function DockAsk({ lab, moving, filling, view, folded, placeName, onCancelMove }) {
+  const name = moving ? `Move ${moving.name}` : `Move a server to ${placeName(filling.rack, filling.n)}`;
+  const say = moving ? "Choose a free floor on the map, or a server to swap with. You can also type its name in the search."
+    : `Choose the server ${view === "table" ? "in the table" : "on the map"}, or type its name in the search.`;
+  const rail = <>
+    {moving && <Btn icon="table" data-action="move-list" onClick={() => { const key = moving.key; onCancelMove(); lab.act.openDialog("move", { key, mode: "move" }); }}>Choose from a list</Btn>}
+    <Btn data-action="cancel-move" onClick={onCancelMove}>Cancel</Btn>
+  </>;
+  return folded ? <div className="d-strip"><h2><span className="k-cut" dir="auto">{name}</span></h2><p role="status">{say}</p><div className="d-rail">{rail}</div></div>
+    : <Who name={name} rail={rail}><p role="status">{say}</p></Who>;
 }
