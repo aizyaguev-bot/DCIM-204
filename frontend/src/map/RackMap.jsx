@@ -67,6 +67,9 @@ function RackName({ name }) {
   return m ? <><span className="map-word">{m[1]}{m[2]}</span>{m[3]}</> : name;
 }
 
+// The names a screen reader says start with the words on the screen, in their order, so "click OPT11 412 W" works by voice.
+const said = (seen, ...more) => [seen.filter(Boolean).join(" "), ...more.filter(Boolean)].join(", ");
+
 const Field = ({ label, value }) => <span className="map-id"><span>{label}</span>{value && <code className="k-cut" title={value}>{value}</code>}</span>;
 
 const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, tabStop, operate, onFloor, onDrag, onAddUnit }) {
@@ -79,16 +82,18 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
   };
   const place = `${floor.rack}, floor ${floor.n}`;
   const name = s && <b className={cx("map-nm k-cut", s.name.length > LONG && "is-long")} dir="auto" title={s.name}>{s.name}</b>;
-  const watts = s && <span className="map-w" title={s.power.state === "unknown" ? "The PDU gave no reading for its outlet" : undefined}>{s.power.state === "unknown" ? "– W" : wattsText(s)}</span>;
+  const draw = s && (s.power.state === "unknown" ? "– W" : wattsText(s)), who = s && (s.owner || (s.noOwner ? "No owner" : ""));
+  const watts = s && <span className="map-w" title={s.power.state === "unknown" ? "The PDU gave no reading for its outlet" : undefined}>{draw}</span>;
   const long = s && s.name.length > LONG;
   return <div className={cx("map-floor", !s && "is-free", selected && "is-sel", hit && "is-hit", drop && "is-target", self && "is-self")} data-tone={tone} data-floor={floor.key} data-key={s?.key || undefined}
     onClick={e => { if (!e.target.closest("[data-own]")) onFloor(floor); }} {...dnd}>
     <button type="button" className="map-srv" data-focus="" tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
-      aria-label={s ? `${s.name}, ${place}, ${s.status.word}, ${s.owner || (s.noOwner ? "no owner" : "owner not read yet")}, ${wattsText(s)}${others ? `, shares the floor with ${floor.more.map(x => x.name).join(", ")}` : ""}` : `${place}, free`}
+      aria-label={s ? said([s.name, others > 0 && `+${others}`, !long && draw, who, bad ? s.status.word : long && draw], place, !bad && s.status.word, !who && "owner not read yet", s.power.state === "unknown" && "no power reading",
+        others > 0 && `shares the floor with ${floor.more.map(x => x.name).join(", ")}`) : said(["Free"], place)}
       draggable={!!(s && operate && onDrag)} onDragStart={s && onDrag ? e => { e.dataTransfer.setData("text/plain", s.name); e.dataTransfer.effectAllowed = "move"; onDrag(s.key); } : undefined} onDragEnd={s && onDrag ? () => onDrag(null) : undefined}>
       {s ? <>
         <span className="map-ln">{bad && <Mark kind={s.status.mark} size={13}/>}{name}{others > 0 && <span className="map-xtra">+{others}</span>}{!long && watts}</span>
-        <span className="map-ln">{s.owner ? <Name>{s.owner}</Name> : <span className="map-none">{s.noOwner ? "No owner" : ""}</span>}{bad ? <span className="map-st">{s.status.word}</span> : long ? watts : null}</span>
+        <span className="map-ln">{s.owner ? <Name>{s.owner}</Name> : <span className="map-none">{who}</span>}{bad ? <span className="map-st">{s.status.word}</span> : long ? watts : null}</span>
         <span className="map-tile" aria-hidden="true">{bad && <Mark kind={s.status.mark} size={11}/>}{tileName(s.name)}</span>
       </> : <><span className="map-ln"><span className="map-nm">Free</span></span><span className="map-tile" aria-hidden="true">Free</span></>}
     </button>
@@ -110,7 +115,7 @@ const Shelf = memo(function Shelf({ floor, selected, hit, tabStop, onFloor }) {
   const s = floor.server, unit = floor.slot[0], more = floor.slot.length - 1 + floor.more.length + (s && unit ? 1 : 0);
   const title = s?.name || unit?.name;
   return <button type="button" className={cx("map-shelf", title && "has", selected && "is-sel", hit && "is-hit")} data-focus="" data-floor={floor.key} data-type={!s && unit ? (unit.kind === "cooling" ? "cooling" : unit.type) : undefined} tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
-    aria-label={`Shelf ${floor.n}, ${title ? [title, unit?.pn && `P/N ${unit.pn}`, unit?.sn && `S/N ${unit.sn}`].filter(Boolean).join(", ") : "free"}${more > 0 ? `, and ${more} more` : ""}`} onClick={() => onFloor(floor)}>
+    aria-label={title ? said(["Shelf", floor.n, title, more > 0 && `+${more}`, unit && (unit.pn || unit.sn)], unit?.pn && unit.sn && `S/N ${unit.sn}`) : `Shelf ${floor.n}, free`} onClick={() => onFloor(floor)}>
     <i>{floor.n}</i>{title && <><span className="map-ln"><Name>{title}</Name>{more > 0 && <span className="map-xtra">+{more}</span>}</span><code className="k-cut">{unit ? unit.pn || unit.sn : ""}</code></>}
   </button>;
 });
@@ -136,7 +141,7 @@ const PduStrip = memo(function PduStrip({ pdu, map, hits, selected, at, lit, sof
   const trouble = deviceTrouble(pdu), known = pdu.unknown < pdu.outlets.length;      // no reading at all: how many are free is not known
   const pick = e => { const n = Number(e.target.closest?.("[data-o]")?.dataset.o) || null; onDevice({ kind: "dev", id: pdu.id, port: n }); };
   return <button type="button" className={cx("map-dev map-pdu", selected && "is-sel")} data-device={pdu.id} aria-pressed={selected} onClick={pick}
-    aria-label={`${pdu.name}, ${trouble ? `${trouble.word}, ` : ""}${kw(pdu.watts)}${pdu.partial && pdu.watts != null ? " at least" : ""}${known ? `, ${many(pdu.free, "free outlet")}` : ""}`}>
+    aria-label={said([pdu.name, trouble ? trouble.word : !say && `${kw(pdu.watts)}${pdu.partial && pdu.watts != null ? "+" : ""}`, say ? `outlet ${say}` : known && many(pdu.free, "free outlet")])}>
     <span className="map-cap"><b className="k-cut">{pdu.name}</b>{trouble ? <Trouble of={pdu} say={trouble}/> : !say && <span className="map-kw">{kw(pdu.watts)}{pdu.partial && pdu.watts != null ? "+" : ""}</span>}
       <span className={cx("map-free", say && "is-hot", say && soft && "is-soft")}>{say ? `outlet ${say}` : known ? `${pdu.free} free` : ""}</span></span>
     <span className="map-outs">{pdu.outlets.map(o => <i key={o.n} className={cx("map-o", own?.has(o.n) && (soft ? "is-peek" : "is-lit"), at === o.n && "is-at", hits && hits.has(o.serverKey) && "is-hit")} data-kind={o.kind === "free" ? undefined : o.kind} data-off={o.state === "off" ? "" : undefined}
@@ -150,9 +155,9 @@ const KvmStrip = memo(function KvmStrip({ kvm, map, hits, selected, at, lit, sof
   const trouble = deviceTrouble(kvm);
   const pick = e => { const n = Number(e.target.closest?.("[data-o]")?.dataset.o) || null; onDevice({ kind: "dev", id: kvm.id, port: n }); };
   const used = `${kvm.ports.length - kvm.free} of ${kvm.ports.length} used`;
-  return <button type="button" className={cx("map-dev map-kvm", selected && "is-sel")} data-device={kvm.id} aria-pressed={selected} onClick={pick} style={{ "--ports": Math.max(1, kvm.ports.length) }} aria-label={`${kvm.name}, ${trouble ? `${trouble.word}, ` : ""}${used}`}>
+  return <button type="button" className={cx("map-dev map-kvm", selected && "is-sel")} data-device={kvm.id} aria-pressed={selected} onClick={pick} style={{ "--ports": Math.max(1, kvm.ports.length) }} aria-label={said([kvm.name, trouble?.word, say ? `port ${say}` : used], say && used)}>
     <span className="map-cap"><b className="k-cut">{kvm.name}</b>{trouble && <Trouble of={kvm} say={trouble}/>}<span className={cx("map-free", say && "is-hot", say && soft && "is-soft")}>{say ? `port ${say}` : used}</span></span>
-    <span className="map-ports">{kvm.ports.map(p => <i key={p.n} className={cx("map-port", p.label && "is-used", p.inUse && "is-busy", own?.has(p.n) && (soft ? "is-peek" : "is-lit"), at === p.n && "is-at", hits && hits.has(p.serverKey) && "is-hit")} data-o={p.n} data-key={p.serverKey || undefined}
+    <span className="map-ports" aria-hidden="true">{kvm.ports.map(p => <i key={p.n} className={cx("map-port", p.label && "is-used", p.inUse && "is-busy", own?.has(p.n) && (soft ? "is-peek" : "is-lit"), at === p.n && "is-at", hits && hits.has(p.serverKey) && "is-hit")} data-o={p.n} data-key={p.serverKey || undefined}
       title={`Port ${p.n}: ${map.byKey.get(p.serverKey)?.name || p.label || "free"}${p.inUse ? ", IN USE" : ""}`}>{p.n}</i>)}</span>
   </button>;
 });

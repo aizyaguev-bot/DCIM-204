@@ -148,7 +148,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     setAddAt(free.key); select(floorTarget(free));
   };
 
-  if (!map.ready) return <main className="lab lab-wait" data-page-lab="">
+  if (!map.ready) return <main className="lab lab-wait" data-page-lab=""><h1 className="k-sr">Lab 204</h1>
     {errors.locations ? <div role="alert" className="k-note" data-tone="bad">The lab could not be read: {errors.locations} <Btn size="sm" onClick={() => lab.reload()}>Try again</Btn></div>
       : <p role="status">Reading the lab…</p>}
   </main>;
@@ -158,6 +158,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
   const missed = Object.keys(LISTS).filter(name => errors[name]);
   const shared = { map, lab, thing, hits, moving: mover, filling, peek, seat, phone };
   return <main className="lab" data-page-lab="" data-view={state.view} data-fold={folded && !phone ? "" : undefined} data-open={thing.kind && !moving && !filling ? "" : undefined} data-moving={moving || filling ? "" : undefined} data-note={missed.length ? "" : undefined}>
+    <h1 className="k-sr">Lab 204</h1>
     <StatusLine map={map} state={state} patch={next => { if (next.show && docked) clearSelection(); if (next.show) setQ(""); patch(next); }} mover={mover} filling={filling} onCancelMove={() => { setMoving(null); setFilling(null); }}
       lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}
       onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate))}/>

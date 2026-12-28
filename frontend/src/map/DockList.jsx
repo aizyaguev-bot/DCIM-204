@@ -26,7 +26,7 @@ export default function DockList({ map, lab, found, q, show, at, folded, placeNa
     </li>;
   };
   return <>
-    <section className="d-c d-list d-five"><h3 role="status">{title}</h3><ul className="d-rows">
+    <section className="d-c d-list d-five"><h3><span role="status">{title}</span></h3><ul className="d-rows">
       {devices.map(d => <li key={d.id} className="d-row" onClick={() => onSelect({ kind: "dev", id: d.id })}>
         <Mark kind={d.mark} size={13}/><button type="button" className="d-nm k-cut">{d.name}</button><span className={cx("d-why k-cut", d.tone === "bad" ? "k-bad" : "k-warn")} title={d.text}>{d.text}</span><span className="d-own">{d.servers > 0 && many(d.servers, "server")}</span><span className="d-pl"/><span/></li>)}
       {servers.map(row)}
