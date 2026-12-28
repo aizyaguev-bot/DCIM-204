@@ -178,7 +178,7 @@ example a VM host in a separate data center) needs no entry.
 
 ### 4.2 Find the outlets
 
-1. Open the **Power** tab and each PDU's page. Look at every outlet label for the devices in 4.1.
+1. Open the **Power** page and each PDU on it. Look at every outlet label for the devices in 4.1.
 2. In a signed-in browser, open `/api/devices` on the site. For each PDU it shows the device `id`, `name`,
    `rack` and the saved outlet `labels` (`{"<outlet>": "<label>"}`). The `id` is the safest way to name a
    PDU in the setting.

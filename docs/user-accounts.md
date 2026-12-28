@@ -49,7 +49,7 @@ protected by a database condition.
   account management. All role decisions are enforced on the server, including
   KVM GET console routes and WebSocket connection handshakes.
 
-Account preferences control the start tab, refresh interval (5/15/30/60 seconds),
+Account preferences control the start page, refresh interval (5/15/30/60 seconds),
 confirmation before individual power-off/cycle actions, and compact rack cards.
 Compact mode hides only empty shelves 05–08 and shows them again during editing.
 Changing UI refresh does not change the backend ping schedule. The standalone
@@ -70,7 +70,7 @@ and reject foreign browser origins. Login/register are rate-limited by username
 and client address. Changing a password revokes other sessions and rotates the
 current cookie and CSRF token.
 
-"Keep me signed in" is checked by default: such a session lasts
+"Keep me signed in" starts unticked; tick it to stay signed in. Such a session lasts
 `ACCOUNTS_REMEMBER_DAYS` (365) and renews itself while it is used, so a browser
 that is used stays signed in. Renewal is best effort: if the database cannot take
 the write, the request still succeeds and renewal is tried again later. Kept
@@ -89,7 +89,7 @@ over HTTPS and set `ACCOUNTS_SECURE_COOKIE=true` to close that gap.
 
 ### The lab display TV
 
-The entrance TV (`/?tab=display`, the header's "Lab display (TV)" link) only
+The entrance TV (`/?tab=display`, **Lab display** in the bar) only
 reads. Create a dedicated Viewer account for it (for example `lab-display`) and
 sign the TV in with "Keep me signed in" checked: it then stays signed in while the
 display runs. A Viewer cannot switch power, so the browser at the door cannot

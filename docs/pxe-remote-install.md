@@ -23,7 +23,7 @@ File references such as `runner.py:39` give the file and line. Short file names 
 
 ### Who can use it
 
-- The **Remote install** tab appears only when `PXE_ENABLED=true`, and only for Operator and Admin
+- The **Remote install** page (Equipment menu) appears only when `PXE_ENABLED=true`, and only for Operator and Admin
   accounts (`Header.jsx:9,18`, `App.jsx:384`). With user accounts on, every `/api/pxe/*` call needs
   the Operator role, and **Acknowledge** needs Admin (`accounts.py:82-83`).
 - The server must have a password configured: either user accounts are on, or the shared Lab Manager
@@ -125,7 +125,7 @@ startup (`config.py:66-68`), so restart it after any change.
 
 | Setting | Default | Meaning | Evidence |
 |---|---|---|---|
-| `PXE_ENABLED` | `false` | Master switch. When off, `/api/pxe/config` returns `{"enabled": false}`, every other `/api/pxe/*` endpoint returns 404, and the tab is hidden. | `config.py:41`, `routers/pxe.py:39-45,130-131` |
+| `PXE_ENABLED` | `false` | Master switch. When off, `/api/pxe/config` returns `{"enabled": false}`, every other `/api/pxe/*` endpoint returns 404, and the page is hidden. | `config.py:41`, `routers/pxe.py:39-45,130-131` |
 | `PXE_DRIVER` | `simulated` | `simulated` or `raritan`. Each job keeps the driver it was created with. | `config.py:42`, `runner.py:800` |
 | `PXE_OLD_REPO_HOST` | the old repository name from the install plan | The host replaced in `inst.repo` and `inst.ks`. It must start with a letter or digit and contain only letters, digits, `.` and `-`. | `config.py:43`, `rewrite.py:12,132-133` |
 | `PXE_NEW_REPO_HOST` | the new repository address from the install plan | The host written in its place. Only letters, digits, `.`, `:` and `-` are allowed, and it must differ from the old host. | `config.py:44`, `rewrite.py:13,134-137`, `screen.py:24` |
@@ -167,7 +167,7 @@ the owner approves different values.
 
 ### Real KVM (`PXE_DRIVER=raritan`)
 
-- The server opens the same Raritan HTML5 console that the Consoles tab uses. It runs in a headless
+- The server opens the same Raritan HTML5 console that the Consoles page uses. It runs in a headless
   Chromium browser driven by Playwright, and signs in on the server side with the KVM credentials
   stored in Lab Manager. Passwords never reach the browser (`raritan_driver.py:298-358`).
 - It reads the screen by OCR: the Tesseract program if it is installed, otherwise RapidOCR
@@ -239,7 +239,7 @@ password).
    - `"reboot_methods": ["kvm_cad", "manual", "pdu_cycle"]`, `"max_active_jobs": 1`, the `"timeouts"` from
      section 1, the list of `"scenarios"`, and `"default_scenario": "happy"`
 
-   (`routers/pxe.py:127-137`). Then open the **Remote install** tab. It shows "Simulation mode — jobs
+   (`routers/pxe.py:127-137`). Then open **Equipment › Remote install**. It shows "Simulation mode — jobs
    run against a simulated computer" (`RemoteInstallView.jsx:567`).
 
 **To turn it off:** set `PXE_ENABLED=false` (or remove the lines), then run `lab-service.py restart`

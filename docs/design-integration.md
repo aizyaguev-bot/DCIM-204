@@ -1,5 +1,7 @@
 # Design integration
 
+History: how the v3 design was brought in. The pages it names were replaced in v3.0.0; see [layout.md](layout.md).
+
 The Claude handoff supplied a standalone HTML prototype with simulated data and
 missing design-system assets. Its layout and colors have been recreated in the
 existing React application. No prototype runtime, hard-coded sign-in credentials,

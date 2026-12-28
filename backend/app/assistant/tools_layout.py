@@ -26,7 +26,7 @@ from .contracts import Source, ToolContext, ToolError, ToolResult, ToolSpec, age
 _DOCS = (
     "CHANGELOG.md", "docs/ping-monitoring.md", "docs/email-alerts.md",
     "docs/device-api-diagnostics.md", "docs/vm-runbook.md", "docs/user-accounts.md",
-    "docs/barcode-scanning.md", "docs/navigation-and-owners.md",
+    "docs/barcode-scanning.md", "docs/navigation-and-owners.md", "docs/layout.md",
 )
 _LAYOUT_PATHS = {
     "rack_overrides": "_RACK_OVERRIDES_FILE", "rack_slots": "_RACK_SLOTS_FILE",

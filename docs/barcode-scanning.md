@@ -1,6 +1,6 @@
 # Barcode scanning and shelf tracking
 
-Open **Scan & Track** in Lab Manager, or append `?tab=scan` to the site URL.
+Open **Equipment › Scan & Track** in Lab Manager, or append `?tab=scan` to the site URL.
 This page uses the existing DCIM rack equipment records, including their serial
 numbers. There is no separate scanner inventory to reconcile.
 

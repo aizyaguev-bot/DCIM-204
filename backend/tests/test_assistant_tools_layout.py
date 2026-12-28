@@ -675,7 +675,7 @@ SECRET_SETTINGS = (
 ALLOWED_DOCS = (
     "CHANGELOG.md", "docs/ping-monitoring.md", "docs/email-alerts.md",
     "docs/device-api-diagnostics.md", "docs/vm-runbook.md", "docs/user-accounts.md",
-    "docs/barcode-scanning.md", "docs/navigation-and-owners.md",
+    "docs/barcode-scanning.md", "docs/navigation-and-owners.md", "docs/layout.md",
 )
 
 
@@ -753,7 +753,7 @@ async def test_runtime_string_caps_apply_before_lookup_in_every_tool(lab):
 
 
 @pytest.mark.parametrize("limit,expected", [
-    (-99, 1), (0, 1), (1, 1), (3.8, 3), (999, 8),
+    (-99, 1), (0, 1), (1, 1), (3.8, 3), (999, len(ALLOWED_DOCS)),   # one match per document, fewer than the maximum of 10
     (True, 5), (False, 5), ("9", 5), (None, 5),
     (float("nan"), 5), (float("inf"), 5), (float("-inf"), 5),
 ])
