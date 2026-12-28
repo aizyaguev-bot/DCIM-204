@@ -2,6 +2,7 @@
 // the TV display, the assistant and the account. On a phone: the logo, the search and one menu with everything.
 import { useEffect, useId, useRef, useState } from "react";
 import { useAccounts } from "../accounts";
+import { TWIN_ENABLED } from "../twinLinks.js";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { otherModalOpen } from "../window/useWindowFocus.js";
 import { Btn, cx, Icon, IconBtn, Logo, MenuBtn } from "../ui/kit.jsx";
@@ -31,6 +32,7 @@ export default function TopBar({ page, section, go, goAdmin, remoteInstall = fal
     canAdmin && { id: "manage-users", label: "Manage users", icon: "users", href: "/?tab=admin&section=users", onSelect: () => goAdmin("users") }, "-",
     { id: "sign-out", label: "Sign out", icon: "signout", onSelect: () => logout().catch(e => act.toast?.(`Not signed out: ${e.message}`, { tone: "error" })) }];
   const everything = () => ["Lab 204", { id: "lab", label: "Lab", icon: "map", href: "/?tab=lab", checked: entry === "lab" || undefined, onSelect: () => go("lab") }, tool({ id: "power", label: "Power", icon: "bolt" }),
+    TWIN_ENABLED && tool({ id: "twin", label: "3D twin", icon: "box" }),
     canOperate && { id: "add-server", label: "Add server", icon: "plus", onSelect: () => act.openAddServer({}) }, "-", ...equipment(), "-", ...admin(), "-",
     { id: "display", label: "Lab display (TV)", icon: "tv", href: TV, newTab: true },
     assistant && { id: "assistant-panel", label: "Lab assistant", icon: "chat", onSelect: assistant.toggle }, ...(accounts && user ? ["-", ...account()] : [])];
@@ -45,6 +47,7 @@ export default function TopBar({ page, section, go, goAdmin, remoteInstall = fal
         {link("lab", "Lab")}
         <MenuBtn kind="quiet" className="sh-nav" items={equipment} aria-current={entry === "equipment" ? "page" : undefined}>Equipment</MenuBtn>
         {link("power", "Power")}
+        {TWIN_ENABLED && link("twin", "3D twin")}
         <MenuBtn kind="quiet" className="sh-nav" items={admin} aria-current={entry === "admin" ? "page" : undefined}>Admin</MenuBtn>
       </nav>
     </div>

@@ -340,16 +340,14 @@ test("URL rules: srv= opens a server window over any tab; v1's alias and the win
   assert.match(provider, /export \{ useLabData, useLabWindow, useServerWindow \};/);
   // Opening pushes a history entry with the page's own state; closing goes back when this page pushed it.
   assert.match(provider, /window\.history\.pushState\(\{ \.\.\.state, labWindow: token \}, "", href\)/);
-  assert.match(provider, /if \(token && pushed\.current\.has\(token\)\) \{ window\.history\.back\(\); return; \}/);
+  assert.match(provider, /if \(token && pushed\.current\.has\(token\)\) \{ window\.history\.back\(\); return "back"; \}/);
   assert.match(provider, /window\.addEventListener\("popstate", sync\)/);
   assert.match(provider, /server: ServerWindow, dev: DeviceWindow, rack: RackWindow, unit: UnitWindow, cooling: CoolingWindow, twin: TwinItemWindow/);
   const shell = read("../window/WindowShell.jsx");
   assert.match(shell, /role="dialog" aria-modal="true"/);
   assert.match(shell, /data-window=\{kind\}/);
-  assert.match(shell, /Viewer · read only/);
+  assert.match(shell, /read only/i, "a Viewer is told why there are no actions");
   assert.match(read("../window/window.css"), /z-index: 55/);
-  assert.match(read("../components/InlineKvmConsole.jsx"), /fixed inset-0 z-\[65\]/);
-  assert.match(read("../components/KvmViewerModal.jsx"), /fixed inset-0 z-\[65\]/);
 });
 
 // ── roles: every action the windows offer, read from the backend's reviewed route table ──

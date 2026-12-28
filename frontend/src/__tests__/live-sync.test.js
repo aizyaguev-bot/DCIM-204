@@ -148,6 +148,25 @@ test("free outlets: blank, default or placeholder labels on the rack's own and s
   assert.deepEqual(freeOutlets(pdus, "Rack-07"), []);
 });
 
+test("free outlets of a PDU whose outlet count is not filled in (0): its labels decide, the empty list says nothing about it", () => {
+  // Every PDU of the lab: port_count 0, 24 saved names, and GET /locations empty_ports.pdu lists none of its outlets.
+  const labels = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [i + 1, `Outlet ${i + 1}`]));
+  const lab = [{ id: "pdu5", kind: "pdu", name: "PDU-Rack-05", rack: "Rack-05", port_count: 0, labels: { ...labels, 1: "OPTN116", 15: "KVM Power", 23: "Optn108" } }];
+  assert.equal(freeOutlets(lab, "Rack-05", []).length, 21, "all but the two servers and KVM Power (QA 2026-12-28: none was offered)");
+  assert.deepEqual(freeOutlets(lab, "Rack-05", []).filter(o => [1, 15, 23].includes(o.outlet)), []);
+  // With a count, the list still wins inside it and the labels decide beyond it.
+  const counted = [{ ...lab[0], port_count: 4 }];
+  assert.deepEqual(freeOutlets(counted, "Rack-05", [{ device_id: "pdu5", port: "3" }]).map(o => o.outlet).slice(0, 4), [3, 5, 6, 7]);
+});
+
+test("free outlets read the PDU's own names and outlets while it answers", () => {
+  const pdu = { id: "p", kind: "pdu", name: "PDU", rack: "Rack-01", port_count: 0, labels: { 1: "OPT11" } };
+  const outlets = [{ number: 1, label: "OPT11" }, { number: 2, label: "Outlet 2" }, { number: 3, label: "OPT13" }, { number: 4, label: "" }];
+  assert.deepEqual(freeOutlets([pdu], "Rack-01", [], { p: { reachable: true, outlets } }).map(o => o.outlet), [2, 4], "a server named only on the PDU is not free");
+  assert.deepEqual(freeOutlets([pdu], "Rack-01", [], { p: { reachable: false, outlets } }), [], "an old reading of a PDU that does not answer offers nothing");
+  assert.deepEqual(freeOutlets([pdu], "Rack-01", [], { p: { requestFailed: true, outlets: [] } }), []);
+});
+
 test("floorOutlet: the outlet labelled free for that floor when the PDU says so, else null (the dialog asks)", () => {
   const free01 = freeOutlets(pdus, "Rack-01");
   assert.equal(floorOutlet(free01, 4)?.outlet, 4, "an 'empty' outlet with the floor's number");

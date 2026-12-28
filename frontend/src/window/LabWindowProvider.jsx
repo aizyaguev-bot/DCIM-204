@@ -46,7 +46,7 @@ const ALL = Object.keys(STORES);
 const SERVERS_ONLY = ["locations"];
 const SHELVES_ONLY = ["locations", "shelves"];
 const LIVE_DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"];
-const TOAST_MS = 15000;
+const TOAST_MS = 15000, NOTE_MS = 7000;      // with an Undo or an error; a plain confirmation
 
 // The window an address and its history entry name: an old PDU / KVM detail entry ({ view: { kind: "pdu", id } }),
 // else ?srv= / ?open=.
@@ -255,9 +255,10 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const [toasts, setToasts] = useState([]);
   const toastSeq = useRef(0);
   const dismissToast = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), []);
-  const toast = useCallback((text, { undo = null, tone = "ok", timeout = TOAST_MS } = {}) => {
+  // A plain confirmation makes room for the next message; one with an Undo or an error stays until its time is over.
+  const toast = useCallback((text, { undo = null, tone = "ok", timeout = undo || tone === "error" ? TOAST_MS : NOTE_MS } = {}) => {
     const id = ++toastSeq.current;
-    setToasts(list => [...list.slice(-2), { id, text, undo, tone }]);
+    setToasts(list => [...list.filter(t => t.undo || t.tone === "error").slice(-2), { id, text, undo, tone }]);
     if (timeout) setTimeout(() => dismissToast(id), timeout);
     return id;
   }, [dismissToast]);

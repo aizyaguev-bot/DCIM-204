@@ -58,20 +58,26 @@ export const isFreeOutletLabel = label => { const text = String(label ?? "").tri
 export const rackPdus = (pdus, rack) => (pdus || []).filter(p => p && p.kind !== "rack" && (p.rack === rack ||
   String(p.notes || "").split(",").map(s => s.trim()).includes(`shared:${rack}`)));
 
-// The free outlets of a rack's PDUs, each { pduId, pduName, outlet, label }: outlets 1..port_count (or the highest
-// labelled one) whose label is blank, a default name or a placeholder ("empty"). empty: the server's list of empty
-// ports (GET /api/devices/locations empty_ports.pdu) when known; an outlet missing from it names a server there.
-export function freeOutlets(pdus, rack, empty = null) {
+// The free outlets of a rack's PDUs, each { pduId, pduName, outlet, label }: the outlets a PDU has (its outlet count, its
+// saved labels and, with statuses, those a PDU that answers reports now) whose label is blank, a default name or a
+// placeholder ("empty"). A label is what the pages show: the reading's, else the saved one.
+// empty: the server's list of empty ports (GET /api/devices/locations empty_ports.pdu) when known; an outlet missing from
+// it names a server there. That list only covers a PDU's outlet count, so an outlet beyond it (every outlet of a PDU
+// whose count is not filled in: 0) goes by its label alone, as addOutlets (server/addServerModel.js) does.
+export function freeOutlets(pdus, rack, empty = null, statuses = null) {
   const open = Array.isArray(empty) ? new Set(empty.map(p => `${p.device_id}:${Number(p.port)}`)) : null;
   const out = [];
   for (const pdu of rackPdus(pdus, rack)) {
     const labels = pdu.labels && typeof pdu.labels === "object" ? pdu.labels : {};
-    const numbered = Object.keys(labels).map(Number).filter(n => Number.isInteger(n) && n > 0);
-    const count = Math.min(Math.max(Number(pdu.port_count) || 0, ...numbered, 0), 96);
+    const status = statuses?.[pdu.id];
+    const live = new Map((status?.reachable && Array.isArray(status.outlets) ? status.outlets : []).map(o => [Number(o?.number), o]));
+    const numbered = [...Object.keys(labels).map(Number), ...live.keys()].filter(n => Number.isInteger(n) && n > 0);
+    const listed = Number(pdu.port_count) || 0;
+    const count = Math.min(Math.max(listed, ...numbered, 0), 96);
     for (let outlet = 1; outlet <= count; outlet++) {
-      const label = String(labels[String(outlet)] ?? "").trim();
+      const label = String((live.has(outlet) ? live.get(outlet).label : labels[String(outlet)]) ?? "").trim();
       if (!isFreeOutletLabel(label)) continue;
-      if (open && !open.has(`${pdu.id}:${outlet}`)) continue;
+      if (open && outlet <= listed && !open.has(`${pdu.id}:${outlet}`)) continue;
       out.push({ pduId: pdu.id, pduName: pdu.name || pdu.id, outlet, label });
     }
   }

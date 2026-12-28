@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { addKvmPorts, addOutlets, defaultKvm, defaultOutlet, nameProblem } from "../server/addServerModel.js";
 import { saveNewServer } from "../server/addServerSave.js";
 import { useSearch } from "../shell/searchContext.js";
+import { rackRef, TWIN_ENABLED } from "../twinLinks.js";
 import { unitTypeText } from "../units/unitModel.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
 import { Column, Links, Lk, useCopyLink, Who } from "./dockParts.jsx";
@@ -20,7 +21,10 @@ export function DockFree({ floor, map, lab, focusForm, onSelect, onSeat, onFill,
   const nameRef = useRef(null);
   const outlets = useMemo(() => addOutlets(data.devices, data.pduStatuses, floor.rack, data.locations?.empty_ports?.pdu), [data.devices, data.pduStatuses, data.locations, floor.rack]);
   const ports = useMemo(() => addKvmPorts(data.devices, floor.rack, data.locations?.empty_ports?.kvm), [data.devices, data.locations, floor.rack]);
-  const outletId = outletChoice && outlets.some(o => o.value === outletChoice) ? outletChoice : defaultOutlet(outlets, floor.n);
+  // What an outlet without a server's name does now, as the map draws it: one that draws power is in use by something.
+  const kindOf = o => map.pduById.get(o.pduId)?.outlets.find(x => x.n === o.outlet)?.kind || "free";
+  const unused = outlets.filter(o => kindOf(o) === "free");
+  const outletId = outletChoice && outlets.some(o => o.value === outletChoice) ? outletChoice : defaultOutlet(unused.length ? unused : outlets, floor.n);
   const portId = portChoice != null && (portChoice === "" || ports.some(p => p.value === portChoice)) ? portChoice : defaultKvm(ports, floor.n);
   const outlet = outlets.find(o => o.value === outletId) || null, port = ports.find(p => p.value === portId) || null;
   useEffect(() => { onSeat({ outlet: outlet ? { pduId: outlet.pduId, n: outlet.outlet } : null, port: port ? { kvmId: port.kvmId, n: Number(port.port) } : null }); }, [outletId, portId]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -58,11 +62,15 @@ export function DockFree({ floor, map, lab, focusForm, onSelect, onSeat, onFill,
     {blocked && can.operate && <p className="k-warn">{blocked}</p>}
   </Who>;
   if (!can.operate) return who(<MenuBtn icon="more" square label="More" items={more}/>);
-  const chips = (list, chosen, pick, device, number) => {
+  const SAYS = { anon: "draws power without a name", unknown: "no reading", named: "named" };
+  const chips = (list, chosen, pick, device, number, kind = () => "") => {
     const groups = [...new Set(list.map(device))];
-    return groups.map(name => <div key={name}>{groups.length > 1 && <p className="k-dim">{name}</p>}<div className="d-chips">{list.filter(x => device(x) === name).map(x => <button key={x.value} type="button" aria-pressed={chosen === x.value} disabled={state.busy}
-      title={x.label || undefined} aria-label={`${name} ${number(x)}`} onClick={() => pick(x.value)}>{number(x)}</button>)}</div></div>);
+    return groups.map(name => <div key={name}>{groups.length > 1 && <p className="k-dim">{name}</p>}<div className="d-chips">{list.filter(x => device(x) === name).map(x => {
+      const says = [x.label, SAYS[kind(x)]].filter(Boolean).join(", ");
+      return <button key={x.value} type="button" data-kind={kind(x) || undefined} aria-pressed={chosen === x.value} disabled={state.busy} title={says || undefined} aria-label={`${name} ${number(x)}${SAYS[kind(x)] ? `, ${SAYS[kind(x)]}` : ""}`} onClick={() => pick(x.value)}>{number(x)}</button>;
+    })}</div></div>);
   };
+  const loads = outlets.filter(o => kindOf(o) === "anon").length;
   const enter = e => { if (e.key === "Enter") { e.preventDefault(); save(); } };
   return <>
     {who(<>
@@ -82,7 +90,8 @@ export function DockFree({ floor, map, lab, focusForm, onSelect, onSeat, onFill,
         <option value="">No owner</option>{(data.engineers || []).filter(e => e.active).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
       </select>
     </Column>
-    <Column title={outlets.length ? `Free outlets${new Set(outlets.map(o => o.pduId)).size === 1 ? ` on ${outlets[0].pduName}` : ""}` : "No free outlet"} className="d-two d-free">{chips(outlets, outletId, setOutlet, o => o.pduName, o => o.outlet)}</Column>
+    <Column title={outlets.length ? `Free outlets${new Set(outlets.map(o => o.pduId)).size === 1 ? ` on ${outlets[0].pduName}` : ""}` : "No free outlet"} className="d-two d-free">{chips([...outlets].sort((a, b) => a.pduName.localeCompare(b.pduName, undefined, { numeric: true }) || a.outlet - b.outlet), outletId, setOutlet, o => o.pduName, o => o.outlet, kindOf)}
+      {loads > 0 && <p className="k-dim d-hint">{kindOf(outlet || {}) === "anon" ? `Outlet ${outlet.outlet} draws power now` : `A ring: draws power without a name`}</p>}</Column>
     <Column title={ports.length ? `Console port${new Set(ports.map(p => p.kvmId)).size === 1 ? `, ${ports[0].kvmName}` : ""}` : "No free console port"} className="d-free">{chips(ports, portId, v => setPort(portId === v ? "" : v), p => p.kvmName, p => p.port)}</Column>
   </>;
 }
@@ -132,6 +141,7 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onLabels, placeN
   const more = () => [
     { id: "details", label: "All details", icon: "racks", onSelect: () => lab.open({ kind: "rack", id: rack.name, sec: "full" }) },
     { id: "equipment", label: "Its equipment as a list", icon: "table", onSelect: () => act.goTo("inventory", { params: { q: rack.name } }) },
+    TWIN_ENABLED && !storage && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d(rackRef(rack.name)) },   // the storage has no place in the 3D
   ];
   return <>
     <Who name={rack.name} rail={<>
@@ -148,7 +158,7 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onLabels, placeN
     </Who>
     <section className="d-c d-list d-three"><h3>{storage ? "On the shelves" : "Floors"}</h3><div className="d-rows">{used.map(f => {
       const s = f.server, unit = f.slot[0];
-      return <button key={f.key} type="button" className="d-row d-place" onClick={() => onSelect(targetOf(f))}><span className="k-dim">{f.n}</span><b className="k-cut" dir="auto">{s?.name || unit?.name || "Free"}</b><span className="k-cut" dir="auto">{s ? s.owner || "No owner" : unit?.pn || ""}</span><span>{s ? wattsText(s) : ""}</span></button>;
+      return <button key={f.key} type="button" className="d-row d-place" onClick={() => onSelect(targetOf(f))}><span className="k-dim">{f.n}</span><b className="k-cut" dir="auto">{s?.name || unit?.name || "Free"}</b><span className="k-cut" dir="auto">{s ? s.owner || (s.noOwner ? "No owner" : "") : unit?.pn || ""}</span><span>{s ? wattsText(s) : ""}</span></button>;
     })}</div></section>
     {rack.other.length > 0 && <section className="d-c d-list d-three"><h3>Saved outside its {storage ? "shelves" : "floors"}</h3><div className="d-rows">{rack.other.map(o => <button key={`${o.kind}:${o.id}`} type="button" className="d-row d-place" onClick={() => (o.kind === "server" ? onSelect({ kind: "server", id: o.id }) : act.open({ kind: o.kind, id: o.id }))}>
       <span className="k-dim">{o.at || "–"}</span><b className="k-cut" dir="auto">{o.name}</b><span className="k-cut">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : unitTypeText(o.type)}</span><span>{o.at ? `U ${o.at}` : "Rack level"}</span></button>)}</div></section>}

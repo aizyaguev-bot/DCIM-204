@@ -996,10 +996,10 @@ test("no usable key at all, the Admin's key source and a fresh start for another
 test("App: ?tab=ssh is a page, Admin -> SSH is Operator+ and ?tab=admin&section=ssh opens it", async () => {
   const { readFileSync } = await import("node:fs");
   const app = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
-  const sections = app.match(/const ADMIN_SECTIONS = (\[[^\]]+\]);/)?.[1];
+  const { ADMIN_SECTIONS, adminPages, pageOfTab } = await import("../shell/nav.js");
   const helper = app.match(/function linkedAdminSection\(search\) \{[\s\S]*?\r?\n\}/)?.[0];
-  assert.ok(sections && helper, "App has the Admin section deep link");
-  const linked = new Function(`const ADMIN_SECTIONS = ${sections}; ${helper}; return linkedAdminSection;`)();
+  assert.ok(helper, "App has the Admin section deep link");
+  const linked = new Function("ADMIN_SECTIONS", `${helper}; return linkedAdminSection;`)(ADMIN_SECTIONS);
   assert.equal(linked("?tab=admin&section=ssh"), "ssh");
   assert.equal(linked("?tab=admin&section=assistant"), "assistant");
   // No section or an unknown one: "" (the first section the account can see; one place, R1).
@@ -1007,16 +1007,18 @@ test("App: ?tab=ssh is a page, Admin -> SSH is Operator+ and ?tab=admin&section=
   assert.equal(linked("?tab=admin"), "");
   assert.match(app, /useState\(\(\) => \(\{[^}]+\}\)\[new URLSearchParams\(location\.search\)\.get\("tab"\)\] \|\| linkedAdminSection\(location\.search\)\)/);
   assert.match(app, /setAdminSection\(event\.state\?\.adminSection \|\| section \|\| linkedAdminSection\(location\.search\)\)/);
-  assert.match(app, /"changelog", "account", "ssh"\]\.includes\(tab\)/);
-  assert.match(app, /\.\.\.\(canOperate\?\[\["ssh","SSH"\]\]:\[\]\)/);
+  assert.equal(pageOfTab("ssh"), "ssh");
+  const listed = who => adminPages(who).some(page => page.id === "ssh" && page.label === "SSH");
+  assert.deepEqual([listed({ canOperate: true, canAdmin: true }), listed({ canOperate: true }), listed({})], [true, true, false], "Operator and up");
   assert.match(app, /adminPage === "ssh" && <SshAdmin \/>/);
   // navigate() never carries the terminal's server id or a section into another page.
   const navigate = app.slice(app.indexOf("  function navigate("), app.indexOf("  function navigateAdmin("));
   assert.match(navigate, /if \(tab !== "ssh"\) url\.searchParams\.delete\("server"\);/);
-  assert.match(navigate, /url\.searchParams\.delete\("section"\);/);
-  // The terminal page has no assistant panel or footer over it.
+  assert.match(navigate, /for \(const name of \["rack", "select", "section", [^\n]*url\.searchParams\.delete\(name\);/);
+  // The terminal page has no assistant over it, and its text never reaches the assistant.
   assert.match(app, /\{!sshPage && (?:assistantShown && )?<AssistantPanel /);
-  assert.match(app, /\{!sshPage && <footer /);
+  assert.match(app, /assistant=\{assistantShown && !sshPage \? /);
+  assert.doesNotMatch(app, /<footer /);
 });
 
 test("Racks: an SSH button sits next to KVM in the rack diagram, the rack table and the phone list, through the Racks v4 SSH slot", async () => {

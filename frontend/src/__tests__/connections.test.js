@@ -2,13 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { api } from "../api/client.js";
+import { ADMIN_SECTIONS, labAddress, pageOfTab } from "../shell/nav.js";
+import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 
 // Run the view's exported pure helpers without a JSX loader or browser globals.
 const source = readFileSync(new URL("../pages/ConnectionsView.jsx", import.meta.url), "utf8");
 const helpers = source.slice(source.indexOf("export function connectionRacks"), source.indexOf("\nfunction ConnectionList"));
 const { connectionRacks, filterConnections, connectionsLoader } = await import(`data:text/javascript;base64,${Buffer.from(helpers).toString("base64")}`);
 const appSource = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
-const navigationSource = appSource.slice(appSource.indexOf("  function navigate("), appSource.indexOf("  function openDetail("));
+const navigationSource = appSource.slice(appSource.indexOf("  function navigate("), appSource.indexOf("  // PDU and KVM details are"));
 const popSource = appSource.slice(appSource.indexOf("    const onPop ="), appSource.indexOf('    window.addEventListener("popstate"'));
 
 function navigationHarness(adminSection = "devices") {
@@ -19,10 +21,11 @@ function navigationHarness(adminSection = "devices") {
     pushState(value, title, url) { this.state = value; window.location.href = String(url); window.location.search = new URL(url).search; },
     replaceState(value) { this.state = value; },
   };
-  const setters = ["view", "mainTab", "editMode", "adminSection"].map(key => value => { state[key] = value; });
-  const mainTabRef = { get current() { return state.mainTab; } };
-  const actions = () => new Function("window", "history", "setView", "setMainTab", "setEditMode", "setAdminSection", "adminSection", `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection);
-  const pop = new Function("location", "setView", "setMainTab", "setEditMode", "setAdminSection", "mainTabRef", `${popSource}; return onPop;`)(window.location, ...setters, mainTabRef);
+  const setters = ["view", "mainTab", "adminSection"].map(key => value => { state[key] = value; });
+  const actions = () => new Function("window", "history", "setView", "setMainTab", "setAdminSection", "adminSection", "leavePage", "WINDOW_DROP_PARAMS", "PAGE_DROP_PARAMS", "windowSearch",
+    `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection, () => {}, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch);
+  const pop = new Function("location", "setView", "setMainTab", "setAdminSection", "leaveRetiredPage", "pageOfTab", "TWIN_ENABLED", "linkedAdminSection", "twinRefToReplay", "twinRefRef", "showInTwin",
+    `${popSource}; return onPop;`)(window.location, ...setters, () => {}, pageOfTab, false, () => "", () => null, { current: null }, () => {});
   return { state, window, history, actions, pop };
 }
 
@@ -98,9 +101,9 @@ test("filtering preserves backend natural order and does not alter source rows",
 
 // One place (R1): Admin › Connections, Locations and PDU–KVM mapping are the Manage tab now (?tab=connections, ?tab=locations
 // and ?tab=sync land there, app-shell.test.js). The Admin sub-tabs left keep their place in the history.
-test("Back from SSH restores the Admin section after Dashboard and Admin navigation", () => {
+test("Back from SSH restores the Admin section after another page and Admin navigation", () => {
   const app = navigationHarness("ssh");
-  app.actions().navigate("dashboard");
+  app.actions().navigate("power");
   app.actions().navigate("admin");
   const adminEntry = app.history.state;
   assert.equal(app.state.adminSection, "ssh");
@@ -116,9 +119,12 @@ test("Back from SSH restores the Admin section after Dashboard and Admin navigat
 
 test("Manage users records Users so Back from SSH restores the users page", () => {
   const app = navigationHarness("ssh");
-  const callback = appSource.match(/onUsers=\{\(\) => ([^}]+)\}/)?.[1];
-  assert.ok(callback, "Header exposes its Manage users callback");
-  new Function("navigateAdmin", callback)(app.actions().navigateAdmin);
+  // The account menu's Manage users (Admins only) goes through App's navigateAdmin (goAdmin).
+  const bar = readFileSync(new URL("../shell/TopBar.jsx", import.meta.url), "utf8");
+  const callback = bar.match(/canAdmin && \{ id: "manage-users", label: "Manage users"[^\n]*onSelect: \(\) => ([^}]+) \}/)?.[1];
+  assert.ok(callback, "the account menu has Manage users");
+  assert.match(appSource, /goAdmin=\{navigateAdmin\}/);
+  new Function("goAdmin", callback)(app.actions().navigateAdmin);
   const usersEntry = app.history.state;
   assert.equal(app.state.adminSection, "users");
   assert.equal(usersEntry.adminSection, "users");
@@ -128,9 +134,8 @@ test("Manage users records Users so Back from SSH restores the users page", () =
   assert.equal(app.state.mainTab, "admin");
 });
 
-test("Connections, Locations and PDU–KVM mapping are no Admin sections any more (Manage replaced them)", () => {
-  const sections = appSource.match(/const ADMIN_SECTIONS = (\[[^\]]+\]);/)?.[1];
-  assert.deepEqual(JSON.parse(sections), ["users", "engineers", "ssh", "assistant", "help"]);
+test("Connections, Locations and PDU–KVM mapping are no Admin sections any more (Equipment replaced them)", () => {
+  assert.deepEqual(ADMIN_SECTIONS, ["users", "engineers", "ssh", "assistant", "help"]);
   for (const gone of ['"connections"', '"locations"', '"mapping"', '"sync"']) {
     assert.ok(!navigationSource.includes(gone), `navigate() and navigateAdmin() know nothing about ${gone}`);
     assert.ok(!popSource.includes(gone), `onPop knows nothing about ${gone}`);
@@ -313,19 +318,20 @@ test("Connections polls on the account refresh interval and isolates Hebrew text
   assert.doesNotMatch(view, /setData\(null\);\s*\n?\s*if \(e\.status === 403\)/, "a failed refresh no longer drops the rows");
 });
 
-test("Racks: ?rack= opens a rack; Back between a rack and all racks keeps Edit mode, other Back leaves it", () => {
+test("an old Racks link opens its rack on the Lab page; Back between the lab and a rack stays on it, and a filter stays too", () => {
   const h = navigationHarness();
   const { navigate } = h.actions();
-  navigate("racks", "Rack-04");
-  assert.equal(h.state.mainTab, "racks");
-  assert.match(h.window.location.search, /[?&]rack=Rack-04/);
-  // The open rack itself is App's rackParam (selectRack / onHistory, covered in app-shell.test.js).
-  h.state.editMode = true;
-  h.window.location.search = "?tab=racks";
-  h.pop({ state: { tab: "racks", view: { kind: "dashboard" }, adminSection: "devices" } });   // as selectRack pushes it
-  assert.equal(h.state.mainTab, "racks");
-  assert.equal(h.state.editMode, true, "closing the rack with Back stays in Edit mode");
-  h.window.location.search = "?tab=dashboard";
-  h.pop({ state: { tab: "dashboard", view: { kind: "dashboard" }, adminSection: "devices" } });
-  assert.equal(h.state.editMode, false, "leaving Racks with Back leaves Edit mode");
+  assert.equal(labAddress("?tab=racks&rack=Rack-04"), "?tab=lab&open=rack:Rack-04");
+  navigate("lab", { target: { kind: "rack", id: "Rack-04" }, params: { show: "down" } });
+  assert.equal(h.state.mainTab, "lab");
+  assert.equal(h.window.location.search, "?tab=lab&show=down&open=rack:Rack-04");
+  h.window.location.search = "?tab=lab&show=down";
+  h.pop({ state: { tab: "lab", view: { kind: "dashboard" }, adminSection: "devices" } });
+  assert.equal(h.state.mainTab, "lab", "closing the rack with Back stays on the Lab page");
+  h.window.location.search = "?tab=racks&rack=Rack-02";
+  h.pop({ state: { tab: "racks", view: { kind: "dashboard" }, adminSection: "devices" } });
+  assert.equal(h.state.mainTab, "lab", "an entry written before the redesign");
+  h.window.location.search = "?tab=power";
+  h.pop({ state: { tab: "power", view: { kind: "dashboard" }, adminSection: "devices" } });
+  assert.equal(h.state.mainTab, "power");
 });

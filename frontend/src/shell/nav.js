@@ -71,9 +71,8 @@ export function adminPages({ canOperate = false, canAdmin = false, accounts = fa
 
 // Which entry of the bar is the current one.
 export function barEntry(page) {
-  if (page === "lab" || page === "twin") return "lab";
+  if (["lab", "power", "twin"].includes(page)) return page;
   if (["inventory", "consoles", "pxe", "scan", "monitoring"].includes(page)) return "equipment";
-  if (page === "power") return "power";
   return ["admin", "changelog"].includes(page) ? "admin" : "";
 }
 

@@ -95,7 +95,7 @@ export function Menu({ anchor, items, label, onClose }) {
     return () => { window.removeEventListener("keydown", onKey, true); document.removeEventListener("pointerdown", onDown, true); };
   }, [anchor]);
   const shown = items.filter(Boolean);
-  return createPortal(<div ref={ref} className="k-pop" role="menu" aria-label={label} tabIndex={-1} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
+  return createPortal(<div ref={ref} className="k-pop" role="menu" aria-label={label} tabIndex={-1} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, opacity: 0 }}>
     {shown.map((item, i) => {
       if (item === "-") return <hr key={i}/>;
       if (typeof item === "string") return <p key={i} dir="auto">{item}</p>;

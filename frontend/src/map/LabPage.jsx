@@ -10,6 +10,8 @@ import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn } from "../ui/kit.jsx";
 import { buildMap, findInMap } from "./mapModel.js";
 import { labSearch, parseLabState } from "./mapState.js";
+import { csvTable, sortRows } from "./tableModel.js";
+import { saveText } from "../ui/saveText.js";
 import { floorTarget, selectedThing, stepFloor, targetOf } from "./selection.js";
 import StatusLine from "./StatusLine.jsx";
 import RackMap from "./RackMap.jsx";
@@ -17,17 +19,20 @@ import TableView from "./TableView.jsx";
 import Dock from "./Dock.jsx";
 import "./map.css";
 
+// What the page reads beside the devices, as a person calls it: for the note when one of them could not be read.
+const LISTS = { monitoring: "ping monitors", owners: "owners", rackItems: "units", switches: "switch ports", chillers: "cooling units", shelves: "storage shelves" };
 const placeName = (rack, n) => `${rack}, ${placeWord(rack)} ${n}`;
 const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]");
 
 export default function LabPage({ lastUpdated = null, onRefresh = null, remoteInstall = false }) {
   const lab = useLabData("all");
   const { data, can, act, current, docked, errors, open, close } = lab;
-  const phone = useMediaQuery("(max-width: 1000px)");
+  const phone = useMediaQuery("(max-width: 1180px)");       // tiles and a sheet: phones and tablets (map.css)
   const map = useMemo(() => buildMap(data, { operate: can.operate }), [data, can.operate]);
 
   // ── how the page is looked at: kept in the address ──
   const [state, setState] = useState(() => parseLabState(window.location.search));
+  const [sort, setSort] = useState({ key: "", dir: 1 });      // the table's order; "": the lab's own
   const [folded, setFolded] = useStoredState("lab.dock.folded", false);
   const [at, setAt] = useState(0);                  // the result the keyboard is on
   const { q: text, setQ } = useSearch();
@@ -148,12 +153,17 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
       : <p role="status">Reading the lab…</p>}
   </main>;
 
+  const rows = found ? found.servers : map.servers;
   const hits = found ? new Set([...found.servers.map(s => s.key), ...found.floors.map(f => f.floor.key)]) : null;
+  const missed = Object.keys(LISTS).filter(name => errors[name]);
   const shared = { map, lab, thing, hits, moving: mover, filling, peek, seat, phone };
-  return <main className="lab" data-page-lab="" data-view={state.view} data-fold={folded && !phone ? "" : undefined} data-open={thing.kind && !moving && !filling ? "" : undefined}>
+  return <main className="lab" data-page-lab="" data-view={state.view} data-fold={folded && !phone ? "" : undefined} data-open={thing.kind && !moving && !filling ? "" : undefined} data-moving={moving || filling ? "" : undefined} data-note={missed.length ? "" : undefined}>
     <StatusLine map={map} state={state} patch={next => { if (next.show && docked) clearSelection(); if (next.show) setQ(""); patch(next); }} mover={mover} filling={filling} onCancelMove={() => { setMoving(null); setFilling(null); }}
-      lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}/>
-    {state.view === "table" ? <TableView {...shared} rows={found ? found.servers : map.servers} filtered={!!found} onSelect={choose}/>
+      lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}
+      onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate))}/>
+    {missed.length > 0 && <div role="alert" className="k-note lab-note" data-tone="warn"><p>Could not be read: {missed.map(name => LISTS[name]).join(", ")} ({errors[missed[0]]}). What is shown of them may be old or missing.</p>
+      <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
+    {state.view === "table" ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
       : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onPeek={setPeek} onDragServer={can.operate ? setMoving : null}/>}
     <Dock {...shared} found={found} q={text} show={state.show} at={at} folded={folded && !phone} remoteInstall={remoteInstall} focusForm={!!addAt && thing.floor?.key === addAt} onFold={() => setFolded(f => !f)} onClose={close} onSelect={choose}
       onMove={startMove} onFill={floor => { setMoving(null); setFilling(floor); }} onSeat={setSeat} placeName={placeName} isStorage={isStorageRack}/>

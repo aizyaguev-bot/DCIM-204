@@ -1,0 +1,346 @@
+// node --test src/__tests__/lab-map.test.js
+// The Lab page's own logic: the picture of the lab (map/mapModel.js), what is selected (map/selection.js), the page's
+// part of the address (map/mapState.js) and the table view (map/tableModel.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { bandCells, buildMap, devicesNeedLook, deviceTrouble, FILTERS, findInMap, floorKey, freeText, kw, needLookText, parseFloorKey, pduFigures, serversNeedLook, serverStatus, wattsText, whyFound } from "../map/mapModel.js";
+import { floorAt, floorOf, floorTarget, selectedThing, stepFloor, targetOf } from "../map/selection.js";
+import { labSearch, parseLabState } from "../map/mapState.js";
+import { columnsFor, csvTable, groupRows, placeText, sortRows } from "../map/tableModel.js";
+
+const STORE = "Storage-Main";
+const port = (id, name, n, label) => ({ device_id: id, device_name: name, port: String(n), label });
+const row = (name, rack, u, pdu = [], kvm = [], rest = {}) => ({ key: name.toLowerCase(), name, rack, slot: u, pdu, kvm, drawn: rack ? { rack, u, auto: false } : null, dcim_ids: [name.toLowerCase()], removed: false, ...rest });
+const outlet = (n, label, state = "on", watts = 0) => ({ number: n, label, state, watts });
+const monitor = (key, status, rest = {}) => ({ id: `t-${key}`, server_key: key, name: key, status, host: `${key}.lab`, enabled: true, pdu: [], kvm: [], ...rest });
+
+// Three racks (two of them share a PDU), one storage rack, two KVMs. The PDU of Rack-01 answers, the shared one does not.
+function lab(change = {}) {
+  const p1 = (n, label) => port("p1", "PDU-Rack-01", n, label), p2 = (n, label) => port("p2", "PDU-Rack-02/10", n, label), k1 = (n, label) => port("k1", "KVM-Unit-1", n, label);
+  return {
+    devices: [
+      { id: "p1", kind: "pdu", name: "PDU-Rack-01", ip: "192.0.2.1", rack: "Rack-01", port_count: 0, notes: "", labels: { 1: "OPT11", 2: "Opt12 (PSU1)", 3: "KVM Power", 4: "Outlet 4" } },
+      { id: "p2", kind: "pdu", name: "PDU-Rack-02/10", ip: "192.0.2.2", rack: "Rack-02", port_count: 0, notes: "old one, shared:Rack-10", labels: { 1: "OPT21", 2: "OPT101" } },
+      { id: "k1", kind: "kvm", name: "KVM-Unit-1", ip: "192.0.2.3", rack: "Rack-01", port_count: 4, labels: { 1: "OPT11", 2: "OPT21" } },
+      { id: "k2", kind: "kvm", name: "KVM-Unit-2", ip: "192.0.2.4", rack: "Rack-10", port_count: 2, labels: {} },
+      { id: "r1", kind: "rack", name: "Compute 1", rack: "Rack-01", labels: {} },
+    ],
+    pduStatuses: {
+      p1: { reachable: true, inlet_voltage: 230, total_watts: 260, watts_complete: true, inlet_readings: [{ current: 1.2 }],
+        outlets: [outlet(1, "OPT11", "on", 100), outlet(2, "Opt12 (PSU1)", "off", 0), outlet(3, "KVM Power", "on", 40), outlet(4, "Outlet 4", "on", 120), outlet(5, "", "on", 0), outlet(6, "Outlet 6", "unknown", null)] },
+      p2: { reachable: false, error: "Timed out", outlets: [] },
+    },
+    kvmStatuses: { k1: { reachable: true, ports: [{ number: 1, label: "OPT11", in_use: true, status: "active" }, { number: 2, label: "OPT21" }, { number: 3, label: "Port 3" }, { number: 4, label: "" }] }, k2: { requestFailed: true, ports: [], error: "HTTP 500" } },
+    maintenance: { password_mode: "account", pdus: {}, protected: { p1: [3] } },
+    locations: { servers: [
+      row("OPT11", "Rack-01", 1, [p1(1, "OPT11")], [k1(1, "OPT11")]),
+      row("Opt12", "Rack-01", 2, [p1(2, "Opt12 (PSU1)")]),
+      row("OPT21", "Rack-02", 1, [p2(1, "OPT21")], [k1(2, "OPT21")]),
+      row("OPT22", "Rack-02", 1, [], []),
+      row("OPT101", "Rack-10", 4, [p2(2, "OPT101")]),
+      row("OPT55", STORE, 3),
+      row("OPT99", null, null),
+      row("OPT74", "Rack-01", 3, [], [], { removed: true }),
+    ], empty_ports: { pdu: [], kvm: [] }, racks: ["Rack-01", "Rack-02", "Rack-10", STORE] },
+    rackItems: {
+      "Rack-01": [{ id: "u1", name: "BF3", type: "dpu", u: 1, part_number: "900-9D3B6", serial_number: "MT2430" }, { id: "u2", name: "Cable", type: "other", u: 1 }, { id: "u3", name: "CX8 on a free floor", type: "nic", u: 4, serial_number: "MT9999" }, { id: "u4", name: "Rack level", type: "other", u: 0 }],
+      [STORE]: [{ id: "s5", name: "Spare CX7", type: "nic", u: 5, part_number: "MCX755", barcode: "BC-77" }],
+    },
+    chillers: { units: [{ id: "c1", name: "Water pump", rack: "Rack-02", u: 2 }, { id: "c2", name: "Loose pump", rack: null }] },
+    owners: { opt11: "Dana Levi" }, switches: { opt11: { switch: "SW-1", port: "7" } }, engineers: [], removed: { servers: [] }, hidden: new Set(["opt74"]),
+    monitoring: { targets: [monitor("opt11", "up", { rtt_ms: 0.4 }), monitor("opt12", "down", { pdu: [{ device_id: "p1", device_name: "PDU-Rack-01", port: "2", status: "off" }] }),
+      monitor("opt21", "down", { pdu: [{ device_id: "p2", device_name: "PDU-Rack-02/10", port: "1", status: "error", detail: "Timed out" }] }), monitor("opt101", "unconfigured", { host: "" }), monitor("opt55", "paused")] },
+    ...change,
+  };
+}
+const map = buildMap(lab(), { operate: true });
+const server = key => map.byKey.get(key);
+const keys = list => list.map(s => s.key);
+
+// ── one status per server ──
+
+test("the ping answer decides a server's status, the outlet explains it, and nothing is guessed", () => {
+  const say = (monitor, power = { state: "on", where: "PDU-Rack-01 outlet 1" }) => { const s = serverStatus({ monitor, power }); return [s.key, s.word, s.tone]; };
+  assert.deepEqual(say({ status: "up", host: "x" }), ["up", "Up", "ok"]);
+  assert.deepEqual(say({ status: "down", host: "x" }), ["down", "No reply", "bad"]);
+  assert.deepEqual(say({ status: "error", host: "x" }), ["error", "Check failed", "warn"]);
+  assert.deepEqual(say({ status: "stale", host: "x" }), ["stale", "Check overdue", "warn"]);
+  assert.deepEqual(say({ status: "unconfigured", host: "" }), ["noaddr", "No address", "warn"]);
+  assert.deepEqual(say({ status: "paused", host: "x" }), ["paused", "Paused", "idle"]);
+  assert.deepEqual(say({ status: "pending", host: "x" }), ["pending", "Awaiting check", "idle"]);
+  assert.deepEqual(say(null), ["unmonitored", "Not monitored", "idle"]);
+  assert.deepEqual(say({ status: "down", host: "x" }, { state: "off", where: "PDU-Rack-01 outlet 2" }), ["off", "Off", "idle"], "switched off: no fault of the server");
+  assert.match(serverStatus({ monitor: { status: "down" }, power: { state: "on", where: "PDU-Rack-01 outlet 1" } }).detail, /No ping reply; its outlet is on$/);
+  assert.deepEqual(say({ status: "up", host: "x" }, { state: "unknown", where: "PDU-Rack-02/10 outlet 1" }), ["up", "Up", "ok"], "a PDU without a reading never makes a server that answers a problem");
+});
+
+test("a server's power: on when a feed is on, watts of the feeds that report, and never 0 W for a value that is missing", () => {
+  assert.deepEqual(["opt11", "opt12", "opt21", "opt22"].map(key => wattsText(server(key))), ["100 W", "Off", "No reading", "No outlet"]);
+  assert.equal(server("opt21").power.state, "unknown");
+  assert.equal(server("opt21").power.watts, null);
+  const two = buildMap(lab({ locations: { ...lab().locations, servers: [row("OPT11", "Rack-01", 1, [port("p1", "PDU-Rack-01", 1, "OPT11"), port("p2", "PDU-Rack-02/10", 1, "OPT11")])] } }));
+  assert.deepEqual([two.byKey.get("opt11").power.state, two.byKey.get("opt11").power.watts], ["on", 100], "the feed that answers counts");
+});
+
+// ── the racks and their floors ──
+
+test("every rack has four floors and the storage 16 shelves, empty ones too, in natural order", () => {
+  assert.deepEqual(map.racks.map(r => r.name), ["Rack-01", "Rack-02", "Rack-10"]);
+  for (const rack of map.racks) assert.deepEqual(rack.floors.map(f => f.n), [1, 2, 3, 4], rack.name);
+  assert.deepEqual(map.storages.map(s => [s.name, s.floors.length, s.used]), [[STORE, 16, 2]], "a server and a unit are kept there");
+  const empty = buildMap(lab({ locations: { servers: [], empty_ports: { pdu: [], kvm: [] }, racks: [] }, rackItems: {}, chillers: { units: [] } }));
+  assert.deepEqual(empty.racks.map(r => [r.name, r.floors.length, r.free]), [["Rack-01", 4, 4], ["Rack-02", 4, 4], ["Rack-10", 4, 4]]);
+});
+
+test("a floor shows its server and its unit; what shares the floor stays behind +N and nothing is lost", () => {
+  const [first, second] = map.racks[0].floors;
+  assert.equal(first.server.key, "opt11");
+  assert.deepEqual(first.slot.map(u => [u.name, u.type, u.pn, u.sn]), [["BF3", "dpu", "900-9D3B6", "MT2430"], ["Cable", "other", "", ""]]);
+  assert.deepEqual(second.slot, []);
+  const shared = floorAt(map, "Rack-02.1");
+  assert.deepEqual([shared.server.key, keys(shared.more)], ["opt21", ["opt22"]], "two servers on one floor");
+  assert.deepEqual(floorAt(map, "Rack-02.2").slot.map(u => [u.kind, u.name]), [["cooling", "Water pump"]], "a cooling unit is a unit of its floor");
+  assert.deepEqual(map.looseCooling.map(u => u.name), ["Loose pump"]);
+  assert.deepEqual(map.racks[0].other.map(o => o.name), ["Rack level"], "a unit saved outside the floors is named at the rack");
+  assert.deepEqual(keys(map.unplaced), ["opt99"]);
+  assert.equal(floorAt(map, "Rack-01.4").server, null);
+  assert.equal(floorAt(map, "Rack-01.4").slot[0].name, "CX8 on a free floor");
+});
+
+test("a removed server is nowhere: not on its floor, not as an outlet's name, not in a search", () => {
+  assert.equal(map.byKey.has("opt74"), false);
+  assert.equal(floorAt(map, "Rack-01.3").server, null);
+  const d = lab();
+  d.pduStatuses.p1.outlets.push(outlet(7, "OPT74", "on", 30));
+  const o = buildMap(d).pduById.get("p1").outlets.find(x => x.n === 7);
+  assert.deepEqual([o.label, o.serverKey, o.kind], ["", null, "anon"], "its outlet draws power without a name");
+  assert.deepEqual(findInMap(map, { q: "opt74" }), { servers: [], floors: [] });
+});
+
+test("the addresses are for Operators: a Viewer's map neither holds nor finds one", () => {
+  assert.equal(server("opt11").address, "opt11.lab");
+  const viewer = buildMap(lab(), { operate: false });
+  assert.equal(viewer.byKey.get("opt11").address, "");
+  assert.equal(findInMap(viewer, { q: "opt11.lab" }).servers.length, 0);
+  assert.deepEqual(columnsFor(false).map(c => c.key).includes("address"), false);
+  assert.ok(columnsFor(true).map(c => c.key).includes("address"));
+  assert.doesNotMatch(csvTable(viewer.servers, false), /opt11\.lab|Address/);
+});
+
+// ── the PDUs and the KVMs ──
+
+test("each outlet is a server's, named, drawing power without a name, free, or without a reading", () => {
+  const p1 = map.pduById.get("p1");
+  assert.deepEqual(p1.outlets.map(o => [o.n, o.kind, o.watts]), [[1, "server", 100], [2, "server", 0], [3, "named", 40], [4, "anon", 120], [5, "free", 0], [6, "unknown", null]]);
+  assert.equal(p1.outlets[2].protected, true, "the KVM's own feed is protected");
+  assert.deepEqual([p1.free, p1.unknown, p1.on], [1, 1, 4]);
+  const p2 = map.pduById.get("p2");
+  assert.deepEqual(p2.outlets.map(o => [o.n, o.kind, o.state, o.watts]), [[1, "unknown", "unknown", null], [2, "unknown", "unknown", null]], "a PDU that does not answer: its saved names, and no state");
+  assert.equal(p2.free, 0, "no outlet of it is called free");
+  assert.deepEqual(map.loads.map(l => [l.pduId, l.n, l.watts]), [["p1", 4, 120]]);
+});
+
+test("a PDU two racks share counts once; a total that misses a PDU says so", () => {
+  assert.deepEqual(map.pduById.get("p2").racks, ["Rack-02", "Rack-10"]);
+  assert.deepEqual(map.racks.map(r => r.pdus), [["p1"], ["p2"], ["p2"]]);
+  assert.deepEqual([map.totals.watts, map.totals.partial], [260, true]);
+  const both = lab();
+  both.pduStatuses.p2 = { reachable: true, total_watts: 500, watts_complete: true, outlets: [] };
+  assert.deepEqual([buildMap(both).totals.watts, buildMap(both).totals.partial], [760, false], "500 W once, not once per rack");
+  assert.equal(buildMap(lab({ pduStatuses: {} })).totals.watts, null, "no reading at all is no 0");
+  assert.equal(kw(null), "–");
+});
+
+test("a PDU's figures: measured at the inlet, else an estimate, else nothing", () => {
+  const measured = pduFigures({ reachable: true, inlet_voltage: 230, total_watts: 1840, watts_complete: true, inlet_readings: [{ current: 4 }, { current: 5 }] });
+  assert.deepEqual([measured.amps, measured.ampsEstimated, measured.load], [9, false, 9 / 16]);
+  const estimate = pduFigures({ reachable: true, inlet_voltage: 230, total_watts: 1840, watts_complete: true, inlet_readings: [{ current: null }] });
+  assert.deepEqual([estimate.amps, estimate.ampsEstimated], [8, true]);
+  const partial = pduFigures({ reachable: true, inlet_voltage: 230, total_watts: 1840, watts_complete: false });
+  assert.deepEqual([partial.amps, partial.headroomAmps, partial.partial], [null, null, true], "no current from a total that misses outlets");
+  assert.deepEqual([pduFigures(null).watts, pduFigures(null).amps, pduFigures({ reachable: false, total_watts: 5 }).watts], [null, null, null]);
+});
+
+test("a device's trouble: maintenance, disabled, offline, an error, no reading; a failed request is not offline", () => {
+  const say = (device, change = {}) => deviceTrouble({ ...map.pduById.get("p1"), ...change, ...device })?.word ?? null;
+  assert.equal(say({}), null);
+  assert.equal(say(map.pduById.get("p2")), "Offline");
+  assert.equal(deviceTrouble(map.kvmById.get("k2")).word, "No reading", "Lab Manager's own request failed (HTTP 500)");
+  assert.equal(map.kvmById.get("k2").reach, "unavailable");
+  assert.equal(say({ maintenance: { reason: "x" } }), "Maintenance");
+  assert.equal(say({ enabled: false }), "Disabled");
+  assert.deepEqual(deviceTrouble({ ...map.kvmById.get("k1"), reach: "error" }), { word: "Sign-in failed", tone: "warn" });
+  assert.equal(say({ reach: "unknown" }), "No reading");
+});
+
+test("a KVM's ports: who is on it, IN USE, and the free ones; the racks it serves", () => {
+  const k1 = map.kvmById.get("k1");
+  assert.deepEqual(k1.ports.map(p => [p.n, p.label, p.serverKey, p.inUse]), [[1, "OPT11", "opt11", true], [2, "OPT21", "opt21", false], [3, "", null, false], [4, "", null, false]]);
+  assert.equal(k1.free, 2);
+  assert.deepEqual(k1.racks, ["Rack-01", "Rack-02"]);
+  assert.deepEqual(map.kvmById.get("k2").racks, ["Rack-10"], "a KVM without names stands at its own rack");
+});
+
+test("the bands under the racks: a cell as wide as the racks it serves, or a plain row when two would cross", () => {
+  const racks = ["A", "B", "C", "D"], device = (id, ...on) => ({ id, racks: on });
+  assert.deepEqual(bandCells([device("x", "A", "B"), device("y", "C"), device("z", "C")], racks), [{ from: 0, to: 1, ids: ["x"] }, { from: 2, to: 2, ids: ["y", "z"] }]);
+  assert.equal(bandCells([device("x", "A", "C"), device("y", "B")], racks), null);
+  assert.equal(bandCells([device("x", "Nowhere")], racks), null);
+  assert.deepEqual(map.bands.pdus, [{ from: 0, to: 0, ids: ["p1"] }, { from: 1, to: 2, ids: ["p2"] }]);
+});
+
+// ── finding ──
+
+test("the filters count what they show", () => {
+  for (const f of FILTERS) assert.equal(map.filters.find(x => x.key === f.key).n, findInMap(map, { show: f.key }).servers.length, f.key);
+  const shown = show => keys(findInMap(map, { show }).servers).sort();
+  assert.deepEqual(shown("down"), ["opt21"], "a server that is switched off is not a server that does not answer");
+  assert.deepEqual(shown("off"), ["opt12"]);
+  assert.deepEqual(shown("noaddr"), ["opt101"]);
+  assert.deepEqual(shown("noreading"), ["opt101", "opt21"]);
+  assert.deepEqual(shown("unplaced"), ["opt99"]);
+  assert.deepEqual(shown("unmonitored"), ["opt22", "opt55", "opt99"], "a paused monitor checks nothing either");
+  assert.equal(findInMap(map, { show: "bogus" }), null);
+  assert.equal(findInMap(map, { q: "  " }), null);
+});
+
+test("the search finds everything a person may type, every word of it, and units that have no server", () => {
+  const found = q => keys(findInMap(map, { q }).servers);
+  for (const q of ["opt11", "DANA", "levi dana", "opt11.lab", "rack-01 floor 1", "sw-1:7", "MT2430", "900-9d3b6", "bf3"]) assert.deepEqual(found(q), ["opt11"], q);
+  assert.deepEqual(found("pdu-rack-01 outlet 2"), ["opt12"], "an outlet as it is written on the PDU");
+  assert.deepEqual(found("unit-1 port 2"), ["opt21"]);
+  assert.deepEqual(found("rack-01 floor 2"), ["opt12"], "floor 2 is one thing: not floor 1 with a 2 somewhere else");
+  const wide = lab();
+  wide.locations.servers[1].pdu = [port("p1", "PDU-Rack-01", 13, "Opt12")];
+  assert.deepEqual(keys(findInMap(buildMap(wide), { q: "PDU-Rack-01 outlet 1" }).servers), ["opt11"], "outlet 1 is not outlet 13");
+  assert.deepEqual(found("shelf 3"), ["opt55"], "the storage has shelves");
+  const alone = q => findInMap(map, { q }).floors.map(f => [f.floor.key, f.entry.name]);
+  assert.deepEqual(alone("mcx755"), [[`${STORE}.5`, "Spare CX7"]]);
+  assert.deepEqual(alone("bc-77"), [[`${STORE}.5`, "Spare CX7"]], "a scanned barcode");
+  assert.deepEqual(alone("MT9999"), [["Rack-01.4", "CX8 on a free floor"]]);
+  assert.deepEqual(alone("pump"), [["Rack-02.2", "Water pump"]]);
+  assert.deepEqual(findInMap(map, { q: "nothing like it" }), { servers: [], floors: [] });
+});
+
+test("what needs a look: servers with a problem of their own, and each PDU or KVM with one, once", () => {
+  assert.deepEqual(keys(serversNeedLook(map)), ["opt12", "opt21", "opt101"], "switched off, no reply, no address; not a paused or an unmonitored one");
+  assert.equal(needLookText(3), "3 servers need a look");
+  assert.equal(needLookText(1), "1 server needs a look");
+  assert.equal(needLookText(0), "Every server is fine");
+  assert.deepEqual(devicesNeedLook(map), [{ id: "p2", name: "PDU-Rack-02/10", text: "Not reachable: Timed out", servers: 1, tone: "bad", mark: "down" }], "its failed check and its silence are one problem; a failed request of Lab Manager itself (KVM 2) is none");
+  const quiet = lab({ monitoring: { targets: [] } });
+  const say = change => devicesNeedLook(buildMap({ ...quiet, ...change })).map(d => d.id);
+  assert.deepEqual(say({}), ["p2"]);
+  assert.deepEqual(say({ kvmStatuses: { k1: { reachable: false, ports: [] }, k2: { reachable: true, error: "Sign-in rejected", ports: [] } } }), ["p2", "k1", "k2"], "an offline KVM counts like an offline PDU");
+  assert.deepEqual(say({ pduStatuses: {}, kvmStatuses: {} }), [], "nothing was read yet: that is not a problem");
+  assert.deepEqual(say({ devices: quiet.devices.map(d => (d.id === "p2" ? { ...d, enabled: false } : d)) }), [], "a disabled PDU is quiet on purpose");
+});
+
+test("what was not read is not an answer: no \"0 no reply\", no \"Every server is fine\", no \"No owner\", no \"0 free\"", () => {
+  const n = (m, key) => m.filters.find(f => f.key === key).n;
+  assert.deepEqual(map.known, { monitoring: true, owners: true, units: true });
+  const early = buildMap({ ...lab(), monitoring: null, owners: null });
+  assert.deepEqual(early.known, { monitoring: false, owners: false, units: true });
+  assert.deepEqual(["down", "error", "noaddr", "unmonitored", "noowner"].map(key => n(early, key)), [null, null, null, null, null]);
+  assert.equal(typeof n(early, "noreading"), "number", "the PDUs were read");
+  assert.equal(early.servers.filter(s => s.status.key === "unmonitored" || s.noOwner).length, 0);
+  assert.equal(early.byKey.get("opt21").status.word, "Not read yet");
+  assert.equal(needLookText(0, false), "The ping monitors are not read yet");
+  // a PDU without one reading says so; it has not "0 free outlets"
+  assert.match(freeText(map.pduById.get("p2")), /^\d+ outlets, none with a reading$/);
+  assert.match(freeText(map.pduById.get("p1")), /^\d+ of \d+ outlets free/);
+});
+
+test("a result says why it was found: its unit, else what is wrong with it", () => {
+  assert.deepEqual(whyFound(server("opt11"), "mt2430"), { text: "BF3, S/N MT2430", tone: null });
+  assert.deepEqual(whyFound(server("opt11"), "bf3"), { text: "BF3, P/N 900-9D3B6", tone: null });
+  assert.equal(whyFound(server("opt21")).tone, "bad");
+  assert.match(whyFound(server("opt21")).text, /^No ping reply/);
+  assert.match(whyFound(server("opt12")).text, /No ping reply|PDU outlet off/, "switched off and still in the list of what needs a look: the reason, not only Off");
+});
+
+// ── what is selected ──
+
+test("a floor's address survives a rack name with a dot, and anything else is no floor", () => {
+  assert.equal(floorKey("Rack-05", 4), "Rack-05.4");
+  assert.deepEqual(parseFloorKey("Lab 2.1 shelf.12"), { rack: "Lab 2.1 shelf", n: 12 });
+  for (const bad of ["", "Rack-05", "Rack-05.", ".4", "Rack-05.123", null]) assert.equal(parseFloorKey(bad), null, String(bad));
+});
+
+test("the address's window is the selection: a server, a device with its outlet, a rack, a floor", () => {
+  const pick = target => { const t = selectedThing(map, target); return [t.kind, t.id]; };
+  assert.deepEqual(pick({ kind: "server", id: "opt11" }), ["server", "server:opt11"]);
+  assert.deepEqual(pick({ kind: "dev", id: "p1", port: 4 }), ["pdu", "dev:p1"]);
+  assert.equal(selectedThing(map, { kind: "dev", id: "p1", port: 4 }).n, 4);
+  assert.deepEqual(pick({ kind: "dev", id: "k1" }), ["kvm", "dev:k1"]);
+  assert.deepEqual(pick({ kind: "rack", id: "Rack-02" }), ["rack", "rack:Rack-02"]);
+  assert.deepEqual(pick({ kind: "floor", id: "Rack-01.3" }), ["free", "floor:Rack-01.3"]);
+  assert.deepEqual(pick({ kind: "floor", id: "Rack-01.1" }), ["server", "server:opt11"], "a floor that is taken is its server");
+  assert.deepEqual(pick({ kind: "floor", id: `${STORE}.5` }), ["shelf", `floor:${STORE}.5`]);
+  for (const target of [{ kind: "server", id: "opt74" }, { kind: "dev", id: "zz" }, { kind: "rack", id: "Rack-77" }, { kind: "floor", id: "Rack-01.9" }]) {
+    assert.equal(selectedThing(map, target).kind, "missing", `${target.kind} ${target.id}: said, not a blank page`);
+  }
+  assert.equal(selectedThing(map, null).kind, "");
+  assert.equal(selectedThing(buildMap(null), { kind: "server", id: "opt11" }).kind, "", "nothing is missing before the lab was read");
+  assert.deepEqual(targetOf(floorAt(map, "Rack-01.1")), { kind: "server", id: "opt11" });
+  assert.deepEqual(targetOf(floorAt(map, "Rack-01.3")), floorTarget(floorAt(map, "Rack-01.3")));
+});
+
+test("the arrows walk the floors, stop at the edges and pass into the storage beside the same height", () => {
+  const from = key => ({ kind: "free", floor: floorAt(map, key) });
+  const step = (key, dx, dy) => stepFloor(map, from(key), dx, dy).key;
+  assert.equal(stepFloor(map, { kind: "" }, 1, 0).key, "Rack-01.1", "nothing selected: the first floor");
+  assert.equal(step("Rack-01.1", 1, 0), "Rack-02.1");
+  assert.equal(step("Rack-01.1", 0, 1), "Rack-01.2");
+  assert.equal(step("Rack-01.1", -1, 0), "Rack-01.1");
+  assert.equal(step("Rack-01.4", 0, 1), "Rack-01.4");
+  assert.equal(step("Rack-10.1", 1, 0), `${STORE}.3`);
+  assert.equal(step(`${STORE}.15`, -1, 0), "Rack-10.4");
+  assert.equal(stepFloor(map, { kind: "server", server: server("opt11") }, 0, 1).key, "Rack-01.2", "from the selected server's floor");
+  assert.equal(floorOf(map, server("opt99")), null);
+});
+
+// ── how the page is looked at ──
+
+test("the page's address: the view, what is under the servers, a filter and the text; every other parameter stays", () => {
+  assert.deepEqual(parseLabState("?tab=lab&view=table&under=connections&show=down&q=opt"), { view: "table", under: "connections", show: "down", q: "opt" });
+  assert.deepEqual(parseLabState("?tab=lab&view=x&under=x&show=bogus"), { view: "map", under: "units", show: "", q: "" });
+  assert.equal(parseLabState(`?q=${"x".repeat(900)}`).q.length, 200);
+  assert.equal(labSearch("?tab=lab&srv=opt11&view=table&show=off", { view: "map", under: "units", show: "", q: "" }), "?tab=lab&srv=opt11", "the ordinary look needs no parameter");
+  assert.equal(labSearch("?tab=lab&open=floor:Rack-05.4", { view: "table", under: "connections", show: "noaddr", q: " bf3 " }), "?tab=lab&open=floor:Rack-05.4&view=table&under=connections&show=noaddr&q=bf3");
+  for (const f of FILTERS) assert.equal(parseLabState(labSearch("?tab=lab", { view: "map", under: "units", show: f.key, q: "" })).show, f.key);
+});
+
+// ── the table ──
+
+test("the table starts in the lab's order, a group per rack with its own sums", () => {
+  const groups = groupRows(map.servers, { key: "", dir: 1 });
+  assert.deepEqual(groups.map(g => [g.title, keys(g.rows)]), [["Rack-01", ["opt11", "opt12"]], ["Rack-02", ["opt21", "opt22"]], ["Rack-10", ["opt101"]], [STORE, ["opt55"]], ["Not on a rack", ["opt99"]]]);
+  assert.deepEqual(groups.map(g => [g.watts, g.missing]), [[100, 0], [null, 1], [null, 1], [null, 0], [null, 0]], "no reading is told apart from 0 W");
+});
+
+test("a column sorts both ways, by its own value; empty cells stay last and equal ones keep the lab's order", () => {
+  const by = (key, dir) => keys(sortRows(map.servers, { key, dir }));
+  assert.deepEqual(by("name", 1).slice(0, 3), ["opt11", "opt12", "opt21"]);
+  assert.deepEqual(by("name", 1).slice(-1), ["opt101"], "a natural order: 101 after 99");
+  assert.equal(by("power", -1)[0], "opt11");
+  assert.deepEqual(by("power", 1).slice(0, 2), ["opt12", "opt11"]);
+  assert.deepEqual([by("owner", 1)[0], by("owner", -1)[0]], ["opt11", "opt11"], "the only one with an owner is first in both");
+  assert.equal(by("status", 1)[0], "opt21", "what needs a look comes first");
+  assert.deepEqual(keys(sortRows(map.servers, { key: "bogus", dir: 1 })), keys(map.servers));
+  const before = keys(map.servers);
+  sortRows(map.servers, { key: "name", dir: -1 });
+  assert.deepEqual(keys(map.servers), before, "the lab's own list is not reordered");
+});
+
+test("the CSV file says what the table says: a reading as a number, a missing one in words, every unit of the floor", () => {
+  const [head, ...lines] = csvTable(sortRows(map.servers, { key: "name", dir: 1 }), true).trimEnd().split("\r\n");
+  assert.equal(head, "Server,Status,Owner,Place,Power (W),Outlet,Console,Switch,Address,Unit,P/N,S/N");
+  assert.equal(lines[0], 'OPT11,Up,Dana Levi,"Rack-01, floor 1",100,PDU-Rack-01 outlet 1,KVM-Unit-1 port 1,SW-1:7,opt11.lab,BF3; Cable,900-9D3B6; -,MT2430; -');
+  assert.match(lines.find(l => l.startsWith("OPT21,")), /,No reading,/);
+  assert.match(lines.find(l => l.startsWith("Opt12,")), /,Off,/);
+  assert.equal(lines.length, map.servers.length);
+  const evil = { ...server("opt11"), owner: "=HYPERLINK(\"x\")" };
+  assert.match(csvTable([evil], true), /"'=HYPERLINK\(""x""\)"/, "a formula stays text in a spreadsheet");
+  assert.equal(placeText(server("opt99")), "");
+});

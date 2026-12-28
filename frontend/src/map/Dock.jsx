@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, IconBtn } from "../ui/kit.jsx";
+import { freeText } from "./mapModel.js";
 import DockList from "./DockList.jsx";
 import DockServer from "./DockServer.jsx";
 import { DockKvm, DockPdu } from "./DockDevice.jsx";
@@ -43,7 +44,7 @@ export default function Dock(props) {
   const body = () => {
     switch (thing.kind) {
       case "server": return <DockServer key={key} {...shared} server={thing.server}/>;
-      case "pdu": return folded ? strip(device.name, `${device.free} of ${device.outlets.length} outlets free`) : <DockPdu key={key} {...shared} device={device} n={thing.n}/>;
+      case "pdu": return folded ? strip(device.name, freeText(device)) : <DockPdu key={key} {...shared} device={device} n={thing.n}/>;
       case "kvm": return folded ? strip(device.name, `${device.ports.length - device.free} of ${device.ports.length} ports used`) : <DockKvm key={key} {...shared} device={device} n={thing.n}/>;
       case "free": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), "Free") : <DockFree key={key} {...shared} floor={thing.floor}/>;
       case "shelf": return folded ? strip(placeName(thing.floor.rack, thing.floor.n), thing.floor.slot[0]?.name || "Free") : <DockShelf key={key} {...shared} floor={thing.floor}/>;

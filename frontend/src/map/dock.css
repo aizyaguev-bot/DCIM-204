@@ -48,7 +48,18 @@
 .d-chips { display: flex; flex-wrap: wrap; gap: 4px; align-content: start; }
 .d-chips button { min-width: 29px; height: 25px; padding: 0 5px; border-radius: 4px; background: var(--key); color: var(--ink); font-size: 12px; text-align: center; cursor: pointer; }
 .d-chips button:hover { background: var(--key-hi); } .d-chips button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; } .d-chips button:disabled { opacity: .5; cursor: default; }
+.d-chips button:is([data-kind="anon"], [data-kind="unknown"]):not([aria-pressed="true"]) { background: none; box-shadow: inset 0 0 0 1.5px var(--anon); } .d-chips button[data-kind="unknown"]:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1.5px var(--full); }
+.d-hint { padding-top: 4px; }
 .d-free .d-b .k-in { height: 32px; }
+.dock .k-in:focus-visible { outline-offset: -2px; }              /* the columns cut what stands out of them */
+
+/* What was just done, with its Undo (window/LabWindowProvider.jsx): above the band, never over its buttons. */
+@media (min-width: 1181px) {
+  html:has(.lab) .lab-toasts { left: auto; right: var(--pad); bottom: 236px; width: min(480px, calc(100vw - 32px)); transform: none; }
+  html:has(.lab[data-fold]) .lab-toasts.lab-toasts { bottom: 88px; }
+}
+@media (min-width: 1700px) { html:has(.lab) .lab-toasts { bottom: 252px; } }
+@media (max-height: 800px) and (min-width: 1181px) { html:has(.lab) .lab-toasts { bottom: 214px; } }
 
 /* Folded: one line */
 .lab[data-fold] .dock { padding-block: 0; }
@@ -56,11 +67,11 @@
 .d-strip .d-rail .k-btn { height: 30px; } .d-strip .d-names { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
 
 @media (min-width: 1700px) { .d-b p, .d-row { font-size: 14px; line-height: 21px; } .d-b p.d-f1 { font-size: 15px; } .d-c > h2 { font-size: 28px; } .d-load { font-size: 13px; } }
-@media (max-width: 1360px) and (min-width: 1001px) { .d-rail .k-btn { padding: 0 7px; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
-@media (max-height: 800px) and (min-width: 1001px) {
+@media (max-width: 1360px) and (min-width: 1181px) { .d-rail .k-btn { padding: 0 7px; } .d-who > .d-rail .k-btn:not(.go, .sq) > .k-i:first-child { display: none; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
+@media (max-height: 800px) and (min-width: 1181px) {
   .d-c > h2 { font-size: 22px; line-height: 26px; padding-bottom: 2px; } .d-b p { line-height: 18px; } .d-c > h3 { padding-bottom: 1px; } .d-rail .k-btn, .d-free .d-b .k-in { height: 28px; } .d-rail .k-btn.sq { width: 28px; } .d-cell { padding-block: 3px; } .d-cell strong { line-height: 12px; }
 }
-@media (max-width: 1000px) {
+@media (max-width: 1180px) {
   .dock { order: 2; display: block; padding: 14px 12px; margin-top: 14px; }
   .d-c { display: block; } .d-c + .d-c { margin-top: 18px; } .d-b { overflow: visible; } .d-rail .k-btn { height: 44px; } .d-rail .k-btn.sq { width: 44px; } .dock .k-lk { padding-block: 12px; margin-block: -12px; } .d-loads-c { display: none; }
   .d-five { padding: 0; } .d-rows { margin: 0 -6px -6px; } .d-row { grid-template: 22px 20px / 14px auto minmax(0, 1fr) auto 44px; align-content: center; gap: 0 8px; height: 56px; }
@@ -71,7 +82,15 @@
   .lab[data-open] .d-who > h2 { font-size: 24px; padding-right: 96px; } .lab[data-open] .d-who > .d-rail { margin-top: 12px; gap: 8px; } .lab[data-open] .d-who > .d-rail .k-btn { flex: 1; height: 48px; font-size: 15px; } .d-who > .d-rail .d-move { display: none; } .lab[data-open] .d-who > .d-rail .k-btn.d-more { position: absolute; top: 6px; right: 48px; flex: none; width: 44px; height: 44px; background: none; }
   .lab[data-open] .d-c:not(.d-who, .d-six, .d-list, .d-free) { display: grid; grid-template: auto / 84px minmax(0, 1fr); gap: 0 10px; align-items: start; margin-top: 13px; } .lab[data-open] .d-c:not(.d-who, .d-six, .d-list, .d-free) > h3 { line-height: 20px; padding: 0; white-space: normal; } .lab[data-open] .d-c:not(.d-who, .d-six, .d-list, .d-free) > .d-rail { grid-column: 2; } .lab[data-open] .d-hush > .d-rail { display: none; }
   .d-cells { grid-template: none / repeat(4, minmax(0, 1fr)); } .d-cell { min-height: 58px; } .lab[data-open] .d-six { margin-top: 14px; } .d-six > .d-rail { flex-wrap: wrap; position: sticky; bottom: -14px; padding: 10px 0 14px; margin-top: 8px; background: var(--sheet); } .d-six > .d-rail .k-in { width: 100%; height: 44px; }
+  .lab[data-moving] .dock { display: none; }
   .d-chips button { width: 44px; height: 44px; } .d-free .d-b .k-in, .d-form .k-in { height: 44px; font-size: 16px; } .d-strip { white-space: normal; }
+}
+/* a tablet: the facts in two columns */
+@media (min-width: 700px) and (max-width: 1180px) {
+  .lab[data-open] .dock:not(:has(.d-six)) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: none; grid-auto-rows: max-content; align-content: start; gap: 18px 28px; padding: 16px 12px; }
+  .lab[data-open] .dock:not(:has(.d-six)) > .d-c.d-c.d-c { grid-column: span 1; margin-top: 0; } .lab[data-open] .dock:not(:has(.d-six)) > .d-c:is(.d-who, .d-list).d-c.d-c { grid-column: 1 / -1; }
+  .d-cells { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .lab[data-open] .d-who > .d-rail .k-btn:not(.d-more) { flex: 0 1 200px; }
 }
 /* a rack's floors: number, name, owner or P/N, watts */
 .d-rows > button { width: 100%; text-align: left; } .d-row.d-place { grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) 84px; } .d-place > :last-child { text-align: right; font-variant-numeric: tabular-nums; } .d-all { color: var(--ink-3); }

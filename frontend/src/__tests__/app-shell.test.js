@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dashboardStats } from "../dashboardStats.js";
+import { ADMIN_SECTIONS, adminPages, labAddress, pageOfTab } from "../shell/nav.js";
+import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 
 // App.jsx needs a JSX loader, so its plain-JS functions are cut from the source and run with stubs.
 // A checkout with core.autocrlf writes CRLF; the anchors below are written with LF.
@@ -27,39 +28,23 @@ test("device windows remount for each device so a label draft never carries over
   assert.match(read("../devices/DeviceWindow.jsx"), /This device was removed\./);
 });
 
-test("the frozen navigate and onPop regions know nothing about racks or consoles", () => {
+test("navigate and onPop know nothing about racks or consoles: the address holds the selection, the console has its own listeners", () => {
   const nav = slice("  function navigate(", "  function openDetail(");
   const pop = slice("    const onPop =", '    window.addEventListener("popstate"');
-  for (const region of [nav, pop]) {
-    assert.doesNotMatch(region, /setRackParam|rackParam|inlineConsole|kvmConsole/);
-  }
+  for (const region of [nav, pop]) assert.doesNotMatch(region, /inlineConsole|kvmConsole/);
+  // A rack, a floor or a server is the address's window (window/windowUrl.js); App keeps no copy that could disagree.
+  assert.doesNotMatch(app, /rackParam|selectRack|editMode/);
   // The extra listeners come after the original popstate registration, which the region ends at.
   assert.ok(app.indexOf('window.addEventListener("popstate", onHistory)') > app.indexOf('window.addEventListener("popstate", onPop)'));
-  assert.match(slice("    const onHistory =", "    const onPageHide ="), /setRackParam\(new URLSearchParams\(window\.location\.search\)\.get\("rack"\)\)/);
+  assert.match(slice("    const onHistory =", "    const onPageHide ="), /if \(!history\.state\?\.kvmConsole\) closeConsoleRef\.current\(\{ fromHistory: true \}\);/);
   assert.match(app, /window\.addEventListener\("pagehide", onPageHide\)/);
-});
-
-test("KVM stats count an offline KVM as an alert, like an offline PDU", () => {
-  const pdus = [{ id: "p1" }, { id: "p2" }];
-  const kvms = [{ id: "k1" }, { id: "k2" }, { id: "k3" }];
-  const stats = dashboardStats(pdus, kvms,
-    { p1: { reachable: true, total_watts: 10, watts_complete: true, outlets: [{ state: "on" }, { state: "off" }] }, p2: { reachable: false, outlets: [] } },
-    { k1: { reachable: false, ports: [] }, k2: { requestFailed: true, ports: [] }, k3: { reachable: true, ports: [{ label: "OPT1" }, { label: "Port 2" }] } });
-  assert.equal(stats.alerts, 2, "one offline PDU and one offline KVM; a failed status request is not an alert");
-  assert.equal(stats.deviceCount, 5);
-  assert.equal(stats.outletsOn, 1);
-  assert.equal(stats.portsMapped, 1);
-  assert.equal(stats.portsTotal, 2);
-  assert.equal(dashboardStats([], [{ id: "k" }], {}, { k: { reachable: true, error: "Sign-in rejected", ports: [] } }).alerts, 0);
-  assert.equal(dashboardStats([], [{ id: "k" }]).alerts, 0, "no reading yet is not an alert");
-  assert.match(app, /useMemo\(\(\) => dashboardStats\(pdus, kvms, pduStatuses, kvmStatuses\)/);
 });
 
 function consoleHarness({ inUse = false, confirmAnswer = true, popup = null, markOk = true, lease = "a".repeat(32), noLease = false,
   state = { tab: "consoles", view: { kind: "kvm", id: "kvm1" } }, view = { kind: "kvm", id: "kvm1" } } = {}) {
   const calls = { open: [], fetch: [], confirm: [], pushState: [], replaceState: [], released: [], shown: [], errors: [], status: [] };
   const window = { open: url => { calls.open.push(url); return popup; } };
-  // The in-app confirmation: onAccept runs inside the confirm click, before the answer.
+  // The confirmation in the page: onAccept runs inside the confirm click, before the answer.
   const confirm = async options => {
     calls.confirm.push(options);
     if (confirmAnswer) options.onAccept?.();
@@ -111,19 +96,36 @@ test("an in-use port asks first in the app; Cancel opens and marks nothing", asy
   assert.doesNotMatch(slice("  function openKvmConsole(", "  function showInlineConsole("), /window\.confirm|\bconfirm\(`/);
 });
 
-test("Open anyway opens the popup inside the confirm click, then marks the port; a relabelled port is refused", async () => {
+test("the console opens inside the page; a tab of its own only when asked, and then inside the click", async () => {
+  const page = consoleHarness({ popup: { closed: false } });
+  assert.equal(page.open("kvm1", 1), "inline");
+  assert.deepEqual(page.calls.open, [], "no window is opened unless a new tab was asked for");
+  assert.equal(page.calls.shown.length, 1);
+  const tab = consoleHarness({ popup: { closed: false } });
+  assert.equal(tab.open("kvm1", 1, { newTab: true }), "popup");
+  assert.deepEqual([tab.calls.open, tab.calls.shown], [["/api/kvms/kvm1/autologin?port=1"], []]);
+  assert.deepEqual(tab.calls.fetch.map(c => c.url), ["/api/kvms/kvm1/ports/1/mark-in-use"], "both ways mark the port");
+  // The console page must not be able to navigate this tab.
+  assert.match(slice("  function openConsolePopup(", "  // Without a popup"), /popup\.opener = null/);
+});
+
+test("Open anyway opens the new tab inside the confirm click, then marks the port; a relabelled port is refused", async () => {
   const h = consoleHarness({ inUse: true, popup: { closed: false } });
   let openedInClick = null;
   const realOpen = h.calls.open;
-  const asked = h.open("kvm1", 1);
+  const asked = h.open("kvm1", 1, { newTab: true });
   openedInClick = realOpen.length;
   assert.equal(await asked, "popup");
   assert.equal(openedInClick, 1, "window.open ran inside onAccept, before the answer resolved");
   assert.deepEqual(h.calls.open, ["/api/kvms/kvm1/autologin?port=1"]);
   assert.deepEqual(h.calls.fetch.map(c => c.url), ["/api/kvms/kvm1/ports/1/mark-in-use"]);
 
+  const inside = consoleHarness({ inUse: true, popup: { closed: false } });
+  assert.equal(await inside.open("kvm1", 1), "inline");
+  assert.deepEqual([inside.calls.open.length, inside.calls.shown.length], [0, 1], "accepted without a new tab: the console in the page");
+
   const blocked = consoleHarness({ inUse: true });
-  assert.equal(await blocked.open("kvm1", 1), "inline", "a refused popup still opens the inline console");
+  assert.equal(await blocked.open("kvm1", 1, { newTab: true }), "inline", "a refused popup still opens the console in the page");
   assert.equal(blocked.calls.shown.length, 1);
 
   const stale = consoleHarness({ inUse: true });
@@ -132,6 +134,14 @@ test("Open anyway opens the popup inside the confirm click, then marks the port;
   assert.equal(revalidate(), null, "the shown port still carries OPT11");
   stale.kvmStatusesRef.current = { kvm1: { ports: [{ number: 1, label: "OPT99", in_use: true }] } };
   assert.match(revalidate(), /Port 1 on KVM 01 is OPT99 now, not OPT11\. Nothing was opened/);
+});
+
+test("the console that is open here already is this session's own mark: asked for again, it is shown and asks nothing", async () => {
+  const h = consoleHarness({ inUse: true });
+  await h.open("kvm1", 1);
+  assert.equal(h.calls.confirm.length, 1, "somebody else's mark: asked once");
+  assert.equal(h.open("kvm1", 1), "inline", "at once, no question");
+  assert.deepEqual([h.calls.confirm.length, h.calls.fetch.length, h.calls.shown.length, h.calls.released.length], [1, 1, 1, 0], "nothing is marked, freed or loaded again");
 });
 
 test("mark-in-use refreshes the KVM status and resolves to the lease", async () => {
@@ -167,15 +177,17 @@ test("an inline console gets a history entry; a replacement frees the port it he
   assert.equal(h.calls.pushState.length, 1, "one history entry for the console, however often it is replaced");
   assert.deepEqual(h.calls.released.map(([device, port, leaseP, options]) => [device, port, leaseP === first.leaseP, options]),
     [["kvm1", 3, true, { leaseOnly: false }]]);
-  h.open("kvm1", 1);
+  // The same port in a new tab that the browser refused: the console loads here again, under a new mark.
+  assert.equal(h.open("kvm1", 1, { newTab: true }), "inline");
   assert.deepEqual(h.calls.released[1][3], { leaseOnly: true }, "the same port is freed only with a lease");
+  assert.equal(h.calls.pushState.length, 1);
 
   const popup = consoleHarness({ popup: { closed: false } });
-  popup.open("kvm1", 1);
-  assert.deepEqual([popup.calls.shown, popup.calls.pushState], [[], []], "a popup console stays out of the page history");
+  popup.open("kvm1", 1, { newTab: true });
+  assert.deepEqual([popup.calls.shown, popup.calls.pushState], [[], []], "a console in its own tab stays out of the page history");
   const popupFirstLoad = consoleHarness({ popup: { closed: false }, state: null });
-  popupFirstLoad.open("kvm1", 1);
-  assert.deepEqual(popupFirstLoad.calls.replaceState, [], "a popup console leaves the first entry alone too");
+  popupFirstLoad.open("kvm1", 1, { newTab: true });
+  assert.deepEqual(popupFirstLoad.calls.replaceState, [], "and leaves the first entry alone too");
 });
 
 test("a console opened on the first page load (no history state) returns to that page when it closes", () => {
@@ -188,18 +200,22 @@ test("a console opened on the first page load (no history state) returns to that
   h.open("kvm1", 3);
   assert.equal(h.calls.replaceState.length, 1, "replacing the console does not touch the page entry again");
 
-  // Closing goes back to that entry; the frozen onPop must read it as Remote consoles, not Dashboard.
+  // Closing goes back to that entry; onPop must read it as Consoles, not as the Lab page.
   const run = state => {
     const seen = {};
-    // linkedAdminSection: v2.41.0's ?section= deep link (Admin -> Devices without one).
-    const onPop = fn(["location", "setView", "setMainTab", "setAdminSection", "setEditMode", "linkedAdminSection"],
+    // linkedAdminSection: the ?section= deep link.
+    const onPop = fn(["location", "setView", "setMainTab", "setAdminSection", "linkedAdminSection", "leaveRetiredPage", "pageOfTab", "TWIN_ENABLED", "twinRefToReplay", "twinRefRef", "showInTwin"],
       slice("    const onPop =", '    window.addEventListener("popstate"'), "onPop")(
-      { search: "" }, value => { seen.view = value; }, value => { seen.tab = value; }, value => { seen.section = value; }, () => {}, () => "devices");
+      { search: "" }, value => { seen.view = value; }, value => { seen.tab = value; }, value => { seen.section = value; }, () => "devices", () => { seen.address = "checked"; },
+      pageOfTab, false, () => null, { current: null }, () => {});
     onPop({ state });
+    assert.equal(seen.address, "checked", "an old address in the history becomes the one that replaced it");
+    delete seen.address;
     return seen;
   };
   assert.deepEqual(run(h.calls.replaceState[0]), { view: { kind: "dashboard" }, tab: "consoles", section: "devices" });
-  assert.equal(run(null).tab, "dashboard", "without the recorded entry, Back would land on Dashboard");
+  assert.equal(run(null).tab, "lab", "without the recorded entry, Back would land on the Lab page");
+  assert.equal(run({ tab: "racks", view: { kind: "dashboard" } }).tab, "lab", "an entry written before the redesign");
 });
 
 function releaseHarness() {
@@ -326,34 +342,35 @@ test("a 409 on labels reloads and hands the fresh device to the editor", async (
   assert.equal((await run(undefined)).error.latest, undefined, "reload failed: no latest device");
 });
 
-test("one place (R1): the Admin menu is Users, Engineers, SSH, AI assistant and Help & About, per role", () => {
+test("one place (R1): the Admin page shown is the one asked for when the role has it, else the first it has", () => {
   const menuSource = app.match(/const adminMenu = ([^;]+);/)?.[1];
   const pageSource = app.match(/const adminPage = ([^;]+);/)?.[1];
-  assert.ok(menuSource && pageSource, "App builds the Admin menu");
-  const menu = (accountMode, canAdmin, canOperate) => new Function("accountMode", "canAdmin", "canOperate", `return ${menuSource};`)(accountMode, canAdmin, canOperate);
+  assert.ok(menuSource && pageSource, "App works out the Admin page from the role's menu (shell/nav.js)");
+  const menu = (accountMode, canAdmin, canOperate) => new Function("adminPages", "accountMode", "canAdmin", "canOperate", `return ${menuSource};`)(adminPages, accountMode, canAdmin, canOperate);
   const page = (adminMenu, adminSection) => new Function("adminMenu", "adminSection", `return ${pageSource};`)(adminMenu, adminSection);
-  const labels = list => list.map(([, label]) => label);
-  assert.deepEqual(labels(menu("accounts", true, true)), ["Users", "Engineers", "SSH", "AI assistant", "Help & About"]);
-  assert.deepEqual(labels(menu("legacy", true, true)), ["Engineers", "SSH", "AI assistant", "Help & About"]);
-  assert.deepEqual(labels(menu("accounts", false, true)), ["SSH", "Help & About"]);
-  assert.deepEqual(labels(menu("accounts", false, false)), ["Help & About"]);
+  assert.deepEqual(menu("accounts", true, true), ["users", "engineers", "ssh", "assistant", "help"]);
+  assert.deepEqual(menu("legacy", true, true), ["engineers", "ssh", "assistant", "help"]);
+  assert.deepEqual(menu("accounts", false, true), ["ssh", "help"]);
+  assert.deepEqual(menu("accounts", false, false), ["help"]);
   // A bare ?tab=admin (or a section the account cannot see, or an old one) opens the first section it can see.
   assert.equal(page(menu("accounts", true, true), ""), "users");
   assert.equal(page(menu("accounts", false, true), ""), "ssh");
   assert.equal(page(menu("accounts", false, false), "users"), "help");
   assert.equal(page(menu("accounts", true, true), "mapping"), "users");
   assert.equal(page(menu("accounts", true, true), "assistant"), "assistant");
-  // The old pages are not rendered any more (their files stay until WP-8) and the menu has no Hebrew label.
-  for (const gone of ["<SyncView", "<LocationsView", "<ConnectionsView", "<RemovedServersView", '"Removed servers"', '"PDU–KVM mapping"', '["devices","Devices"]']) {
+  // The old pages are not rendered any more and the menu has no Hebrew label.
+  for (const gone of ["<SyncView", "<LocationsView", "<ConnectionsView", "<RemovedServersView", "<DcimView", "<ManageView", "<StatsBar", '"Removed servers"', '"PDU–KVM mapping"']) {
     assert.ok(!app.includes(gone), `App.jsx still has ${gone}`);
   }
   assert.doesNotMatch(app, /[\u0590-\u05ff]/, "App.jsx UI text is English");
   for (const section of ["users", "engineers", "assistant", "ssh", "help"]) assert.match(app, new RegExp(`adminPage === "${section}"`));
+  // Each page checks the role itself as well, so a section can never be shown by its address alone.
+  for (const section of ["users", "engineers", "assistant"]) assert.match(app, new RegExp(`adminPage === "${section}" && canAdmin && <`));
 });
 
-test("one place (R1): an old Admin page's address lands in Manage", () => {
+test("one place (R1): an old Admin page's address lands in Equipment", () => {
   const retired = fn([], slice("function retiredAdminSearch(", "// Before the page reads its address"), "retiredAdminSearch")();
-  const linked = fn([], `const ADMIN_SECTIONS = ${app.match(/const ADMIN_SECTIONS = (\[[^\]]+\]);/)[1]};\n${slice("function linkedAdminSection(", "// An old Admin page")}`, "linkedAdminSection")();
+  const linked = fn(["ADMIN_SECTIONS"], slice("function linkedAdminSection(", "// An old Admin page"), "linkedAdminSection")(ADMIN_SECTIONS);
   const cases = {
     "?tab=admin&section=devices": "?tab=inventory&type=pdu,kvm",
     "?tab=admin&section=mapping": "?tab=inventory&type=pdu,kvm",
@@ -374,9 +391,18 @@ test("one place (R1): an old Admin page's address lands in Manage", () => {
   assert.equal(linked("?tab=admin&section=ssh"), "ssh");
   assert.equal(linked("?tab=admin&section=devices"), "", "an old section is not a menu section");
   assert.equal(linked("?tab=admin"), "");
-  // It runs before LabManagerApp reads ?tab=, and replaces the address (no extra history step).
-  assert.match(app, /useState\(\(\) => \{ leaveRetiredAdminPage\(\); return displayRequested\(\); \}\)/);
-  assert.match(slice("function leaveRetiredAdminPage(", "import { dashboardStats }"), /window\.history\.replaceState\(/);
+  // It runs before LabManagerApp reads ?tab=, and replaces the address (no extra history step): an old Admin address first,
+  // else an old Dashboard or Racks one (shell/nav.js labAddress).
+  assert.match(app, /useState\(\(\) => \{ leaveRetiredPage\(\); return displayRequested\(\); \}\)/);
+  const leave = search => {
+    const seen = [];
+    const window = { location: { search, pathname: "/", hash: "#x" }, history: { state: { tab: "x" }, replaceState: (state, title, url) => seen.push([state, url]) } };
+    fn(["window", "retiredAdminSearch", "labAddress", "TWIN_ENABLED"], slice("function leaveRetiredPage(", "const OPEN_ASSISTANT"), "leaveRetiredPage")(window, retired, labAddress, false)();
+    return seen;
+  };
+  assert.deepEqual(leave("?tab=sync"), [[{ tab: "x" }, "/?tab=inventory&type=pdu,kvm#x"]]);
+  assert.deepEqual(leave("?tab=racks&rack=Rack-05"), [[{ tab: "x" }, "/?tab=lab&open=rack:Rack-05#x"]]);
+  assert.deepEqual(leave("?tab=power&srv=opt11"), [], "a current address is left alone");
 });
 
 test("one place (R1): PDU and KVM windows delete through the one Delete dialog; removed servers read as default names", () => {
@@ -434,34 +460,44 @@ test("Mark KVM free names the ports it clears, does nothing on Cancel, and clear
   assert.deepEqual(changed.marked, [], "another set of ports than the one shown clears nothing");
 });
 
-test("rack selection is its own history entry and tab changes clear it", () => {
-  const harness = (rackParam, href = "https://example.test/?tab=racks") => {
-    const calls = { push: [], rack: [], navigate: [] };
-    const window = { location: { href } };
-    const history = { pushState: (state, title, url) => calls.push.push({ state, url: String(url) }) };
-    const source = slice("  // navigate() plus the rack", "  useEffect(() => {\n    const onPop");
-    const { selectRack, goTo } = fn(["window", "history", "setRackParam", "rackParam", "adminSection", "navigate", "navigateAdmin"], source, "{ selectRack, goTo }")(
-      window, history, value => calls.rack.push(value), rackParam, "devices", (...args) => calls.navigate.push(args), () => {});
-    return { selectRack, goTo, calls };
+test("a page change is one history step that drops the last page's window, filter and selection; a target opens with it", () => {
+  const harness = (href = "https://example.test/?tab=lab") => {
+    const calls = { push: [], view: [], tab: [], section: [], search: [], scrolled: 0, twin: [] };
+    const window = { location: { href }, scrollTo: () => { calls.scrolled++; } };
+    const history = { state: null, pushState(state, title, url) { this.state = state; window.location.href = String(url); calls.push.push({ state, url: new URL(url) }); }, replaceState(state) { this.state = state; } };
+    const source = `${slice("  function navigate(", "  // PDU and KVM details are")}${slice("  // Every way to another page", "  useEffect(() => {\n    const onPop")}`;
+    const deps = { window, history, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch, pageOfTab, TWIN_ENABLED: false, isTwinRef: () => true, showInTwin: ref => calls.twin.push(ref), twinFocusRef: { current: false },
+      adminSection: "ssh", setView: v => calls.view.push(v), setMainTab: v => calls.tab.push(v), setAdminSection: v => calls.section.push(v), search: { setQ: v => calls.search.push(v) } };
+    const api = fn(Object.keys(deps), source, "{ navigate, navigateAdmin, goTo }")(...Object.values(deps));
+    return { ...api, calls, last: () => calls.push.at(-1).url.search.replace(/%3A/g, ":") };
   };
-  let h = harness(null);
-  h.selectRack("Rack-02");
-  assert.equal(new URL(h.calls.push[0].url).searchParams.get("rack"), "Rack-02");
-  assert.equal(new URL(h.calls.push[0].url).searchParams.get("tab"), "racks");
-  assert.deepEqual(h.calls.push[0].state, { tab: "racks", view: { kind: "dashboard" }, adminSection: "devices" });
-  assert.deepEqual([h.calls.rack, h.calls.navigate], [["Rack-02"], []], "no navigate(): Edit mode stays");
-  h = harness("Rack-02", "https://example.test/?tab=dcim&rack=Rack-02");
-  h.selectRack(null);
-  const url = new URL(h.calls.push[0].url);
-  assert.deepEqual([url.searchParams.get("tab"), url.searchParams.has("rack"), h.calls.rack], ["racks", false, [null]]);
-  h = harness("Rack-02");
-  h.selectRack("Rack-02");
-  assert.deepEqual(h.calls.push, [], "the rack already shown adds no history entry");
-  h.goTo("racks");
+  let h = harness("https://example.test/?tab=lab&view=table&show=down&srv=opt11&sec=move&q=x&rack=Rack-01&shelf=2&add=server");
+  h.goTo("power");
+  assert.equal(h.last(), "?tab=power", "nothing of the last page is left in the address");
+  assert.equal(h.calls.push.length, 1);
+  assert.deepEqual(h.calls.push[0].state, { tab: "power", view: { kind: "dashboard" }, adminSection: "ssh" });
+  assert.deepEqual([h.calls.tab, h.calls.search, h.calls.scrolled], [["power"], [""], 1], "a new page starts at its top with an empty search");
+  h.goTo("inventory", { params: { type: "server", q: "opt1" } });
+  assert.equal(h.last(), "?tab=inventory&type=server&q=opt1");
+  assert.equal(h.calls.search.at(-1), "opt1");
+  // Show on the map: the Lab page with the thing selected, whatever the old page was called.
+  h.goTo("lab", { target: { kind: "server", id: "opt11" } });
+  assert.equal(h.last(), "?tab=lab&srv=opt11");
   h.goTo("racks", "Rack-03");
-  assert.deepEqual(h.calls.rack, [null, "Rack-03"]);
-  assert.deepEqual(h.calls.navigate, [["racks", undefined], ["racks", "Rack-03"]]);
-  assert.match(app, /<DcimView section=\{mainTab\}[^>]*\n\s*rack=\{rackParam\} onRackChange=\{selectRack\}/);
-  assert.match(app, /onNavigate=\{goTo\}/);
+  assert.equal(h.last(), "?tab=lab&open=rack:Rack-03");
+  h.goTo("racks", { rack: "Rack-04" });
+  assert.equal(h.last(), "?tab=lab&open=rack:Rack-04");
+  h.goTo("dashboard");
+  assert.equal(h.last(), "?tab=lab");
+  h.goTo("twin", { ref: "rack:Rack-03" });
+  assert.deepEqual([h.last(), h.calls.twin], ["?tab=lab", []], "the 3D page while it is switched off");
+  h.navigateAdmin("users");
+  assert.equal(h.last(), "?tab=admin&section=users");
+  assert.equal(h.calls.section.at(-1), "users");
+  // The terminal's server id stays only on the terminal's own page.
+  h = harness("https://example.test/?tab=ssh&server=opt11");
+  h.goTo("lab");
+  assert.equal(h.last(), "?tab=lab");
   assert.match(app, /navigate=\{goTo\} openDetail=\{openDetail\}/);
+  assert.match(app, /app=\{\{ goTo, outletAction: handleOutletAction,/);
 });

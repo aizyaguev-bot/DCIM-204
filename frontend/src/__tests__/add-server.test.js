@@ -97,15 +97,23 @@ test("labelsWith: the device's saved labels with the new name on that port (Rack
   assert.deepEqual(labelsWith({}, "3", "OPT13"), { 3: "OPT13" });
 });
 
-test("the dialog: the floor is pinned first, the label is the same PATCH as before, a refusal takes the pin back", () => {
-  const dialog = read("../server/AddServerDialog.jsx");
-  const pin = dialog.indexOf('saveLayout("/api/rack-slots", doc => withPin('), label = dialog.indexOf("act.app.saveLabels(pdu.id, labelsWith(");
+test("one save for the dialog and the Lab page's free floor: the floor is pinned first, the label is the same PATCH as before, a refusal takes the pin back", () => {
+  const save = read("../server/addServerSave.js");
+  const pin = save.indexOf('saveLayout("/api/rack-slots", doc => withPin('), label = save.indexOf("act.app.saveLabels(pdu.id, labelsWith(");
   assert.ok(pin > 0 && label > pin, "pin, then the outlet label");
-  assert.match(dialog, /if \(pinned\) await saveLayout\("\/api\/rack-slots", doc => withoutPin\(/);
-  assert.match(dialog, /act\.openServer\(key\)/, "then the new server's window opens");
+  assert.match(save, /act\.app\.saveLabels\(pdu\.id, labelsWith\(pdu, outlet\.outlet, serverName\), pdu\.labels_revision\)/, "the PDU's saved labels, with their revision");
+  assert.match(save, /if \(pinned\) await saveLayout\("\/api\/rack-slots", doc => withoutPin\(/);
+  const refusal = save.indexOf("throw new Error(`Nothing was added:");
+  for (const optional of ["labelsWith(kvm,", "putOwner(ownerKey, engineerId)", "saveMonitorAddress({"]) {
+    assert.ok(save.indexOf(optional) > refusal, `${optional} comes after the server itself is saved`);
+  }
+  assert.equal((save.match(/notSaved\.push\(/g) || []).length, 3, "the KVM port, the owner and the address are each reported, never undoing the server");
+  const dialog = read("../server/AddServerDialog.jsx"), band = read("../map/DockPlace.jsx");
+  for (const [file, source] of [["AddServerDialog", dialog], ["DockPlace", band]]) {
+    assert.match(source, /saveNewServer\(\{/, `${file} saves through it`);
+    assert.doesNotMatch(source, /withPin\(|labelsWith\(/, `${file} has no save of its own`);
+  }
+  assert.match(dialog, /act\.openServer\(key\)/, "then the new server opens");
   assert.match(dialog, /data-dialog="add-server"/);
-  const racks = read("../pages/DcimView.jsx");
-  assert.match(racks, /addServer: canOperate \? openAddServer : null/, "Operator and up");
-  assert.match(read("../components/racks/RacksToolbar.jsx"), /data-action="add-server"/);
-  assert.doesNotMatch(racks, /function AddOptModal|function AddRackModal/);
+  assert.match(read("../map/StatusLine.jsx"), /\{can\.operate && <Btn [^>]*data-action="add-server" onClick=\{onAddServer\}>/, "Operator and up");
 });

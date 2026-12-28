@@ -9,8 +9,8 @@
 .tb thead button:hover, .tb thead [aria-sort] button { color: var(--ink); }
 .tb thead th[data-c="name"] button { padding-left: 20px; }
 .tb thead th[data-c="power"], .tb .tb-n { text-align: right; padding-right: 22px; font-variant-numeric: tabular-nums; }
-.tb col[data-c="name"] { width: 11%; } .tb col[data-c="status"] { width: 104px; } .tb col[data-c="place"] { width: 124px; } .tb col[data-c="power"] { width: 128px; } .tb col[data-c="outlet"] { width: 56px; } .tb col[data-c="console"] { width: 108px; }
-.tb col[data-c="address"] { width: 118px; } .tb col[data-c="do"] { width: 104px; }
+.tb col[data-c="name"] { width: 11%; } .tb col[data-c="status"] { width: 100px; } .tb col[data-c="place"] { width: 124px; } .tb[data-grouped] col[data-c="place"] { width: 76px; } .tb col[data-c="pn"] { width: 144px; } .tb col[data-c="sn"] { width: 110px; } .tb col[data-c="power"] { width: 112px; } .tb col[data-c="outlet"] { width: 52px; } .tb col[data-c="console"] { width: 108px; }
+.tb col[data-c="address"] { width: 112px; } .tb col[data-c="switch"] { width: 88px; } .tb col[data-c="do"] { width: 92px; }
 .tb-g :is(th, td) { position: sticky; top: 32px; z-index: 2; height: 30px; background: #1d221d; color: var(--ink-3); }
 .tb-g .tb-n { color: var(--ink); font-weight: 500; }
 .tb-g button { display: inline-flex; align-items: center; gap: 9px; height: 28px; color: var(--ink-3); } .tb-g button .k-i { margin-left: -2px; } .tb-g [aria-expanded="false"] .k-i { transform: rotate(-90deg); }
@@ -27,7 +27,9 @@
 .tb-do > div { display: flex; justify-content: flex-end; gap: 2px; opacity: 0; } .tb tr:is(:hover, :focus-within, [aria-selected="true"]) .tb-do > div { opacity: 1; }
 @media (hover: none) { .tb-do > div { opacity: 1; } }
 
-@media (max-width: 1000px) {
+@media (max-width: 1180px) {
+  /* the search's servers are the table's own lines here: the list under it keeps only what the table has not (units in storage) */
+  .lab[data-view="table"]:not([data-open]) :is(.d-five, .d-loads-c) { display: none; } .lab[data-view="table"]:not([data-open]) .dock:not(:has(.d-unit)) { display: none; }
   .lab-table { order: 1; margin: 0; overflow: visible; border-radius: 0; background: none; }
   .tb-gh { display: flex; align-items: baseline; gap: 10px; padding: 18px 12px 6px; font-size: 15px; line-height: 20px; font-weight: 700; color: var(--ink); } .tb-gh span { font-size: 12px; font-weight: 400; color: var(--ink-3); }
   .lab-table li button { display: grid; gap: 1px; width: 100%; min-height: 52px; padding: 7px 12px; border-top: 1px solid var(--line); text-align: left; } .lab-table li button > span { display: flex; align-items: center; gap: 8px; min-width: 0; }

@@ -1,0 +1,150 @@
+/* What shows before anyone is signed in (the sign-in form, a temporary password, a screen that loads or could not load),
+   and the pages Account settings, Users, Engineers, AI assistant, Help & About and What's new. Prefix ac-. Always loaded
+   (main.jsx), because the sign-in form shows before any page; the controls themselves are the kit's (ui/kit.css). */
+
+/* ── A screen without the site: the bar's logo where the site has it, so nothing jumps when the site opens ── */
+.ac-screen { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; background: var(--ground); color: var(--ink-2); font: 400 13px/19px var(--sans); }
+.ac-screen.fixed { min-height: 0; overflow-y: auto; }
+.ac-brand { flex: none; display: flex; align-items: center; gap: 12px; height: var(--bar); padding: 0 var(--pad); background: var(--bg); color: var(--ink); font-size: 15px; }
+.ac-brand img { display: block; width: auto; height: 18px; }
+.ac-door { flex: none; width: min(340px, calc(100% - 32px)); margin: 0 auto; padding: clamp(28px, 13vh, 140px) 0 40px; }
+.ac-door h1 { font-size: 22px; line-height: 28px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.ac-door h1 + p { margin-top: 4px; }
+.ac-door form { display: grid; gap: 14px; margin-top: 20px; }
+.ac-door .k-seg { display: grid; grid-template-columns: 1fr 1fr; margin-top: 18px; } .ac-door .k-seg + form { margin-top: 18px; } .ac-door .k-seg [aria-selected="true"] { background: #414941; color: var(--ink); }
+.ac-door .k-note { margin-top: 16px; } .ac-door form .k-note { margin-top: 0; }
+.ac-door .k-btn.is-wide { width: 100%; height: 38px; font-size: 14px; } .ac-door > .ac-save { margin-top: 14px; }
+.ac-door [data-late] { animation: ac-late .01s linear .5s both; }                /* "Connecting" shows only when it takes a while */
+@keyframes ac-late { from { visibility: hidden; } to { visibility: visible; } }
+.ac-door-foot { display: grid; gap: 4px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--ink-3); }
+.ac-door-foot b { font-weight: 500; color: var(--ink-2); }
+/* A password field with Show beside its label. */
+.ac-secret { position: relative; }
+.ac-secret > button { position: absolute; top: -4px; right: 0; height: 24px; padding: 0 2px; border: 0; background: none; color: var(--ink-2); font: 500 12px/16px var(--sans); cursor: pointer; }
+.ac-secret > button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.ac-tick { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 9px; font-size: 13px; line-height: 18px; color: var(--ink); }
+.ac-tick label { justify-self: start; padding: 3px 0; cursor: pointer; }
+.ac-tick input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--accent); cursor: pointer; }
+.ac-tick small { grid-column: 2; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+/* Numbered steps */
+.ac-steps { display: grid; gap: 10px; margin: 18px 0; padding: 0; list-style: none; counter-reset: step; }
+.ac-steps li { position: relative; padding-left: 26px; counter-increment: step; overflow-wrap: anywhere; }
+.ac-steps li::before { content: counter(step); position: absolute; left: 0; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* The account notice (another tab signed in, the role changed): in the page flow over the bar, until it is dismissed. */
+.ac-notice { display: flex; align-items: center; gap: 12px; padding: 8px var(--pad); background: var(--raised-2); color: var(--ink); font: 400 13px/19px var(--sans); }
+.ac-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 1181px) { body:has(.ac-notice) .sh-app[data-page="lab"] { height: calc(100dvh - 44px); min-height: 0; } }    /* the Lab page fills what the notice leaves */
+
+/* ── Account settings: two parts side by side; a row says what it is, what it does, and has its control at the right ── */
+.ac-two { display: grid; grid-template-columns: repeat(2, minmax(0, 620px)); gap: 16px; align-items: start; }
+.ac-part { padding: 16px 18px 6px; }
+.ac-fields { display: grid; gap: 14px; }
+.ac-part > .ac-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px 0 16px; }
+.ac-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 20px; padding: 13px 0; border-top: 1px solid var(--line); }
+.ac-part > h2 + .ac-row, .ac-part > h2 + form > .ac-row:first-child { margin-top: 6px; border-top: 0; }
+.ac-row > div:first-child { min-width: 0; }
+.ac-row strong { display: block; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--ink); }
+.ac-row p { max-width: 60ch; font-size: 12px; line-height: 17px; color: var(--ink-3); }
+.ac-row > .k-in { width: 190px; }
+.ac-row > form { grid-column: 1 / -1; display: grid; gap: 12px; max-width: 340px; padding: 12px 0 4px; }
+.ac-save { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 34px; }
+.ac-part form > .ac-row ~ .ac-save { padding: 13px 0 14px; border-top: 1px solid var(--line); }
+.ac-result { min-width: 0; color: var(--accent-ink); overflow-wrap: anywhere; } .ac-result.k-bad { color: var(--bad-ink); }
+.ac-row > .ac-result { grid-column: 1 / -1; margin-top: 4px; }
+.ac-aside { padding: 12px 0 14px; border-top: 1px solid var(--line); font-size: 12px; line-height: 17px; color: var(--ink-3); }
+
+/* ── Users and Engineers: one dense table each; on a phone a row is two lines ── */
+.ac-table td { padding-block: 3px; } .ac-table td > .k-btn, .ac-do .k-btn { vertical-align: middle; }
+.ac-table b { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.ac-table tr[data-off] b { color: var(--ink-2); font-weight: 500; }
+.ac-table .k-btn.quiet { color: var(--ink-2); } .ac-table .k-btn.quiet:is(:hover, [aria-expanded="true"]) { background: var(--key-hi); color: var(--ink); }
+.ac-value.ac-value { margin-left: -8px; font-weight: 400; } .ac-value .k-i { color: var(--ink-3); }
+.ac-say { display: inline-flex; align-items: center; gap: 7px; } .ac-say small { font-size: 12px; color: var(--ink-3); }
+.ac-do { width: 1%; white-space: nowrap; text-align: right; } .ac-do > div { display: flex; justify-content: flex-end; gap: 4px; }
+@media (hover: hover) and (min-width: 1001px) { .ac-do .is-quick { opacity: 0; } .ac-table tr:is(:hover, :focus-within) .is-quick { opacity: 1; } }
+.ac-add { display: flex; gap: 8px; } .ac-add .k-in { width: 260px; }
+.ac-edit { display: flex; align-items: center; gap: 6px; } .ac-edit .k-in { width: 260px; height: 28px; font-size: 13px; }
+.ac-owns { max-width: 760px; } .ac-owns .k-lk { margin-right: 10px; }
+.ac-wait { padding: 14px 12px; color: var(--ink-3); }
+.ac-sub { margin: 22px 0 8px; } .ac-sub + p { max-width: 80ch; margin: -4px 0 10px; color: var(--ink-3); }
+
+/* Dialogs of these pages: the shared sheet (index.css .racks-dialog .dlg) with the kit's fields and buttons. */
+.ac-dlg .dlg-body { display: grid; gap: 14px; }
+.ac-roles { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; } .ac-roles legend { padding: 0 0 4px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.ac-roles label { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 10px; margin-inline: -8px; padding: 7px 8px; border-radius: 5px; font-size: 13px; line-height: 18px; color: var(--ink); cursor: pointer; }
+.ac-roles label:hover { background: var(--raised-2); } .ac-roles label:has(:checked) { background: var(--accent-bg); }
+.ac-roles input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--accent); } .ac-roles small { grid-column: 2; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+.ac-slip { grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 12px 14px; border-radius: 6px; background: var(--raised-2); }
+.ac-slip dd { grid-column: 2 / -1; } .ac-slip dd.is-key { grid-column: 2; font-size: 15px; line-height: 22px; user-select: all; }
+
+/* ── AI assistant ── */
+.ac-assist { display: grid; grid-template-columns: minmax(0, 720px) minmax(0, 440px); gap: 16px; align-items: start; }
+.ac-assist > div { display: grid; gap: 16px; min-width: 0; }
+.ac-state { display: flex; align-items: center; gap: 10px; } .ac-state:focus { outline: 0; }
+.ac-card-text { display: grid; gap: 10px; max-width: 80ch; margin-top: 8px; } .ac-card-text > * { min-width: 0; }
+.ac-card-text .k-dl { margin-top: 2px; }
+.ac-keyform { display: grid; gap: 14px; min-width: 0; max-width: 420px; margin-top: 12px; padding: 0; border: 0; } .ac-keyform:disabled { opacity: .75; }
+
+/* ── Help & About ── */
+.ac-help { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.ac-help > div { display: grid; gap: 16px; min-width: 0; }
+.ac-how { margin-top: 8px; }
+.ac-how > div { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 0 18px; padding: 9px 0; border-top: 1px solid var(--line); }
+.ac-how > div:first-child { border-top: 0; }
+.ac-how dt { font-weight: 700; color: var(--ink); } .ac-how dt .k-lk { font-weight: 700; } .ac-how dd { max-width: 80ch; line-height: 20px; }
+.ac-how .k-kbd { margin: 0 1px; }
+.ac-facts { display: grid; gap: 10px; margin-top: 8px; max-width: 80ch; } .ac-facts dt { font-weight: 500; color: var(--ink); } .ac-facts dd { color: var(--ink-2); }
+
+/* ── What's new: a line per version; the versions since the last visit (or the newest) are open ── */
+.ac-log { max-width: 1000px; border-radius: 8px; background: var(--sheet); }
+.ac-log > li { border-top: 1px solid var(--line); } .ac-log > li:first-child { border-top: 0; }
+.ac-ver { display: grid; grid-template-columns: 16px 76px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 14px; border: 0; border-radius: 6px; background: none; color: var(--ink-2); font: 400 13px/19px var(--sans); text-align: left; cursor: pointer; }
+.ac-ver:hover { background: var(--hover); color: var(--ink); }
+.ac-ver .k-i { color: var(--ink-3); } .ac-ver[aria-expanded="true"] .k-i { transform: rotate(90deg); }
+.ac-ver b { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; } .ac-ver[aria-expanded="true"] > span { color: var(--ink); font-weight: 500; }
+.ac-ver time, .ac-ver em { font-style: normal; font-size: 12px; color: var(--ink-3); white-space: nowrap; } .ac-ver em { color: var(--accent-ink); }
+.ac-notes { padding: 2px 14px 18px 42px; }
+.ac-body { display: grid; gap: 6px; max-width: 80ch; line-height: 20px; overflow-wrap: anywhere; }
+.ac-body h4 { margin-top: 10px; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--ink-3); } .ac-body > h4:first-child { margin-top: 2px; }
+.ac-body ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ac-body li { position: relative; padding-left: 14px; } .ac-body li::before { content: ""; position: absolute; left: 1px; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
+.ac-body li > ul { margin-top: 4px; gap: 3px; }
+.ac-body b { font-weight: 700; color: var(--ink); } .ac-body mark { border-radius: 2px; background: var(--accent-line); color: var(--ink); }
+
+/* The note after an update: one line at the bottom edge, in the page's flow, so it covers nothing on the Lab page. */
+.ac-news { position: sticky; bottom: 0; z-index: var(--lm-z-sticky); flex: none; display: flex; align-items: center; gap: 8px 14px; min-height: 44px; padding: 6px var(--pad); background: var(--raised-2); color: var(--ink-2); font: 400 13px/19px var(--sans); }
+.ac-news p { flex: 1; min-width: 0; display: flex; gap: 10px; } .ac-news b { flex: none; font-weight: 700; color: var(--ink); }
+
+/* ── The owner field (engineers.jsx OwnerSelect) in windows and tables that still use it ── */
+.ac-owner { min-width: 0; } .ac-owner .k-in { height: 32px; font-size: 13px; }
+.ac-owner p, .ac-owner span { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; }
+
+/* ── A part of a page that loads, or could not (components/LazyPart.jsx) ── */
+.ac-part-wait { padding: 18px var(--pad); color: var(--ink-3); font: 400 13px/19px var(--sans); }
+.ac-failed { display: grid; justify-items: start; gap: 8px; max-width: 80ch; } .ac-failed small { font-size: 12px; line-height: 17px; color: var(--ink-2); } .ac-failed > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.ac-failed.is-quiet { margin: 0 var(--pad) 16px; }
+
+@media (max-width: 1000px) {
+  .ac-brand { padding-left: 12px; }
+  .ac-door form { gap: 24px; } .ac-door form .ac-tick { margin: -14px 0 -4px; } .ac-door .k-btn.is-wide { height: 44px; font-size: 15px; }
+  .ac-secret > button { display: flex; align-items: flex-end; top: auto; bottom: 100%; height: 44px; margin-bottom: -20px; padding: 0 2px 4px 16px; font-size: 13px; }
+  .ac-tick label { padding: 13px 0; } .ac-tick input { margin-top: 14px; } .ac-tick small { margin-top: -8px; }
+  .ac-two, .ac-assist, .ac-help { grid-template-columns: minmax(0, 1fr); gap: 12px; } .ac-help > div, .ac-assist > div { gap: 12px; }
+  .ac-part { padding: 14px 14px 4px; } .ac-part > .ac-fields { grid-template-columns: minmax(0, 1fr); }
+  .ac-row:has(> .k-in), .ac-row:has(> .k-seg) { grid-template-columns: minmax(0, 1fr); } .ac-row > .k-in { width: 100%; margin-top: 8px; } .ac-row > .k-seg { justify-self: start; margin-top: 8px; }
+  .ac-row > form { max-width: none; }
+  .ac-add { width: 100%; } .ac-add .k-in { flex: 1; width: auto; } .ac-edit { flex-wrap: wrap; } .ac-edit .k-in { width: 100%; height: 44px; font-size: 16px; }
+  /* Two lines per row: the name and its value, then the rest; the actions at the right. */
+  .ac-table thead { display: none; } .ac-table, .ac-table tbody { display: block; }
+  .ac-table tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 10px 56px 10px 12px; border-top: 1px solid var(--line); } .ac-table tr:first-child { border-top: 0; }
+  .ac-table td { display: block; height: auto; padding: 0; border: 0; } .ac-table td:first-child { flex: 1 1 100%; } .ac-table td[data-label]::before { content: attr(data-label) " "; color: var(--ink-3); }
+  .ac-table td.ac-do { position: absolute; top: 6px; right: 6px; width: auto; } .ac-do .is-quick { display: none; }
+  .ac-value.ac-value { height: 32px; } .ac-owns .k-lk { padding: 10px 0; margin: -7px 10px -7px 0; }
+  .ac-roles label { padding-block: 11px; }
+  .ac-ver { grid-template-columns: 16px minmax(0, 1fr) auto; min-height: 44px; } .ac-ver > span { grid-column: 2 / -1; } .ac-ver > span:empty { display: none; }
+  .ac-notes { padding: 2px 14px 16px; }
+  .ac-news { flex-wrap: wrap; padding: 10px 12px; } .ac-news p { flex: 1 1 100%; flex-direction: column; gap: 0; } .ac-news .k-btn { flex: 1; }
+  .ac-dlg .dlg-foot .k-btn { flex: 1 1 auto; }
+}
+@media (max-width: 560px) { .ac-how > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }

@@ -15,10 +15,10 @@ import { useIncidents } from "../server/useIncidents.js";
 import { useOwnerSave } from "../server/useOwnerSave.js";
 import { useSwitchSave } from "../server/useSwitchSave.js";
 import { useSearch } from "../shell/searchContext.js";
+import { TWIN_ENABLED } from "../twinLinks.js";
 import { windowHref } from "../window/windowUrl.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
 import { ActBtn, Column, Links, Lk, shortTime, useCopyLink, Who } from "./dockParts.jsx";
-import { many } from "./mapModel.js";
 import { floorOf } from "./selection.js";
 
 const ICONS = { pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
@@ -53,7 +53,7 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
 
   const place = !server.rack ? "Not on a rack" : server.floor ? placeName(server.rack, server.floor) : `${server.rack}, no floor`;
   const ctx = { server, record, map, lab, act, can, data, phone, onSelect, floor };
-  const rail = <Rail {...ctx} onMove={onMove} remoteInstall={remoteInstall}/>;
+  const rail = <Rail {...ctx} onMove={onMove} remoteInstall={remoteInstall} brief={!folded && !phone}/>;
   const dialogs = <ServerDialogs id={key} record={record} can={can} act={act}/>;
   if (folded) return <>
     <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span></h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
@@ -83,8 +83,8 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
 
 const Status = ({ server }) => <p className={{ bad: "k-bad", warn: "k-warn" }[server.status.tone]}>{server.status.detail}</p>;
 
-// ── the main actions ──
-function Rail({ server, record, lab, act, can, phone, remoteInstall, onMove, onSelect }) {
+// ── the main actions ── (brief: the columns beside it show their own buttons, so More leaves those out)
+function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMove }) {
   const copyLink = useCopyLink();
   const powerRef = useRef(null);
   const pending = act.power.pending, items = powerItems(act.power.group);
@@ -94,7 +94,7 @@ function Rail({ server, record, lab, act, can, phone, remoteInstall, onMove, onS
   const power = () => items.flatMap(i => [i.separator && "-", { id: i.id, label: plain(i.label), icon: i.action === "cycle" ? "cycle" : "power", note: i.note || undefined, disabled: !!i.note,
     onSelect: () => act.power.request(i.action, powerRef.current, { scope: i.scope, feedId: i.feedId }) }]);
   const more = () => {
-    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
+    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).filter(i => !brief || !["choose-ports", "monitor-settings"].includes(i.id)).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
       onSelect: i.id === "monitor-settings" ? () => open("activity") : i.onSelect }));
     const place = own.filter(i => !["monitor-settings", "ssh-settings"].includes(i.id)), settings = own.filter(i => ["monitor-settings", "ssh-settings"].includes(i.id));
     return [
@@ -108,10 +108,11 @@ function Rail({ server, record, lab, act, can, phone, remoteInstall, onMove, onS
         ports.length > 0 && { id: "console-tab", label: "Console in a new tab", icon: "external", onSelect: () => act.app.openConsole(ports[0].device_id, Number(ports[0].port), { newTab: true }) },
       ] : []),
       { id: "details", label: "All details", icon: "server", href: windowHref(window.location.href, { kind: "server", id: server.key, sec: "full" }), onSelect: () => open("full") },
-      { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
+      !brief && { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
+      TWIN_ENABLED && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d() },
       { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`srv=${encodeURIComponent(server.key)}`, server.name) },
-      "-",
-      { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.admin, note: can.admin ? undefined : "Needs the Admin role", onSelect: () => act.openDelete([{ kind: "server", id: server.key }], { onDone: () => lab.close() }) },
+      can.operate && "-",
+      can.operate && { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.admin, note: can.admin ? undefined : "Needs the Admin role", onSelect: () => act.openDelete([{ kind: "server", id: server.key }], { onDone: () => lab.close() }) },
     ];
   };
   return <>
@@ -143,7 +144,7 @@ function Owner({ server, record, map, act, can, data, onSelect }) {
   const items = () => [...people.map(e => ({ id: e.id, label: e.name, icon: "user", checked: e.name === server.owner || undefined, onSelect: () => choose(e.id) })),
     "-", { id: "none", label: "No owner", icon: "close", disabled: !server.owner, onSelect: () => choose(null) }];
   return <Column title="Owner" rail={can.operate && <MenuBtn items={items} data-action="owner" disabled={state.busy || data.owners == null || data.engineers == null} menuLabel={`Owner of ${server.name}`}>{state.busy ? "Saving" : server.owner ? "Change" : "Set owner"}</MenuBtn>}>
-    <p className="d-f1" dir="auto">{server.owner || <span className="k-dim">No owner</span>}</p>
+    <p className="d-f1" dir="auto">{server.owner || <span className="k-dim">{server.noOwner ? "No owner" : "The owners are not read yet"}</span>}</p>
     {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
     {record.owner.disagree && <p className="k-warn" dir="auto">Its feeds disagree: {perKeyText(record, record.owner.perKey)}</p>}
     {also.length > 0 && <p>Also <Links items={also.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })} onMore={() => setQ(server.owner)}/></p>}
@@ -256,5 +257,3 @@ function Activity({ server, record, lab, can, data, settled }) {
   </Column>;
 }
 
-export const serversNeedLook = map => map.servers.filter(s => s.problem);
-export const needLookText = n => (n ? `${many(n, "server")} ${n === 1 ? "needs" : "need"} a look` : "Every server is fine");

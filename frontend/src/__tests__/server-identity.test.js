@@ -196,13 +196,21 @@ test("unit model: edit, move (another rack clears the shelf position; Storage-Ma
 });
 
 test("window files write owners per key only, and the unit window saves with If-Match", () => {
-  for (const file of ["../server/sections/OwnerNetworkBlock.jsx", "../units/UnitWindow.jsx"]) {
+  // One owner write (server/useOwnerSave.js putOwner) for the server window, the details band and Add server.
+  assert.match(read("../server/useOwnerSave.js"), /export const putOwner = \(key, engineerId\) => accountRequest\(`\/opt-owners\/\$\{encodeURIComponent\(key\)\}`, "PUT", \{ engineer_id: engineerId \}\);/);
+  for (const [file, saves] of [["../server/useOwnerSave.js", /writeEveryKey\(keys, key => putOwner\(key, engineerId\)\)/], ["../server/sections/OwnerNetworkBlock.jsx", /useOwnerSave\(record, act\)/],
+    ["../map/DockServer.jsx", /useOwnerSave\(record, act\)/], ["../server/addServerSave.js", /await putOwner\(ownerKey, engineerId\)/],
+    ["../units/UnitWindow.jsx", /accountRequest\(`\/opt-owners\/\$\{encodeURIComponent\(|putOwner\(/]]) {
     const source = read(file);
-    assert.match(source, /accountRequest\(`\/opt-owners\/\$\{encodeURIComponent\(/, `${file} writes one key`);
+    assert.match(source, saves, `${file} writes one key`);
     assert.doesNotMatch(source, /["'`]\/opt-owners["'`]\s*,\s*["']PUT["']/, `${file} never writes the unkeyed owner map`);
   }
   assert.match(read("../units/UnitForm.jsx"), /"If-Match": etag/);
-  assert.match(read("../server/sections/OwnerNetworkBlock.jsx"), /"If-Match": data\.etags\.switches/);
+  assert.match(read("../server/useSwitchSave.js"), /"If-Match": data\.etags\.switches/);
+  for (const file of ["../server/sections/OwnerNetworkBlock.jsx", "../map/DockServer.jsx"]) {
+    assert.match(read(file), /useSwitchSave\(record, act\)/, `${file} saves the switch through it`);
+    assert.doesNotMatch(read(file), /\/api\/switch-assignments["'`]\s*,/, `${file} has no save of its own`);
+  }
   // Remove / Delete goes through the one DeleteDialog: the shell's Delete… (ServerWindow deleteTarget), never a route of its own.
   assert.doesNotMatch(read("../server/RemoveAction.jsx"), /\/api\/removed-servers["'`]\s*,\s*\{\s*name/);
   assert.match(read("../server/ServerWindow.jsx"), /deleteTarget=\{\{ kind: "server", id: key \}\} deleteRole="admin"/);

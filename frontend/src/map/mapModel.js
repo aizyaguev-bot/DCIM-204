@@ -9,7 +9,7 @@ import { buildRecord } from "../server/serverRecord.js";
 import { rackNames, deviceReach } from "../lab/labIndex.js";
 import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
-import { RACK_FLOORS, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
+import { isStorageRack, RACK_FLOORS, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { sumKnown } from "../power.js";
 
 export const RATED_AMPS = 16;                 // the lab's own assumption for every PDU inlet
@@ -44,9 +44,11 @@ export function parseFloorKey(key) {
 // ── one status per server ──
 // The ping answer decides, the outlet explains. tone: ok | bad | warn | idle; mark: the shape drawn (ui/Icon.jsx Mark).
 // A missing power reading is a fault of the reading, so it never turns a server that answers into a problem.
-export function serverStatus({ power, monitor }) {
+// read: the ping monitors were read. Until then nothing is said about a server's ping, neither good nor bad.
+export function serverStatus({ power, monitor, read = true }) {
   const on = power?.state === "on" ? "; its outlet is on" : "";
   if (power?.state === "off") return { key: "off", word: "Off", tone: "idle", mark: "off", detail: `${power.where} is off` };
+  if (!read) return { key: "unread", word: "Not read yet", tone: "idle", mark: "none", detail: "The ping monitors are not read yet" };
   if (!monitor) return { key: "unmonitored", word: "Not monitored", tone: "idle", mark: "none", detail: "No ping monitor checks this server" };
   const at = atTime(monitor.checked_at);
   switch (monitor.status) {
@@ -89,6 +91,19 @@ export function pduFigures(status) {
     temperature: live ? status.temperature ?? null : null, humidity: live ? status.humidity ?? null : null, leak: live ? status.leak_detected ?? null : null };
 }
 
+// What is wrong with a PDU or a KVM, in a word or two for the map, or null. A request of Lab Manager itself that failed
+// is "No reading": it says nothing about the device.
+export function deviceTrouble(d) {
+  if (d.maintenance) return { word: "Maintenance", tone: "warn" };
+  if (!d.enabled) return { word: "Disabled", tone: null };
+  switch (d.reach) {
+    case "online": return null;
+    case "offline": return { word: "Offline", tone: "bad" };
+    case "error": return { word: d.device?.kind === "kvm" ? "Sign-in failed" : "Error", tone: "warn" };
+    default: return { word: "No reading", tone: "warn" };
+  }
+}
+
 const unitEntry = item => ({ kind: "unit", id: String(item.id), name: text(item.name) || String(item.id), type: text(item.type) || "other",
   pn: text(item.part_number), sn: text(item.serial_number) || text(item.barcode), item });
 const coolingEntry = unit => ({ kind: "cooling", id: String(unit.id), name: text(unit.name) || "Cooling unit", type: "cooling", pn: "", sn: "", item: unit });
@@ -126,32 +141,34 @@ export function bandCells(devices, racks) {
   return cells.sort((a, b) => a.from - b.from);
 }
 
-const EMPTY = { ready: false, racks: [], storages: [], pdus: [], kvms: [], servers: [], byKey: new Map(), pduById: new Map(), kvmById: new Map(),
+const EMPTY = { ready: false, known: { monitoring: false, owners: false, units: false }, racks: [], storages: [], pdus: [], kvms: [], servers: [], byKey: new Map(), pduById: new Map(), kvmById: new Map(),
   unplaced: [], looseCooling: [], loads: [], deviceProblems: [], filters: [], bands: { pdus: [], kvms: [] },
   totals: { watts: null, partial: true, servers: 0, on: 0, problems: 0, freeFloors: 0, freeOutlets: 0, freePorts: 0, loadsWatts: null } };
 
-// The status line's filters, in their order. main: always shown; the others are in its More menu.
+// The status line's filters, in their order. main: always shown; the others are in its More menu. needs: what must have
+// been read before their number is known (null until then, never 0).
 export const FILTERS = [
-  { key: "down", word: "no reply", tone: "bad", mark: "down", main: true, test: s => s.status.key === "down" },
-  { key: "error", word: "check failed", tone: "warn", mark: "error", main: true, test: s => ["error", "stale"].includes(s.status.key) },
-  { key: "noaddr", word: "no address", tone: "warn", mark: "noaddr", main: true, test: s => s.status.key === "noaddr" },
+  { key: "down", word: "no reply", tone: "bad", mark: "down", main: true, needs: "monitoring", test: s => s.status.key === "down" },
+  { key: "error", word: "check failed", tone: "warn", mark: "error", main: true, needs: "monitoring", test: s => ["error", "stale"].includes(s.status.key) },
+  { key: "noaddr", word: "no address", tone: "warn", mark: "noaddr", main: true, needs: "monitoring", test: s => s.status.key === "noaddr" },
   { key: "noreading", word: "no power reading", main: true, test: s => s.power.state === "unknown" },
   { key: "off", word: "off", test: s => s.power.state === "off" },
   { key: "maint", word: "in maintenance", test: s => s.maintenance },
-  { key: "noowner", word: "no owner", test: s => !s.owner },
+  { key: "noowner", word: "no owner", needs: "owners", test: s => s.noOwner },
   { key: "nokvm", word: "no console port", test: s => !s.ports.length },
-  { key: "unmonitored", word: "not monitored", test: s => ["unmonitored", "paused"].includes(s.status.key) },
+  { key: "unmonitored", word: "not monitored", needs: "monitoring", test: s => ["unmonitored", "paused"].includes(s.status.key) },
   { key: "unplaced", word: "not on a floor", test: s => !s.floor },
 ];
 
-// -> { ready, racks, storages, pdus, kvms, servers, byKey, pduById, kvmById, unplaced, looseCooling, loads,
-//      deviceProblems, filters, bands, totals }. admin / operate decide only whether an address is searchable and shown.
+// -> { ready, known, racks, storages, pdus, kvms, servers, byKey, pduById, kvmById, unplaced, looseCooling, loads,
+//      deviceProblems, filters, bands, totals }. known: which of the lists were read (a list that was not is no answer). admin / operate decide only whether an address is searchable and shown.
 export function buildMap(data, { operate = false } = {}) {
   if (!data || data.locations == null) return EMPTY;
   const devices = asArray(data.devices);
   const storageNames = storageRacksFromDevices(devices);
   setStorageRacks(storageNames);              // floors.js answers by rack type from here on
   const hidden = data.hidden;
+  const known = { monitoring: data.monitoring != null, owners: data.owners != null, units: data.rackItems != null };
   const pduStatuses = withoutRemovedStatuses(data.pduStatuses || {}, hidden) || {};
   const kvmStatuses = withoutRemovedStatuses(data.kvmStatuses || {}, hidden) || {};
   const maintenanceOf = id => { const m = data.maintenance?.pdus?.[id]; return m && m.active !== false ? m : null; };
@@ -170,13 +187,14 @@ export function buildMap(data, { operate = false } = {}) {
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
-      feeds, ports, power, monitor, status: serverStatus({ power, monitor }), reasons: attentionReasons(monitor),
+      feeds, ports, power, monitor, status: serverStatus({ power, monitor, read: known.monitoring }), reasons: attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
       switchPort: sw ? `${sw.switch}${sw.port ? `:${sw.port}` : ""}` : "",
       address: operate ? text(monitor?.host) : "",
       units: record.units.map(unitEntry),
     };
     server.problem = server.reasons.length > 0;
+    server.noOwner = known.owners && !server.owner;
     servers.push(server); byKey.set(key, server);
     for (const f of feeds) outletOwner.set(`${f.pduId}:${f.n}`, key);
     for (const p of ports) portOwner.set(`${p.kvmId}:${p.n}`, key);
@@ -261,10 +279,10 @@ export function buildMap(data, { operate = false } = {}) {
   servers.sort((a, b) => byRack(a.rack, b.rack) || (a.floor || 99) - (b.floor || 99) || natural(a.name, b.name));
   const rackOrder = racks.map(r => r.name);
   return {
-    ready: true, racks, storages, pdus, kvms, servers, byKey, pduById: new Map(pdus.map(p => [p.id, p])), kvmById: new Map(kvms.map(k => [k.id, k])),
+    ready: true, known, racks, storages, pdus, kvms, servers, byKey, pduById: new Map(pdus.map(p => [p.id, p])), kvmById: new Map(kvms.map(k => [k.id, k])),
     unplaced: servers.filter(s => !s.floor), looseCooling, loads,
     deviceProblems: deviceProblems(asArray(data.monitoring?.targets).filter(t => t?.removed !== true)),
-    filters: FILTERS.map(f => ({ key: f.key, word: f.word, tone: f.tone || null, mark: f.mark || null, main: !!f.main, n: servers.filter(f.test).length })),
+    filters: FILTERS.map(f => ({ key: f.key, word: f.word, tone: f.tone || null, mark: f.mark || null, main: !!f.main, n: f.needs && !known[f.needs] ? null : servers.filter(f.test).length })),
     bands: { pdus: bandCells(pdus, rackOrder), kvms: bandCells(kvms, rackOrder) },
     totals: { watts: sumKnown(pdus.map(p => p.watts)), partial: pdus.some(p => p.partial), servers: servers.length, on: servers.filter(s => s.power.state === "on").length,
       problems: servers.filter(s => s.problem).length, freeFloors: racks.reduce((n, r) => n + r.free, 0), freeOutlets: pdus.reduce((n, p) => n + p.free, 0),
@@ -275,18 +293,26 @@ export function buildMap(data, { operate = false } = {}) {
 // ── finding ──
 // Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N.
 const slotText = entry => [entry.name, entry.pn, entry.sn, entry.item?.barcode, entry.item?.model, entry.item?.mac_address, entry.item?.notes];
-export const serverText = s => [s.name, s.key, s.address, s.owner, s.rack, s.floor && `floor ${s.floor}`, s.switchPort, s.status.word,
+export const serverText = s => [s.name, s.key, s.address, s.owner, s.rack, s.floor && `floor ${s.floor}`, s.floor && isStorageRack(s.rack) && `shelf ${s.floor}`, s.switchPort, s.status.word,
   ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
-const wordsOf = q => text(q).toLowerCase().split(/\s+/).filter(Boolean);
+// The words of a search text, all of which must be found. "floor 2", "outlet 1" and "port 5" are one thing each, not two
+// words: "outlet 1" finds neither outlet 13 nor something else with a 1 in it.
+export function searchWords(q) {
+  const words = [];
+  const rest = text(q).toLowerCase().replace(/\b(floor|shelf|outlet|port)\s+(\d+)(?=\s|$)/g, (_, word, n) => { words.push(new RegExp(`\\b${word} ${n}(?!\\d)`)); return " "; });
+  return [...rest.split(/\s+/).filter(Boolean), ...words];
+}
+// value: lower-case text.
+export const hasWords = (value, words) => words.every(w => (typeof w === "string" ? value.includes(w) : w.test(value)));
 
 // What the search text or the filter leaves: { servers, floors } or null when neither is set. floors: the places whose
 // unit (no server there) or storage shelf holds a hit, each with the entry that was found.
 export function findInMap(map, { q = "", show = "" } = {}) {
-  const words = wordsOf(q);
+  const words = searchWords(q);
   if (words.length) {
-    const hit = value => { const t = value.filter(Boolean).join(" ").toLowerCase(); return words.every(w => t.includes(w)); };
-    const servers = map.servers.filter(s => { const t = serverText(s); return words.every(w => t.includes(w)); });
+    const hit = value => hasWords(value.filter(Boolean).join(" ").toLowerCase(), words);
+    const servers = map.servers.filter(s => hasWords(serverText(s), words));
     const floors = [];
     for (const place of [...map.racks, ...map.storages]) for (const floor of place.floors) {
       if (floor.server && servers.includes(floor.server)) continue;
@@ -299,9 +325,33 @@ export function findInMap(map, { q = "", show = "" } = {}) {
   return filter ? { servers: map.servers.filter(filter.test), floors: [] } : null;
 }
 
+// ── what needs a look ──
+// The servers with a problem of their own (monitorAttention.js), and the PDUs and KVMs with one: a check that failed
+// (with the servers it hides), no answer now, or an answer that is an error (a rejected sign-in). Each device once. A
+// device that was not read yet, or whose request failed on Lab Manager's side, is no problem of the device.
+export const serversNeedLook = map => map.servers.filter(s => s.problem);
+export const needLookText = (n, read = true) => (n ? `${many(n, "server")} ${n === 1 ? "needs" : "need"} a look` : read ? "Every server is fine" : "The ping monitors are not read yet");
+// The free outlets of a PDU in words. With no reading at all nothing is known to be free.
+export const freeText = pdu => (pdu.unknown === pdu.outlets.length ? `${many(pdu.outlets.length, "outlet")}, none with a reading`
+  : `${pdu.free} of ${many(pdu.outlets.length, "outlet")} free${pdu.unknown ? `, ${pdu.unknown} without a reading` : ""}`);
+export function devicesNeedLook(map) {
+  const rows = map.deviceProblems.map(p => ({ id: p.device_id, name: p.device_name, text: p.detail || "", servers: p.servers.length }));
+  for (const d of [...map.pdus, ...map.kvms]) {
+    if (!["offline", "error"].includes(d.reach) || !d.enabled || rows.some(r => r.id === d.id)) continue;
+    rows.push({ id: d.id, name: d.name, text: "", servers: 0 });
+  }
+  // Red when it does not answer, amber for anything else; the device's own words come after what they mean.
+  const byId = id => map.pduById.get(id) || map.kvmById.get(id) || null;
+  return rows.map(row => {
+    const d = byId(row.id), down = d?.reach === "offline", why = d?.error || row.text;
+    const means = down ? "Not reachable" : d?.reach === "error" ? (d.device?.kind === "kvm" ? "Its sign-in failed" : "It answers with an error") : "";
+    return { ...row, text: means && why ? `${means}: ${why}` : means || why || "Its check failed", tone: down ? "bad" : "warn", mark: down ? "down" : "error" };
+  });
+}
+
 // Why a server is in a result: the unit the text found, else its status or what needs a look.
 export function whyFound(server, q = "") {
-  const words = wordsOf(q), has = value => !!value && words.some(w => String(value).toLowerCase().includes(w));
+  const words = searchWords(q).filter(w => typeof w === "string"), has = value => !!value && words.some(w => String(value).toLowerCase().includes(w));
   const unit = words.length && !has(server.name) ? server.units.find(u => has(u.name) || has(u.pn) || has(u.sn)) : null;
   if (unit) return { text: [unit.name, has(unit.sn) ? `S/N ${unit.sn}` : unit.pn ? `P/N ${unit.pn}` : ""].filter(Boolean).join(", "), tone: null };
   const own = ["bad", "warn"].includes(server.status.tone);

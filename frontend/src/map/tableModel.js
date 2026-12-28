@@ -1,10 +1,11 @@
 // The table view of the Lab page: its columns, their order and its lines. Pure (no React, no DOM): the page, the CSV
 // export and the tests read it. The rows are the map's own servers (mapModel.js), so the two views never disagree.
+import { csvText } from "../api/serversList.js";
 import { sumKnown } from "../power.js";
 import { shortKvm, wattsText } from "./mapModel.js";
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
-const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "up"];
+const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "unread", "up"];
 
 export const placeText = s => (!s.rack ? "" : s.floor ? `${s.rack}, floor ${s.floor}` : s.rack);
 export const outletText = s => s.feeds.map(f => `${f.pduName} outlet ${f.n}`).join(", ");
@@ -56,4 +57,5 @@ export function groupRows(rows, sort) {
 }
 
 export const consoleShort = s => (s.ports.length ? `${shortKvm(s.ports[0].kvmName)} port ${s.ports[0].n}` : "");
-export const csvTable = (rows, operate) => { const columns = columnsFor(operate); return [columns.map(c => (c.key === "power" ? "Power (W)" : c.label)), ...rows.map(s => columns.map(c => c.csv(s) || ""))]; };
+// The table as a file: the rows as they are shown, watts as numbers, every unit of a floor.
+export const csvTable = (rows, operate) => csvText(columnsFor(operate).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);

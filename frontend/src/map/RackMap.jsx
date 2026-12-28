@@ -3,7 +3,7 @@
 // its unit (or its connections) under it. Hovering or selecting draws the wires to the outlet and the port.
 import { memo, useMemo, useRef } from "react";
 import { cx, Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
-import { kw, many, shortKvm, wattsText } from "./mapModel.js";
+import { deviceTrouble, kw, many, shortKvm, wattsText } from "./mapModel.js";
 import { floorOf } from "./selection.js";
 import Wires, { litBy } from "./Wires.jsx";
 
@@ -84,11 +84,11 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
   return <div className={cx("map-floor", !s && "is-free", selected && "is-sel", hit && "is-hit", drop && "is-target", self && "is-self")} data-tone={tone} data-floor={floor.key} data-key={s?.key || undefined}
     onClick={e => { if (!e.target.closest("[data-own]")) onFloor(floor); }} {...dnd}>
     <button type="button" className="map-srv" data-focus="" tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
-      aria-label={s ? `${s.name}, ${place}, ${s.status.word}, ${s.owner || "no owner"}, ${wattsText(s)}${others ? `, shares the floor with ${floor.more.map(x => x.name).join(", ")}` : ""}` : `${place}, free`}
+      aria-label={s ? `${s.name}, ${place}, ${s.status.word}, ${s.owner || (s.noOwner ? "no owner" : "owner not read yet")}, ${wattsText(s)}${others ? `, shares the floor with ${floor.more.map(x => x.name).join(", ")}` : ""}` : `${place}, free`}
       draggable={!!(s && operate && onDrag)} onDragStart={s && onDrag ? e => { e.dataTransfer.setData("text/plain", s.name); e.dataTransfer.effectAllowed = "move"; onDrag(s.key); } : undefined} onDragEnd={s && onDrag ? () => onDrag(null) : undefined}>
       {s ? <>
         <span className="map-ln">{bad && <Mark kind={s.status.mark} size={13}/>}{name}{others > 0 && <span className="map-xtra">+{others}</span>}{!long && watts}</span>
-        <span className="map-ln">{s.owner ? <Name>{s.owner}</Name> : <span className="map-none">No owner</span>}{bad ? <span className="map-st">{s.status.word}</span> : long ? watts : null}</span>
+        <span className="map-ln">{s.owner ? <Name>{s.owner}</Name> : <span className="map-none">{s.noOwner ? "No owner" : ""}</span>}{bad ? <span className="map-st">{s.status.word}</span> : long ? watts : null}</span>
         <span className="map-tile" aria-hidden="true">{bad && <Mark kind={s.status.mark} size={11}/>}{tileName(s.name)}</span>
       </> : <><span className="map-ln"><span className="map-nm">Free</span></span><span className="map-tile" aria-hidden="true">Free</span></>}
     </button>
@@ -126,17 +126,19 @@ function Band({ kind, title, note, cells, devices, columns, children }) {
   </div>;
 }
 
+const Trouble = ({ of, say }) => <span className={cx("map-trouble k-cut", { bad: "k-bad", warn: "k-warn" }[say.tone])} title={of.error || undefined}>{say.word}</span>;
+
 const outletTitle = (o, server) => `Outlet ${o.n}: ${server?.name || o.label || (o.kind === "anon" ? "no name" : o.kind === "unknown" ? "no reading" : "free")}${o.state === "off" ? ", off" : o.watts != null && o.kind !== "free" ? `, ${o.watts} W` : ""}`;
 
 const PduStrip = memo(function PduStrip({ pdu, map, hits, selected, at, lit, soft, onDevice }) {
   const own = lit?.outlets.get(pdu.id);
   const say = own && (lit.kind === "server" || lit.kind === "free") ? [...own][0] : null;
-  const trouble = pdu.maintenance ? "Maintenance" : pdu.reach === "offline" ? "Offline" : pdu.reach === "unknown" ? "No reading" : "";
+  const trouble = deviceTrouble(pdu), known = pdu.unknown < pdu.outlets.length;      // no reading at all: how many are free is not known
   const pick = e => { const n = Number(e.target.closest?.("[data-o]")?.dataset.o) || null; onDevice({ kind: "dev", id: pdu.id, port: n }); };
   return <button type="button" className={cx("map-dev map-pdu", selected && "is-sel")} data-device={pdu.id} aria-pressed={selected} onClick={pick}
-    aria-label={`${pdu.name}, ${trouble ? `${trouble}, ` : ""}${kw(pdu.watts)}${pdu.partial && pdu.watts != null ? " at least" : ""}, ${many(pdu.free, "free outlet")}`}>
-    <span className="map-cap"><b className="k-cut">{pdu.name}</b>{trouble ? <span className={pdu.reach === "offline" ? "k-bad" : "k-warn"}>{trouble}</span> : !say && <span className="map-kw">{kw(pdu.watts)}{pdu.partial && pdu.watts != null ? "+" : ""}</span>}
-      <span className={cx("map-free", say && "is-hot", say && soft && "is-soft")}>{say ? `outlet ${say}` : `${pdu.free} free`}</span></span>
+    aria-label={`${pdu.name}, ${trouble ? `${trouble.word}, ` : ""}${kw(pdu.watts)}${pdu.partial && pdu.watts != null ? " at least" : ""}${known ? `, ${many(pdu.free, "free outlet")}` : ""}`}>
+    <span className="map-cap"><b className="k-cut">{pdu.name}</b>{trouble ? <Trouble of={pdu} say={trouble}/> : !say && <span className="map-kw">{kw(pdu.watts)}{pdu.partial && pdu.watts != null ? "+" : ""}</span>}
+      <span className={cx("map-free", say && "is-hot", say && soft && "is-soft")}>{say ? `outlet ${say}` : known ? `${pdu.free} free` : ""}</span></span>
     <span className="map-outs">{pdu.outlets.map(o => <i key={o.n} className={cx("map-o", own?.has(o.n) && (soft ? "is-peek" : "is-lit"), at === o.n && "is-at", hits && hits.has(o.serverKey) && "is-hit")} data-kind={o.kind === "free" ? undefined : o.kind} data-off={o.state === "off" ? "" : undefined}
       data-o={o.n} data-key={o.serverKey || undefined} title={outletTitle(o, map.byKey.get(o.serverKey))}/>)}</span>
   </button>;
@@ -145,11 +147,11 @@ const PduStrip = memo(function PduStrip({ pdu, map, hits, selected, at, lit, sof
 const KvmStrip = memo(function KvmStrip({ kvm, map, hits, selected, at, lit, soft, onDevice }) {
   const own = lit?.ports.get(kvm.id);
   const say = own && (lit.kind === "server" || lit.kind === "free") ? [...own][0] : null;
-  const trouble = kvm.reach === "offline" ? "Offline" : kvm.reach === "unknown" ? "No reading" : "";
+  const trouble = deviceTrouble(kvm);
   const pick = e => { const n = Number(e.target.closest?.("[data-o]")?.dataset.o) || null; onDevice({ kind: "dev", id: kvm.id, port: n }); };
   const used = `${kvm.ports.length - kvm.free} of ${kvm.ports.length} used`;
-  return <button type="button" className={cx("map-dev map-kvm", selected && "is-sel")} data-device={kvm.id} aria-pressed={selected} onClick={pick} style={{ "--ports": Math.max(1, kvm.ports.length) }} aria-label={`${kvm.name}, ${trouble ? `${trouble}, ` : ""}${used}`}>
-    <span className="map-cap"><b className="k-cut">{kvm.name}</b>{trouble && <span className={kvm.reach === "offline" ? "k-bad" : "k-warn"}>{trouble}</span>}<span className={cx("map-free", say && "is-hot", say && soft && "is-soft")}>{say ? `port ${say}` : used}</span></span>
+  return <button type="button" className={cx("map-dev map-kvm", selected && "is-sel")} data-device={kvm.id} aria-pressed={selected} onClick={pick} style={{ "--ports": Math.max(1, kvm.ports.length) }} aria-label={`${kvm.name}, ${trouble ? `${trouble.word}, ` : ""}${used}`}>
+    <span className="map-cap"><b className="k-cut">{kvm.name}</b>{trouble && <Trouble of={kvm} say={trouble}/>}<span className={cx("map-free", say && "is-hot", say && soft && "is-soft")}>{say ? `port ${say}` : used}</span></span>
     <span className="map-ports">{kvm.ports.map(p => <i key={p.n} className={cx("map-port", p.label && "is-used", p.inUse && "is-busy", own?.has(p.n) && (soft ? "is-peek" : "is-lit"), at === p.n && "is-at", hits && hits.has(p.serverKey) && "is-hit")} data-o={p.n} data-key={p.serverKey || undefined}
       title={`Port ${p.n}: ${map.byKey.get(p.serverKey)?.name || p.label || "free"}${p.inUse ? ", IN USE" : ""}`}>{p.n}</i>)}</span>
   </button>;

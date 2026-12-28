@@ -8,7 +8,7 @@ import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { outletQuestion } from "../outletConfirm.js";
 import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
 import { ActBtn, useCopyLink, Who } from "./dockParts.jsx";
-import { kw, many } from "./mapModel.js";
+import { freeText, kw, many } from "./mapModel.js";
 
 const nativeUrl = device => (device.ip ? `https://${device.ip}` : null);
 
@@ -60,7 +60,7 @@ export function DockPdu({ device: pdu, n, map, lab, onSelect }) {
       {pdu.maintenance ? <p className="k-warn" dir="auto">In maintenance{pdu.maintenance.reason ? `: ${pdu.maintenance.reason}` : ""}</p>
         : pdu.reach === "offline" ? <p className="k-bad">Not reachable{pdu.error ? `: ${pdu.error}` : ""}</p> : pdu.reach !== "online" && <p className="k-warn">No reading from it yet</p>}
       {figures && <p>{figures}</p>}
-      <p>{pdu.free} of {many(pdu.outlets.length, "outlet")} free{pdu.unknown > 0 && `, ${pdu.unknown} without a reading`}</p>
+      <p>{freeText(pdu)}</p>
       {(pdu.temperature != null || pdu.leak) && <p>{pdu.temperature != null && `${pdu.temperature} °C`}{pdu.humidity != null && `, ${pdu.humidity}% humidity`}{pdu.leak && <span className="k-bad"> Water leak detected</span>}</p>}
       <p className="k-dim">{pdu.racks.join(" and ") || "No rack"}{pdu.model && `, ${pdu.model}`}{pdu.ip && <>, <span className="k-mono">{pdu.ip}</span></>}</p>
     </Who>
