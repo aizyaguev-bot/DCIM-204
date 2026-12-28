@@ -156,7 +156,8 @@ test("the assistant's context detail follows the open window", () => {
   assert.deepEqual(assistantDetail({ kind: "rack", id: "Rack-01" }, devices), { kind: "rack", id: "Rack-01" });
   assert.equal(assistantDetail({ kind: "twin", id: "ITEM-1" }, devices), null);
   assert.equal(assistantDetail(null, devices), null);
-  assert.match(app, /detail: assistantDetail\(windowTarget, devices\)/);
+  assert.match(app, /const onScreen = consoleKey \? \{ kind: "server", id: consoleKey \} : windowTarget;/);
+  assert.match(app, /detail: assistantDetail\(onScreen, devices\)/);
 });
 
 // App's navigate() and selectRack() run as written, with stubs (as app-shell.test.js does).

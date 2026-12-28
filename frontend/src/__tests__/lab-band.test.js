@@ -57,8 +57,8 @@ test("switching off an outlet nobody named says that something runs on it; other
   assert.equal(ask("KVM Power", 8).impact, "KVM Power loses power immediately.");
   assert.equal(ask("KVM Power", 8, "cycle").impact, "KVM Power is switched off and on again.");
   assert.match(ask("OPT11", 46).impact, /^The server loses power immediately/);
-  assert.deepEqual(ask("OPT11", 46).targets, ["OPT11 (PDU 01 · outlet 5) · On, 46 W → Off"], "its watts stand in the question");
-  assert.deepEqual(ask("OPT11", 0, "on", "off").targets, ["OPT11 (PDU 01 · outlet 5) · Off → On"]);
+  assert.deepEqual(ask("OPT11", 46).targets, ["OPT11 (PDU 01 outlet 5), on now, 46 W"], "its watts stand in the question");
+  assert.deepEqual(ask("OPT11", 0, "on", "off").targets, ["OPT11 (PDU 01 outlet 5), off now"]);
 });
 
 // monitorAddress.js imports a component, so its text is run with a made-up monitor service.

@@ -372,7 +372,7 @@ class PasswordChange(Input):
 
 
 class Preferences(Input):
-    start_page: Literal["dashboard", "racks", "inventory", "power", "consoles", "monitoring"] = "dashboard"
+    start_page: Literal["dashboard", "racks", "inventory", "power", "consoles", "scan", "monitoring"] = "dashboard"
     refresh_seconds: Literal[5, 15, 30, 60] = 15
     confirm_power: bool = True
     compact_racks: bool = False

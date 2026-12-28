@@ -79,7 +79,7 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   assert.ok(heightsBefore.length>=28&&new Set(heightsBefore).size===1,`every floor is one height (${[...new Set(heightsBefore)]})`);
   const opener=await openFloor(page,RACK,u);
   const dialog=dialogOf(page);
-  assert.equal(await dialog.getByRole('heading').innerText(),`Shelf label · ${RACK} · Floor ${u}`);
+  assert.equal(await dialog.getByRole('heading').innerText(),`Shelf label of ${RACK}, floor ${u}`);
   assert.deepEqual(await fields(dialog),[PRODUCT,OWNER,OPT]);
   assert.match(await dialog.innerText(),/change only this printout; nothing is saved/);
   assert.equal(await page.evaluate(()=>document.activeElement?.dataset.action),'copy','focus starts on Copy');
@@ -125,7 +125,7 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
   assert.ok(rackFloors.includes(`${u}:${OPT}`),JSON.stringify(rackFloors));
   await page.locator(`section.map-rack[aria-label="${RACK}"] h2 button`).click();
   await page.locator('.dock[data-dock="rack"]').getByRole('button',{name:'Shelf labels',exact:true}).click();await dialog.waitFor();
-  assert.equal(await dialog.getByRole('heading').innerText(),`Shelf labels · ${RACK}`);
+  assert.equal(await dialog.getByRole('heading').innerText(),`Shelf labels of ${RACK}`);
   const listed=async()=>dialog.locator('.shelf-label-edit').evaluateAll(els=>els.map(e=>`${e.dataset.labelU}:${e.querySelector('input.shelf-label-server').value||'—'}`));
   assert.deepEqual(await listed(),rackFloors,'one label per server floor of the rack');
   assert.deepEqual(await fields(dialog,rackFloors.indexOf(`${u}:${OPT}`)),[PRODUCT,OWNER,OPT]);
@@ -165,14 +165,14 @@ const STORE='Storage shelf', BOX_NAME='Label QA box';
 
   // ── LBL-4 a storage shelf; the product falls back to the model ──
   await openFloor(page,STORE,4);
-  assert.equal(await dialog.getByRole('heading').innerText(),`Shelf label · ${STORE} · Shelf 4`);
+  assert.equal(await dialog.getByRole('heading').innerText(),`Shelf label of ${STORE}, shelf 4`);
   assert.deepEqual(await fields(dialog),[BOX_NAME,'—','—']);
   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
   await floorOf(page,STORE,5).click();await page.locator('.dock .d-more').click();
   await page.getByRole('menuitem',{name:'Copy link'}).waitFor();
   assert.equal(await page.getByRole('menuitem',{name:'Print its shelf label'}).count(),0,'an empty shelf has no label');
   await page.keyboard.press('Escape');
-  passed.push('LBL-4 storage shelf 4: its More menu opens "Shelf label · Storage shelf · Shelf 4" (project = the unit\'s model, owner and server —); an empty shelf has none');
+  passed.push('LBL-4 storage shelf 4: its More menu opens "Shelf label of Storage shelf, shelf 4" (project = the unit\'s model, owner and server —); an empty shelf has none');
 
   // ── LBL-5 a Viewer can open and copy ──
   const vp=await viewer.c.newPage();vp.on('pageerror',e=>errors.push(`viewer: ${e.message}`));

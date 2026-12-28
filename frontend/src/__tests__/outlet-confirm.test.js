@@ -23,48 +23,50 @@ const reading = (outlets, reachable = true) => ({ reachable, outlets: outlets.ma
 const shown = reading([[1, "OPT11", "on"], [2, "Outlet 2", "off"], [3, "OPT13", "on"], [4, "OPT14", "off"]]);
 
 test("one outlet: the question names the outlet as before, its state and the impact; the action is the button", async () => {
-  assert.equal(outletTarget(pdu, shown, 3), "OPT13 (PDU 01 · outlet 3)");
-  assert.equal(outletTarget(pdu, shown, 2), "PDU 01, outlet 2", "a default outlet name names the PDU and number");
+  assert.equal(outletTarget(pdu, shown, 3), "OPT13 (PDU 01 outlet 3)");
+  assert.equal(outletTarget(pdu, shown, 2), "PDU 01 outlet 2", "a default outlet name names the PDU and number");
   const off = outletQuestion({ device: pdu, shown, number: 3, action: "off" });
-  assert.equal(off.title, "Power off OPT13 (PDU 01 · outlet 3)?");
+  assert.equal(off.title, "Power off OPT13 (PDU 01 outlet 3)?");
   assert.equal(off.action, "Power off");
   assert.equal(off.tone, "danger");
-  assert.deepEqual(off.targets, ["OPT13 (PDU 01 · outlet 3) · On → Off"]);
+  assert.deepEqual(off.targets, ["OPT13 (PDU 01 outlet 3), on now"]);
   assert.match(off.impact, /loses power immediately/);
   assert.equal(off.revalidate, undefined, "no re-read given: nothing to compare");
   const on = outletQuestion({ device: pdu, shown, number: 2, action: "on" });
-  assert.deepEqual([on.title, on.action, on.tone], ["Power on PDU 01, outlet 2?", "Power on", "primary"]);
-  assert.match(outletQuestion({ device: pdu, shown, number: 1, action: "cycle" }).targets[0], /On → Off → On$/);
+  assert.deepEqual([on.title, on.action, on.tone], ["Power on PDU 01 outlet 2?", "Power on", "primary"]);
+  const cycle = outletQuestion({ device: pdu, shown, number: 1, action: "cycle" });
+  assert.deepEqual([cycle.title, cycle.tone], ["Power cycle OPT11 (PDU 01 outlet 1)?", "danger"]);
+  assert.match(cycle.impact, /switched off and on again/);
 });
 
 test("one outlet: a changed label (another server) or state, or a missing outlet, refuses; the same reading passes", async () => {
   assert.equal(outletChange(pdu, shown, shown, 3), null);
   assert.match(outletChange(pdu, shown, reading([[3, "OPT99", "on"]]), 3), /^PDU 01 outlet 3 is OPT99 now, not OPT13\. Nothing was switched/);
-  assert.match(outletChange(pdu, shown, reading([[3, "OPT13", "off"]]), 3), /^OPT13 \(PDU 01 · outlet 3\) is Off now\. Nothing was switched/);
-  assert.match(outletChange(pdu, shown, reading([[3, "OPT13", "unknown"]], false), 3), /is Unknown now/);
+  assert.match(outletChange(pdu, shown, reading([[3, "OPT13", "off"]]), 3), /^OPT13 \(PDU 01 outlet 3\) is off now\. Nothing was switched/);
+  assert.match(outletChange(pdu, shown, reading([[3, "OPT13", "unknown"]], false), 3), /is without a reading now/);
   assert.match(outletChange(pdu, shown, reading([]), 3), /is not in its latest reading/);
   // The PDU window compares App's reading (before), not the shown one where a removed server reads as "Outlet 4".
   const raw = reading([[4, "OPT74", "off"]]), hidden = reading([[4, "Outlet 4", "off"]]);
   const question = outletQuestion({ device: pdu, shown: hidden, before: raw, number: 4, action: "on", reread: async () => raw });
-  assert.equal(question.title, "Power on PDU 01, outlet 4?");
+  assert.equal(question.title, "Power on PDU 01 outlet 4?");
   assert.equal(await question.revalidate(), null);
   const changed = outletQuestion({ device: pdu, shown, number: 3, action: "off", reread: async () => reading([[3, "OPT13", "off"]]) });
-  assert.match(await changed.revalidate(), /is Off now/);
+  assert.match(await changed.revalidate(), /is off now/);
 });
 
 test("Turn on all outlets: lists every outlet with its state, counts them and needs the PDU's name typed", async () => {
   const q = turnOnAllQuestion({ device: pdu, status: shown, numbers: [2, 4], reread: async () => shown, blocked: () => "" });
-  assert.equal(q.title, "Turn ON outlets 2, 4 of PDU 01?");
+  assert.equal(q.title, "Turn on outlets 2, 4 of PDU 01?");
   assert.equal(q.action, "Turn on 2 outlets");
-  assert.deepEqual(q.targets, ["Outlet 2 · Off → On", "Outlet 4 · OPT14 · Off → On"]);
+  assert.deepEqual(q.targets, ["Outlet 2, off now", "Outlet 4, OPT14, off now"]);
   assert.equal(q.noun, "outlet");
   assert.equal(q.phrase, "PDU 01", "a whole-PDU action: the identifier shown is typed");
   assert.match(q.impact, /A failed outlet does not stop the others/);
   assert.equal(await q.revalidate(), null);
   const all = turnOnAllQuestion({ device: pdu, status: reading([[1, "OPT11", "off"]]), numbers: [1], reread: async () => null });
-  assert.equal(all.title, "Turn ON all outlets of PDU 01?");
+  assert.equal(all.title, "Turn on all outlets of PDU 01?");
   assert.equal(all.action, "Turn on 1 outlet");
-  assert.equal(turnOnAllQuestion({ device: pdu, status: shown, numbers: [2], reread: async () => shown }).title, "Turn ON outlet 2 of PDU 01?");
+  assert.equal(turnOnAllQuestion({ device: pdu, status: shown, numbers: [2], reread: async () => shown }).title, "Turn on outlet 2 of PDU 01?");
 });
 
 test("Turn on all outlets: another set of outlets, a PDU that does not answer, maintenance or a lost role refuse", () => {
@@ -82,7 +84,7 @@ test("Turn on all outlets: the result keeps the old failure sentence and adds on
   const partial = turnOnAllSummary(pdu, shown, [{ number: 2, ok: true }, { number: 4, ok: false, error: "502: PDU timeout" }]);
   assert.equal(partial.tone, "error");
   assert.equal(partial.text, "Turn on all outlets: 1 of 2 outlets failed (4). 502: PDU timeout");
-  assert.deepEqual(partial.lines.map(l => [l.ok, l.text]), [[true, "Outlet 2: switched on"], [false, "Outlet 4 · OPT14: failed: 502: PDU timeout"]]);
+  assert.deepEqual(partial.lines.map(l => [l.ok, l.text]), [[true, "Outlet 2: switched on"], [false, "Outlet 4, OPT14: failed: 502: PDU timeout"]]);
   const one = turnOnAllSummary(pdu, shown, [{ number: 2, ok: false, error: "x" }]);
   assert.equal(one.text, "Turn on all outlets: 1 of 1 outlet failed (2). x");
   const same = turnOnAllSummary(pdu, shown, [{ number: 2, ok: false, error: "x" }, { number: 4, ok: false, error: "x" }]);
@@ -106,7 +108,7 @@ function outletHarness({ confirmPower = true, answer = true, fail = null } = {})
 test("App: every switch asks, on, off and cycle, whatever the account's confirm_power says; only a confirmed one does not; Cancel sends nothing", async () => {
   let h = outletHarness({ answer: false });
   assert.equal(await h.run(pdu, 3, "off"), undefined);
-  assert.equal(h.calls.asked[0].title, "Power off OPT13 (PDU 01 · outlet 3)?");
+  assert.equal(h.calls.asked[0].title, "Power off OPT13 (PDU 01 outlet 3)?");
   assert.equal(typeof h.calls.asked[0].revalidate, "function", "the outlet is read again before it is switched");
   assert.deepEqual(h.calls.power, [], "Cancel: nothing sent");
   h = outletHarness();

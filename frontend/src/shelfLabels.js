@@ -22,9 +22,9 @@ export function productName(item) {
   return clean(item?.name) || clean(item?.model) || clean(item?.part_number);
 }
 
-// "Rack-01 · Floor 2" / "Storage-Main · Shelf 3".
+// "Rack-01, floor 2" / "Storage-Main, shelf 3".
 export function labelWhere(rack, u, storage = false) {
-  return `${rack} · ${storage ? "Shelf" : "Floor"} ${u}`;
+  return `${rack}, ${storage ? "shelf" : "floor"} ${u}`;
 }
 
 // racks: [{ rack, storage, rows }], rows as buildRackRows makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).

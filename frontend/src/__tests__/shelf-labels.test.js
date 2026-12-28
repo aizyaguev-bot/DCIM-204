@@ -13,7 +13,7 @@ test("the owner's example: project, owner, server name", () => {
     { s146: "Ariel Vinograd" });
   assert.equal(labels.length, 1);
   assert.equal(labelText(labels[0]), "project: Portia tray\nowner: Ariel Vinograd\nOPTN146");
-  assert.equal(labels[0].where, "Rack-01 · Floor 2");
+  assert.equal(labels[0].where, "Rack-01, floor 2");
   assert.equal(labels[0].u, 2);
   assert.equal(labels[0].rack, "Rack-01");
 });
@@ -58,10 +58,10 @@ test("storage shelves: Shelf N, shelves 1-16 only", () => {
     { u: 17, items: [server("t", "OPT99")] },
   ], true)], { s: "Owner S" });
   assert.deepEqual(labels.map(l => [l.where, labelText(l)]), [
-    ["Storage-Main · Shelf 3", "project: Spare PSU\nowner: Owner S\nOPT72"],
-    ["Storage-Main · Shelf 16", "project: Cable box\nowner: —\n—"],
+    ["Storage-Main, shelf 3", "project: Spare PSU\nowner: Owner S\nOPT72"],
+    ["Storage-Main, shelf 16", "project: Cable box\nowner: —\n—"],
   ]);
-  assert.equal(labelWhere("Storage-Main", 3, true), "Storage-Main · Shelf 3");
+  assert.equal(labelWhere("Storage-Main", 3, true), "Storage-Main, shelf 3");
 });
 
 test("the product name falls back to the model, then the part number", () => {

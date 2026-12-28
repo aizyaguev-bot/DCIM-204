@@ -58,7 +58,7 @@ export default function ShelfLabelsDialog({ groups, scope, onClose }) {
   if (!startRef.current) startRef.current = labels.length ? copyRef : closeRef;
   useDialogFocus(panelRef, { initialRef: startRef.current, onEscape: onClose });
 
-  const title = floor ? `Shelf label · ${labelWhere(floor.rack, floor.u, storage)}` : rack ? `Shelf labels · ${rack}` : "Shelf labels";
+  const title = floor ? `Shelf label of ${labelWhere(floor.rack, floor.u, storage)}` : rack ? `Shelf labels of ${rack}` : "Shelf labels";
   const many = !floor || shown.length > 1;
   const titleId = "shelf-labels-title", noteId = "shelf-labels-note";
   const emptyText = floor ? `Nothing on ${storage ? "shelf" : "floor"} ${floor.u} to label: it has no server and no unit.`

@@ -10,6 +10,7 @@ import { SearchContext, useSearchState } from "./shell/searchContext";
 import { Btn } from "./ui/kit";
 import { LabWindowProvider, WindowBackdrop } from "./window/LabWindowProvider";
 import { assistantDetail, PAGE_DROP_PARAMS, twinOpenRequest, WINDOW_DROP_PARAMS, windowSearch } from "./window/windowUrl";
+import { windowKey } from "./server/serverKey.js";
 import { useConfirm } from "./components/ConfirmDialog";
 import { outletQuestion } from "./outletConfirm.js";
 import { useAccounts, AccountSettings, UsersView } from "./accounts";
@@ -641,6 +642,9 @@ function LabManagerApp() {
   // Full-height terminal: no assistant panel over it, and terminal text never reaches the assistant.
   const sshPage = mainTab === "ssh";
   const page = name => !loading && mainTab === name;
+  // What "this server" means to the assistant: the server of the open console, else the open window.
+  const consoleKey = inlineConsole && windowKey(kvmStatuses[inlineConsole.deviceId]?.ports?.find(p => String(p.number) === String(inlineConsole.port))?.label);
+  const onScreen = consoleKey ? { kind: "server", id: consoleKey } : windowTarget;
 
   return (
     <SearchContext.Provider value={search}>
@@ -701,7 +705,7 @@ function LabManagerApp() {
       )}
 
       <WhatsNew version={version} onOpenChangelog={() => goTo("changelog")} />
-      {!sshPage && assistantShown && <AssistantPanel open={assistantOpen} onOpenChange={setAssistantOpen} context={{tab: mainTab, rack: null, detail: assistantDetail(windowTarget, devices)}} navigate={goTo} openDetail={openDetail} devices={devices} onOpenConsole={openKvmConsole} onDataChanged={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
+      {!sshPage && assistantShown && <AssistantPanel open={assistantOpen} onOpenChange={setAssistantOpen} context={{tab: mainTab, rack: null, detail: assistantDetail(onScreen, devices)}} navigate={goTo} openDetail={openDetail} devices={devices} onOpenConsole={openKvmConsole} onDataChanged={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
     </div>
     </LabWindowProvider>
     </SearchContext.Provider>

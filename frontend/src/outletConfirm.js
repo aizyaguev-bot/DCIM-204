@@ -4,14 +4,13 @@ import { isSpareLabel } from "./components/racks/serverMove.js";
 import { isServerLabel } from "./server/serverKey.js";
 
 const VERB = { on: "Power on", off: "Power off", cycle: "Power cycle" };
-const STATE = state => (state === "on" ? "On" : state === "off" ? "Off" : "Unknown");
-const AFTER = { on: "On", off: "Off", cycle: "Off → On" };
+const STATE = state => (state === "on" ? "on" : state === "off" ? "off" : "without a reading");
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const outletOf = (status, number) => status?.outlets?.find(o => String(o.number) === String(number)) || null;
 const named = label => !!label && !/^Outlet \d+$/.test(label);
 const drawn = o => (typeof o?.watts === "number" ? Math.round(o.watts) : null);
-// "On, 46 W": its watts too, so that an outlet that feeds something is never taken for a free one.
-const stateOf = o => `${STATE(o?.state)}${o?.state === "on" && drawn(o) != null ? `, ${drawn(o)} W` : ""}`;
+// "on now, 46 W": its watts too, so that an outlet that feeds something is never taken for a free one.
+const stateOf = o => `${STATE(o?.state)} now${o?.state === "on" && drawn(o) != null ? `, ${drawn(o)} W` : ""}`;
 
 // What the switch does to what is on the outlet: a server, something else that has a name, or nobody wrote what.
 function impactOf(o, action) {
@@ -23,10 +22,10 @@ function impactOf(o, action) {
   return `${who} ${watts ? `It draws ${watts} W now, so something runs on it.` : watts === 0 ? "It draws no power now." : "Its power is not known now."}`;
 }
 
-// "OPT13 (PDU 01 · outlet 3)" for an outlet that names a server, else "PDU 01, outlet 3".
+// "OPT13 (PDU 01 outlet 3)" for an outlet that names a server, else "PDU 01 outlet 3".
 export function outletTarget(device, status, number) {
   const label = outletOf(status, number)?.label;
-  return named(label) ? `${label} (${device.name} · outlet ${number})` : `${device.name}, outlet ${number}`;
+  return named(label) ? `${label} (${device.name} outlet ${number})` : `${device.name} outlet ${number}`;
 }
 
 // What changed for one outlet between the reading the question showed (before) and a fresh one (now): its label (the
@@ -47,7 +46,7 @@ export function outletQuestion({ device, shown, before = shown, number, action, 
   return {
     title: `Power ${action} ${target}?`,
     action: VERB[action] || `Power ${action}`, tone: action === "on" ? "primary" : "danger",
-    targets: [`${target} · ${stateOf(outlet)} → ${AFTER[action] || action}`],
+    targets: [`${target}, ${stateOf(outlet)}`],
     impact: VERB[action] ? impactOf(outlet, action) : "",
     revalidate: reread ? async () => outletChange(device, before, await reread(), number) : undefined,
   };
@@ -55,7 +54,7 @@ export function outletQuestion({ device, shown, before = shown, number, action, 
 
 const outletName = (status, number) => {
   const label = outletOf(status, number)?.label;
-  return named(label) ? `Outlet ${number} · ${label}` : `Outlet ${number}`;
+  return named(label) ? `Outlet ${number}, ${label}` : `Outlet ${number}`;
 };
 
 // Every outlet of the PDU that is not on yet must still be exactly the set shown; blocked() is a guard read when the
@@ -74,9 +73,9 @@ export function turnOnAllChange(device, numbers, now, blocked = "") {
 export function turnOnAllQuestion({ device, status, numbers, reread, blocked }) {
   const which = numbers.length === (status?.outlets || []).length ? "all outlets" : `${numbers.length === 1 ? "outlet" : "outlets"} ${numbers.join(", ")}`;
   return {
-    title: `Turn ON ${which} of ${device.name}?`,
+    title: `Turn on ${which} of ${device.name}?`,
     action: `Turn on ${plural(numbers.length, "outlet", "outlets")}`, tone: "primary",
-    targets: numbers.map(n => `${outletName(status, n)} · ${STATE(outletOf(status, n)?.state)} → On`), noun: "outlet",
+    targets: numbers.map(n => `${outletName(status, n)}, ${STATE(outletOf(status, n)?.state)} now`), noun: "outlet",
     impact: "Every outlet listed is switched on at once and the equipment on it powers up. A failed outlet does not stop the others.",
     phrase: device.name,
     revalidate: async () => turnOnAllChange(device, numbers, await reread(), blocked?.() || ""),

@@ -8,7 +8,8 @@ import { Btn, Field, cx } from "../ui/kit.jsx";
 import { atPlace, placeName, rackLabel, samePlace, unitNames, validPlace } from "./places.js";
 
 const many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const firstWord = name => String(name || "").trim().split(/\s+/)[0] || "";
+// A name in a tile: its first word. On a phone it may break before its number, whose last digit tells two servers apart.
+const TileName = ({ name }) => { const [, letters, rest] = /^(\D*)(\S*)/.exec(String(name || "").trim().split(/\s+/)[0] || "Free"); return <b>{letters}{rest && <><wbr/>{rest}</>}</b>; };
 
 export default function PlaceMap({ groups, racks, place, at, onChoose, onClear, busy }) {
   const [other, setOther] = useState(false);
@@ -58,7 +59,7 @@ function Map({ groups, place, at, onChoose }) {
     const said = [placeName({ rack: r.name, u: f.n }), f.server?.name, f.units.length ? many(f.units.length, "unit") : "empty"].filter(Boolean).join(", ");
     return <button key={f.key} type="button" data-place={f.key} className={cx("sc-cell", r.storage && "is-shelf")} data-has={f.units.length ? "" : undefined} data-at={now ? "" : undefined} aria-pressed={chosen}
       tabIndex={stop(r.name, f.n)} aria-label={said} title={[f.server?.name, ...f.units.map(u => u.name)].filter(Boolean).join("\n") || undefined} onClick={() => onChoose({ rack: r.name, u: f.n, position: "" })}>
-      {r.storage ? f.n : <><b>{firstWord(f.server?.name) || "Free"}</b><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
+      {r.storage ? f.n : <><TileName name={f.server?.name}/><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
   };
   const head = r => <button type="button" data-place={`${r.name}.0`} className="sc-rk" aria-pressed={is(r.name, 0)} data-at={at && at.rack === r.name && !at.u ? "" : undefined} tabIndex={stop(r.name, 0)}
     aria-label={`${rackLabel(r.name)}, ${r.storage ? "whole storage" : "whole rack"}`} title={r.storage ? "The whole storage, no shelf" : "The whole rack, no floor"} onClick={() => onChoose({ rack: r.name, u: 0, position: "" })}>{rackLabel(r.name)}</button>;

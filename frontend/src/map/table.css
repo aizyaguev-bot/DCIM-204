@@ -26,10 +26,9 @@
 .tb-bar { flex: 1; } .tb-bar i { display: block; height: 5px; border-radius: 1px; background: #6d7868; }
 .tb-do > div { display: flex; justify-content: flex-end; gap: 2px; opacity: 0; } .tb-do .k-btn { flex: none; } .tb tr:is(:hover, :focus-within, [aria-selected="true"]) .tb-do > div { opacity: 1; }
 @media (hover: none) { .tb-do > div { opacity: 1; } }
-/* Up to 1560: narrower columns, so that names stay whole; "in use" is then only the colour, its tooltip and what is read out. */
+/* Up to 1560: narrower columns, so that names stay whole. */
 @media (max-width: 1560px) and (min-width: 1181px) {
   .tb col[data-c="name"] { width: 140px; } .tb col[data-c="power"] { width: 104px; } .tb col[data-c="console"] { width: 104px; } .tb col[data-c="switch"] { width: 80px; } .tb col[data-c="address"] { width: 100px; } .tb col[data-c="sn"] { width: 104px; } .tb col[data-c="do"] { width: 92px; }
-  .tb-busy { position: absolute; clip-path: inset(50%); width: 1px; }
 }
 @media (max-width: 1360px) and (min-width: 1181px) {
   .tb :is(th, td) { padding-right: 8px; } .tb thead th[data-c="power"], .tb .tb-n { padding-right: 16px; }

@@ -17,10 +17,7 @@ export const roleYou = role => ROLES.find(r => r.id === role)?.you || "";
 // ── what a person sets for themselves ──
 // The pages one can start with, in the words of the bar. The ids are the server's (accounts.py Preferences.start_page):
 // "dashboard" and "racks" are from before the Lab page, and both open it now.
-const PAGES = [["dashboard", "Lab"], ["inventory", "Equipment"], ["power", "Power"], ["consoles", "Consoles"], ["scan", "Scan & Track"], ["monitoring", "Ping monitor"]];
-// Pages the server does not take as a start page yet; take a name out here when accounts.py lists it.
-export const NOT_YET = ["scan"];
-export const START_PAGES = PAGES.filter(([id]) => !NOT_YET.includes(id));
+export const START_PAGES = [["dashboard", "Lab"], ["inventory", "Equipment"], ["power", "Power"], ["consoles", "Consoles"], ["scan", "Scan & Track"], ["monitoring", "Ping monitor"]];
 // What a stored value opens today, as one of the choices.
 export const startPageOf = stored => (START_PAGES.some(([id]) => id === stored) ? stored : "dashboard");
 

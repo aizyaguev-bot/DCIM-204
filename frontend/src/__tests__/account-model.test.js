@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  dayText, engineerRows, engineersNote, engineerStatus, filterEngineers, filterUsers, makePassword, NOT_YET, ownUnits, preferencesBody, REFRESH_SECONDS, ROLES, roleYou,
+  dayText, engineerRows, engineersNote, engineerStatus, filterEngineers, filterUsers, makePassword, ownUnits, preferencesBody, REFRESH_SECONDS, ROLES, roleYou,
   sameName, signInText, START_PAGES, startPageOf, suggestUsername, userChanged, usernameError, userQuestion, usersNote, userTarget, whenText,
 } from "../pages/accountModel.js";
 
@@ -30,8 +30,7 @@ test("the roles are the backend's, in its order, and each says what it may do", 
 test("every start page offered is one the server takes, and a page it does not take yet is held back", () => {
   const taken = literal("start_page");
   for (const [id] of START_PAGES) assert.ok(taken.includes(id), `the server takes ${id}`);
-  for (const id of NOT_YET) assert.ok(!taken.includes(id), `the server takes ${id} now: take it out of NOT_YET in accountModel.js`);
-  assert.deepEqual(START_PAGES.map(([, label]) => label).filter(label => label !== "Scan & Track"), ["Lab", "Equipment", "Power", "Consoles", "Ping monitor"]);
+  assert.deepEqual(START_PAGES.map(([, label]) => label), ["Lab", "Equipment", "Power", "Consoles", "Scan & Track", "Ping monitor"]);
   assert.deepEqual(REFRESH_SECONDS.map(String), literal("refresh_seconds"));
 });
 
