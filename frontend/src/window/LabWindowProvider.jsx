@@ -21,6 +21,7 @@ import TwinItemWindow from "../lab/TwinItemWindow.jsx";
 import DeleteDialog from "../lab/DeleteDialog.jsx";
 import AddServerDialog from "../server/lazyAddServerDialog.js";
 import { LabWindowContext, useLabData, useLabWindow, useServerWindow } from "./labWindowContext.js";
+import { answerOrder } from "./answerOrder.js";
 import { ADD_SERVER_KIND, addServerSearch, addServerTarget, isDocked, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
   windowTarget } from "./windowUrl.js";
 import "./window.css";
@@ -200,18 +201,17 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const storesRef = useRef(stores);
   storesRef.current = stores;
   const [errors, setErrors] = useState({});
-  const seqs = useRef({});
+  const [order] = useState(answerOrder);
   const loadStore = useCallback(async name => {
-    const turn = (seqs.current[name] || 0) + 1;
-    seqs.current[name] = turn;
+    const turn = order.ask(name);
     try {
       const value = await STORES[name].load({ locations: storesRef.current.locations ?? null });
-      if (seqs.current[name] !== turn) return;
       if (value === undefined) return;   // shelves before /locations: read again once it has loaded (below)
+      if (!order.take(name, turn)) return;
       setStores(s => ({ ...s, [name]: value }));
       setErrors(e => { if (!(name in e)) return e; const next = { ...e }; delete next[name]; return next; });
     } catch (e) {
-      if (seqs.current[name] === turn) setErrors(er => ({ ...er, [name]: errorMessage(e) }));
+      if (order.latest(name, turn)) setErrors(er => ({ ...er, [name]: errorMessage(e) }));
     }
   }, []);
   const wantedKey = wanted.join(",");

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createLiveReload } from "../api/liveReload.js";
+import { answerOrder } from "../window/answerOrder.js";
 import {
   unitFloor, unitsOnFloor, serversOnFloor, swapMoves, firstFreeFloor,
   placeText, unitNames, isFreeOutletLabel, rackPdus, freeOutlets, floorOutlet, moveServerBody,
@@ -226,14 +227,16 @@ test("App and the lab display start the change feed; App forwards every change t
   assert.match(app, /postMessage\(\{ type: TWIN_DATA_CHANGED_MESSAGE, domains \}, location\.origin\)/);
 });
 
-test("Racks moves go through the server window's move dialog: one move-server step with units_follow", () => {
-  const view = read("../pages/DcimView.jsx");
+test("moves on the map go through the server's move dialog: one move-server step with units_follow", () => {
+  const page = read("../map/LabPage.jsx");
   const dialog = read("../server/MoveDialog.jsx");
-  // A drag opens the server's window on its move dialog (a swap with the server dropped on, or a move to the rack).
-  assert.match(view, /openServer\(key, other \? \{ sec: "move", swapWith: other\.name \} : \{ sec: "move", moveTo: toRack \? \{ rack: toRack \} : null \}\)/);
-  assert.doesNotMatch(view, /api\.moveServer|moveWithUnits|rack_items|ServerMoveDialog/, "Racks itself never writes a move");
-  assert.doesNotMatch(view, /saveRackLayout|reverseUnitMoves|cleanLayoutKeys/, "no second request that could leave a move half done");
-  assert.doesNotMatch(view, /CrossRackMoveModal|onRackOverrideChange|applyServerMoves/, "no move writes the layout alone any more");
+  // A floor chosen for a server (by a drag, or Move and then the floor) opens the move dialog: a swap with the server
+  // that stands there, else a move to that floor.
+  assert.match(page, /act\.openDialog\("move", floor\.server \? \{ key, mode: "swap", swapWith: floor\.server\.key, fixed: true \} : \{ key, mode: "move", moveTo: \{ rack: floor\.rack, u: floor\.n \}, fixed: true \}\)/);
+  for (const name of readdirSync(new URL("../map/", import.meta.url)).filter(n => /\.jsx?$/.test(n))) {
+    const source = read(`../map/${name}`);
+    assert.doesNotMatch(source, /moveServer\(|move-server|moveWithUnits|saveRackLayout|rack-layout|rack-slots|rack-overrides|applyServerMoves/, `${name}: the map itself never writes a move`);
+  }
   assert.match(dialog, /api\.moveServer\(sent\)/, "the dialog applies the previewed body with its plan revision");
   assert.match(read("../server/moveModel.js"), /units_follow: !!unitsFollow/, "the units go along unless the box is cleared");
 });
@@ -241,7 +244,7 @@ test("Racks moves go through the server window's move dialog: one move-server st
 test("every view that shows servers, racks, units or owners reloads on its domains", () => {
   const listens = {
     "../App.jsx": ["devices", "power", "inventory"],
-    "../pages/DcimView.jsx": ["layout", "inventory", "owners", "removed"],
+    "../window/LabWindowProvider.jsx": ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"],   // the Lab page, Equipment, Power, Consoles and every window
     "../pages/MonitoringView.jsx": ["monitoring", "layout"],
     "../pages/ScanView.jsx": ["inventory"],
     "../pages/LocationsView.jsx": ["layout", "devices"],
@@ -258,89 +261,55 @@ test("every view that shows servers, racks, units or owners reloads on its domai
   assert.doesNotMatch(read("../pages/LabDisplay.jsx"), /OVERRIDES_EVERY/, "rack overrides are read every cycle");
 });
 
-// ── the Racks page's reloads: an older, slower layout answer never replaces a newer one (layoutSeq / layoutShown) ──
-// reloadLayouts (DcimView.jsx) is run as written, with its refs, setters and fetch stubbed, so answers can arrive in
-// any order.
-function racksReloads() {
-  const view = read("../pages/DcimView.jsx");
-  const head = "const reloadLayouts = useCallback(";
-  const start = view.indexOf(head), end = view.indexOf("},[]);", start);
-  assert.ok(start > 0 && end > start, "reloadLayouts is found in DcimView.jsx");
-  const source = view.slice(start + head.length, end + 1);
-  const state = { rackOrder: {}, rackSlots: {}, switchAssignments: {}, rackOverrides: {}, optOwners: {}, loadErrors: {}, customItems: {}, chillers: null };
+// ── the lab's lists (window/LabWindowProvider.jsx loadStore): answers in any order ──
+// loadStore is run as written, with the requests and the setters stubbed, so answers can arrive in any order.
+function labStores() {
+  const source = read("../window/LabWindowProvider.jsx");
+  const head = "const loadStore = useCallback(";
+  const start = source.indexOf(head), end = source.indexOf("}, []);", start);
+  assert.ok(start > 0 && end > start, "loadStore is found in LabWindowProvider.jsx");
+  const state = { stores: {}, errors: {} };
   const setter = name => value => { state[name] = typeof value === "function" ? value(state[name]) : value; };
-  const ref = current => ({ current });
   const calls = [];
-  const env = {
-    editingRef: ref(false), holdItemsRef: ref(false), itemsSeq: ref(0), holdCoolingRef: ref(false), coolingMissed: ref(false),
-    coolingSeq: ref(0), ownersSeq: ref(0), layoutSeq: ref(0), layoutShown: ref(0),
-    selectedCustomIdRef: ref(null), customItemsRef: ref({}), customDraftRef: ref(null),
-    document: { hidden: false },
-    fetch: path => { const d = deferred(); calls.push({ path, d }); return d.promise; },
-    loadRackItems: () => Promise.resolve({}),
-    setCustomPanel: setter("customPanel"), setCustomItems: setter("customItems"), setLoadErrors: setter("loadErrors"),
-    setChillers: setter("chillers"), setChillersLoaded: () => {}, setOptOwners: setter("optOwners"), setOwnersLoaded: () => {},
-    setRackOrder: setter("rackOrder"), setRackSlots: setter("rackSlots"), setSwitchAssignments: setter("switchAssignments"),
-    setRackOverrides: setter("rackOverrides"),
-  };
-  const reload = new Function(...Object.keys(env), `return ${source};`)(...Object.values(env));
-  // Starts a reload and returns its answer(data): data maps a path to its JSON (a path left out fails with HTTP 503).
-  function start_(...args) {
-    const from = calls.length;
-    const done = reload(...args);
-    const mine = calls.slice(from);
-    return {
-      paths: mine.map(c => c.path),
-      async answer(data) {
-        for (const c of mine) c.d.resolve(c.path in data ? { ok: true, json: async () => data[c.path] } : { ok: false, status: 503 });
-        await done;
-      },
-    };
-  }
-  return { state, env, start: start_ };
+  const ask = () => { const d = {}; d.promise = new Promise((resolve, reject) => { d.answer = resolve; d.fail = reject; }); calls.push(d); return d.promise; };
+  const env = { order: answerOrder(), STORES: { locations: { load: ask }, shelves: { load: ask } }, storesRef: { get current() { return state.stores; } },
+    setStores: setter("stores"), setErrors: setter("errors"), errorMessage: e => e.message };
+  const load = new Function(...Object.keys(env), `return ${source.slice(start + head.length, end + 1)};`)(...Object.values(env));
+  // Starts a request and returns how it ends: answer(value) or fail(text).
+  return { state, start(name = "locations") {
+    const done = load(name), call = calls[calls.length - 1];
+    return { answer: async value => { call.answer(value); await done; }, fail: async text => { call.fail(new Error(text)); await done; } };
+  } };
 }
-const LIVE_LAYOUT = new Set(["layout"]);
-const layoutAt = slot => ({ "/api/rack-positions": {}, "/api/rack-slots": { "Rack-01": { opt11: slot } },
-  "/api/switch-assignments": {}, "/api/rack-overrides": {} });
 
-test("Racks reloads: a slower periodic reload never puts back an older place over a newer live reload", async () => {
-  const { state, start } = racksReloads();
-  const periodic = start();                                  // the interval's reload, still on its way
-  const live = start(false, false, LIVE_LAYOUT);             // a move saved elsewhere: the change feed's reload
-  await live.answer(layoutAt(7));
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 7 } });
-  await periodic.answer({ ...layoutAt(3), "/api/opt-owners": {}, "/api/chillers": { units: [], connections: [] } });
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 7 } }, "the older answer is dropped");
-  // In order, the newer answer wins as before.
-  const first = start(false, false, LIVE_LAYOUT), second = start(false, false, LIVE_LAYOUT);
-  await first.answer(layoutAt(4));
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 4 } });
-  await second.answer(layoutAt(5));
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 5 } });
-  assert.deepEqual(state.loadErrors, {});
+test("the lab's lists: a slower, older answer never replaces a newer one", async () => {
+  const { state, start } = labStores();
+  const old = start(), fresh = start();                    // the first read, still on its way, and one after a move
+  await fresh.answer("floor 4");
+  assert.equal(state.stores.locations, "floor 4");
+  await old.answer("floor 1");
+  assert.equal(state.stores.locations, "floor 4", "the older answer is dropped");
+  const third = start(), fourth = start();
+  await third.answer("floor 2");
+  assert.equal(state.stores.locations, "floor 2", "in order, each newer answer is shown");
+  await fourth.answer("floor 3");
+  assert.equal(state.stores.locations, "floor 3");
+  assert.deepEqual(state.errors, {});
 });
 
-test("Racks reloads: an answer that is not used does not stop an older one; Edit mode keeps live layout and owners", async () => {
-  const { state, env, start } = racksReloads();
-  // A later reload whose every layout store failed shows nothing, so the earlier answer still counts.
-  const live = start(false, false, LIVE_LAYOUT), failed = start(false, false, LIVE_LAYOUT);
-  await failed.answer({});
-  assert.equal(state.loadErrors.layout, "HTTP 503");
-  await live.answer(layoutAt(6));
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 6 } });
-  // A periodic reload overtaken by Edit mode is not used, and does not stop the live reload started before it.
-  const liveBefore = start(false, false, LIVE_LAYOUT), periodic = start();
-  env.editingRef.current = true;
-  await periodic.answer({ ...layoutAt(1), "/api/opt-owners": {} });
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 6 } });
-  await liveBefore.answer(layoutAt(8));
-  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 8 } }, "live reloads apply the layout in Edit mode");
-  // In Edit mode the interval's reload leaves the layout alone but still reads the owners (ownersSeq).
-  const editing = start();
-  assert.ok(!editing.paths.includes("/api/rack-slots") && editing.paths.includes("/api/opt-owners"));
-  await editing.answer({ "/api/opt-owners": { opt11: "eng-1" }, "/api/chillers": { units: [], connections: [] } });
-  assert.deepEqual(state.optOwners, { opt11: "eng-1" });
-  const view = read("../pages/DcimView.jsx");
-  assert.match(view, /function _reloadPositions\(\) \{\n\s+return reloadLayouts\(false, true, new Set\(\["layout"\]\)\);/,
-    "a label change or rename reads the layout through the same guarded reload");
+test("the lab's lists: a newer request that failed says so and does not throw away an older answer that still arrives", async () => {
+  const { state, start } = labStores();
+  const old = start(), failed = start();
+  await failed.fail("HTTP 503");
+  assert.deepEqual(state.errors, { locations: "HTTP 503" });
+  await old.answer("floor 1");
+  assert.deepEqual([state.stores.locations, state.errors], ["floor 1", {}], "what was read is shown, and it is no longer said to be unread");
+  const slow = start(), last = start();
+  await slow.fail("Timed out");
+  assert.deepEqual(state.errors, {}, "only the last request's failure is told: it may still answer");
+  await last.fail("HTTP 500");
+  assert.deepEqual([state.stores.locations, state.errors], ["floor 1", { locations: "HTTP 500" }], "the last good list stays on the screen");
+  const shelves = start("shelves");
+  await shelves.answer(undefined);
+  assert.equal("shelves" in state.stores, false, "asked too early: read again later, nothing is shown as empty");
 });
