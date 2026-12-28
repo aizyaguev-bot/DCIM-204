@@ -21,7 +21,9 @@ export function portNameEffect({ byKey, device, n, now, next, removed = [] }) {
   const gone = key && (removed || []).find(r => r?.key === key && r.active !== false);
   if (gone) return { text: `${text(gone.name) || name} was removed from the lab. Restore it first, or use another name.`, refused: true };
   const from = byKey.get(keyOf(now)) || null, to = key ? byKey.get(key) || null : null;
-  const loses = !from ? "" : others(from) ? `${from.name} loses this ${word}.`
+  // Nothing else names this server: no other port, no saved place or switch port, no monitor.
+  const only = from && from.feeds.length + from.ports.length === 1 && !from.monitor && !from.switchPort && !from.record?.kept_position?.rack;
+  const loses = !from ? "" : only ? `${from.name} is known only by this name, so it disappears from the lab.` : others(from) ? `${from.name} loses this ${word}.`
     : pdu ? `${from.name} is left without an outlet: its power is not known then and cannot be switched.` : `${from.name} is left without a console port.`;
   if (to) {
     const has = others(to), its = `${nth(has + 1)} ${word}`;

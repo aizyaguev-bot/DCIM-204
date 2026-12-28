@@ -6,7 +6,7 @@ import { api } from "../api/client.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { outletQuestion } from "../outletConfirm.js";
 import { maintenanceWhy, outletWhy } from "../outletRules.js";
-import { climate, loadTone } from "../pages/powerModel.js";
+import { climate, focusSearch, loadTone, outletId } from "../pages/powerModel.js";
 import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
 import { ActBtn, useCopyLink, Who } from "./dockParts.jsx";
 import { deviceTrouble, freeText, kw, many, pduAlarm, portsText, racksText } from "./mapModel.js";
@@ -37,7 +37,7 @@ export function DockPdu({ device: pdu, n, map, lab, phone, onSelect }) {
   const [busy, setBusy] = useState("");
   const o = pdu.outlets.find(x => x.n === n) || null, server = o && map.byKey.get(o.serverKey);
   const loads = pdu.outlets.filter(x => x.kind === "anon").length, named = new Set(pdu.outlets.map(x => x.serverKey).filter(Boolean)).size;
-  const open = () => lab.open({ kind: "dev", id: pdu.id, sec: "full" });
+  const open = () => lab.open({ kind: "dev", id: pdu.id, sec: "full" }), at = o ? outletId(pdu.id, n) : pdu.id;
   const maintenance = mode => act.app.openMaintenance(mode, pdu.id);
   const noMaintenance = maintenanceWhy(data.maintenance, { operate: can.operate });
   const why = action => outletWhy(action, { pdu, outlet: o, operate: can.operate, busy: !!busy, protection: data.maintenance?.protection });
@@ -52,10 +52,10 @@ export function DockPdu({ device: pdu, n, map, lab, phone, onSelect }) {
   }
   const more = () => [
     phone && { id: "open", label: "Open PDU", icon: "bolt", onSelect: open },
-    nativeUrl(pdu.device) && { id: "native", label: "Its own web page", icon: "external", href: nativeUrl(pdu.device), newTab: true },
+    nativeUrl(pdu.device) && { id: "native", label: "Web page", icon: "external", href: nativeUrl(pdu.device), newTab: true },
     pdu.maintenance ? { id: "restore", label: "Restore from maintenance", icon: "tool", disabled: !!noMaintenance, note: noMaintenance || undefined, onSelect: () => maintenance("restore") }
       : { id: "shutdown", label: "Shut down for maintenance", icon: "tool", disabled: !!noMaintenance, note: noMaintenance || undefined, onSelect: () => maintenance("shutdown") },
-    { id: "power-page", label: "All PDUs", icon: "bolt", href: "/?tab=power", onSelect: () => act.goTo("power") },
+    { id: "power-page", label: "Show on Power", icon: "bolt", href: `/${focusSearch("?tab=power", at)}`, onSelect: () => act.goTo("power", { params: { focus: at } }) },
     { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=dev:${encodeURIComponent(pdu.id)}${n ? `&port=${n}` : ""}`, `${pdu.name}${n ? ` outlet ${n}` : ""}`) },
   ];
   const watts = pdu.watts == null ? "" : `${kw(pdu.watts)}${pdu.partial ? " at least" : ""}`, air = climate(pdu), full = !!pduAlarm({ load: pdu.load });
@@ -98,7 +98,7 @@ export function DockKvm({ device: kvm, n, map, lab, phone, onSelect }) {
   const open = () => lab.open({ kind: "dev", id: kvm.id, sec: "full" });
   const more = () => [
     phone && { id: "open", label: "Open KVM", icon: "console", onSelect: open },
-    nativeUrl(kvm.device) && { id: "native", label: "Its own web page", icon: "external", href: nativeUrl(kvm.device), newTab: true },
+    nativeUrl(kvm.device) && { id: "native", label: "Web page", icon: "external", href: nativeUrl(kvm.device), newTab: true },
     { id: "free", label: "Mark all free", icon: "check", disabled: !can.operate || !busy.length, note: !can.operate ? "Needs the Operator role" : !busy.length ? "No port is in use" : undefined, onSelect: () => act.app.markKvmFree(kvm.id) },
     { id: "consoles-page", label: "All consoles", icon: "console", href: "/?tab=consoles", onSelect: () => act.goTo("consoles") },
     { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=dev:${encodeURIComponent(kvm.id)}${n ? `&port=${n}` : ""}`, `${kvm.name}${n ? ` port ${n}` : ""}`) },

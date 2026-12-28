@@ -48,6 +48,12 @@ test("the Lab page's selection: a floor or a shelf, and a PDU or KVM with one ou
   assert.deepEqual(parseWindow("?tab=lab&open=floor:Rack-05.4"), { kind: "floor", id: "Rack-05.4" });
   assert.deepEqual(parseWindow("?open=floor:Lab%202.1%20shelf.12&sec=move"), { kind: "floor", id: "Lab 2.1 shelf.12" }, "a rack name with a dot; a floor has no section");
   for (const bad of ["floor:Rack-05", "floor:.4", "floor:Rack-05.123", "floor:"]) assert.equal(parseWindow(`?open=${bad}`), null, bad);
+  // A free floor with the outlet that was chosen for a new server there (Power, "Add a server on it").
+  const chosen = { kind: "floor", id: "Rack-05.4", outlet: "pdu-rack05:14" };
+  assert.equal(windowSearch("?tab=lab&open=rack:Rack-05", chosen), "?tab=lab&open=floor:Rack-05.4&outlet=pdu-rack05:14");
+  assert.deepEqual(parseWindow("?tab=lab&open=floor:Rack-05.4&outlet=pdu-rack05:14"), chosen);
+  assert.equal(windowSearch("?tab=lab&open=floor:Rack-05.4&outlet=pdu-rack05:14", { kind: "server", id: "opt11" }), "?tab=lab&srv=opt11", "it goes with the floor");
+  for (const bad of ["pdu-rack05", "pdu-rack05:0", ":14", "pdu-rack05:x"]) assert.deepEqual(parseWindow(`?open=floor:Rack-05.4&outlet=${bad}`), { kind: "floor", id: "Rack-05.4" }, bad);
   assert.deepEqual(parseWindow("?open=dev:pdu5&port=13"), { kind: "dev", id: "pdu5", port: 13 });
   for (const bad of ["0", "-1", "x", "1e3", "1000", ""]) assert.deepEqual(parseWindow(`?open=dev:pdu5&port=${bad}`), { kind: "dev", id: "pdu5" }, `port=${bad}`);
   assert.deepEqual(parseWindow("?srv=opt11&port=3"), { kind: "server", id: "opt11" }, "a port belongs to a device");
@@ -170,11 +176,11 @@ function slice(start, end) {
 }
 
 test("navigate() drops the window, a unit, a highlighted row and how the last page was looked at", () => {
-  assert.deepEqual(WINDOW_DROP_PARAMS, ["srv", "open", "sec", "port", "item", "focus"]);
+  assert.deepEqual(WINDOW_DROP_PARAMS, ["srv", "open", "sec", "port", "outlet", "item", "focus"]);
   for (const name of [...LAB_PARAMS, "type"]) assert.ok(PAGE_DROP_PARAMS.includes(name), `${name} is the old page's own`);
   const pushed = [];
   const history = { pushState: (state, title, url) => pushed.push(String(url)) };
-  const deps = { window: { location: { href: "https://lab.test/?tab=lab&view=table&under=connections&show=down&q=x&type=pdu&rack=Rack-01&section=ssh&srv=opt11&sec=units&item=ci-1&focus=opt11&open=dev:pdu1&port=3&add=server&shelf=2#h" } },
+  const deps = { window: { location: { href: "https://lab.test/?tab=lab&view=table&under=connections&show=down&q=x&type=pdu&rack=Rack-01&section=ssh&srv=opt11&sec=units&item=ci-1&focus=opt11&open=dev:pdu1&port=3&outlet=pdu1:3&add=server&shelf=2#h" } },
     history, setView: () => {}, setMainTab: () => {}, setAdminSection: () => {}, setVisit: () => {}, closeInlineConsole: () => {}, adminSection: "ssh", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
   const navigate = new Function(...Object.keys(deps), `${slice("  function navigate(", "  function navigateAdmin(")}; return navigate;`)(...Object.values(deps));
   navigate("power");

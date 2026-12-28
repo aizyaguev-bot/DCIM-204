@@ -119,7 +119,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const open = useCallback((target, { replace = false } = {}) => {
     // The twin's "Add server here" ({ kind: "add-server", rack, shelf }, twinOpenRequest) is the add-server dialog.
     if (target?.kind === ADD_SERVER_KIND) { openAddServerRef.current?.(target); return; }
-    const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port);
+    const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port, target?.outlet);
     if (!clean) return;
     if (leaving.current) { leaving.current.next = [target, { replace }]; return; }      // opened when the Back has arrived
     // On the Lab page the first selection is a history step and the next ones replace it, so Back clears the selection

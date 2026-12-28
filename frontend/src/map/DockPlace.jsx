@@ -24,11 +24,12 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
   const { data, act, can } = lab;
   const rack = map.racks.find(r => r.name === floor.rack);
   const [form, setForm] = useState(() => draft.current || { name: "", address: "", owner: "" });
-  const [outletId, setOutlet] = useState(undefined), [portId, setPort] = useState(undefined);   // undefined: not decided yet; "": none
   const [state, setState] = useState({ busy: false, error: "", touched: false });
   const nameRef = useRef(null), hold = useFocusHold(state.busy);
   const outlets = useMemo(() => addOutlets(data.devices, data.pduStatuses, floor.rack, data.locations?.empty_ports?.pdu), [data.devices, data.pduStatuses, data.locations, floor.rack]);
   const ports = useMemo(() => addKvmPorts(data.devices, floor.rack, data.locations?.empty_ports?.kvm), [data.devices, data.locations, floor.rack]);
+  // undefined: not decided yet; "": none. An outlet that was chosen on the Power page is the one.
+  const [outletId, setOutlet] = useState(() => (outlets.some(o => o.value === thing.outlet) ? thing.outlet : undefined)), [portId, setPort] = useState(undefined);
   // What an outlet without a server's name does now, as the map draws it: one that draws power is in use by something.
   const onMap = value => { const [, id, n] = /^(.*):(\d+)$/.exec(value || "") || []; return map.pduById.get(id)?.outlets.find(o => o.n === Number(n)) || null; };
   const kindOf = o => onMap(o?.value)?.kind || "free";

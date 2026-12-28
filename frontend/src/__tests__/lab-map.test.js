@@ -369,10 +369,12 @@ test("the address's window is the selection: a server, a device with its outlet,
   assert.deepEqual(pick({ kind: "rack", id: "Rack-02" }), ["rack", "rack:Rack-02"]);
   assert.deepEqual(pick({ kind: "floor", id: "Rack-01.3" }), ["free", "floor:Rack-01.3"]);
   assert.deepEqual(pick({ kind: "floor", id: "Rack-01.1" }), ["server", "server:opt11"], "a floor that is taken is its server");
+  assert.equal(selectedThing(map, floorTarget(floorAt(map, "Rack-01.3"), "p1:4")).outlet, "p1:4", "with the outlet that was chosen for a new server there");
   assert.deepEqual(pick({ kind: "floor", id: `${STORE}.5` }), ["shelf", `floor:${STORE}.5`]);
   for (const target of [{ kind: "server", id: "opt74" }, { kind: "dev", id: "zz" }, { kind: "rack", id: "Rack-77" }, { kind: "floor", id: "Rack-01.9" }]) {
     assert.equal(selectedThing(map, target).kind, "missing", `${target.kind} ${target.id}: said, not a blank page`);
   }
+  assert.equal(selectedThing(map, { kind: "floor", id: "Rack-99.2" }).name, "Rack-99, floor 2", "in words, not by its key");
   assert.equal(selectedThing(map, null).kind, "");
   assert.equal(selectedThing(buildMap(null), { kind: "server", id: "opt11" }).kind, "", "nothing is missing before the lab was read");
   assert.deepEqual(targetOf(floorAt(map, "Rack-01.1")), { kind: "server", id: "opt11" });

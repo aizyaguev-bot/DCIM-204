@@ -27,6 +27,10 @@ test("naming an outlet: a new name adds a server, and what the old name loses is
   assert.deepEqual(say(pdu, 1, "OPT11", ""), { text: "OPT11 is left without an outlet: its power is not known then and cannot be switched." });
   assert.deepEqual(say(pdu, 2, "OPT12", ""), { text: "OPT12 loses this outlet." });
   assert.deepEqual(say(kvm, 1, "OPT11", ""), { text: "OPT11 is left without a console port." });
+  // A server that nothing else names: it is gone with the name. A saved place, a switch port or a ping monitor keeps it.
+  const alone = more => portNameEffect({ byKey: new Map([["opt99", { ...server("OPT99", [["p1", 9]]), ...more }]]), device: pdu, n: 9, now: "OPT99", next: "" }).text;
+  assert.equal(alone({ record: { kept_position: { rack: null, slot: null } } }), "OPT99 is known only by this name, so it disappears from the lab.");
+  for (const more of [{ record: { kept_position: { rack: "Rack-01", slot: 2 } } }, { monitor: { id: "opt99" } }, { switchPort: "SW-1:4" }]) assert.match(alone(more), /^OPT99 is left without an outlet/, JSON.stringify(more));
   assert.deepEqual(say(pdu, 1, "OPT11", "OPT500"), { text: "Save asks first: OPT11 gets this name everywhere, or only here." });
   assert.match(say(pdu, 1, "OPT11", "OPT12").text, /^Saving makes this the third outlet of OPT12\. Power off then switches all 3\. OPT11 is left without an outlet/);
   assert.equal(say(pdu, 1, "OPT11", " OPT11 "), null, "the same name");

@@ -4,9 +4,10 @@ import { parseFloorKey } from "./mapModel.js";
 
 const NOTHING = { kind: "", id: "" };
 
-// { kind: "server", id, server, floor? } | { kind: "pdu" | "kvm", id, device, n } | { kind: "free", id, floor } |
+// { kind: "server", id, server, floor? } | { kind: "pdu" | "kvm", id, device, n } | { kind: "free", id, floor, outlet? } |
 // { kind: "shelf", id, floor } (a storage shelf, or a floor that holds only units) | { kind: "rack", id, rack } |
 // { kind: "missing", id, what } (the address names something that is not here) | { kind: "" }
+// outlet: the one that was chosen for a new server there, "<pdu>:<n>" (on the Power page).
 // held: the key of a free floor whose form holds typed text. It stays that form when somebody else puts a server there
 // meanwhile; taken says which.
 export function selectedThing(map, target, held = "") {
@@ -28,9 +29,10 @@ export function selectedThing(map, target, held = "") {
   if (target.kind === "floor") {
     const floor = floorAt(map, target.id), at = parseFloorKey(target.id);
     if (!floor) return { kind: "missing", id: `floor:${target.id}`, what: "floor", name: at ? `${at.rack}, ${placeWord(at.rack)} ${at.n}` : target.id };
-    if (floor.server && held === floor.key) return { kind: "free", id: `floor:${floor.key}`, floor, taken: floor.server };
+    const outlet = target.outlet || "";
+    if (floor.server && held === floor.key) return { kind: "free", id: `floor:${floor.key}`, floor, outlet, taken: floor.server };
     if (floor.server) return { kind: "server", id: `server:${floor.server.key}`, server: floor.server, floor };
-    return { kind: map.storages.some(s => s.name === floor.rack) ? "shelf" : "free", id: `floor:${floor.key}`, floor };
+    return { kind: map.storages.some(s => s.name === floor.rack) ? "shelf" : "free", id: `floor:${floor.key}`, floor, outlet };
   }
   return NOTHING;
 }
@@ -41,7 +43,7 @@ export function floorAt(map, key) {
   return place?.floors[at.n - 1] || null;
 }
 
-export const floorTarget = floor => ({ kind: "floor", id: floor.key });
+export const floorTarget = (floor, outlet = "") => ({ kind: "floor", id: floor.key, ...(outlet && { outlet }) });
 export const targetOf = floor => (floor.server ? { kind: "server", id: floor.server.key } : floorTarget(floor));
 // The free floors a new server can get, in the order they are offered: the racks with a PDU of their own (a server is
 // drawn on the rack of its outlet), near: that rack first.

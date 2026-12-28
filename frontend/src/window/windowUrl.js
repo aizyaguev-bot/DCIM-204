@@ -7,6 +7,7 @@
 //   sec = full                             on the Lab page: the whole window over the map, not its details band
 //   ?…&open=floor:<rack>.<n>              a floor of a rack or a shelf of the storage rack (map/mapModel.js floorKey);
 //                                           only the Lab page shows it, as the selected place
+//   ?…&open=floor:<rack>.<n>&outlet=<pdu>:<n>   … with the outlet that was chosen for a new server there (on Power)
 //   ?…&open=dev:<id>&port=<n>             a PDU or KVM with one outlet or port chosen
 //
 // Only one window shows at a time: srv and open never appear together (windowSearch drops the other one). The tab and
@@ -17,9 +18,9 @@
 export const WINDOW_KINDS = ["server", "dev", "unit", "cooling", "rack", "twin", "floor"];
 export const OPEN_KINDS = WINDOW_KINDS.filter(kind => kind !== "server");
 export const WINDOW_SECTIONS = ["units", "activity", "move", "delete", "full"];
-// Parameters a tab change drops (srv/open/sec/port: the window; item: a unit of the old Racks page; focus: a highlighted
+// Parameters a tab change drops (srv/open/sec/port/outlet: the window; item: a unit of the old Racks page; focus: a highlighted
 // row; view/under/show/q: how the Lab page is looked at, or a list's filter).
-export const WINDOW_DROP_PARAMS = ["srv", "open", "sec", "port", "item", "focus"];
+export const WINDOW_DROP_PARAMS = ["srv", "open", "sec", "port", "outlet", "item", "focus"];
 export const PAGE_DROP_PARAMS = ["view", "under", "show", "q", "type"];
 // The Lab page shows these in its details band instead of a window over the page; a section that needs the whole
 // window (its units, its activity, "full") still opens it.
@@ -34,9 +35,11 @@ const cleanId = value => {
 };
 const cleanSec = value => (WINDOW_SECTIONS.includes(value) ? value : null);
 const cleanPort = value => (/^\d{1,3}$/.test(String(value ?? "")) && Number(value) > 0 ? Number(value) : null);
+const cleanOutlet = value => (/^.+:[1-9]\d{0,2}$/.test(value ?? "") ? cleanId(value) : null);
 
-// A target from its parts, or null when it is not a window. port: a device's chosen outlet or port.
-export function windowTarget(kind, id, sec = null, port = null) {
+// A target from its parts, or null when it is not a window. port: a device's chosen outlet or port; outlet: the one a new
+// server on this floor gets ("<pdu>:<n>").
+export function windowTarget(kind, id, sec = null, port = null, outlet = null) {
   const cleaned = cleanId(id);
   if (!WINDOW_KINDS.includes(kind) || !cleaned) return null;
   if (kind === "floor" && !/^.+\.\d{1,2}$/.test(cleaned)) return null;
@@ -45,6 +48,8 @@ export function windowTarget(kind, id, sec = null, port = null) {
   if (section) target.sec = section;
   const n = kind === "dev" ? cleanPort(port) : null;
   if (n) target.port = n;
+  const feed = kind === "floor" ? cleanOutlet(outlet) : null;
+  if (feed) target.outlet = feed;
   return target;
 }
 
@@ -59,19 +64,20 @@ export function parseWindow(search) {
   const at = open.indexOf(":");
   if (at <= 0) return null;
   const kind = open.slice(0, at);
-  return OPEN_KINDS.includes(kind) ? windowTarget(kind, open.slice(at + 1), sec, params.get("port")) : null;
+  return OPEN_KINDS.includes(kind) ? windowTarget(kind, open.slice(at + 1), sec, params.get("port"), params.get("outlet")) : null;
 }
 
 // The address's search part with this window (null: no window): "?tab=…&srv=…" or "" when nothing is left.
 export function windowSearch(search, target) {
   const params = new URLSearchParams(search || "");
-  for (const name of ["srv", "open", "sec", "port"]) params.delete(name);
-  const clean = target ? windowTarget(target.kind, target.id, target.sec, target.port) : null;
+  for (const name of ["srv", "open", "sec", "port", "outlet"]) params.delete(name);
+  const clean = target ? windowTarget(target.kind, target.id, target.sec, target.port, target.outlet) : null;
   if (clean) {
     if (clean.kind === "server") params.set("srv", clean.id);
     else params.set("open", `${clean.kind}:${clean.id}`);
     if (clean.sec) params.set("sec", clean.sec);
     if (clean.port) params.set("port", String(clean.port));
+    if (clean.outlet) params.set("outlet", clean.outlet);
   }
   // A colon needs no escaping in a query: open=dev:pdu8 stays readable in the address bar.
   const text = params.toString().replace(/%3A/gi, ":");
