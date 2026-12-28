@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { buildMap, kw } from "../map/mapModel.js";
 import { MONITOR_FILTERS, consoleCell, findRows, linkState, monitorRows, powerCell } from "../monitor/monitorModel.js";
 import { attentionReasons, deviceProblems, hasDeviceFailure, isUnlinked, matchesMonitorFilter, needsAttention } from "../monitorAttention.js";
 
@@ -128,21 +129,27 @@ test("Ping Monitor uses the shared rules, lists a failed device once and keeps a
   assert.equal(consoleCell(rows.find(r => r.id === "a")).tone, null);
 });
 
-test("Racks: a server with no reading and a PDU with partial readings are issues, so the summary is not All clear", () => {
-  const racks = read("../pages/DcimView.jsx");
-  assert.match(racks, /noReading && \{ key: "no-reading", count: noReading, label: `\$\{plural\(noReading, "server", "servers"\)\} with no reading`/);
-  assert.match(racks, /const partialPdus = online\.filter\(p => !p\.wattsComplete\)\.length;/);
-  assert.match(racks, /partialPdus && \{ key: "pdu-partial", count: partialPdus,/);
-  const toolbar = read("../components/racks/RacksToolbar.jsx");
-  assert.match(toolbar, /data-attention=\{a\.key\} title=\{a\.title\}/);
-});
-
-test("the assistant's corner launcher is a small round button that keeps its name for screen readers", () => {
-  const panel = read("../components/assistant/AssistantPanel.jsx");
-  assert.match(panel, /className=\{`assistant-launcher fixed z-\[45\] /);
-  assert.match(panel, /<span className="assistant-launcher-text">עוזר המעבדה<\/span>/);
-  const css = read("../index.css");
-  assert.match(css, /\.assistant-launcher\[data-placement="corner"\] \{ min-width: 44px; height: 44px;/);
-  assert.match(css, /\.assistant-launcher\[data-placement="corner"\] \.assistant-launcher-text \{ max-width: 0; overflow: hidden;/);
-  assert.doesNotMatch(css, /\.assistant-launcher-text \{[^}]*(display: none|visibility: hidden)/, "hidden text would lose the button's name");
+test("the Lab page: a server without a power reading is always counted in sight, and a total that misses a reading says so", () => {
+  const server = (name, n) => ({ key: name.toLowerCase(), name, rack: "Rack-01", slot: n, drawn: { rack: "Rack-01", u: n, auto: false }, dcim_ids: [name.toLowerCase()], removed: false,
+    pdu: [{ device_id: "p1", device_name: "PDU-Rack-01", port: String(n), label: name }], kvm: [] });
+  const lab = (second, complete) => buildMap({
+    devices: [{ id: "p1", kind: "pdu", name: "PDU-Rack-01", rack: "Rack-01", port_count: 0, labels: { 1: "OPT11", 2: "OPT12" } }], locations: { servers: [server("OPT11", 1), server("OPT12", 2)], empty_ports: { pdu: [], kvm: [] }, racks: [] },
+    pduStatuses: { p1: { reachable: true, total_watts: 1000, watts_complete: complete, outlets: [{ number: 1, label: "OPT11", state: "on", watts: 1000 }, { number: 2, label: "OPT12", ...second }] } }, kvmStatuses: {}, maintenance: { pdus: {}, protected: {} },
+    rackItems: {}, chillers: { units: [] }, owners: {}, switches: {}, engineers: [], removed: { servers: [] }, hidden: new Set(), monitoring: { targets: ["opt11", "opt12"].map(key => ({ id: key, server_key: key, name: key, host: key, status: "up", pdu: [], kvm: [] })) },
+  }, { operate: true });
+  const line = read("../map/StatusLine.jsx"), first = /^  const first = (.+);$/m.exec(line);
+  assert.ok(first, "StatusLine.jsx chooses the counts that are in sight");
+  assert.match(line, /\{first\.map\(chip\)\}/);
+  assert.match(line, /<b>\{f\.n \?\? "–"\}<\/b> \{f\.word\}/, "a count nobody could make is no 0");
+  const inSight = map => new Function("map", "state", `return ${first[1]};`)(map, { show: "" }).map(f => `${f.n ?? "–"} ${f.word}`);
+  const missing = lab({ state: "unknown", watts: null }, false), all = lab({ state: "on", watts: 40 }, true);
+  assert.deepEqual(inSight(missing), ["0 no reply", "0 check failed", "0 no address", "1 no power reading"], "every server answers, and the line still says what is not known");
+  assert.deepEqual(inSight(all), ["0 no reply", "0 check failed", "0 no address", "0 no power reading"]);
+  assert.deepEqual([missing.pdus[0].partial, missing.totals.partial, all.pdus[0].partial, all.totals.partial], [true, true, false, false]);
+  // The kW of a PDU that left a reading out: "1.0 kW+" on the map, "1.0 kW at least" in the band under it.
+  const strip = /^  const watts = (.+);$/m.exec(read("../map/RackMap.jsx").slice(read("../map/RackMap.jsx").indexOf("const PduStrip = "))), band = /const watts = (pdu\.watts == null \? "" : `[^`]*`),/.exec(read("../map/DockDevice.jsx"));
+  assert.ok(strip && band, "RackMap.jsx and DockDevice.jsx write a PDU's kW");
+  const says = pdu => [strip, band].map(m => new Function("pdu", "kw", `return ${m[1]};`)(pdu, kw));
+  assert.deepEqual(says(missing.pdus[0]), [`${kw(1000)}+`, `${kw(1000)} at least`]);
+  assert.deepEqual(says(all.pdus[0]), [kw(1000), kw(1000)]);
 });

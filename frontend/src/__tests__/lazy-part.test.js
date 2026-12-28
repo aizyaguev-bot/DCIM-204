@@ -82,14 +82,14 @@ test("LazyPart: a labelled status while loading, a recoverable error in the part
 test("before sign-in only the session machinery, the sign-in form and the confirmation load", () => {
   assert.deepEqual(staticClosure("main.jsx"), [
     "accounts.jsx", "assets/nvidia-logo.svg", "components/ConfirmDialog.jsx", "components/LazyPart.jsx", "components/confirmModel.js",
-    "components/lazyPartModel.js", "components/racks/useDialogFocus.js", "index.css", "lab/deleteDialog.css", "lab/manage.css",
+    "components/lazyPartModel.js", "components/racks/useDialogFocus.js", "index.css", "lab/deleteDialog.css",
     "main.jsx", "pages/account.css", "server/place.css", "server/server-ops.css", "shell/shell.css", "ui/kit.css", "units/units.css", "window/window.css",
   ]);
   const main = read("../main.jsx");
   assert.match(main, /const AuthenticatedApp = lazyPart\(\(\) => import\("\.\/AuthenticatedApp\.jsx"\), \{ label: "Lab Manager", look: "screen" \}\);/);
   // One stylesheet: the kit's and the shared windows' styles first, index.css (Tailwind) last, so its utilities win.
   assert.deepEqual([...main.matchAll(/^import "\.\/([^"]+\.css)";/gm)].map(m => m[1]),
-    ["ui/kit.css", "shell/shell.css", "pages/account.css", "units/units.css", "lab/manage.css", "server/server-ops.css", "server/place.css", "lab/deleteDialog.css", "window/window.css", "index.css"]);
+    ["ui/kit.css", "shell/shell.css", "pages/account.css", "units/units.css", "server/server-ops.css", "server/place.css", "lab/deleteDialog.css", "window/window.css", "index.css"]);
   const accounts = read("../accounts.jsx");
   assert.match(accounts, /export const AccountSettings = lazyPart\(\(\) => import\("\.\/pages\/AccountPages\.jsx"\),/);
   assert.match(accounts, /export const UsersView = lazyPart\(\(\) => import\("\.\/pages\/AccountPages\.jsx"\), \{ label: "Users", name: "UsersView" \}\);/);

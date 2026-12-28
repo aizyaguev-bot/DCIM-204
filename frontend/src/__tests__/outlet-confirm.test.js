@@ -1,10 +1,11 @@
 // node --test src/__tests__/outlet-confirm.test.js
-// Outlet switches ask in the app (ConfirmDialog): App's PDU cards when confirm_power applies, the PDU window always, and
-// Turn on all outlets with the PDU's name typed. Failures and results are inline notices, never window.alert.
+// Outlet switches ask in the app (ConfirmDialog): on the Lab page, the Power page and in the PDU window, and Turn on all
+// outlets with the PDU's name typed. Failures and results are said on the page, never in window.alert.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { outletChange, outletQuestion, outletTarget, turnOnAllChange, turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
+import { outletId, outletName } from "../pages/powerModel.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const code = source => source.replace(/^\s*\/\/.*$/gm, "");
@@ -146,10 +147,32 @@ test("callers: the PDU window always asks and passes confirmed; the details ask 
   assert.match(detail, /turnOnAllQuestion\(\{ device, status, numbers: toTurnOn, reread: \(\) => api\.getPduStatus\(device\.id\)/);
   assert.match(detail, /<Notice tone=\{turnOnResult\.tone\} data-notice-for="turn-on-all"/);
   assert.match(detail, /<Notice tone="error" [^>]*data-notice-for="outlet"[^>]*>\{outletError\}<\/Notice>/);
-  const card = read("../components/PduCard.jsx");
-  assert.match(card, /<Notice tone="error" data-notice-for="outlet"/);
-  assert.match(card, /onAction=\{a => switchOutlet\(o\.number, a\)\}/);
-  for (const [name, source] of [["App", slice("  async function handleOutletAction(", "  async function rereadPdu(")], ["PduWindow", windowSource], ["PduDetail", detail], ["PduCard", card]]) {
+  for (const [name, source] of [["App", slice("  async function handleOutletAction(", "  async function rereadPdu(")], ["PduWindow", windowSource], ["PduDetail", detail]]) {
     assert.doesNotMatch(code(source), /window\.(confirm|alert)|\b(confirm|alert)\(`/, `${name} has no native dialog`);
   }
 });
+
+// power() of both pages, run as it is written: on the Lab page power(action), on the Power page power(pdu, outlet, action).
+for (const [file, call] of [["../map/DockDevice.jsx", (power, p, o, action) => power(action)], ["../pages/PowerPage.jsx", (power, p, o, action) => power(p, o, action)]]) {
+  test(`${file.slice(3)}: a switch asks first, is sent only after a yes, and says what the outlet did or why it did not`, async () => {
+    const source = read(file), start = source.indexOf("  async function power("), body = source.slice(start, source.indexOf("\n  }\n", start) + 4);
+    assert.ok(start > 0, `${file} has power()`);
+    const press = async (action, { yes = true, result = { ok: true } } = {}) => {
+      const seen = { asked: [], sent: [], said: [], busy: [] }, server = { key: "opt13", name: "OPT13" }, o = { n: 3, label: "OPT13", serverKey: "opt13" };
+      const p = { id: pdu.id, name: pdu.name, device: pdu, status: shown }, busy = change => seen.busy.push(change);
+      const env = { outletQuestion, outletId, outletName, api: {}, data: { pduStatuses: { pdu1: shown } }, map: { byKey: new Map([["opt13", server]]) }, pdu: p, n: 3, o, server, setBusy: busy, setRunning: busy,
+        confirm: async question => { seen.asked.push([question.title, typeof question.revalidate]); return yes; },
+        act: { app: { outletAction: async (device, ...what) => { seen.sent.push([device.id, ...what]); return result; } }, toast: (text, { tone }) => seen.said.push([text, tone]) } };
+      await call(fn(Object.keys(env), body, "power")(...Object.values(env)), p, o, action);
+      return seen;
+    };
+    const no = await press("off", { yes: false });
+    assert.deepEqual([no.asked, no.sent, no.said, no.busy], [[["Power off OPT13 (PDU 01 outlet 3)?", "function"]], [], [], []], "Cancel: nothing sent");
+    const off = await press("off");
+    assert.deepEqual([off.sent, off.said, off.busy.length], [[["pdu1", 3, "off", true]], [["PDU 01 outlet 3 (OPT13) is off.", "ok"]], 2], "sent once, asked once, and the button is free again");
+    assert.deepEqual((await press("cycle")).said, [["PDU 01 outlet 3 (OPT13) is cycled.", "ok"]]);
+    const refused = await press("on", { result: { ok: false, error: "Action failed: PDU did not answer" } });
+    assert.deepEqual([refused.said, refused.busy.length], [[["Action failed: PDU did not answer", "error"]], 2], "a refusal is said, not lost");
+    assert.doesNotMatch(code(source), /window\.(confirm|alert)|\balert\(/, "no native dialog");
+  });
+}

@@ -2,9 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
-/* The last stylesheet of the first bundle (main.jsx): Tailwind, the page's base, and the classes that every dialog, form
-   and account page shares. Colours, type and controls come from ui/kit.css, so a dialog that knows only these names
-   looks like the rest of the site: .racks-btn is .k-btn, .racks-field is .k-field with .k-in, .racks-dialog is a sheet.
+/* The last stylesheet of the first bundle (main.jsx): Tailwind, the page's base, and the classes that dialogs and forms
+   share. Colours, type and controls come from ui/kit.css, so a dialog that knows only these names looks like the rest of
+   the site: .racks-btn is .k-btn, .racks-field is .k-field with .k-in, .racks-dialog is a sheet.
    New dialogs add .dlg (a head, a body that scrolls, a foot that stays). The lab display (?tab=display) is at the end. */
 
 /* Stacking scale, lowest first. The tokens are the layers the stylesheets set; the rows in brackets are layers set in JSX
@@ -41,18 +41,15 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 *::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
 *::-webkit-scrollbar-thumb:hover { background: var(--rim); }
 
-/* ── Buttons: the kit's .k-btn under the names that dialogs and account pages use ── */
-.racks-btn, .account-primary, .account-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 4px 13px; border: 0; border-radius: 6px;
+/* ── Buttons: the kit's .k-btn under the names that dialogs and the wall TV's sign-in use ── */
+.racks-btn, .account-primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 4px 13px; border: 0; border-radius: 6px;
   background: var(--key); color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; white-space: nowrap; cursor: pointer; }
-.racks-btn:hover, .account-secondary:hover { background: var(--key-hi); }
-.racks-btn-sm { min-height: 28px; padding: 3px 10px; border-radius: 5px; font-size: 12px; }
+.racks-btn:hover { background: var(--key-hi); }
 .racks-btn-primary, .account-primary { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .racks-btn-primary:hover, .account-primary:hover { background: var(--accent-hi); }
 .racks-btn-danger { background: var(--danger); color: #fff; font-weight: 700; }
 .racks-btn-danger:hover { background: var(--danger-hi); }
-.racks-btn:disabled, .racks-btn[aria-disabled="true"], .account-primary:disabled, .account-secondary:disabled { opacity: 1; background: var(--key-lo); color: var(--ink-3); font-weight: 400; cursor: not-allowed; }
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: none; color: var(--ink-2); font-size: 20px; line-height: 1; cursor: pointer; }
-.icon-btn:hover { background: var(--raised-2); color: var(--ink); }
+.racks-btn:disabled, .racks-btn[aria-disabled="true"], .account-primary:disabled { opacity: 1; background: var(--key-lo); color: var(--ink-3); font-weight: 400; cursor: not-allowed; }
 .racks-link { min-height: 24px; color: var(--ink); text-decoration: underline; text-decoration-color: #5f695b; text-underline-offset: 3px; cursor: pointer; }
 .racks-link:hover { text-decoration-color: currentColor; }
 
@@ -76,7 +73,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .racks-dialog-wide { width: min(640px, calc(100vw - 32px)); }
 .racks-dialog:focus { outline: 0; }
 .racks-dialog-title { font-size: 18px; font-weight: 700; line-height: 24px; color: var(--ink); overflow-wrap: anywhere; }
-.racks-dialog-subtitle { margin: 16px 0 4px; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--ink-3); }
 .racks-dialog-note { margin-top: 8px; overflow-wrap: anywhere; }
 .racks-dialog-error { margin-top: 12px; padding: 8px 12px; border-radius: 6px; background: var(--bad-bg); color: var(--bad-ink); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
 .racks-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -115,9 +111,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   .dlg-foot > p { flex-basis: 100%; }
 }
 @media (max-width: 1000px) {
-  .racks-btn, .account-primary, .account-secondary { min-height: 44px; }
+  .racks-btn, .account-primary { min-height: 44px; }
   .racks-dialog .k-btn.sm { height: 44px; } .racks-dialog .k-btn.sm.sq { width: 44px; }
-  .icon-btn { width: 44px; height: 44px; } .dlg-x { margin: -10px -12px 0 0; }
+  .dlg-x { margin: -10px -12px 0 0; }
   .racks-field :is(input:where(:not([type="checkbox"], [type="radio"])), select), .account-fields :is(input:where(:not([type="checkbox"], [type="radio"])), select) { height: 44px; font-size: 16px; }
   .racks-field textarea { font-size: 16px; }
   .racks-link { padding-block: 10px; margin-block: -10px; }
@@ -131,9 +127,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   [role="alertdialog"] .dlg-foot > p { flex: none; }
 }
 
-/* The power question and its result: the outlets, what happens to each, what it means. (.remove-server-list: the old
-   remove dialog, which nothing opens any more.) */
-.remove-server-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+/* The power question and its result: the outlets, what happens to each, what it means. */
 .power-feeds { margin: 0; padding: 0; list-style: none; color: var(--ink); }
 .power-feed { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .power-feed:first-child { border-top: 0; }
 .power-feed > span { min-width: 0; } .power-feed b { font-size: 14px; font-weight: 500; line-height: 20px; } .power-feed small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
@@ -177,7 +171,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   @page { margin: 10mm; }
 }
 
-/* ── Sign-in, account and user pages ── */
+/* ── The wall TV's sign-in form (accounts.jsx TvForm); its colours are under .auth-tv. The site's own: pages/account.css ── */
 .auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .auth-panel { width: 400px; max-width: 100%; display: flex; flex-direction: column; gap: 18px; padding: 28px 24px; border-radius: 8px; background: var(--sheet); }
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; border-radius: 6px; background: var(--raised-2); }
@@ -189,26 +183,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-fields .account-check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
 .account-check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .account-error { font-size: 13px; color: var(--bad-ink); }
-.account-page { width: 100%; max-width: 1000px; padding: 18px var(--pad) 40px; }
-.user-table-wrap { width: 100%; overflow-x: auto; border-radius: 8px; background: var(--sheet); }
-.user-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 13px; line-height: 18px; text-align: left; }
-.user-table th { height: 34px; padding: 0 12px; color: var(--ink-3); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.user-table td { height: 36px; padding: 4px 12px; border-top: 1px solid var(--line); }
-.user-table select { height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--key); color: var(--ink); font-size: 13px; }
 
 /* What a link or a search just showed, for a moment. */
 @keyframes racks-flash { from { outline: 2px solid var(--focus); outline-offset: 2px; } to { outline: 2px solid transparent; outline-offset: 2px; } }
 .is-flash { animation: racks-flash 1.2s ease-out; }
 @media (prefers-reduced-motion: reduce) { .is-flash { animation: none; } }
-
-/* The lab assistant's corner launcher: a small round button (its icon only), so it covers little of the page. Its name
-   shows while the pointer is on it or it has keyboard focus. In the 3D Twin title row it keeps its name. */
-.assistant-launcher[data-placement="corner"] { min-width: 44px; height: 44px; justify-content: center; gap: 0; padding: 0 12px; border-radius: 22px; }
-.assistant-launcher[data-placement="corner"] .assistant-launcher-text { max-width: 0; overflow: hidden; white-space: nowrap; opacity: 0;
-  transition: max-width .18s ease, opacity .18s ease, margin .18s ease; }
-.assistant-launcher[data-placement="corner"]:is(:hover, :focus-visible) .assistant-launcher-text { max-width: 12em; opacity: 1; margin-inline-start: 8px; }
-.assistant-launcher[data-placement="corner"] > [role="img"] { margin-inline-start: 6px; }
-@media (prefers-reduced-motion: reduce) { .assistant-launcher[data-placement="corner"] .assistant-launcher-text { transition: none; } }
 
 /* The wall display's sign-in is the lab display's, not a page of the site: it keeps the colours it was made with. */
 .auth-tv { color: #d4d4d4; }

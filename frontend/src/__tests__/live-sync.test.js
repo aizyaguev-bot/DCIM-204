@@ -231,8 +231,19 @@ test("moves on the map go through the server's move dialog: one move-server step
   const page = read("../map/LabPage.jsx");
   const dialog = read("../server/MoveDialog.jsx");
   // A floor chosen for a server (by a drag, or Move and then the floor) opens the move dialog: a swap with the server
-  // that stands there, else a move to that floor.
-  assert.match(page, /act\.openDialog\("move", floor\.server \? \{ key, mode: "swap", swapWith: floor\.server\.key, fixed: true \} : \{ key, mode: "move", moveTo: \{ rack: floor\.rack, u: floor\.n \}, fixed: true \}\)/);
+  // that stands there, else a move to that floor. moveTo runs as it is written.
+  const at = page.indexOf("  function moveTo("), source = page.slice(at, page.indexOf("\n  }\n", at) + 4);
+  assert.ok(at > 0, "LabPage.jsx has moveTo");
+  const chosen = (mover, ...floor) => {
+    const opened = [], env = { mover, target: null, typed: { current: "" }, setMoving() {}, select() {}, setQ() {}, act: { openDialog: (...dialog) => opened.push(dialog) } };
+    new Function(...Object.keys(env), `${source}\nreturn moveTo;`)(...Object.values(env))(...floor);
+    return opened;
+  };
+  const [a, b, c] = ["opt11", "opt12", "opt13"].map(key => ({ key })), two = { rack: "Rack-01", n: 2, server: b, more: [c] };
+  assert.deepEqual(chosen(a, { rack: "Rack-01", n: 3, server: null, more: [] }), [["move", { key: "opt11", mode: "move", moveTo: { rack: "Rack-01", u: 3 }, fixed: true }]]);
+  assert.deepEqual(chosen(a, two), [["move", { key: "opt11", mode: "swap", swapWith: "opt12", fixed: true }]]);
+  assert.deepEqual(chosen(a, two, c), [["move", { key: "opt11", mode: "swap", swapWith: "opt13", fixed: true }]], "of two servers on one floor, the one that was named");
+  assert.deepEqual([chosen(b, two), chosen(c, two), chosen(null, two)], [[], [], []], "its own floor, or nothing to move: no dialog");
   for (const name of readdirSync(new URL("../map/", import.meta.url)).filter(n => /\.jsx?$/.test(n))) {
     const source = read(`../map/${name}`);
     assert.doesNotMatch(source, /moveServer\(|move-server|moveWithUnits|saveRackLayout|rack-layout|rack-slots|rack-overrides|applyServerMoves/, `${name}: the map itself never writes a move`);
@@ -244,11 +255,10 @@ test("moves on the map go through the server's move dialog: one move-server step
 test("every view that shows servers, racks, units or owners reloads on its domains", () => {
   const listens = {
     "../App.jsx": ["devices", "power", "inventory"],
-    "../window/LabWindowProvider.jsx": ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"],   // the Lab page, Equipment, Power, Consoles and every window
+    "../window/LabWindowProvider.jsx": ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"],
+    "../equipment/DeletedItems.jsx": ["devices", "power", "layout", "inventory", "owners", "removed", "monitoring", "twin"],   // the history it reads itself
     "../pages/MonitoringView.jsx": ["monitoring", "layout"],
     "../pages/ScanView.jsx": ["inventory"],
-    "../pages/LocationsView.jsx": ["layout", "devices"],
-    "../pages/ConnectionsView.jsx": ["devices", "owners", "monitoring"],
     "../pages/LabDisplay.jsx": ["layout", "devices"],
     "../engineers.jsx": ["owners"],
     "../removedServers.jsx": ["removed"],
@@ -258,6 +268,16 @@ test("every view that shows servers, racks, units or owners reloads on its domai
     assert.match(source, /use(DataChanged|LiveReload)\(/, `${file} listens to the change feed`);
     for (const domain of domains) assert.ok(source.includes(`"${domain}"`), `${file} listens to ${domain}`);
   }
+  // The pages below show the lab through the provider: it reads every list again after a change of one of its domains.
+  for (const page of ["map/LabPage", "equipment/EquipmentPage", "pages/PowerPage", "pages/ConsolesPage", "pages/EngineersView"]) {
+    assert.match(read(`../${page}.jsx`), /= useLabData\("all"\)/, `${page}.jsx shows the provider's lists`);
+  }
+  const provider = read("../window/LabWindowProvider.jsx");
+  const heard = JSON.parse(/const LIVE_DOMAINS = (\[[^\]]*\]);/.exec(provider)[1]);
+  const lists = [...provider.slice(provider.indexOf("const STORES = {"), provider.indexOf("\n};", provider.indexOf("const STORES = {"))).matchAll(/^  (\w+): \{ domains: (\[[^\]]*\])/gm)];
+  assert.ok(lists.length >= 7, "the provider's lists are found");
+  for (const [, name, domains] of lists) for (const domain of JSON.parse(domains)) assert.ok(heard.includes(domain), `the provider listens to ${domain}, for ${name}`);
+  assert.match(provider, /useLiveReload\(LIVE_DOMAINS, domains => reload\(domains\)\)/);
   assert.doesNotMatch(read("../pages/LabDisplay.jsx"), /OVERRIDES_EVERY/, "rack overrides are read every cycle");
 });
 

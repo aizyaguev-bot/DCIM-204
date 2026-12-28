@@ -1,4 +1,4 @@
-// Power for one server on the Racks page: every PDU outlet ("feed") that carries the server's name, which actions each
+// Power for one server: every PDU outlet ("feed") that carries the server's name, which actions each
 // feed allows, and the plan for one request. Pure; the switching itself is App's onSwitchFeeds.
 // The backend (routers/pdus.py outlet_power) enforces role, CSRF, disabled, maintenance and protected outlets anyway;
 // these rules only explain up front why a button does nothing.
@@ -17,7 +17,7 @@ export const BLOCK = {
   busy: "A power request is in progress",
 };
 
-// Same text as DcimView.jsx NON_SERVER_LABEL and isDefaultOutletLabel (racks-power.test.js keeps them equal).
+// Same text as server/serverKey.js NON_SERVER_LABEL and DEFAULT_PORT_LABEL (racks-power.test.js keeps them equal).
 const NON_SERVER_LABEL = /^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$/i;
 const DEFAULT_OUTLET_LABEL = /^(outlet\s*\d+|port\s*\d+|\s*)$/i;
 function isServerLabel(label) {
@@ -46,7 +46,7 @@ function feedBlocks({ device, status, state, inMaintenance, isProtected, protect
 }
 
 // All feeds of the server named `name` (an OPT with PSU1/PSU2 labels is one server). Saved labels count unless the
-// PDU is reachable and reports that outlet (its live label wins), the same rule as the Racks `servers` list.
+// PDU is reachable and reports that outlet (its live label wins).
 export function serverPowerGroup(name, { devices, pduStatuses, maintenance }) {
   const key = serverIdentity(name);
   if (!key) return null;

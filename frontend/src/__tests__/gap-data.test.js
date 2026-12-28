@@ -4,8 +4,7 @@
 // Every request goes to a fake fetch; nothing here reaches a device, the VM or the site.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { api, deviceState, errorMessage, STATE_TEXT, STATE_DOT } from "../api/client.js";
+import { api, deviceState, errorMessage } from "../api/client.js";
 import {
   loadInventory, updateInventory, loadRackItems, saveRackItems, parseLocationCode, locationCode, rackCode, labelCode,
   MAIN_STORAGE, mainStorageCode,
@@ -17,6 +16,9 @@ import {
 import { loadLayout, saveLayout } from "../api/layout.js";
 import { splitSections, sectionHeading, releaseNotesSince, versionOf } from "../api/changelog.js";
 import { sumKnown, reading } from "../power.js";
+import { deviceStatus } from "../equipment/equipmentModel.js";
+import { deviceReach } from "../lab/labIndex.js";
+import { deviceTrouble } from "../map/mapModel.js";
 
 const realFetch = globalThis.fetch;
 const realWindow = globalThis.window;
@@ -102,18 +104,24 @@ test("client: error details without readable text fall back to the status line; 
   assert.equal(errorMessage(e), '404: {"detail":""}');
 });
 
-test("client: every device state has a label and a StatusDot colour; a failed request outranks stale reachability", () => {
+test("client: every device state has its words, the same on every page; a failed request outranks stale reachability", () => {
   const statuses = [undefined, null, {}, { requestFailed: true, reachable: true }, { reachable: false, error: "timeout" },
     { reachable: true, error: "auth" }, { reachable: true, error: "" }, { reachable: true }];
-  assert.deepEqual(statuses.map(deviceState), ["unknown", "unknown", "unknown", "unavailable", "offline", "error", "online", "online"]);
-  const dot = readFileSync(new URL("../components/StatusDot.jsx", import.meta.url), "utf8");
-  const colours = new Set([.../const map = \{([^}]*)\}/.exec(dot)[1].matchAll(/(\w+):\s*"/g)].map(m => m[1]));
-  for (const state of ["online", "offline", "error", "unavailable", "unknown"]) {
-    assert.equal(typeof STATE_TEXT[state], "string", `${state} has text`);
-    assert.ok(colours.has(STATE_DOT[state]), `${state} -> ${STATE_DOT[state]} is a StatusDot colour`);
+  const states = ["unknown", "unknown", "unknown", "unavailable", "offline", "error", "online", "online"];
+  assert.deepEqual(statuses.map(deviceState), states);
+  assert.deepEqual(statuses.map(deviceReach), states, "lab/labIndex.js has its own copy, for the Lab page, Equipment and Power");
+  // The map (nothing is said of a device that answers) and Equipment. A request of Lab Manager itself that failed is
+  // never called offline, nor red like a device that does not answer.
+  for (const kind of ["pdu", "kvm"]) {
+    const device = reach => ({ name: "X", enabled: true, reach, error: "", device: { kind } });
+    const map = Object.fromEntries(states.map(reach => [reach, deviceTrouble(device(reach))])), list = Object.fromEntries(states.map(reach => [reach, deviceStatus(device(reach))]));
+    assert.equal(map.online, null);
+    assert.deepEqual([list.online.word, list.online.tone], ["Online", "ok"]);
+    for (const state of ["offline", "error", "unavailable", "unknown"]) assert.equal(list[state].word, map[state].word, `${kind} ${state}`);
+    assert.equal(new Set(Object.values(list).map(s => s.word)).size, 5, `${kind}: a word of its own for each state`);
+    assert.deepEqual(Object.keys(map).filter(state => map[state]?.tone === "bad"), ["offline"]);
+    assert.deepEqual(Object.keys(list).filter(state => list[state].tone === "bad"), ["offline"]);
   }
-  // A failed status request is grey, never the red of an offline alert.
-  assert.notEqual(STATE_DOT.unavailable, STATE_DOT.offline);
 });
 
 // ---- api/inventory.js: labels ----

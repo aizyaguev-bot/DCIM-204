@@ -1,6 +1,6 @@
 // A unit's owner, by the lab owner's rule (2026-11-10): "a product (unit) on a floor or shelf belongs to whoever is
-// registered on the server there". Pure (no DOM, no React), so the Racks page, its search, the shelf labels and the unit
-// tests share one rule.
+// registered on the server there". Pure (no DOM, no React), so the shelf labels and the unit tests share one rule; the
+// unit's window has it on the lab's own lists (units/unitModel.js unitOwner).
 //
 //   a unit on a floor or shelf with a server   that server's owner (none when the server has none). Several servers on
 //                                              one floor: the first in slot order, the server its card and its shelf
@@ -9,7 +9,7 @@
 //   on the rack level (u 0) or outside a rack
 //
 // The owner is derived when it is shown: nothing is migrated and a unit's saved owner is never changed. It counts again
-// when the unit moves to a floor without a server. Rows are the rows the Racks page draws (buildRackRows):
+// when the unit moves to a floor without a server. Rows are the floors or shelves of a rack:
 // [{ u, items: [{ kind: "server" | "custom", data }] }], servers first and in slot order.
 
 // The owner map's key for a unit (rack item).

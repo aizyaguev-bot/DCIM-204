@@ -91,7 +91,7 @@ export function groupByDevice(ports) {
 // draft: { mode: "server"|"ports", target, swap, slotSwap, pdu: [ports], kvm: [ports], rack, slot }
 // swap is the "Swap with the target server" box and slotSwap the "If that slot holds another server" box. Each mode
 // sends only its own box, so unticking one never carries over to the other (a draft without slotSwap uses swap).
-// maxSlot: the highest U the form accepts (the Locations page 99; the server window's Choose ports 999, as the server).
+// maxSlot: the highest U the form accepts (the server window's Choose ports: 999, as the server).
 export function buildMoveRequest(server, draft, dryRun, { maxSlot = 99 } = {}) {
   if (!server?.key) return { error: "Choose a server to move." };
   const swap = (draft?.mode === "server" ? draft?.swap : (draft?.slotSwap ?? draft?.swap)) !== false;

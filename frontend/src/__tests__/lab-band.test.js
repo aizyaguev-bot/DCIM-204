@@ -1,10 +1,11 @@
 // node --test src/__tests__/lab-band.test.js
-// The Lab page's details band: what a name does to the lab before it is saved (map/portName.js), what an outlet question
-// says about what is on the outlet (outletConfirm.js), and an address that somebody else changed meanwhile
-// (server/monitorAddress.js).
+// The Lab page's details band: what a name does to the lab before it is saved (map/portName.js), a name or an address
+// that somebody else changed meanwhile (map/usePortName.js, server/monitorAddress.js), and what an outlet question says
+// about what is on the outlet (outletConfirm.js).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { chooseRenames, knownIdentities, renameCandidates, serverName } from "../api/renameEverywhere.js";
 import { isDefaultPort, nowNamed, portNameEffect, undoPortName } from "../map/portName.js";
 import { outletQuestion } from "../outletConfirm.js";
 
@@ -44,6 +45,65 @@ test("Undo sends the name the server holds by then: a cleared port keeps its num
   assert.deepEqual(undoPortName({ what: "outlet", n: 5, saved: "", shown: "its own", next: "x" }), { label: "its own", expected: "x" }, "a name only the PDU had comes back too");
   assert.deepEqual(["", null, "Outlet 7", "port 3", "OPT11"].map(isDefaultPort), [true, true, true, true, false]);
   assert.deepEqual([nowNamed("Outlet 7"), nowNamed("OPT11")], ["has no name", "is named “OPT11”"]);
+});
+
+// usePortName.js is a hook and imports a component, so its text is run with a made-up React, on a server that refuses a
+// name that is not the one the form started from (409). names: what the server holds, OPT11 among them, so giving that
+// name renames nobody; see(): the page reads it again.
+const hook = readFileSync(new URL("../map/usePortName.js", import.meta.url), "utf8").replace(/^import .*$/gm, "").replace("export default function", "function");
+function nameField(names) {
+  const cells = [], calls = [], toasts = [], effects = [], api = {
+    async setDirectLabel(id, n, name, expected) {
+      calls.push([id, n, name, expected]);
+      if (expected !== names[n]) throw Object.assign(new Error("409"), { status: 409, detail: "This port changed in another session. Reload and try again." });
+      names[n] = name;
+      return {};
+    } };
+  let at = 0, seen = { ...names };
+  const state = first => { const i = at++; if (!(i in cells)) cells[i] = first; return [cells[i], next => { cells[i] = typeof next === "function" ? next(cells[i]) : next; }]; };
+  const effect = (run, deps) => { const i = at++, was = cells[i]; if (!was || deps.some((d, k) => !Object.is(d, was[k]))) { cells[i] = deps; effects.push(run); } };
+  const env = { api, chooseRenames, knownIdentities, renameCandidates, serverName, nowNamed, portNameEffect, undoPortName, errorMessage: e => e.detail || e.message, saveNotice: () => null,
+    useRef: first => { const i = at++; return (cells[i] ??= { current: first }); }, useState: state, useEffect: effect, useRenameEverywhere: () => ({ ask: async () => null, dialog: null }),
+    useLabWindow: () => ({ data: { devices: [{ id: "p1", kind: "pdu", labels: seen }], removed: { servers: [] } }, act: { during: run => run(), reload: async () => {}, app: { refresh: async () => { see(); } }, toast: (text, more = {}) => toasts.push([text, more.undo]) } }) };
+  const use = new Function(...Object.keys(env), `${hook}\nreturn usePortName;`)(...Object.values(env));
+  const once = () => { at = 0; const name = use({ device: { id: "p1", kind: "pdu", name: "PDU 01" }, n: 5, what: "outlet", label: seen[5], byKey }); while (effects.length) effects.shift()(); return name; };
+  const draw = () => { once(); return once(); };                   // what an effect changed is drawn too
+  const see = () => { seen = { ...names }; return draw(); };
+  return { calls, toasts, names, draw, see, type: value => { draw().field.onChange({ target: { value } }); return draw(); }, save: async () => { await draw().form.onSubmit(); return draw(); } };
+}
+
+test("a name saved elsewhere meanwhile is told, what was typed stays, and only a second Save replaces it", async () => {
+  const told = "Outlet 5 is named “OPT13” now; it was changed in another session. Save again to replace that.";
+  // The page has not seen the change: the save names what the form started from, so the server refuses it.
+  const late = nameField({ 1: "OPT11", 5: "OPT12" });
+  late.draw().start();
+  late.type("OPT11");
+  late.names[5] = "OPT13";
+  const refused = await late.save();
+  assert.deepEqual([late.calls.length, late.names[5], refused.field.value, refused.open, refused.busy], [1, "OPT13", "OPT11", true, false], "nothing was replaced");
+  assert.ok(refused.note.startsWith(told), refused.note);
+  const saved = await late.save();
+  assert.deepEqual([late.names[5], saved.open], ["OPT11", false]);
+  assert.deepEqual(late.calls, [["p1", 5, "OPT11", "OPT12"], ["p1", 5, "OPT11", "OPT13"]], "every write carries the name it replaces");
+  assert.equal(late.toasts[0][0], "PDU 01 outlet 5 is named OPT11.");
+  await late.toasts[0][1]();
+  assert.deepEqual([late.names[5], late.calls.at(-1)], ["OPT13", ["p1", 5, "OPT13", "OPT11"]], "Undo brings back the name that was replaced");
+  // The page saw it first: that press sends nothing and only says so.
+  const early = nameField({ 1: "OPT11", 5: "OPT12" });
+  early.draw().start();
+  early.type("OPT11");
+  early.names[5] = "OPT13";
+  assert.match(early.see().note, /^Outlet 5 is named “OPT13” now; it was changed in another session\./);
+  const first = await early.save();
+  assert.deepEqual([early.calls, first.field.value, first.note.startsWith(told)], [[], "OPT11", true]);
+  await early.save();
+  assert.deepEqual(early.calls, [["p1", 5, "OPT11", "OPT13"]]);
+  // Nothing typed yet: the new name simply appears, and nothing is sent for it.
+  const idle = nameField({ 1: "OPT11", 5: "OPT12" });
+  idle.draw().start();
+  idle.names[5] = "OPT13";
+  idle.see();
+  assert.deepEqual([idle.draw().field.value, (await idle.save()).open, idle.calls], ["OPT13", false, []]);
 });
 
 test("switching off an outlet nobody named says that something runs on it; other equipment is not called a server", () => {

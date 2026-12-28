@@ -15,9 +15,8 @@ import { copyText } from "../../ui/copyText.js";
 
 const FIELDS = [["project", "Project", "project:"], ["owner", "Owner", "owner:"], ["server", "Server", ""]];
 
-// "Open <server>" under a label: that server's window, for a server the lab knows (as ServerLink: windowKey in the
-// provider's server list), else nothing. One click closes the dialog and opens the window in the same update. (A
-// ServerLink here cannot work: closing the dialog in the capture phase removes the link before its own click runs.)
+// "Open <server>" under a label: that server's window, for a server the lab knows (windowKey in the provider's server
+// list), else nothing. One click closes the dialog and opens the window in the same update.
 function OpenServer({ label, servers, onOpen }) {
   const key = windowKey(label);
   if (!key || !servers.some(s => s.key === key)) return null;

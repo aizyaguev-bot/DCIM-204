@@ -4,14 +4,14 @@ import { PartLoadError, partLoader, sentence } from "./lazyPartModel.js";
 
 // A part of Lab Manager whose code loads when it is first shown (the signed-in app, a tab, an Admin page, the lab
 // display, a dialog):
-//   const Racks = lazyPart(() => import("./pages/DcimView"), { label: "Racks" });
-//   <Racks {...props}/>   // used like the component itself
+//   const PowerPage = lazyPart(() => import("./pages/PowerPage"), { label: "Power" });
+//   <PowerPage {...props}/>   // used like the component itself
 // While the code loads, a labelled status stands in the part's place. When it cannot be fetched (the connection, or a
 // new version was installed after this page was opened and its files are gone), the part's place says so and offers
 // Try again and Reload page. Only that place changes: what is mounted around it (providers, the header, open windows
 // and dialogs, unsaved input) stays. Try again only fetches the code again; nothing the user did is sent again, and
 // nothing reloads by itself.
-// Options: label (string, or props => string: what loads, "Racks"), name (the export, "default"), look:
+// Options: label (string, or props => string: what loads, "Power"), name (the export, "default"), look:
 //   "page"    a page's main area (default)          "screen"  the whole screen (the signed-in app, the lab display)
 //   "dialog"  a dialog; its onClose prop closes it   "quiet"   a floating part (the assistant): no visible loading text
 // It loads before sign-in, so it draws with the class names of ui/kit.css and pages/account.css and imports no control.

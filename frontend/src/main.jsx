@@ -9,7 +9,6 @@ import "./ui/kit.css";
 import "./shell/shell.css";
 import "./pages/account.css";
 import "./units/units.css";
-import "./lab/manage.css";
 import "./server/server-ops.css";
 import "./server/place.css";
 import "./lab/deleteDialog.css";

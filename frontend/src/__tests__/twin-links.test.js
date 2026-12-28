@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { isServerLabel } from "../server/serverKey.js";
 import { barEntry, pageOfTab } from "../shell/nav.js";
 import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 import { optKey, serverRef, itemRef, rackRef, isTwinRef, twinSrc, linkedTwinRef, twinSelectMessage, twinRefToReplay, twinSelectedAddress, TWIN_PATH, TWIN_HIDDEN_KEEP_MS, TWIN_SELECTED_MESSAGE, TWIN_DATA_CHANGED_MESSAGE } from "../twinLinks.js";
@@ -27,6 +28,38 @@ test("optKey is the twin's own optKey (lab-twin/app.js)", () => {
   }
   assert.equal(optKey("  OPT12 "), "opt12");
   assert.equal(optKey("OPT 12"), "opt 12", "inner spaces stay, as in the twin");
+});
+
+test("the twin leaves out the same labels and numbers the floors as the site does (contract C7)", () => {
+  // The site gets a server's floor from the backend (`drawn` of GET /api/devices/locations); the twin works it out itself
+  // (computeModel). Its own code runs here on the vectors of backend/tests/test_server_locations.py: change them in both.
+  const twin = read("../../../lab-twin/app.js");
+  const rule = `${slice(twin, "  const NON_SERVER_LABEL = ", "\n")}\n${slice(twin, "  function isDefaultOutletLabel(", "  // Live-data warnings")}`;
+  const twinRule = fn([], rule, "isServerLabel")();
+  for (const label of ["OPT64", " Opt106 ", "empty box", "KVM-01 host", "PDU2-node", "OPTX1", "Opt", "", "   ", "Outlet 3", "port 12", " Empty ", "KVM Power", "kvm-power", "PDU", "FREE", "n/a", "---", "OptXXX", "optn_x"]) {
+    assert.equal(twinRule(label), isServerLabel(label), JSON.stringify(label));
+  }
+  const model = `${rule}\n${slice(twin, "      const servers = new Map();", "      // KVM cross-reference")}\n${slice(twin, "      const byRack = {};", "      // merge into items")}`;
+  const floors = (pdus, { slots = {}, order = {}, overrides = {} } = {}) => {
+    const servers = fn(["pdus", "live", "isRemoved", "pduFresh"], model, "servers")(
+      pdus.map(([id, rack, names]) => ({ id, name: id, rack, labels: Object.fromEntries(names.map((name, i) => [i + 1, name])) })),
+      { pdu: {}, rackSlots: slots, rackOrder: order, rackOverrides: overrides }, () => false, () => true);
+    const racks = {};
+    for (const s of servers.values()) (racks[s.rack] ||= {})[s.key] = s.u;
+    return racks;
+  };
+  const two = [["pdu-1", "Rack-01", ["OPT11", "OPT12", "OPT13", "OPT14"]], ["pdu-5", "Rack-05", ["OPT51", "OPT52", "OPT53", "OPT54"]]];
+  assert.deepEqual(floors(two, { slots: { "Rack-01": { opt13: 7 } } }), { "Rack-01": { opt11: 1, opt12: 2, opt14: 3, opt13: 7 }, "Rack-05": { opt51: 1, opt52: 2, opt53: 3, opt54: 4 } });
+  assert.deepEqual(floors(two, { overrides: { opt12: "Rack-05" } })["Rack-05"], { opt12: 1, opt51: 2, opt52: 3, opt53: 4, opt54: 5 });
+  // a label that names no server never takes a floor; the rack's order and the saved floors decide first
+  assert.deepEqual(floors([["pdu-7", "Rack-07", ["empty", "OPT71", "OPT72", "OPT73", "OPT74"]]]), { "Rack-07": { opt71: 1, opt72: 2, opt73: 3, opt74: 4 } });
+  assert.deepEqual(floors([["pdu-1", "Rack-01", ["KVM Power", "OPT1", "PDU", "--", "n/a", " Free ", "SPARE", "kvm_power"]], ["pdu-2", "Rack-01", ["OPT2", "empty box", "Outlet 3", "port 4", "  "]]]),
+    { "Rack-01": { "empty box": 1, opt1: 2, opt2: 3 } });
+  assert.deepEqual(floors([["pdu-1", "Rack-01", ["OptXXX", "OPT1", "OPTNXX", "OPTX1"]]]), { "Rack-01": { opt1: 1, optx1: 2 } });
+  assert.deepEqual(floors([["pdu-1", "Rack-01", ["empty", "OPT1", "OPT2", "OPT3"]]], { order: { "Rack-01": ["opt3", "empty", "opt1", "opt2"] }, slots: { "Rack-01": { opt2: 1 } } }), { "Rack-01": { opt2: 1, opt3: 2, opt1: 3 } });
+  assert.deepEqual(floors([["pdu-1", "Rack-01", ["OPT1", "OPT2", "OPT3", "OPT4"]]], { slots: { "Rack-01": { opt1: "2", opt2: true, opt3: null } } }), { "Rack-01": { opt1: 2, opt2: 1, opt3: 3, opt4: 4 } });
+  // servers in the rack's order come first, the others by name; ids that are gone and what is saved for another rack do not count
+  assert.deepEqual(floors([["pdu-1", "Rack-01", ["OPT1", "OPT2", "OPT3", "OPT4"]]], { order: { "Rack-01": ["gone", "opt4", "opt2", "also-gone"], "Rack-02": ["opt1", "opt3"] }, slots: { "Rack-02": { opt3: 1 } } }), { "Rack-01": { opt4: 1, opt2: 2, opt1: 3, opt3: 4 } });
 });
 
 test("refs: srv:<optKey>, item:<rack item id>, rack:<rack name>", () => {

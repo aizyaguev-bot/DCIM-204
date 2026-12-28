@@ -1,5 +1,5 @@
 // Shelf labels: the three-line label the lab sticks on each floor of a rack (and each storage shelf). Pure (no DOM, no
-// React), so the Racks page and the unit tests share it.
+// React), so the pages and the unit tests share it.
 //
 //   project: Portia tray        the product on that floor: the first unit (rack item) in slot order, by its name, else
 //                               its model, else its part number; nothing on the floor: "—"
@@ -27,7 +27,7 @@ export function labelWhere(rack, u, storage = false) {
   return `${rack}, ${storage ? "shelf" : "floor"} ${u}`;
 }
 
-// racks: [{ rack, storage, rows }], rows as buildRackRows makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).
+// racks: [{ rack, storage, rows }], rows as map/ShelfLabels.jsx makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).
 // owners: the page's owner map (server id -> name, "item:<id>" -> a unit's owner; the saved map or the shown one,
 // withUnitOwners: a unit-only floor's units keep their own owners in both).
 // -> [{ key, rack, u, storage, where, project, owner, server }] in rack order, then floor order, then slot order.

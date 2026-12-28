@@ -9,6 +9,7 @@ import {
   feedSuffix, labelEditState, labelChanges, labelPatchBody, defaultPortLabel, parsePortInUse, takenPorts,
   sameLocation, clearSummary, previewClear, clearServer, normalizeClearResult, CLEAR_SERVER_PATH,
 } from "../api/locations.js";
+import { takenWords } from "../server/moveText.js";
 
 const realFetch = globalThis.fetch;
 function stubFetch(t, reply) {
@@ -404,31 +405,41 @@ test("taken ports are marked from the 409 detail and from the refreshed list", (
   assert.deepEqual(takenPorts([], loc, server, "kvm"), {});
 });
 
-// ── a move to ports never swaps: a taken slot is refused and the Move dialog offers the swap with its server ──
+// ── a move to ports never swaps: a taken slot is refused and Choose ports offers the swap with its server ──
 
 const readSource = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // The server's 409 (pinned by backend/tests/test_server_locations.py OCCUPIED_U3).
 const SLOT_409 = "U3 in Rack-01 is used by OPTN44. Choose OPTN44 as the target to swap the two servers (their outlets and KVM ports swap too), or choose an empty slot.";
 
-test("Move dialog: a taken slot is offered as a swap with its server; there is no positions-only swap box", () => {
-  const view = readSource("../pages/LocationsView.jsx");
-  const literal = /const SLOT_IN_USE = \/(.+)\/;/.exec(view);
-  assert.ok(literal, "LocationsView parses the slot 409 with SLOT_IN_USE");
-  const slotInUse = new RegExp(literal[1]);
-  assert.deepEqual(slotInUse.exec(SLOT_409).slice(1), ["3", "Rack-01", "OPTN44"]);
-  assert.deepEqual(slotInUse.exec("U12 in Rack 2. A is used by web.1 (a). Choose web.1 (a) as the target to swap the two servers").slice(1),
-    ["12", "Rack 2. A", "web.1 (a)"]);
-  assert.equal(slotInUse.exec("Port 1 on PDU-A is used by OPTN44. Choose OPTN44 as the target to swap."), null);
+test("Choose ports: a taken slot is said and offered as a swap with its server; there is no positions-only swap box", () => {
+  const view = readSource("../server/PortsMoveDialog.jsx");
+  const parser = view.slice(view.indexOf("const SLOT_IN_USE = "), view.indexOf("const sameKey = "));
+  assert.match(parser, /^const SLOT_IN_USE = [\s\S]*\nfunction parseSlotInUse\(/, "PortsMoveDialog.jsx parses the slot 409");
+  const parseSlotInUse = new Function(`${parser}\nreturn parseSlotInUse;`)();
+  assert.deepEqual(parseSlotInUse(SLOT_409), { slot: 3, rack: "Rack-01", owner: "OPTN44" });
+  assert.deepEqual(parseSlotInUse("U12 in Rack 2. A is used by web.1 (a). Choose web.1 (a) as the target to swap the two servers"),
+    { slot: 12, rack: "Rack 2. A", owner: "web.1 (a)" });
+  assert.equal(parseSlotInUse("Port 1 on PDU-A is used by OPTN44. Choose OPTN44 as the target to swap."), null);
+  assert.equal(parseSlotInUse(undefined), null);
   assert.equal(parsePortInUse(SLOT_409), null, "a slot 409 marks no port as in use");
+  assert.equal(takenWords({ slotTaken: parseSlotInUse(SLOT_409) }), "OPTN44 is on floor 3 of Rack-01. Swap with it, or choose a free floor.");
   // The backend still words it so.
   const backend = readSource("../../../backend/app/routers/devices.py");
   assert.match(backend, /is used by \{name\}\. Choose \{name\} as the target to "\n\s+f"swap the two servers \(their outlets and KVM ports swap too\), or choose an empty slot\."/);
   // The box that swapped positions only (leaving each server with the other floor's outlet labels) is gone.
-  assert.doesNotMatch(view, /swap positions with it/);
-  assert.match(view, /slotSwap: false/, "a move to ports is sent with swap off, like the Racks page");
-  assert.match(view, /Swap with \{slotOwner\.name\} instead/);
-  assert.match(view, /update\(\{ mode: "server", target: slotOwner\.key, swap: true \}\)/);
-  assert.match(view, /setSlotTaken\(err\.status === 409 \? parseSlotInUse\(err\.detail\) : null\)/);
+  assert.doesNotMatch(view, /swap positions/i);
+  assert.match(view, /useState\(\(\) => \(\{ mode: "ports", slotSwap: false, swap: false,/, "a move to ports is sent with swap off");
+  assert.match(view, /slotTaken = err\.status === 409 \? parseSlotInUse\(err\.detail\) : null;/, "only a 409 says who is there");
+  assert.match(view, /<p data-slot-taken=""><Btn [^\n]*onClick=\{\(\) => act\.openMove\(\{ mode: "swap", swapWith: slotOwner\.name \}\)\}>Swap with \{slotOwner\.name\} instead<\/Btn>/);
+  // Who it offers: the server that holds the slot or the port, never a removed one and never the server itself.
+  const offer = new Function("refusal", "taken", "servers", "server",
+    `${/ {2}const holderName = .+\n {2}const slotOwner = .+\n/.exec(view)[0]}return slotOwner?.name ?? null;`);
+  const servers = [{ key: "optn44", name: "optn44" }, { key: "optn45", name: "OPTN45" }, { key: "optn99", name: "OPTN99", removed: true }], mover = servers[1];
+  assert.equal(offer({ slotTaken: parseSlotInUse(SLOT_409) }, {}, servers, mover), "optn44");
+  assert.equal(offer(null, { "pa:5": "OPTN44" }, servers, mover), "optn44", "a port somebody holds is offered the same way");
+  assert.equal(offer({ slotTaken: { slot: 3, rack: "R2", owner: "OPTN99" } }, {}, servers, mover), null);
+  assert.equal(offer({ slotTaken: { slot: 3, rack: "R2", owner: "OPTN45" } }, {}, servers, mover), null);
+  assert.equal(offer(null, {}, servers, mover), null);
   // With slotSwap false the ports body says swap: false whatever the server-mode box says.
   const server = normalizeLocations(sample).servers[0];
   const ports = [{ device_id: "pa", device_name: "PDU-A", port: "2" }];
@@ -471,7 +482,7 @@ test("Clear location: the plan lists each port's default name, the place it keep
   assert.deepEqual(normalizeClearResult(null), { changes: [], kept: "Unplaced", pins: [], planRevision: null });
 });
 
-test("Choose ports takes a U above the floors (up to 999, as the server); the Locations page keeps 99", () => {
+test("Choose ports takes a U above the floors (up to 999, as the server); without a limit of its own a form takes 99", () => {
   const server = normalizeLocations(sample).servers[0];
   const ports = [{ device_id: "pa", device_name: "PDU-A", port: "2" }];
   assert.equal(buildMoveRequest(server, { mode: "ports", pdu: ports, slot: "120" }, true, { maxSlot: 999 }).body.target_slot, 120);

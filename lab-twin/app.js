@@ -607,7 +607,7 @@
   function dcimRackOf(su) { return su.dcimRack; }
   // Floor model, mirrored from the app (frontend/src/components/racks/floors.js): a rack has RACK_FLOORS floors
   // (1 = top … 4 = bottom); Main storage and storage-type racks (the rack's first PDU / rack device has model "Storage",
-  // like DcimView's rackStats) have STORAGE_SHELVES shelves. lab-data.json keeps the shelves it knows (Rack-05 has 3);
+  // storageRacksFromDevices there) have STORAGE_SHELVES shelves. lab-data.json keeps the shelves it knows (Rack-05 has 3);
   // the missing ones are derived here and never written back, so every floor the app can place a server or unit on has
   // a shelf, a mesh and a card in 3D. Derived ids are stable: SHELF-<setup>-L<level> (rack) / -S<shelf> (storage).
   const RACK_FLOORS = 4, STORAGE_SHELVES = 16, MAIN_STORAGE = 'Storage-Main';
@@ -644,7 +644,7 @@
   function effStatus(def) { return def.status || 'unknown'; }
   function isDefaultOutletLabel(label) { return !label || /^(outlet\s*\d+|port\s*\d+|\s*)$/i.test(label.trim()); }
   // A computer label: not a default "Outlet N" and not "empty" / "KVM Power" / a placeholder. Filtered BEFORE the U
-  // assignment, exactly like Lab Manager's rack view (DcimView.buildRackRows), so both show the same shelf/U mapping.
+  // assignment, as in Lab Manager (backend routers/devices.py _dcim_units), so both show the same shelf/U mapping.
   const isServerLabel = label => !isDefaultOutletLabel(label) && !NON_SERVER_LABEL.test(label.trim());
   const optKey = s => (s || '').trim().toLowerCase();
   // Live-data warnings are shown next to the notes, never written into them (the editor saves notes to lab-data.json).
@@ -669,8 +669,8 @@
     if (live.connected) {
       const pdus = live.devices.filter(x => x.kind === 'pdu');
       const kvms = live.devices.filter(x => x.kind === 'kvm');
-      // 1) OPT servers exactly like DcimView.servers. A server an Admin removed from the lab (Lab Manager → Admin →
-      // Removed servers) is left out before the U assignment, as DcimView does: its `hidden` identity keys and
+      // 1) OPT servers exactly like Lab Manager's _dcim_units. A server an Admin removed from the lab (Lab Manager →
+      // Equipment → Deleted) is left out before the U assignment, as there: its `hidden` identity keys and
       // `hidden_names` (the lower-cased spellings of casefolded keys, "straße" for "strasse"; pingKey, compared
       // exactly) come from GET /api/removed-servers.
       const removedKeys = new Set([live.removed?.hidden, live.removed?.hidden_names].flatMap(v => (Array.isArray(v) ? v : [])).filter(k => typeof k === 'string'));
@@ -694,7 +694,7 @@
       // KVM cross-reference
       const kvmIdx = {};
       kvms.forEach(k => { Object.entries(k.labels || {}).forEach(([p, lbl]) => { const key = optKey(lbl); (kvmIdx[key] = kvmIdx[key] || []).push({ kvm: k.id, kvmName: k.name, port: parseInt(p, 10), status: live.kvm[k.id]?.error ? 'error' : live.kvm[k.id]?.ports?.find(x => x.number === parseInt(p, 10))?.status }); }); });
-      // U assignment per rack (rack_slots first, then sequential like buildRackRows)
+      // U assignment per rack (rack_slots first, then sequential like _dcim_units)
       const byRack = {}; [...servers.values()].forEach(s => { (byRack[s.rack] = byRack[s.rack] || []).push(s); });
       Object.entries(byRack).forEach(([rack, list]) => {
         const order = live.rackOrder[rack] || []; const slots = live.rackSlots[rack] || {};
@@ -783,7 +783,7 @@
     // without a server (a storage shelf, a rack's bottom bay, Unplaced). The detail, inventory, search and the editor
     // (read-only there, pointing to the server) all read it.owner / it.ownerFrom.
     // Several servers on one floor: the first in slot order (rack-positions, then name: the U assignment's order above),
-    // exactly like Lab Manager (unitOwner.js floorServer over buildRackRows), so Racks and the 3D name the same owner.
+    // exactly like Lab Manager's unit window (units/unitModel.js floorServer), so both name the same owner.
     // A storage rack's level is a shelf there ("the server on this shelf"), a rack's a floor.
     if (live.connected) {
       const serverOn = new Map();

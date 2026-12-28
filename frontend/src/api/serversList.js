@@ -1,18 +1,18 @@
-// The Manage page's pure helpers (pages/ManageView.jsx; v1 WP-6 server table and v2 §M). Free of DOM and React, so
+// Pure helpers of Equipment (equipment/*) and of the Lab page's file (map/tableModel.js). Free of DOM and React, so
 // node --test imports them (__tests__/servers-list.test.js).
 //
-//   connectionRacks, filterConnections, connectionsLoader   copied from pages/ConnectionsView.jsx (Admin › Connections,
-//                                                           which this page replaces), same behaviour
-//   serverTableRow(record, { operate })                     one row of the Servers table (Type = Servers)
-//   filterServerTable(rows, { state }), sortServerTable(rows, key, dir)
-//   typeChoice(param) / TYPE_CHOICES                        the Type select and its URL value (type=pdu,kvm)
+//   typeChoice(param) / TYPE_CHOICES                        the types the URL asks for (type=pdu,kvm)
 //   showParam(value)                                        the URL's show= as a PROBLEMS id (v1 aliases included)
 //   outletCountCandidates(devices, pduStatuses)             "Set outlet counts from the PDUs" (Admin)
 //   csvText(columns, rows)                                  the CSV of the rows shown
-//   entryState(entry), batchRestorable(batch), legacyRemoved(removed, batches), entryRole(kind)   the Deleted view
+//   openEntries(batch), mayRestore(kind, can), legacyRemoved(removed, batches), KIND_TEXT   the Deleted list
+// Of the pages before Equipment; no page uses them now:
+//   connectionRacks, filterConnections, connectionsLoader   the list of connections (GET /api/devices/connections)
+//   serverTableRow(record, { operate })                     one row of the Servers table
+//   filterServerTable(rows, { state }), sortServerTable(rows, key, dir), entryState(entry)
 import { TWIN_ENABLED } from "../twinLinks.js";
 
-// ── copied from ConnectionsView.jsx (unchanged) ──
+// ── the list of connections ──
 
 export function connectionRacks(servers = []) {
   return [...new Set(servers.flatMap(server => [server.rack, ...(server.pdu || []).map(link => link.rack)]).filter(Boolean))]
