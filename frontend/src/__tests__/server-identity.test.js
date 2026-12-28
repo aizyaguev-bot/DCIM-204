@@ -218,10 +218,17 @@ test("window files write owners per key only, and the unit window saves with If-
   assert.match(read("../units/CoolingWindow.jsx"), /deleteTarget=\{\{ kind: "cooling", id: String\(unit\.id\) \}\} deleteRole="admin"/);
 });
 
-test("CoolingUnitDialog: embedded is the only change; the dialog keeps its overlay, focus trap and buttons", () => {
-  const source = read("../components/racks/CoolingUnitDialog.jsx");
-  assert.match(source, /export default function CoolingUnitDialog\(\{ embedded = false, \.\.\.props \}\)/);
-  assert.match(source, /const useFocus = embedded \? noFocus : useDialogFocus;/);
-  assert.match(source, /role="dialog" aria-modal="true" aria-labelledby=\{titleId\} tabIndex=\{-1\} className="racks-dialog" data-dialog="cooling"/);
-  assert.match(source, /if \(embedded\) return <div ref=\{panelRef\} className="cooling-embedded"/);
+test("Add a cooling unit: a dialog with overlay, focus trap and buttons; the window of one has no second form", () => {
+  const source = read("../components/racks/CoolingUnitDialog.jsx"), frame = read("../devices/Dialog.jsx"), window_ = read("../units/CoolingWindow.jsx");
+  assert.match(source, /import Dialog, \{ DialogField \} from "\.\.\/\.\.\/devices\/Dialog\.jsx";/);
+  assert.match(source, /return <Dialog name="cooling" [^>]*busyRef=\{busy\} initialRef=\{input\}/);
+  assert.match(frame, /<section ref=\{panel\} role="dialog" aria-modal="true" aria-labelledby=\{id\} tabIndex=\{-1\} className=\{cx\("racks-dialog [^>]*data-dialog=\{name\}/);
+  assert.match(frame, /<h2 id=\{id\}/, "the heading names the dialog");
+  assert.match(frame, /useDialogFocus\(panel, \{ initialRef, busyRef, onEscape:/);
+  assert.match(frame, /className="fixed inset-0 z-\[60\][^"]*bg-black/);
+  assert.match(source, /<Btn disabled=\{state\.busy\} onClick=\{onClose\}>Cancel<\/Btn>[\s\S]*data-action="confirm-add-cooling" disabled=\{state\.busy\}/);
+  assert.match(source, /if \(busy\.current\) return;/, "one request per submit");
+  assert.doesNotMatch(source, /embedded|onDelete|\/api\/chillers/, "it adds one and does nothing else");
+  assert.doesNotMatch(window_, /CoolingUnitDialog/, "the window renames and moves a unit in place");
+  assert.doesNotMatch(window_, /role="dialog"/);
 });

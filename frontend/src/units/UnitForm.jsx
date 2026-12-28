@@ -1,36 +1,17 @@
-// The unit window's form and read-only details (one-place spec v2 §W.4): copies of DcimView's EditEquipmentPanel (the
-// fields, the serial-number switch rule, the duplicate serial / MAC refusal at its field) and ReadOnlyAsset, for a
-// window. The form saves only the fields edited here, with an explicit Save: PUT /api/rack-items with If-Match = the
-// ETag of the list the window shows, so a change saved elsewhere since is refused (409) and nothing is overwritten.
-// Fields not edited follow the saved unit live (draft and base).
-import { useRef, useState } from "react";
-import { UNIT_DETAILS, detailText, unitDetailChanges } from "../api/inventory.js";
-import { GENERIC_UNIT_NAME, isGenericUnit, serialUnitType, unitTypeLabel } from "../api/scanParse.js";
-import { STORAGE_SHELVES, rackHasFloors } from "../components/racks/floors.js";
-import { formatTime } from "../window/format.js";
-import { restoreEntry } from "./deletedList.js";
-import { ownerFromText } from "../unitOwner.js";
-import { UNIT_TYPES, editUnit, unitPlace, unitTypeText, daysSince } from "./unitModel.js";
+// The details of a unit as rows (units/UnitWindow.jsx): the name of the fact at the left, its value beside it. A value with
+// a pencil opens its editor in its place; Edit opens all of them (units/useUnitEdit.js). A Viewer reads what is recorded.
+// Also the one save of the list of units: putRackItems.
+import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
+import { Value } from "../server/sections/parts.jsx";
+import { useWebpeStatus } from "../api/useWebpeStatus.js";
+import { willFill } from "../api/webpeStatus.js";
+import { useWindowDraft } from "../window/windowDraft.js";
+import { FIELD_LABEL, FIELD_MAX, UNIT_FIELDS, editedWords, fieldWord, isLinked, savedText } from "./unitDraft.js";
+import { TYPE_CHOICES, typeWords } from "./unitText.js";
+import "../devices/devices.css";
 import "./units.css";
 
-// A U slot an operator may enter for equipment: a whole number from 0 (whole rack) to 42 (DcimView parseUSlot).
-export const U_SLOT_ERROR = "U slot must be a whole number from 0 to 42.";
-export function parseUSlot(text) {
-  const value = String(text ?? "").trim();
-  return /^\d{1,2}$/.test(value) && Number(value) <= 42 ? Number(value) : null;
-}
-
-// A storage rack's place choices: the whole unit (0) or a shelf 1-STORAGE_SHELVES; a saved value outside them (old data)
-// is offered as its own choice, so opening the form never changes it (DcimView storageShelfOptions).
-export function storageShelfOptions(current = "0") {
-  const options = [{ value: "0", label: "Whole storage unit (no shelf)" }];
-  for (let u = 1; u <= STORAGE_SHELVES; u++) options.push({ value: String(u), label: `Shelf ${u}` });
-  const value = String(current ?? "0");
-  if (!options.some(o => o.value === value)) options.push({ value, label: `${/^\d+$/.test(value) ? `Shelf ${value}` : `"${value}"`} · saved, not one of shelves 1–${STORAGE_SHELVES}` });
-  return options;
-}
-
-// The server's refusal of a serial number or MAC address that already names another unit (inventory_store.py).
+// The server's refusal of a barcode, serial number or MAC address that already names another unit (inventory_store.py).
 const DUPLICATE_IDENTITY = /already belongs to another item\.$/;
 
 // PUT /api/rack-items with If-Match. Resolves to { data, etag }; a refusal throws Error with status, and duplicate
@@ -54,218 +35,61 @@ export async function putRackItems(doc, etag) {
   return { data: body, etag: response.headers.get("ETag") };
 }
 
-export const STALE_TEXT = "Equipment changed in another session, so nothing was saved. The window shows the saved values now with your edits kept; check them and save again.";
+const MONO = new Set(["part_number", "serial_number", "mac", "barcode"]);
+const EMPTY = { barcode: "Not linked", notes: "None", shelf_position: "Not recorded" };
+const HOLD = { mac: "00:1A:2B:3C:4D:5E", barcode: "Scan or type it", shelf_position: "left, slot A" };
 
-// The unit field a duplicate refusal is about: "mac", "barcode" (the barcode was typed here and the serial number was
-// not) or "serial_number" (a barcode / serial clash).
-const duplicateField = (error, changes = {}) => (!error?.duplicate ? "" : /MAC address/.test(error.message) ? "mac"
-  : "barcode" in changes && !("serial_number" in changes) ? "barcode" : "serial_number");
+// The part number and the name of a unit that has only a serial number come from the lab laptop's lookup.
+function FillNote({ item }) {
+  const status = useWebpeStatus();
+  return willFill(item, status) ? <p className="k-dim" data-webpe-fill="">It is looked up from the serial number within a minute</p> : null;
+}
 
-// The editable unit (Operator). props: item and rack (the saved unit, latest), data (the window's lab data: rackItems
-// and its ETag), act (the window's actions), busyRef (the window waits for a running save before it closes).
-export function UnitForm({ item, rack, data, act, busyRef, dirtyRef }) {
-  // Only the fields edited here are in the draft; every other field shows the saved unit as it is now.
-  const [draft, setDraft] = useState({});
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [unchanged, setUnchanged] = useState(false);
-  const [error, setError] = useState("");
-  // A serial number or MAC address that already names another unit: the server's reason, shown at that field.
-  const [taken, setTaken] = useState(null);
-  const baseRef = useRef(null);   // the saved unit when the first field was edited (to say it changed since)
-  const edit = (field, value) => {
-    if (!Object.keys(draft).length) baseRef.current = JSON.stringify(item);
-    setSaved(false); setUnchanged(false); setError("");
-    setDraft(d => ({ ...d, [field]: value }));
+export default function UnitForm({ item, edit, can }) {
+  useWindowDraft(editedWords(edit.changes), edit.dirty && edit.open > 0);
+  const inputId = field => `unit-${field}`;
+  const input = field => {
+    const wrong = edit.errors[field], moved = edit.moved[field], id = inputId(field);
+    const props = { id, "aria-label": FIELD_LABEL[field], value: edit.value(field), disabled: edit.busy, dir: "auto", autoComplete: "off", spellCheck: field === "notes",
+      "aria-invalid": wrong ? true : undefined, "aria-describedby": wrong || moved ? `${id}-note` : undefined, "data-detail": field, onChange: e => edit.type(field, e.target.value) };
+    return <>
+      <div className="un-field">
+        {field === "type" ? <select {...props} className="k-in">{TYPE_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          : field === "notes" ? <textarea {...props} className="k-in" rows={2}/>
+          : <input {...props} className={cx("k-in", MONO.has(field) && "k-mono")} maxLength={FIELD_MAX[field]} placeholder={HOLD[field]}/>}
+        {edit.open === 1 && <span className="un-end"><Btn type="submit" kind="go" data-action="save-unit" disabled={edit.busy}>{edit.busy ? "Saving" : "Save"}</Btn><Btn disabled={edit.busy} onClick={() => edit.cancel(field)}>Cancel</Btn></span>}
+      </div>
+      {wrong ? <p id={`${id}-note`} role="alert" className="k-bad" dir="auto">{wrong}</p>
+        : moved != null && <p id={`${id}-note`} role="status" className="k-warn" dir="auto">It was changed meanwhile: {field === "type" ? typeWords(moved) : moved || "empty"} now. Saving replaces it.</p>}
+      {edit.auto && field === "serial_number" && <p className="k-dim" data-auto-switch="">It becomes a switch: with a serial number and no other product it most likely is one. <button type="button" className="k-lk" onClick={() => edit.type("type", savedText(item, "type"))}>Keep it as {typeWords(savedText(item, "type"))}</button></p>}
+    </>;
   };
-
-  const name = draft.name ?? (item.name || "");
-  const type = draft.type ?? (item.type || "other");
-  const u = draft.u ?? String(item.u ?? 0);
-  const notes = draft.notes ?? (item.notes || "");
-  // A linked barcode never changes (the backend keeps it); a unit with none can be given one here. The shelf position is
-  // free text. Both are saved only when edited here.
-  const linked = !!String(item.barcode || "").trim();
-  const barcode = draft.barcode ?? (item.barcode || "");
-  const position = draft.shelf_position ?? (item.shelf_position || "");
-  const details = Object.fromEntries(UNIT_DETAILS.map(([field]) => [field, draft[field] ?? detailText(item, field)]));
-  const storage = !rackHasFloors(rack);
-  const slot = parseUSlot(u);
-  const uChanged = u.trim() !== String(item.u ?? 0);
-  const uError = uChanged && slot === null ? U_SLOT_ERROR : "";
-  // The lab owner's rule, as a scan applies it (serialUnitType): a serial number entered for a generic unit that has
-  // none yet marks it as a switch, unless its part number or model names another product. A type chosen here never
-  // changes.
-  const autoSwitch = !("type" in draft) && isGenericUnit(item) && !detailText(item, "serial_number").trim() && details.serial_number.trim() !== ""
-    && serialUnitType({ part_number: details.part_number, model: details.model, code: [details.serial_number, item.barcode].filter(Boolean).join(" ") }) === "switch";
-  const shownType = autoSwitch ? "switch" : type;
-  const shownName = autoSwitch && !("name" in draft) && String(item.name || "").trim().toLowerCase() === GENERIC_UNIT_NAME.toLowerCase() ? unitTypeLabel("switch") : name;
-  const changes = {};
-  if (shownName.trim() && shownName.trim() !== item.name) changes.name = shownName.trim();
-  if (shownType !== (item.type || "other")) changes.type = shownType;
-  if (uChanged && slot !== null && slot !== (item.u ?? 0)) changes.u = slot;
-  if (notes.trim() !== (item.notes || "")) changes.notes = notes.trim();
-  if (!linked && "barcode" in draft && barcode.trim() && barcode.trim() !== (item.barcode || "")) changes.barcode = barcode.trim();
-  if ("shelf_position" in draft && position.trim() !== (item.shelf_position || "")) changes.shelf_position = position.trim();
-  const { changes: detailChanges, errors: detailErrors } = unitDetailChanges(item, details);
-  Object.assign(changes, detailChanges);
-  if (taken && details[taken.field] === taken.value) detailErrors[taken.field] = detailErrors[taken.field] || taken.message;
-  const barcodeError = taken?.field === "barcode" && barcode === taken.value ? taken.message : "";
-  const detailError = Object.keys(detailErrors).length > 0 || !!barcodeError;
-  const dirty = Object.keys(changes).length > 0;
-  if (dirtyRef) dirtyRef.current = dirty;   // the window asks before "Open <server>" drops these edits
-  const changedSince = dirty && baseRef.current != null && baseRef.current !== JSON.stringify(item);
-  const ready = data.rackItems != null && !!data.etags?.rackItems;
-
-  async function submit(e) {
-    e?.preventDefault();
-    if (busy || uError || detailError || !shownName.trim()) return;
-    if (!dirty) { setUnchanged(true); return; }
-    if (!ready) { setError("The equipment list is still loading. Try again in a moment."); return; }
-    setBusy(true); if (busyRef) busyRef.current = true;
-    setUnchanged(false); setError("");
-    try {
-      await act.during(() => putRackItems(editUnit(data.rackItems, item.id, changes), data.etags.rackItems));
-      await act.reload(["inventory"]);
-      setDraft({}); baseRef.current = null; setTaken(null); setSaved(true);
-      act.toast(`Saved ${changes.name || item.name}.`);
-    } catch (err) {
-      const field = duplicateField(err, changes);
-      if (field) {
-        setTaken({ field, value: field === "barcode" ? barcode : details[field], message: err.message });
-        requestAnimationFrame(() => document.querySelector(`[data-window="unit"] [data-detail="${field}"]`)?.focus());
-      } else if (err.stale) {
-        setError(STALE_TEXT);
-        await act.reload(["inventory"]);
-      } else setError(err.message || String(err));
-    } finally {
-      setBusy(false); if (busyRef) busyRef.current = false;
+  const value = field => {
+    const saved = savedText(item, field).trim(), empty = EMPTY[field] || "Not recorded";
+    if (field === "type") {
+      if (!can.operate) return <Value text={typeWords(saved)}/>;
+      return <MenuBtn kind="quiet" className="sv-own" data-action="unit-type" disabled={edit.busy} menuLabel={`Type of ${item.name}`} aria-label={`${typeWords(saved)}. Change the type`}
+        items={TYPE_CHOICES.map(([id, label]) => ({ id, label, icon: "blank", checked: id === (item.type || "other") || undefined, onSelect: () => edit.submit({ type: id }) }))}><span>{typeWords(saved)}</span></MenuBtn>;
     }
-  }
-
-  const fieldError = id => `unit-form-${id}-error`;
-  return <form className="unit-form" onSubmit={submit} noValidate data-unit-form="">
-    {changedSince && <p role="status" className="unit-form-note">This unit was changed in another session. The fields you did not edit show the saved values; check yours and save.</p>}
-    <div className="racks-field">
-      <label htmlFor="unit-form-name">Name</label>
-      <input id="unit-form-name" dir="auto" value={shownName} maxLength={120} disabled={busy} autoComplete="off"
-        onChange={e => edit("name", e.target.value)}/>
-    </div>
-    <div className="racks-field">
-      <label htmlFor="unit-form-type">Type</label>
-      <select id="unit-form-type" value={shownType} disabled={busy} onChange={e => edit("type", e.target.value)}
-        aria-describedby={autoSwitch ? "unit-form-type-hint" : undefined}>
-        {UNIT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-      {autoSwitch && <p id="unit-form-type-hint" className="racks-field-hint">Marked as a switch: a unit with a serial number and no other product is most likely a switch. Choose another type if it is not.</p>}
-    </div>
-    {storage ? <div className="racks-field">
-      <label htmlFor="unit-form-u">Shelf</label>
-      <select id="unit-form-u" value={u} disabled={busy} onChange={e => edit("u", e.target.value)}>
-        {storageShelfOptions(u).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-    </div> : <div className="racks-field">
-      <label htmlFor="unit-form-u">U slot (0 = whole rack; floors 1–4)</label>
-      <input id="unit-form-u" type="number" min="0" max="42" step="1" value={u} disabled={busy} onChange={e => edit("u", e.target.value)}
-        aria-invalid={uError ? true : undefined} aria-describedby={uError ? fieldError("u") : undefined}/>
-      {uError && <p id={fieldError("u")} role="alert" className="racks-field-error">{uError}</p>}
-    </div>}
-    {UNIT_DETAILS.map(([field, label]) => <div className="racks-field" key={field}>
-      <label htmlFor={`unit-form-${field}`}>{label}</label>
-      <input id={`unit-form-${field}`} value={details[field]} disabled={busy} spellCheck={false} autoComplete="off" data-detail={field} dir="auto"
-        placeholder={field === "mac" ? "00:1A:2B:3C:4D:5E" : "Not recorded"}
-        aria-invalid={detailErrors[field] ? true : undefined} aria-describedby={detailErrors[field] ? fieldError(field) : undefined}
-        onChange={e => edit(field, e.target.value)}/>
-      {detailErrors[field] && <p id={fieldError(field)} role="alert" className="racks-field-error">{detailErrors[field]}</p>}
+    if (field === "barcode" && isLinked(item)) return <Value text={saved} className="k-mono" title="A linked barcode does not change" data-barcode-linked=""/>;
+    return <Value text={saved || empty} action={saved ? `Change the ${fieldWord(field)}` : `Add the ${fieldWord(field)}`} className={cx(!saved ? "k-dim" : MONO.has(field) && "k-mono", field === "notes" && "un-notes")}
+      data-edit={field} onEdit={can.operate ? () => edit.start(field) : null}/>;
+  };
+  // A Viewer sees what is recorded; everybody else also what is missing. The name stands in the head until it is edited.
+  const rows = UNIT_FIELDS.filter(([field]) => (field === "name" ? edit.isOpen(field) : can.operate || field === "type" || savedText(item, field).trim()));
+  const many = edit.open > 1, stays = field => field === "barcode" && isLinked(item);
+  return <form className="lab-window-section sv-sec un-rows" noValidate autoComplete="off" data-section="details" data-unit-form="" aria-label="Details" onSubmit={e => { e.preventDefault(); edit.submit(); }}>
+    {rows.map(([field, name]) => <div key={field} className="un-row" data-field={field}>
+      <h3>{edit.isOpen(field) && !stays(field) ? <label htmlFor={inputId(field)}>{name}</label> : name}</h3>
+      <div className="sv-cell">{edit.isOpen(field) && !stays(field) ? input(field) : value(field)}
+        {field === "part_number" && !edit.isOpen(field) && !savedText(item, field).trim() && savedText(item, "serial_number").trim() && <FillNote item={item}/>}</div>
     </div>)}
-    <div className="racks-field unit-form-wide">
-      <label htmlFor="unit-form-notes">Notes</label>
-      <textarea id="unit-form-notes" className="unit-form-textarea" rows={2} dir="auto" value={notes} disabled={busy} onChange={e => edit("notes", e.target.value)}/>
-    </div>
-    <div className="racks-field">
-      <label htmlFor="unit-form-barcode">Barcode</label>
-      {linked ? <input id="unit-form-barcode" className="racks-mono" value={item.barcode} readOnly dir="auto" aria-describedby="unit-form-barcode-hint" data-barcode-linked=""/>
-        : <input id="unit-form-barcode" value={barcode} maxLength={120} disabled={busy} spellCheck={false} autoComplete="off" data-detail="barcode" dir="auto"
-          placeholder="Not linked" aria-invalid={barcodeError ? true : undefined} aria-describedby={barcodeError ? fieldError("barcode") : undefined}
-          onChange={e => edit("barcode", e.target.value)}/>}
-      {linked && <p id="unit-form-barcode-hint" className="racks-field-hint">Linked. A linked barcode does not change.</p>}
-      {barcodeError && <p id={fieldError("barcode")} role="alert" className="racks-field-error">{barcodeError}</p>}
-    </div>
-    <div className="racks-field">
-      <label htmlFor="unit-form-position">Shelf position</label>
-      <input id="unit-form-position" value={position} maxLength={120} disabled={busy} autoComplete="off" dir="auto" placeholder="Not recorded"
-        onChange={e => edit("shelf_position", e.target.value)}/>
-    </div>
-    {error && <p role="alert" dir="auto" className="unit-form-error unit-form-wide" data-unit-error="">{error}</p>}
-    <div className="unit-form-actions unit-form-wide">
-      <button type="submit" className="lab-window-btn" data-tone="accent" data-action="save-unit" disabled={busy || !shownName.trim() || !!uError || detailError}>
-        {busy ? "Saving…" : "Save"}</button>
-      {dirty && !busy && <button type="button" className="lab-window-btn" onClick={() => { setDraft({}); baseRef.current = null; setTaken(null); setError(""); }}>Reset</button>}
-      {saved && !dirty && <span role="status" className="lab-window-muted">Saved</span>}
-      {unchanged && !dirty && <span role="status" className="lab-window-muted">No changes to save.</span>}
-    </div>
+    {edit.error && !many && <p role="alert" className="k-bad un-error" dir="auto" data-unit-error="">{edit.error}</p>}
+    {many && <div className="dv-save" role="group" aria-label="Details">
+      {edit.error && <p role="alert" className="k-bad dv-hint" dir="auto" data-unit-error="">{edit.error}</p>}
+      <p className="k-dim">{Object.keys(edit.changes).length ? "Not saved yet" : ""}</p>
+      <Btn data-action="cancel-unit" disabled={edit.busy} onClick={edit.cancelAll}>Cancel</Btn>
+      <Btn type="submit" kind="go" data-action="save-unit" disabled={edit.busy}>{edit.busy ? "Saving" : "Save"}</Btn>
+    </div>}
   </form>;
-}
-
-// What a unit or cooling window shows once its item is gone (v2 §W.1). deleted: [found, refresh, read] of
-// useDeletedEntry, which the window calls itself so its title names the deleted item. While the Deleted list is read:
-// a short wait. In it: "Deleted <when> by <who>" with Restore (per role: canRestore). Not in it: `fallback` and a search
-// over `choices` ([{ id, name, place, text }]: the items of that kind now), whose hit opens with onOpen(id).
-export function DeletedNotice({ deleted, canRestore, act, fallback, noun, choices = [], onOpen }) {
-  const [found, refresh, read] = deleted;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [q, setQ] = useState("");
-  if (!found && !read) return <p role="status" className="lab-window-muted">Looking for it…</p>;
-  if (!found) {
-    const words = q.trim().toLowerCase();
-    const hits = words ? choices.filter(c => `${c.name || ""} ${c.id} ${c.text || ""}`.toLowerCase().includes(words)).slice(0, 8) : [];
-    return <div>
-      <p role="status" dir="auto">{fallback}</p>
-      <label className="lab-window-muted block mt-3" htmlFor="gone-window-find">Find a {noun}</label>
-      <input id="gone-window-find" className="lab-window-search mt-1" value={q} dir="auto" onChange={e => setQ(e.target.value)}
-        placeholder="Name, serial number or id" autoComplete="off" spellCheck={false}/>
-      {hits.length > 0 && <ul className="lab-window-results">{hits.map(c => <li key={c.id}>
-        <button type="button" className="lab-window-link" onClick={() => onOpen(String(c.id))}><bdi>{c.name || c.id}</bdi></button>
-        {c.place ? <span className="lab-window-muted" dir="auto"> · {c.place}</span> : null}
-      </li>)}</ul>}
-      {words && !hits.length && <p className="lab-window-muted mt-2">No {noun} matches.</p>}
-    </div>;
-  }
-  const when = formatTime(found.batch.at);
-  const name = found.entry.name || found.entry.id;
-  async function restore() {
-    setBusy(true); setError("");
-    try {
-      const result = await act.during(() => restoreEntry(found));
-      if (!result.done) { setError(result.blockers.join(" ")); refresh(); return; }
-      await act.reload();
-      act.toast(`${name} is back.`);
-    } catch (e) {
-      setError(e.message || String(e));
-      refresh();
-    } finally { setBusy(false); }
-  }
-  return <div className="lab-window-banner" role="status" data-deleted-banner="">
-    Deleted{when ? ` ${when}` : ""}{found.batch.by ? ` by ${found.batch.by}` : ""}.
-    {canRestore && <button type="button" className="lab-window-btn ml-2" data-action="restore-deleted" disabled={busy} onClick={restore}>{busy ? "Restoring…" : "Restore"}</button>}
-    {error && <p role="alert" dir="auto" className="unit-form-error">{error}</p>}
-  </div>;
-}
-
-// The read-only details (Viewers; DcimView ReadOnlyAsset). owner / server: the unit's owner by the lab owner's rule.
-export function UnitDetails({ item, rack, owner, server }) {
-  const seen = daysSince(item.last_seen_at);
-  const rows = [
-    ["Type", unitTypeText(item.type)],
-    ["Place", unitPlace(item, rack)],
-    ["Serial number", item.serial_number], ["Part number", item.part_number], ["Model", item.model], ["MAC address", item.mac],
-    ["Barcode", item.barcode], ["Position", item.shelf_position],
-    ["Owner", server ? <span data-owner-from={server.name}>{owner || "No owner"}<span className="block lab-window-muted">{ownerFromText(server, !rackHasFloors(rack))}</span></span> : owner || "Owner not set"],
-    ["Last seen", item.last_seen_at ? `${formatTime(item.last_seen_at).replace(/^on /, "")}${seen != null ? ` (${seen} ${seen === 1 ? "day" : "days"} ago)` : ""}` : null],
-    ["Notes", item.notes],
-  ].filter(([, value]) => value != null && value !== "");
-  return <dl className="lab-window-dl" data-unit-details="">
-    {rows.map(([key, value]) => <div key={key} className="unit-form-pair"><dt>{key}</dt><dd dir="auto">{value}</dd></div>)}
-  </dl>;
 }

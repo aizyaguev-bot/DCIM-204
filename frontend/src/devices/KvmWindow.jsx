@@ -1,36 +1,30 @@
-// STUB (WP-0): today's KVM detail page inside the window shell, so open=dev:<id> works now. WP-DW replaces the body
-// ("N / M ports active", the ports table with Console / Mark free / Details, Device names, Activity; v2 §W.3) and keeps
-// these props.
+// open=dev:<KVM id>: the window of a KVM. It joins the lab's data with pages/KvmDetail.jsx, which draws it.
 // Props: { target, device, status, can, act, onClose }
-//   device / status   the KVM and its reading; DeviceWindow shows a removed server's name on a port as the port's default
-//             name
-//   act.app   openConsole(deviceId, port) (asks when the port is IN USE), markKvmFree(id), saveLabels(id, labels, revision)
-// Delete… (Admin): ⋯ More › Delete… and the page's "Remove device" open the one delete dialog (act.openDelete).
+//   device / status   the KVM and its reading; DeviceWindow shows the name of a removed server on a port as that port's
+//                     default name. The name editor works on the names as they are saved.
+//   target.port       the port the address names: its row is marked
+//   act.app           openConsole(deviceId, port, { newTab }) (inside the click: it opens a browser tab, and asks first when
+//                     the port is marked in use), markKvmFree(id) (asks, and names every port it clears)
+import { useMemo } from "react";
 import KvmDetail from "../pages/KvmDetail.jsx";
-import { deviceState } from "../api/client.js";
+import { useCopyLink } from "../map/dockParts.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
-import WindowShell from "../window/WindowShell.jsx";
+import DeviceEditDialog from "./DeviceEditDialog.jsx";
+import { deviceMap } from "./deviceModel.js";
 
-const STATE = {
-  online: { word: "Online", tone: "ok" }, offline: { word: "Unreachable", tone: "bad" }, error: { word: "Sign-in error", tone: "bad" },
-  unavailable: { word: "Status unavailable", tone: "unknown" }, unknown: { word: "Waiting for a reading", tone: "unknown" },
-};
-
-export default function KvmWindow({ device, status, can, act, onClose }) {
-  const { data } = useLabWindow();
-  const ports = status?.ports || [];
-  const active = ports.filter(p => p.status === "active").length;
-  const openDelete = () => act.openDelete([{ kind: "device", id: device.id }]);
-  return <WindowShell kind="kvm" name={device.name} state={STATE[deviceState(status)] || STATE.unknown} size="wide" can={can} onClose={onClose}
-    deleteTarget={{ kind: "device", id: device.id }} deleteRole="admin"
-    facts={[device.rack, device.model, ports.length ? `${active} / ${ports.length} ports active` : null, device.ip]}>
-    <div className="lab-window-embed">
-      <KvmDetail key={`kvm:${device.id}`} device={device} status={status} onBack={onClose} from="Lab Manager"
-        onPortClick={port => act.app.openConsole(device.id, port.number)}
-        onDelete={openDelete}
-        onMarkFree={() => act.app.markKvmFree(device.id)}
-        onLabelsSave={(labels, revision) => act.app.saveLabels(device.id, labels, revision)}
-        devices={data.devices}/>
-    </div>
-  </WindowShell>;
+export default function KvmWindow({ target, device, status, can, act, onClose }) {
+  const { data, dialog, closeDialog } = useLabWindow();
+  const copyLink = useCopyLink();
+  const map = useMemo(() => deviceMap(data, can), [data, can]);
+  const saved = data.devices?.find(d => d.id === device.id) || device;
+  const kvm = map.kvmById.get(device.id);
+  if (!kvm) return null;
+  return <>
+    <KvmDetail key={`kvm:${device.id}`} device={device} status={status} saved={saved} kvm={kvm} map={map} port={target?.port} devices={data.devices} can={can} act={act} onClose={onClose}
+      deleteTarget={{ kind: "device", id: device.id }} deleteRole="admin"
+      onPortClick={(n, options) => act.app.openConsole(device.id, n, options)} onMarkFree={() => act.app.markKvmFree(device.id)}
+      onServer={server => act.openServer(server.key)} onRack={rack => act.open({ kind: "rack", id: rack })} onMap={n => act.showOnRacks(device.rack, { kind: "dev", id: device.id, ...(n ? { port: n } : {}) })}
+      onEdit={() => act.openDialog("edit-device")} onCopyLink={n => copyLink(`open=dev:${encodeURIComponent(device.id)}${n ? `&port=${n}` : ""}`, `${device.name}${n ? ` port ${n}` : ""}`)}/>
+    {dialog?.type === "edit-device" && can.admin && <DeviceEditDialog device={saved} onClose={closeDialog}/>}
+  </>;
 }

@@ -1,61 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import useDialogFocus from "./racks/useDialogFocus.js";
 import { errorMessage } from "../api/client";
 import { describeRename, serverName } from "../api/renameEverywhere.js";
+import Dialog from "../devices/Dialog.jsx";
+import { many } from "../map/mapModel.js";
+import { Btn } from "../ui/kit.jsx";
+import { placeWords } from "../units/unitText.js";
 
-function Changes({ title, lines }) {
-  if (!lines.length) return null;
-  return <div className="mt-3">
-    <div className="text-xs uppercase tracking-wider text-zinc-500">{title}</div>
-    <ul className="mt-1 space-y-0.5 text-sm">
-      {lines.map(l => <li key={l.key} dir="auto"><bdi>{l.where}</bdi>: <bdi className="text-zinc-400">{l.before}</bdi> → <bdi className="text-zinc-100">{l.after}</bdi></li>)}
-    </ul>
-  </div>;
-}
-
-// "Rename OPTN45 to OPTN46?" Lists what the dry run would change. Rename everywhere is the default; Only this port
-// keeps today's single-port save; Cancel and Escape save nothing. onChoose("everywhere" | "only" | null).
+// "Rename OPTN45 to OPTN46?" Lists what the dry run would change: every outlet and port, then what follows the server.
+// Rename everywhere is the default; Only this port changes just the one that was typed; Cancel and Escape save nothing.
+// onChoose("everywhere" | "only" | null).
 export default function RenameEverywhereDialog({ group, preview, error, portWord = "port", onChoose }) {
-  const panelRef = useRef(null);
-  const primaryRef = useRef(null);
-  const onlyRef = useRef(null);
-  useDialogFocus(panelRef, { initialRef: preview ? primaryRef : onlyRef, onEscape: () => onChoose(null) });
+  const primaryRef = useRef(null), onlyRef = useRef(null);
   const from = serverName(group.old_name), to = serverName(group.new_name);
   const d = describeRename(preview);
-  const titleId = "rename-everywhere-title";
-  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
-    onMouseDown={e => { if (e.target === e.currentTarget) onChoose(null); }}>
-    <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
-      className="racks-dialog racks-dialog-wide" data-dialog="rename-everywhere">
-      <h2 id={titleId} dir="auto" className="racks-dialog-title">Rename <bdi>{from}</bdi> to <bdi>{to}</bdi>?</h2>
-      {preview ? <>
-        <p dir="auto" className="mt-2 text-sm text-zinc-300">
-          Everything that belongs to <bdi>{from}</bdi> changes together, so its feeds, KVM port and rack position stay in sync:
-        </p>
-        <Changes title="PDU outlets" lines={d.pdu} />
-        <Changes title="KVM ports" lines={d.kvm} />
-        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-          <dt className="text-zinc-500">Rack position</dt>
-          <dd data-rename="position">{d.position ? <><bdi>{d.position}</bdi> (kept{d.layoutCount ? `; ${d.layoutCount} rack layout ${d.layoutCount === 1 ? "entry" : "entries"} renamed` : ""}{d.pinCount ? `; ${d.pinCount} automatic U ${d.pinCount === 1 ? "number is" : "numbers are"} saved so no server moves` : ""})</> : "Not placed in a rack"}</dd>
-          <dt className="text-zinc-500">Ping monitor</dt>
-          <dd data-rename="monitor">{d.monitor ? <><bdi>{d.monitor.before}</bdi> → <bdi>{d.monitor.after}</bdi></> : "None"}</dd>
-          <dt className="text-zinc-500">Owner</dt>
-          <dd data-rename="owner">{d.owner ? <><bdi>{d.owner}</bdi> (kept)</> : "None"}</dd>
-        </dl>
-        <p dir="auto" className="mt-3 text-xs text-zinc-400">
-          Only this {portWord}: just this {portWord} changes; the other ports and the rack position keep <bdi>{from}</bdi>.
-        </p>
-      </> : <p role="alert" dir="auto" className="mt-2 text-sm text-rose-300">
-        The rename could not be previewed: {errorMessage(error)}. You can still change only this {portWord}.
-      </p>}
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
-        <button type="button" className="racks-btn" data-choice="cancel" onClick={() => onChoose(null)}>Cancel</button>
-        <button type="button" ref={onlyRef} className="racks-btn" data-choice="only" onClick={() => onChoose("only")}>Only this {portWord}</button>
-        {preview && <button type="button" ref={primaryRef} className="racks-btn racks-btn-primary" data-choice="everywhere"
-          onClick={() => onChoose("everywhere")}>Rename everywhere</button>}
-      </div>
-    </section>
-  </div>;
+  // Its floor or shelf, in the words of the windows (describeRename says "Rack-07, U1").
+  const at = preview?.position, place = !at?.rack ? "" : Number(at.slot) >= 1 ? placeWords(at.rack, Number(at.slot)) : at.rack;
+  const saved = [d.layoutCount && `${many(d.layoutCount, "place")} renamed`, d.pinCount && `${many(d.pinCount, "automatic floor")} saved, so no server moves`].filter(Boolean).join(", ");
+  const only = <Btn ref={onlyRef} data-choice="only" onClick={() => onChoose("only")}>Only this {portWord}</Btn>;
+  return <Dialog name="rename-everywhere" wide={!!preview} initialRef={preview ? primaryRef : onlyRef} onClose={() => onChoose(null)}
+    title={<>Rename <bdi>{from}</bdi> to <bdi>{to}</bdi>?</>}
+    sub={preview ? <>Everything that belongs to <bdi>{from}</bdi> changes together. "Only this {portWord}" leaves the rest with the old name.</> : null}
+    foot={<><Btn data-choice="cancel" onClick={() => onChoose(null)}>Cancel</Btn>{only}{preview && <Btn ref={primaryRef} kind="go" data-choice="everywhere" onClick={() => onChoose("everywhere")}>Rename everywhere</Btn>}</>}>
+    {preview ? <table className="dv-diff dv-rename">
+      <thead><tr><th scope="col">Where</th><th scope="col">Now</th><th scope="col">Then</th></tr></thead>
+      <tbody>
+        {[...d.pdu, ...d.kvm].map(l => <tr key={l.key}><td>{l.where}</td><td dir="auto" className="k-dim">{l.before}</td><td dir="auto"><b>{l.after}</b></td></tr>)}
+        <tr data-rename="monitor"><td>Ping monitor</td>{d.monitor ? <><td dir="auto" className="k-dim">{d.monitor.before}</td><td dir="auto"><b>{d.monitor.after}</b></td></> : <td colSpan={2} className="k-dim">None</td>}</tr>
+        <tr data-rename="position"><td>Place</td><td colSpan={2}>{place ? <><bdi>{place}</bdi>, stays{saved && <span className="k-dim"> ({saved})</span>}</> : <span className="k-dim">On no rack</span>}</td></tr>
+        <tr data-rename="owner"><td>Owner</td><td colSpan={2}>{d.owner ? <><bdi>{d.owner}</bdi>, stays</> : <span className="k-dim">None</span>}</td></tr>
+      </tbody>
+    </table> : <p role="alert" dir="auto" className="dlg-note" data-tone="bad">What else has this name could not be read: {errorMessage(error)}. You can still change only this {portWord}.</p>}
+  </Dialog>;
 }
 
 // ask({ group, preview, error }) opens the dialog and resolves to the choice; `dialog` is the element to render.
