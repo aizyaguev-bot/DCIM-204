@@ -1,98 +1,83 @@
-/* Lab windows (window/WindowShell.jsx): one window at a time over the current tab.
-   Width bands (v1 §1.1):
-   - a right drawer, 600 px wide, page visible behind: at >= 1280 px with no assistant panel open, >= 1440 px with one;
-   - otherwise a full-height sheet, at most 720 px wide, centred;
-   - at <= 640 px a full-screen sheet; the header tools wrap to a second row.
-   A "wide" window (data-size="wide", the PDU / KVM detail stubs) is a centred sheet up to 1200 px at every width.
-   No horizontal scroll at 1440, 1280, 1024, 390 or 375 px. */
-
-.lab-window-layer { position: fixed; inset: 0; z-index: 55; display: flex; justify-content: center; align-items: stretch; background: rgba(0, 0, 0, .62); }
-.lab-window {
-  position: relative; display: flex; flex-direction: column; width: 100%; max-width: 720px; height: 100vh; height: 100dvh;
-  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; background: #121212; color: #ddd;
-  border-left: 1px solid #333; border-right: 1px solid #333; box-shadow: 0 8px 40px #000c; outline: none;
-}
-.lab-window[data-size="wide"] { max-width: min(1200px, 100vw); }
+/* The lab's windows (window/WindowShell.jsx): one at a time, a sheet at the right of the page it was opened from.
+   - From 1280 px (1440 px while the assistant is open at the left) it stands beside the page, under the bar, 620 px wide.
+   - Narrower, the page behind it is dimmed; at 640 px and below it is the whole screen.
+   - data-size="wide" (a PDU's or a KVM's own page): up to 1200 px, the page behind it dimmed.
+   The name, the state and the actions stay in sight; only the body scrolls. Colours and controls: ui/kit.css. */
+.lab-window-layer { position: fixed; inset: 0; z-index: 55; display: flex; justify-content: flex-end; background: rgb(5 7 5 / .64); }
+.lab-window { --w-pad: 20px; --w-label: 112px; position: relative; display: flex; flex-direction: column; width: 620px; max-width: 100%; height: 100%; overflow: hidden; border-left: 1px solid var(--line-2);
+  background: var(--sheet); color: var(--ink-2); font: 400 13px/20px var(--sans); outline: none; }
+.lab-window[data-size="wide"] { width: min(1200px, 100%); }
 @media (min-width: 1280px) {
-  body:not(:has([data-assistant-panel])) .lab-window-layer:not([data-size="wide"]) { justify-content: flex-end; background: transparent; pointer-events: none; }
-  body:not(:has([data-assistant-panel])) .lab-window-layer:not([data-size="wide"]) .lab-window { width: 600px; max-width: 600px; pointer-events: auto; border-right: 0; }
+  body:not(:has([data-assistant-panel])) .lab-window-layer:not([data-size="wide"]) { top: var(--bar); background: none; pointer-events: none; }
+  body:not(:has([data-assistant-panel])) .lab-window-layer:not([data-size="wide"]) .lab-window { pointer-events: auto; }
 }
 @media (min-width: 1440px) {
-  .lab-window-layer:not([data-size="wide"]) { justify-content: flex-end; background: transparent; pointer-events: none; }
-  .lab-window-layer:not([data-size="wide"]) .lab-window { width: 600px; max-width: 600px; pointer-events: auto; border-right: 0; }
+  .lab-window-layer:not([data-size="wide"]) { top: var(--bar); background: none; pointer-events: none; }
+  .lab-window-layer:not([data-size="wide"]) .lab-window { pointer-events: auto; }
 }
 
-.lab-window-head {
-  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
-  padding: 14px 16px 10px; background: #121212; border-bottom: 1px solid #262626;
-}
-.lab-window-led { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #71717a; }
-.lab-window-led[data-tone="ok"] { background: #76b900; }
-.lab-window-led[data-tone="warn"] { background: #f5a524; }
-.lab-window-led[data-tone="bad"] { background: #f87171; }
-.lab-window-led[data-tone="off"] { background: #52525b; }
-.lab-window-name { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.25; color: #fff; overflow-wrap: anywhere; }
-.lab-window-state { font-size: 13px; color: #bbb; }
-.lab-window-badge { display: inline-block; padding: 1px 7px; border: 1px solid #555; border-radius: 999px; font-size: 12px; color: #ddd; white-space: nowrap; }
-.lab-window-badge[data-tone="warn"] { border-color: #a16207; color: #fcd34d; }
-.lab-window-badge[data-tone="bad"] { border-color: #b91c1c; color: #fca5a5; }
-.lab-window-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
-.lab-window-btn {
-  display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 10px; border: 1px solid #3f3f46; border-radius: 4px;
-  background: #1c1c1c; color: #e5e5e5; font-size: 13px; line-height: 1.2; cursor: pointer; white-space: nowrap;
-}
-.lab-window-btn:hover:not(:disabled) { border-color: #76b900; color: #fff; }
-.lab-window-btn:disabled { opacity: .5; cursor: not-allowed; }
-.lab-window-btn[data-tone="danger"] { color: #fca5a5; border-color: #7f1d1d; }
-.lab-window-btn[data-tone="accent"] { background: #76b900; border-color: #76b900; color: #0a0a0a; font-weight: 600; }
-.lab-window-close { min-width: 32px; justify-content: center; font-size: 18px; }
+/* The head: the name with its mark, one line about it, the actions. */
+.lab-window-head { flex: none; position: relative; z-index: 1; padding: 14px var(--w-pad) 12px; border-bottom: 1px solid var(--line); background: var(--sheet); }
+.lab-window-top { display: flex; align-items: flex-start; gap: 10px; }
+.lab-window-top > .k-mark { margin-top: 8px; }
+.lab-window-name { min-width: 0; margin: 0; font-size: 24px; line-height: 34px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.lab-window-badge { flex: none; margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--ink-3); white-space: nowrap; }
+.lab-window-badge[data-tone] { padding: 1px 6px; border-radius: 4px; background: var(--warn-fill); color: var(--warn-ink); font-size: 11px; line-height: 16px; font-weight: 700; }
+.lab-window-badge[data-tone="bad"] { background: var(--bad-fill); color: var(--bad-ink); }
+.lab-window-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; margin-left: auto; }
+.lab-window-close { margin-right: -8px; }
+.lab-window-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; margin: 2px 0 0; overflow-wrap: anywhere; }
+.lab-window-state { font-size: 14px; font-weight: 500; } .lab-window-state:not(.k-bad, .k-warn) { color: var(--ink); }
+.lab-window-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.lab-window-readonly { margin-right: auto; padding-right: 10px; color: var(--ink-3); }
 
-.lab-window-facts { margin: 0; padding: 8px 16px; font-size: 13px; color: #c4c4c4; line-height: 1.6; overflow-wrap: anywhere; }
-.lab-window-facts > span + span::before { content: " · "; color: #71717a; }
-.lab-window-banner { margin: 8px 16px 0; padding: 10px 12px; border: 1px solid #7f1d1d; border-radius: 4px; background: #2a1215; font-size: 13px; color: #fecaca; }
-.lab-window-banner[data-tone="warn"] { border-color: #a16207; background: #2a210d; color: #fde68a; }
-.lab-window-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px 12px; border-bottom: 1px solid #262626; }
-.lab-window-readonly { font-size: 13px; color: #a1a1aa; }
-.lab-window-menu {
-  position: absolute; z-index: 3; top: calc(100% - 6px); right: 16px; min-width: 220px; max-width: calc(100vw - 32px); padding: 4px;
-  border: 1px solid #3f3f46; border-radius: 4px; background: #18181b; box-shadow: 0 8px 24px #000a; list-style: none; margin: 0;
-}
-.lab-window-menu button { display: block; width: 100%; padding: 8px 10px; border: 0; background: none; color: #e5e5e5; font-size: 13px; text-align: left; cursor: pointer; }
-.lab-window-menu button:hover:not(:disabled), .lab-window-menu button:focus-visible { background: #27272a; }
-.lab-window-menu button:disabled { opacity: .5; cursor: not-allowed; }
-.lab-window-menu [data-tone="danger"] { color: #fca5a5; }
-.lab-window-menu hr { margin: 4px 0; border: 0; border-top: 1px solid #333; }
-.lab-window-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 24px; min-width: 0; }
+/* A button inside a window: the kit's button by its class name. */
+.lab-window-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 13px; border: 0; border-radius: 6px; background: var(--key); color: var(--ink);
+  font: 500 13px/18px var(--sans); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.lab-window-btn:hover { background: var(--key-hi); }
+.lab-window-btn[data-tone="danger"] { color: var(--bad-ink); }
+.lab-window-btn[data-tone="accent"] { background: var(--accent); color: var(--on-accent); font-weight: 700; } .lab-window-btn[data-tone="accent"]:hover { background: var(--accent-hi); }
+.lab-window-btn:disabled, .lab-window-btn[aria-disabled="true"] { opacity: 1; background: var(--key-lo); color: var(--ink-3); font-weight: 400; cursor: not-allowed; }
+
+/* The body: titled rows on one surface, a thin line between them, no boxes. */
+.lab-window-body { flex: 1; min-height: 0; padding: 0 var(--w-pad) 28px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .lab-window-body > * { min-width: 0; }
-.lab-window-section { border: 1px solid #262626; border-radius: 4px; background: #161616; }
-.lab-window-section > h3, .lab-window-section > summary { margin: 0; padding: 10px 12px; font-size: 14px; font-weight: 700; color: #fff; cursor: default; }
-.lab-window-section > summary { cursor: pointer; }
-.lab-window-section-body { padding: 0 12px 12px; font-size: 13px; color: #d4d4d8; overflow-wrap: anywhere; }
-.lab-window-dl { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
-.lab-window-dl dt { color: #a1a1aa; }
-.lab-window-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.lab-window-muted { color: #a1a1aa; font-size: 13px; }
-.lab-window-search { width: 100%; max-width: 360px; padding: 6px 8px; border: 1px solid #3f3f46; border-radius: 4px; background: #0f0f0f; color: #eee; font-size: 14px; }
-.lab-window-results { margin: 8px 0 0; padding: 0; list-style: none; }
-.lab-window-results li + li { margin-top: 4px; }
-.lab-window-link { padding: 0; border: 0; background: none; color: #a3e635; text-decoration: underline; cursor: pointer; font: inherit; }
-/* PDU / KVM detail pages shown inside a window (stubs until the device windows): no page padding, no width cap. */
-.lab-window-embed > main { padding: 0 !important; max-width: none !important; }
+.lab-window-body > p { margin: 14px 0; }
+.lab-window-section { display: grid; grid-template-columns: var(--w-label) minmax(0, 1fr); gap: 4px 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.lab-window-section:first-child { border-top: 0; }
+.lab-window-section[data-stacked] { display: block; }
+.lab-window-section > h3, .lab-window-section > summary { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--ink-3); }
+.lab-window-section[data-stacked] > h3 { padding-bottom: 6px; }
+.lab-window-section > summary { display: flex; align-items: center; gap: 6px; min-height: 28px; margin: -4px 0; color: var(--ink-2); list-style: none; cursor: pointer; }
+.lab-window-section > summary::-webkit-details-marker { display: none; }
+.lab-window-section > summary:hover { color: var(--ink); }
+.lab-window-section[open] > summary { padding-bottom: 8px; } .lab-window-section[open] > summary > .k-i { transform: rotate(90deg); }
+.lab-window-section-body { min-width: 0; overflow-wrap: anywhere; }
+.lab-window-banner { margin: 14px 0; padding: 10px 12px; border-radius: 6px; background: var(--bad-bg); color: var(--bad-ink); overflow-wrap: anywhere; }
+.lab-window-banner[data-tone="warn"] { background: var(--warn-bg); color: var(--warn-ink); }
+.lab-window-link { min-height: 24px; padding: 2px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: #5f695b; text-underline-offset: 3px; cursor: pointer; }
+.lab-window-link:hover { text-decoration-color: currentColor; }
 
-@media (max-width: 640px) {
-  .lab-window { max-width: none; border: 0; }
-  .lab-window-head { padding: 10px 12px 8px; }
-  .lab-window-tools { flex-basis: 100%; margin-left: 0; }
-  .lab-window-facts, .lab-window-bar, .lab-window-body { padding-left: 12px; padding-right: 12px; }
-  .lab-window-menu { right: 12px; left: 12px; min-width: 0; }
+@media (max-width: 1000px) {
+  .lab-window-btn { min-height: 44px; } .lab-window-section > summary { min-height: 44px; margin: -8px 0; }
 }
+@media (max-width: 640px) {
+  .lab-window { --w-pad: 14px; --w-label: 84px; width: 100%; border: 0; }
+  .lab-window-section { column-gap: 10px; }
+  .lab-window-head { padding-block: 8px 12px; }
+  .lab-window-top > .k-mark { margin-top: 13px; } .lab-window-name { font-size: 22px; line-height: 30px; padding-block: 7px; } .lab-window-badge { margin-top: 13px; }
+  .lab-window-bar > :is(.k-btn, .lab-window-btn) { flex: 1 1 auto; padding-inline: 8px; } .lab-window-bar > .k-btn:not(.lab-window-more) > .k-i { display: none; }
+  .lab-window-bar > .lab-window-more { flex: none; width: 44px; padding: 0; } .lab-window-more > span { display: none; }
+}
+/* A phone on its side: the head scrolls away with the rest. */
+@media (max-height: 500px) { .lab-window { overflow-y: auto; } .lab-window-body { flex: none; overflow: visible; } }
 
-/* Dialogs a window opens sit above it (z-[60]); full-screen overlays that still use z-50 (the maintenance dialog) are
-   lifted there while a window is open. The KVM console layers are z-[65]. */
-body:has(.lab-window-layer) .fixed.inset-0.z-50 { z-index: 60; }
-
-/* Toasts of the window provider (a save's result outlives the window). */
-.lab-toasts { position: fixed; z-index: 70; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; width: min(560px, calc(100vw - 32px)); pointer-events: none; }
-.lab-toast { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid #3f3f46; border-radius: 4px; background: #18181b; color: #f4f4f5; font-size: 13px; box-shadow: 0 8px 24px #000a; pointer-events: auto; }
-.lab-toast[data-tone="error"] { border-color: #b91c1c; }
-.lab-toast > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+/* What was just done, with its Undo (window/LabWindowProvider.jsx): it outlives its window and never covers the window's
+   own buttons. The Lab page puts it above its details band (map/dock.css). */
+.lab-toasts { position: fixed; z-index: 70; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; width: min(480px, calc(100vw - 24px)); pointer-events: none; }
+.lab-toast { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 6px 6px 14px; border: 1px solid var(--rim); border-radius: 8px; background: var(--pop); color: var(--ink); font: 400 13px/19px var(--sans); pointer-events: auto; }
+.lab-toast[data-tone="error"] { border-color: var(--bad-line); background: var(--bad-bg); color: var(--bad-ink); }
+.lab-toast > span { flex: 1; min-width: 0; padding-block: 4px; overflow-wrap: anywhere; }
+.lab-toast .lab-window-btn { flex: none; min-height: 32px; } .lab-toast .lab-window-btn[aria-label="Dismiss"] { width: 32px; padding: 0; background: none; color: inherit; font-size: 18px; } .lab-toast .lab-window-btn[aria-label="Dismiss"]:hover { background: var(--key-hi); }
+@media (min-width: 1280px) { body:has(.lab-window-layer:not([data-size="wide"])) .lab-toasts.lab-toasts.lab-toasts { left: calc((100vw - 620px) / 2); right: auto; bottom: 16px; transform: translateX(-50%); } }
+@media (max-width: 1000px) { .lab-toast .lab-window-btn { min-height: 44px; } .lab-toast .lab-window-btn[aria-label="Dismiss"] { width: 44px; } }

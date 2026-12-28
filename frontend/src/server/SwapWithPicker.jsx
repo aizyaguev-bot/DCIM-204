@@ -1,12 +1,14 @@
-import { useId, useMemo, useState } from "react";
-import { matchServers, serverPlaceText } from "./moveModel.js";
-
-// The search picker of "Swap with…" and "Take over a place…": type a server's name, Enter (or a click) picks the
+// The search field of "Swap with a server" and "Take over a place": type a server's name, Enter (or a click) picks the
 // highlighted one, the arrow keys move the highlight. Removed servers and the server itself are never offered
-// (moveModel.matchServers).
+// (moveModel.matchServers). Styles: place.css.
 //
 // servers: moveModel.moveServers(); except: the key of the window's server; value: the picked server or null;
 // onPick(key | null): null when the text no longer names the picked server.
+import { useId, useMemo, useState } from "react";
+import { matchServers } from "./moveModel.js";
+import { standsWords } from "./moveText.js";
+import "./place.css";
+
 export default function SwapWithPicker({ label, servers, except, value, onPick, disabled = false, inputRef = null }) {
   const id = useId();
   const [query, setQuery] = useState(value?.name || "");
@@ -15,7 +17,7 @@ export default function SwapWithPicker({ label, servers, except, value, onPick, 
   const hits = useMemo(() => matchServers(servers, query, except), [servers, query, except]);
   const listId = `${id}-list`;
   const optionId = i => `${id}-option-${i}`;
-  const shown = open && !disabled;
+  const shown = open && !disabled, on = Math.min(active, hits.length - 1);
 
   function pick(server) {
     if (!server) return;
@@ -33,16 +35,16 @@ export default function SwapWithPicker({ label, servers, except, value, onPick, 
       if (n) setActive(i => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (shown && hits.length) pick(hits[Math.min(active, hits.length - 1)]);
+      if (shown && hits.length) pick(hits[on]);
     }
   }
 
-  return <div className="racks-field swap-picker" data-swap-picker="">
+  return <div className="k-field pl-picker" data-swap-picker="">
     <label htmlFor={`${id}-input`}>{label}</label>
-    <input ref={inputRef} id={`${id}-input`} type="text" role="combobox" autoComplete="off" spellCheck={false}
+    <input ref={inputRef} id={`${id}-input`} className="k-in" type="text" role="combobox" autoComplete="off" spellCheck={false}
       aria-autocomplete="list" aria-expanded={shown && hits.length > 0} aria-controls={listId}
-      aria-activedescendant={shown && hits.length ? optionId(Math.min(active, hits.length - 1)) : undefined}
-      value={query} disabled={disabled} placeholder="Type a server name, e.g. OPT13"
+      aria-activedescendant={shown && hits.length ? optionId(on) : undefined}
+      value={query} disabled={disabled} placeholder="Name of a server"
       onChange={e => {
         setQuery(e.target.value);
         setOpen(true);
@@ -51,13 +53,13 @@ export default function SwapWithPicker({ label, servers, except, value, onPick, 
       }}
       onFocus={() => { if (!value) setOpen(true); }}
       onKeyDown={onKeyDown}/>
-    {shown && hits.length > 0 && <ul id={listId} role="listbox" aria-label={label} className="swap-picker-list">
-      {hits.map((s, i) => <li key={s.key} id={optionId(i)} role="option" aria-selected={i === Math.min(active, hits.length - 1)}
+    {shown && hits.length > 0 && <ul id={listId} role="listbox" aria-label={label}>
+      {hits.map((s, i) => <li key={s.key} id={optionId(i)} role="option" aria-selected={i === on}
         data-server={s.name} onMouseDown={e => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => pick(s)}>
-        <bdi className="swap-picker-name">{s.name}</bdi> <span className="swap-picker-place">{serverPlaceText(s)}</span>
+        <b dir="auto">{s.name}</b><span>{standsWords(s)}</span>
       </li>)}
     </ul>}
-    {shown && query.trim() && hits.length === 0 && <p className="racks-field-hint" role="status">No server matches “{query.trim()}”.</p>}
-    {value && !shown && <p className="racks-field-hint" data-picked="">{value.name} is on {serverPlaceText(value)}.</p>}
+    {shown && query.trim() && hits.length === 0 && <p role="status">No server has this name.</p>}
+    {value && !shown && <p data-picked="">It is on {standsWords(value)}.</p>}
   </div>;
 }

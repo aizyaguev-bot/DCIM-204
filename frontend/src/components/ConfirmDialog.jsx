@@ -8,7 +8,7 @@ import { ARM_MS, countText, createDecisions, phraseMatches, recheck } from "./co
 //   if (!(await confirm({ title, action, targets, noun, impact }))) return;
 // The answer is true once, after the confirm button, and false after Cancel, Escape, the backdrop, a refusal, or when
 // the page goes away. Options:
-//   title       the exact action as a question ("Power off OPT13 (PDU 01 · outlet 3)?")
+//   title       the exact action as a question ("Power off OPT13 (PDU 01 outlet 3)?")
 //   action      the confirm button ("Power off"); tone "danger" (default) or "primary" colours it
 //   targets     [text]: every named target; noun / plural make the count line ("2 outlets")
 //   impact      what it does; details: [text], further lines
@@ -90,7 +90,7 @@ function ConfirmDialog({ options, onDecide }) {
   }
 
   return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
-    onMouseDown={e => { if (e.target === e.currentTarget) cancel(); }}>
+    onMouseDown={e => { if (e.target === e.currentTarget && e.detail < 2) cancel(); }}>
     <section ref={panelRef} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId}
       tabIndex={-1} className="racks-dialog" data-dialog="confirm" aria-busy={busy ? "true" : undefined}>
       <h2 id={titleId} dir="auto" className="racks-dialog-title">{title}</h2>
@@ -112,7 +112,7 @@ function ConfirmDialog({ options, onDecide }) {
         <button ref={cancelRef} type="button" className="racks-btn" data-action="cancel" disabled={busy} onClick={cancel}>
           {refusal ? "Close" : "Cancel"}</button>
         {!refusal && <button type="button" className={`racks-btn ${danger ? "racks-btn-danger" : "racks-btn-primary"}`}
-          data-action="confirm" disabled={busy || !phraseOk} onClick={accept}>{busy ? "Checking…" : action}</button>}
+          data-action="confirm" disabled={busy || !phraseOk} onClick={accept}>{busy ? "Checking" : action}</button>}
       </div>
     </section>
   </div>;

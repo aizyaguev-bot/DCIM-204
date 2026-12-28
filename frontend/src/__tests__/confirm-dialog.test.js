@@ -76,7 +76,7 @@ test("ConfirmDialog: an alertdialog with Cancel first and focused, focus kept in
   assert.match(source, /useDialogFocus\(panelRef, \{ initialRef: cancelRef, busyRef, onEscape: cancel \}\)/);
   assert.match(source, /import useDialogFocus from "\.\/racks\/useDialogFocus\.js"/);
   assert.match(source, /className="fixed inset-0 z-\[60\] flex items-center justify-center bg-black\/70 p-4"/);
-  assert.match(source, /onMouseDown=\{e => \{ if \(e\.target === e\.currentTarget\) cancel\(\); \}\}/);
+  assert.match(source, /onMouseDown=\{e => \{ if \(e\.target === e\.currentTarget && e\.detail < 2\) cancel\(\); \}\}/, "the dark area cancels, but not the second press of a double click on the button that asked");
   assert.match(source, /function cancel\(\) \{\n    if \(busyRef\.current \|\| decided\.current\) return;/, "Cancel waits while a re-check runs");
   const actions = source.slice(source.indexOf('<div className="racks-dialog-actions">'));
   assert.ok(actions.indexOf('ref={cancelRef}') < actions.indexOf('data-action="confirm"'), "Cancel comes first");

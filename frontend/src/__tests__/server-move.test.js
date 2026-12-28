@@ -185,12 +185,14 @@ test("a refused save says so in one line", () => {
 
 // ── the wiring ──
 
-test("PlaceActions: Swap with… and Move to… in the bar; Pin (auto only), Take over, Choose ports, Clear location in More", () => {
-  const source = read("../server/PlaceActions.jsx");
+test("PlaceActions: Move in the bar, Swap with a server first in More; then Pin (auto only), Take over, Choose ports, Clear location", () => {
+  const source = read("../server/PlaceActions.jsx"), windowSource = read("../server/ServerWindow.jsx");
   assert.match(source, /export default \{ Bar, more, Dialogs, dialogTypes: \["move", "ports", "clear"\] \}/);
-  assert.match(source, />Swap with…</);
-  assert.match(source, />Move to…</);
-  for (const label of ["Take over a place…", "Choose ports…", "Clear location…"]) assert.ok(source.includes(`"${label}"`), label);
+  assert.match(source, /if \(!can\?\.operate\) return null;\n  return <Btn icon="move" data-action="move" onClick=\{\(\) => act\.openMove\(\{ mode: "move" \}\)\}>Move<\/Btn>;/, "Move is a button of the bar, for an Operator only");
+  assert.match(windowSource, /can\.operate && \{ id: "swap-with", label: "Swap with a server", icon: "swap", onSelect: \(\) => act\.openMove\(\{ mode: "swap" \}\) \}/, "Swap with a server is in More, for an Operator only");
+  assert.ok(windowSource.indexOf('id: "swap-with"') < windowSource.indexOf("...items.filter("), "Swap comes before the items of PlaceActions");
+  assert.match(source, /function more\(\{ record, can, act \}\) \{\n  if \(!can\?\.operate \|\| !record\) return \[\];/, "a Viewer has none of these items");
+  for (const label of ["Take over a place", "Choose ports", "Clear location"]) assert.ok(source.includes(`label: "${label}"`), label);
   assert.match(source, /d\?\.auto && validFloor\(d\.u, d\.rack\)/, "Pin only for an auto-placed server on a floor");
   // The order of More (CONTRACT.md 5.3): Pin, Take over, Choose ports, Clear location.
   const order = ["\"pin\"", "\"take-over\"", "\"choose-ports\"", "\"clear-location\""].map(id => source.indexOf(`id: ${id}`));
@@ -199,36 +201,57 @@ test("PlaceActions: Swap with… and Move to… in the bar; Pin (auto only), Tak
 });
 
 test("the dialogs: their own focus, above the window, named for tests; every save is a previewed move-server or clear-server", () => {
+  // One frame for all of them: focus inside and back, above the window, never closed while it saves.
+  const frame = read("../server/DialogFrame.jsx");
+  assert.match(frame, /useDialogFocus\(panelRef, \{ initialRef, busyRef, onEscape: onClose \}\)/, "the frame uses useDialogFocus");
+  assert.match(frame, /z-\[60\]/, "the frame sits above the window (z-[60])");
+  assert.match(frame, /if \(e\.target === e\.currentTarget && e\.detail < 2 && !busyRef\?\.current\) onClose\(\);/, "a click on the dark area closes it, not while it saves and not the second press of the double click that opened it");
+  assert.match(frame, /<section ref=\{panelRef\} role=\{role\} aria-modal="true"[^>]*\n[^>]*\{\.\.\.rest\}>/, "data-dialog reaches the panel");
   const dialogs = { "../server/MoveDialog.jsx": "server-move", "../server/PortsMoveDialog.jsx": "ports-move", "../server/ClearLocationDialog.jsx": "clear-location" };
   for (const [file, name] of Object.entries(dialogs)) {
     const source = read(file);
-    assert.match(source, /useDialogFocus\(panelRef/, `${file} uses useDialogFocus`);
-    assert.match(source, /z-\[60\]/, `${file} sits above the window (z-[60])`);
-    assert.ok(source.includes(`data-dialog="${name}"`), `${file} is data-dialog="${name}"`);
+    assert.equal(source.split("<DialogFrame ").length, 2, `${file} is one DialogFrame`);
+    assert.ok(source.includes(`<DialogFrame data-dialog="${name}"`), `${file} is data-dialog="${name}"`);
+    assert.match(source, /<DialogFrame [^\n]*busyRef=\{busyRef\}/, `${file} stays open while it saves`);
     assert.match(source, /act\.during\(/, `${file} saves inside act.during`);
     assert.doesNotMatch(source, /pokeChanges|setDirectLabel|direct-label|saveLayout\(|rack_items:/, `${file} writes nothing else`);
   }
-  const move = read("../server/MoveDialog.jsx");
+  const move = read("../server/MoveDialog.jsx"), words = read("../server/moveText.js");
   assert.match(move, /api\.moveServer\(\{ \.\.\.JSON\.parse\(bodyKey\), dry_run: true \}\)/, "the preview is the server's dry run");
   assert.match(move, /dry_run: false, plan_revision: planned\.plan_revision/, "Apply sends the preview's plan revision");
+  assert.match(move, /const ready = !!body && !!planned\?\.plan_revision && !reading && !busy;/, "nothing is saved before its preview is read");
+  assert.match(move, /const freeFloor = where => \{ const u = defaultFloor\(servers, where, record\); return occupants\(servers, where, u, record\.key\)\.length \? null : u; \};/, "in a full rack no floor is chosen, so Move never starts as a swap nobody asked for");
   assert.match(move, /Move the units on this floor with the server/);
-  assert.match(move, /Moves with it/);
-  assert.match(move, /Which PDU outlet feeds/);
-  assert.match(move, /Which KVM port serves/);
-  assert.match(move, /Without a PDU outlet/);
+  assert.match(move, /goAlong\.map\(m => <small key=\{m\.server\} data-moves-with=\{m\.server\}/, "it names the units that go along, server by server");
+  assert.match(move, /Outlet that feeds \$\{word\} \$\{floor\}/);
+  assert.match(move, /Console port of \$\{word\} \$\{floor\}/);
+  assert.match(move, /Without an outlet \{name\} is not drawn on the map/);
   assert.match(move, /Drop this feed/);
-  assert.match(move, /check it under Consoles or Power and fix the label there/);
+  assert.match(move, /<Unchecked list=\{unchecked\} reading=\{reading\}\/>/, "a PDU or KVM that was not checked is named");
+  assert.match(words, /correct that name afterwards in the window of the PDU or KVM/);
   assert.match(move, /\$\{bodyKey\}\|\$\{dataKey\}\|\$\{again\}/, "a newer data key or a refused save previews again");
-  assert.match(move, /Take over — \$\{victim\} loses its outlet and port/);
+  assert.match(move, /\{second\} loses its outlet, console port and place\. There is no Undo/, "a take-over says who loses what");
   assert.match(move, /No server moves\./, "a pin says what it does: no server moves (move-server pins the rack's auto-placed servers too)");
-  assert.match(move, /feeds && validFeed\(feeds\[i\], i\) \? feeds\[i\] : d/, "a chosen outlet taken elsewhere falls back to the floor's default");
-  assert.match(move, /data-stale-choice/);
+  assert.match(move, /const asPicked = \(pick, valid, usual\) => \(pick == null \? usual : valid \? pick : pick\.includes\(":"\) \? "" : usual\);/, "a chosen port that is taken elsewhere is chosen again, never replaced");
+  assert.match(move, /asPicked\(feeds\?\.\[i\], validFeed\(feeds\?\.\[i\], i\), d\)/);
+  assert.match(move, /const lost = empty && \(feedValues\.includes\(""\) \|\| !kvmChoice\);/);
+  assert.match(move, /: empty && !lost && !onFloor\.error \? moveBody\(/, "nothing is previewed or sent until then");
+  assert.match(move, /data-lost="outlet"[^\n]*lostWords\("Outlet", feeds\[i\]/);
+  assert.match(move, /data-lost="port"[^\n]*lostWords\("Port", kvm,/);
+  // Who stands on the chosen floor changed elsewhere: nothing can be saved until it is chosen again.
+  assert.match(move, /const changed = chosen && !already \? floorChanged\(seen, here, \{ name: record\.name, rack, floor \}\) : null;/);
+  assert.match(move, /const floorSwap = !already && !changed && here\.length === 1 \? here\[0\] : null;/, "a move never becomes a swap by itself");
+  assert.match(move, /const empty = chosen && !already && !changed && here\.length === 0;/, "and a swap never becomes a move by itself");
+  assert.match(move, /function choose\(where, u = freeFloor\(where\)\) \{\n    setRack\(where\); setFloor\(u\); setSeen\(standing\(where, u\)\);/, "who stands there is remembered with the choice");
+  assert.equal(move.split("setFloor(").length, 2, "a floor is chosen in one place only");
+  assert.match(move, /data-other-gone/, "a server to swap with that was renamed or deleted elsewhere is named");
   const clear = read("../server/ClearLocationDialog.jsx");
   assert.match(clear, /previewClear\(record\.name\)/);
   assert.match(clear, /clearServer\(record\.name, planned\.planRevision\)/, "one clear-server request with the plan revision");
-  assert.match(clear, /It is no longer drawn on Racks; its saved rack place is kept for a later move\./);
+  assert.match(clear, /It is no longer drawn on the map; its saved rack place is kept for a later move\./);
   const ports = read("../server/PortsMoveDialog.jsx");
   assert.match(ports, /buildMoveRequest\(server, draft, true, \{ maxSlot: 999 \}\)/, "Choose ports takes a U up to 999");
+  assert.match(ports, /api\.moveServer\(applyBody\(preview\)\)/, "Choose ports saves what its preview showed");
   assert.match(ports, /act\.openMove\(\{ mode: "swap", swapWith: slotOwner\.name \}\)/, "a taken slot is offered as a swap");
 });
 
