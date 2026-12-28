@@ -23,7 +23,7 @@ import "../ssh/settings.css";
 export default function SshAdmin() {
   const { canOperate, canAdmin, mode, user } = useAccounts();
   const refused = !canOperate ? "SSH settings require the Operator or Admin role." : mode === "legacy" ? httpErrorText({ status: 401 }, { accountMode: mode }) : "";
-  if (refused) return <Page title="SSH" name="ssh-settings"><p role="alert" className="k-note">{refused}</p></Page>;
+  if (refused) return <Page title="SSH settings" name="ssh-settings"><p role="alert" className="k-note">{refused}</p></Page>;
   return <Settings admin={canAdmin} accountMode={mode} who={String(user?.id ?? "")}/>;
 }
 
@@ -58,7 +58,7 @@ function Settings({ admin, accountMode, who }) {
     await s.refresh();
   }
 
-  return <Page title="SSH" name="ssh-settings" className="ss"
+  return <Page title="SSH settings" name="ssh-settings" className="ss"
     note={head ? <span className="ss-state" role="status" data-state={head.state}>{head.state !== "none" && <Mark kind={head.state} size={13}/>}<b>{head.word}.</b> {head.text}</span> : s.error ? null : "Reading the SSH status"}
     tools={<Btn kind={phone ? "quiet" : ""} disabled={s.loading} onClick={() => { s.clearSetting(); s.refresh(); }}>{s.loading ? "Refreshing" : "Refresh"}</Btn>}>
     {!phone && <nav className="ss-rail" aria-label="SSH settings"><ul>{parts.map(p => <li key={p.id}><PartEntry entry={p} here={p.id === part} go={go}/></li>)}</ul></nav>}

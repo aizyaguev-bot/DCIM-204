@@ -1,15 +1,29 @@
 # Server ping monitoring
 
-Open **Ping Monitor**, or `/?tab=monitoring`, in Lab Manager.
+Open **Equipment › Ping monitor**, or `/?tab=monitoring`.
 
-Click a server's name (or **Details**) to open its server window on **Activity**: the
-monitor's status, the PDU/KVM links with each device's check time, the settings, the
-last 60 checks and a timeline of its ping incidents (Admins also see when it was
-removed from the lab or restored, and the units on its floor show when they were
-moved). The same window opens from Racks and every other place that names the
-server, and `/?tab=monitoring&srv=opt11&sec=activity` links straight to it. A monitor
-that is not a server (no server name, for example a printer) opens a side panel
-with the same details and settings instead.
+The first line says how many servers answer, when the last round of checks ended and
+when the next one starts. Under it every server has one line, and what needs a look
+comes first. The columns are the ping result, the last check, the address, the place,
+the power and the console. A wide screen adds the owner, and the last 24 hours are drawn
+when a failure was recorded in them. A click on a heading sorts by it, and the search
+field in the bar finds a server, an address, an owner or a place.
+
+- **Click a server** and its details open beside the list (on a phone, under its line):
+  how it is now, its recent checks, its failures, its PDU outlets and KVM ports with the
+  time of each device's check and, for an Operator, its settings. **Console** (Operator),
+  **Open server** and **Show on the map** lead on from there.
+- **Failures** lists the recorded failures instead of the servers. **Export CSV** saves
+  them as a file.
+- The schedule, the email alerts with their delivery log, and what a check does and does
+  not say stand at the end of the page.
+- `/?tab=monitoring&focus=opt11` leads straight to one server.
+
+The window of a server has the same details: **Details** in its part **Ping monitor**.
+Its **Activity** lists the failures, when the units on its floor were moved and, for an
+Admin, when the server was removed from the lab or restored.
+`/?tab=lab&srv=opt11&sec=activity` leads straight there. A monitor that is not a server
+of the lab (for example a printer) has its details on this page and no window.
 
 ## Schedule and operation
 
@@ -19,7 +33,7 @@ with the same details and settings instead.
 - The first installation checks immediately; later restarts catch up a missed round
   once, without inventing historical results. The regular schedule uses wall-clock
   boundaries, not the time a browser was opened.
-- **Check all now** queues an additional round without changing the regular slots.
+- **Check all now** (Operator) queues an additional round without changing the regular slots.
 - The backend process must remain running and have network access to the servers.
   Closing the browser does not stop monitoring. If the monitoring machine stops,
   it cannot observe outages during that gap; overdue results are marked as such.
@@ -34,7 +48,7 @@ scan subnets or require server credentials. Port-label refreshes are read-only.
 Duplicate names are folded case-insensitively. `Optn84 (2)` and `Optn84` refer to
 the same host; descriptive OPT suffixes such as `(SSD)` are stripped. Default
 `Port 1` / `Outlet 1` labels are ignored. Names that cannot be DNS hostnames, such
-as `Opt (unlabeled)`, appear as **Needs address** and are not probed.
+as `Opt (unlabeled)`, appear as **No address** and are not probed.
 
 Placeholder labels are not servers and get no monitor: `Empty`, `KVM Power`, `PDU`,
 `Spare`, `Free`, `N/A`, `--`, and `OptXXX` / `OPTN-XX` (opt or optn followed only by
@@ -42,16 +56,18 @@ x's, for a server not known yet; `OPTX1` has a digit and is a server). A monitor
 discovery imported for such a label earlier is deleted at the next discovery with its
 checks, incidents, display alias and alert state (one **[DCIM closed]** email when a
 failure email had been sent; it never claims a recovery). Monitors added with **Add
-server** are never deleted by this rule.
+monitor** are never deleted by this rule.
 
 Valid names are used as DNS hostnames by default. The Lab Manager host must resolve
-them to the intended server. In the server window's **Activity**, enter an IP or
-hostname and choose **Save settings** to override any address (Operator; the save is
-refused with "Someone else changed this server" when another session saved first,
-and the form then offers the current values or keeps yours). A server without a
-monitor shows **Monitor this server** there, with its name as the address. Computer inventory `ip`/`hostname` fields are imported
-when a monitoring target is first created. Later discovery preserves overrides.
-Use **Add server** for machines without port labels or computer inventory entries.
+them to the intended server. To check another address, open the server's details, type an
+IP or a DNS name under **Settings** and choose **Save settings** (Operator). When somebody
+else saved first, the save is refused with "Someone else changed this server", and you
+choose between the current values and yours. A server without a monitor has **Monitor
+this server** there, with its name as the address. The address alone can also be set in
+the server's details on the Lab page, under **Console and network**. Computer inventory
+`ip`/`hostname` fields are imported when a monitoring target is first created. Later
+discovery preserves overrides. Use **Add monitor** for machines without port labels or
+computer inventory entries.
 
 Discovery retains imported targets and history even if an inventory entry is
 removed. Renaming through Lab Manager's server rename or cascading port label
@@ -67,7 +83,7 @@ that reason; the change applies with **Save settings**. Old checks retain the ad
 
 ## Results and retention
 
-### PDU and KVM columns
+### Power and Console
 
 Each scheduled round also reads each enabled PDU/KVM once, with up to eight devices
 in parallel and a 45-second deadline per PDU / 20-second deadline per KVM. A PDU
@@ -77,34 +93,38 @@ these observations too. Port associations use the same normalized server names a
 discovery, with current saved labels taking precedence. A matching rack or a device
 management address alone never establishes a server-to-port association.
 
-All matching feeds/ports are displayed, including multiple PDU outlets for a server.
-Each entry identifies the device and outlet/port number. The server window's
-**Activity** shows its check time and explanation.
+In the list, **Power** shows what the server's outlets draw, or that one is off, and
+**Console** its KVM port. The tooltip names every outlet and port of the server, with its
+state, its explanation and the time of its device's check. The details of the server show
+the same, also when it has several PDU outlets.
 
-**Needs attention** (the tile and the filter) counts a problem of the server itself: no ping
-reply, a probe error, an overdue ping check, no address, a PDU outlet that is off, or a KVM
-port with no target. It does not count **Configured · unverified**, **Port unverified**,
-**Awaiting check**, **Disabled** or **Not linked**, and never a paused monitor. A PDU or KVM
-whose own check failed is one problem of that device: it is listed once above
-the table with its explanation and the servers on it, and the filter **PDU / KVM check
-failed** shows those servers. The filter **No PDU or KVM link** shows the servers with no
-matching outlet or port name. Each tile also filters the table.
+**Need a look**, a filter above the list, counts a problem of the server itself: no ping
+reply, a failed or overdue check, no address, a PDU outlet that is off, or a KVM port with
+no target. It does not count a KVM port without a live state, a check that did not run
+yet, a disabled device or a server without an outlet or a port, and never a paused
+monitor. A PDU or KVM whose own check failed is one problem of that device: it is named
+once above the list. **Why** shows its explanation and the servers on it, **Open PDU** or
+**Open KVM** opens the device, and **Show the servers on it** filters the list.
 
-- PDU **Power on/off/cycling** describes the actual reported outlet state. It is not
-  inferred from the PDU management interface responding or a nonzero watt reading.
-- KVM **Port active/idle** requires a recognized live state and explicit port number
-  from the device API. It does not test a working video/keyboard console session.
-- Older KVMs may expose only configured ports. **Configured · unverified** means
-  the device responded and lists the port, but live console health is unknown.
-  A static fallback list or an unknown state displays **Port unverified**, never green.
-- **Check failed** can mean a network, authentication or API failure. New checks
-  save a sanitized explanation (authentication, connection, timeout or unusable
-  API response), shown once above the table (per device), in a row's tooltip and in the
-  server window. Before the first
-  new check, old snapshots still show the generic message. The previous
-  success is not reused. **Not linked** means no matching port label was found;
-  configure the correct server name on its PDU/KVM port in the existing device UI.
-- After a missed schedule plus two minutes, a device observation becomes **Overdue**.
+The other filters are no reply, up, and paused or not monitored. **More** has check failed
+or overdue, no address, off, on a PDU or KVM that could not be read, and no PDU or KVM
+link.
+
+- **On**, **Off** and **Cycling** are the state that the PDU reports for the outlet. It is
+  not inferred from the PDU management interface responding or a nonzero watt reading.
+  **No reading** means that the PDU gave no state.
+- **Active** and **Idle** require a recognized live state and explicit port number from the
+  KVM's API. They do not test a working video/keyboard console session.
+- Older KVMs may expose only configured ports. **Set up, no live state** means that the
+  device responded and lists the port, but live console health is unknown. A static
+  fallback list or an unknown state shows **No live state**. Neither counts as a fault.
+- **Could not be read** can mean a network, authentication or API failure of the PDU or
+  the KVM. The check saves a sanitized explanation (authentication, connection, timeout or
+  unusable API response). The previous success is not reused.
+- **No outlet** and **No port** mean that no PDU outlet or KVM port carries the server's
+  name. Choose the right one with **Choose ports** in the server's More menu, or write the
+  name on the outlet or port itself.
+- After a missed schedule plus two minutes, a device observation becomes **Check overdue**.
   Associations learned from live labels survive device check failures. Changing a
   device address requires a new check; disabling it does not show an old success.
 
@@ -119,20 +139,24 @@ application health. The monitoring code performs no power operations.
 One ICMP echo request is sent per target per round, with a 3-second reply timeout
 and a 10-second total subprocess/DNS timeout. Up to 8 probes run concurrently.
 
-- **Reachable**: an ICMP echo reply was received; RTT is shown when available.
-- **No reply**: timeout or an ICMP destination error; starts/continues an incident.
-- **Probe error**: DNS, missing ping utility, local permissions or process failure.
+- **Up**: an ICMP echo reply was received. Its answer time is shown when available.
+- **No reply**: timeout or an ICMP destination error. It starts or continues an incident,
+  which the page calls a failure.
+- **Check failed**: DNS, missing ping utility, local permissions or process failure.
   This neither opens a server outage nor marks an existing one recovered.
-- **Overdue**: the next expected check is more than two minutes late. The previous
+- **Check overdue**: the next expected check is more than two minutes late. The previous
   result remains in history, without being presented as current health.
-- **Paused / Needs address / Awaiting check** are shown explicitly.
+- **Off**: the server's PDU outlet is off. This stands in place of the ping result.
+- **No address**, **Awaiting check**, **Paused** and **Not monitored** say why there is no
+  result.
 
 Every result persists in the existing database for 30 days. Closed incidents are
 kept for 90 days; open incidents are retained. A successful check closes an incident
-as recovered. The log shows the first and last failed checks and first successful
-check; the CSV also includes the previous successful check. The page shows the
-latest 200 incidents and 200 checks per target; CSV exports the latest 10,000
-incidents, with UTC ISO timestamps for comparison with other logs.
+as recovered. **Failures** shows the first and the last failed check, when and how each
+failure ended, how long it was and how many checks failed; the CSV also includes the
+previous successful check. The page lists the latest 200 failures of all servers, and the
+details of a server its latest 200 checks. The CSV has the latest 10,000 incidents, with
+UTC ISO timestamps for comparison with other logs.
 
 These are observations, not exact continuous downtime: an outage can start after
 the previous successful probe and end before the next one. Failures lasting a few
@@ -141,7 +165,7 @@ schedule. An ICMP failure alone does not prove a server crashed; network or fire
 changes can also prevent replies. Optional email notifications, including an
 additional one-minute probe mode, are described in [Email alerts](email-alerts.md).
 They are disabled until configured. Incidents and current states remain visible
-in the tab and CSV regardless of email configuration.
+on the page and in the CSV regardless of email configuration.
 
 ## Installation / update
 
@@ -183,7 +207,7 @@ installer verifies account-mode startup and sign-in with an isolated test admin
 before changing the running site. It then enables accounts using the existing
 site password for the first admin and checks version, inventory and monitoring
 through an authenticated session. The previous `.env` is restored on failure.
-The lab's deployment URL is http://ftlab.nvidia.com:8000/; open Dashboard after
+The lab's deployment URL is http://ftlab.nvidia.com:8000/; open it after the
 installation. See [user accounts](user-accounts.md) for roles and sign-in.
 
 If installation reports `The old backend has not stopped`, the graceful shutdown
@@ -266,6 +290,6 @@ shared-password mode. `deploy.sh` runs this command after the restart and passes
 three values from the repository `.env`; values already in the environment win.
 
 After deployment, use **Check all now**, verify a known server, and
-confirm there are no **Needs address**, **Probe error** or **Overdue** entries left
-unexplained. The implementation was tested locally; lab DNS/ICMP connectivity must
+confirm that every **No address**, **Check failed** and **Check overdue** has an
+explanation. The implementation was tested locally; lab DNS/ICMP connectivity must
 be verified from the real monitoring host.

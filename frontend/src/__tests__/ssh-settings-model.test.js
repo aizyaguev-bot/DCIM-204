@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import {
   accessOf, afterModeChange, blockersOf, changesOf, cleanEdits, filterLog, filterRows, hasEdits, headOf, hostKeyRows, installGroups, labNetworks,
   lastResults, leftOut, logRows, nameList, NO_EDITS, onPage, openSessions, partHref, partOf, partParams, PARTS, payloadOf, refusedLines, resultOf,
-  revokeGroups, savedSettings, serverRows, skippedText, sourceEffect, troublesOf, USER_RULE, viewOf, withEdit,
+  revokeGroups, savedSettings, serverRows, skippedText, sourceEffect, troublesOf, viewOf, withEdit,
 } from "../ssh/settingsModel.js";
+import { USER_RULE } from "../api/ssh.js";
 import { settingsLink } from "../ssh/terminalModel.js";
 
 const row = (key, approval = "auto", more = {}) => ({ key, name: key.toUpperCase(), host: `10.0.0.${key.replace(/\D/g, "") || 1}`, approval,
@@ -33,7 +34,9 @@ test("names and sentences: a short list says how many more, and the page does no
   assert.equal(nameList(["a", "b"]), "a and b");
   assert.equal(nameList(["a", "b", "c", "d"]), "a, b, c and d", "one more name is shorter than \"and 1 more\"");
   assert.equal(nameList(["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
-  assert.equal(onPage("An Admin can choose another key source in Admin → SSH."), "An Admin can choose another key source on this page.");
+  assert.equal(onPage("An Admin can choose another key source in the SSH settings."), "An Admin can choose another key source on this page.");
+  assert.equal(onPage("install the Lab Manager key once (SSH settings) or start it again"), "install the Lab Manager key once (on this page) or start it again");
+  assert.equal(onPage(null), "");
 });
 
 test("what a tick means: every server with the VM's ssh command or \"allow every server\", else only the ticked ones", () => {
@@ -73,7 +76,6 @@ test("a user name the server would refuse is said in plain words at its place, a
   const edits = withEdit(saved, withEdit(saved, NO_EDITS, st.servers, "opt1", { user: "Bad User" }), st.servers, "", { default_user: "9x" });
   const { ok, errors } = payloadOf(saved, edits, st.servers);
   assert.deepEqual([ok, errors], [false, { default_user: USER_RULE, opt1: USER_RULE }]);
-  assert.ok(!/POSIX/.test(USER_RULE));
 });
 
 test("one tick more: only the ticked servers, with the address the Admin saw", () => {
@@ -85,7 +87,7 @@ test("one tick more: only the ticked servers, with the address the Admin saw", (
   assert.equal(rowsOf(moved.saved, moved.st, edits).find(r => r.key === "opt2").moved, true);
   const again = payloadOf(moved.saved, edits, moved.st.servers);
   assert.equal(again.ok, false);
-  assert.match(again.errors["opt2:host"], /Approve the new host/);
+  assert.match(again.errors["opt2:host"], /Approve the new address/);
   const approved = withEdit(moved.saved, edits, moved.st.servers, "opt2", { host: "10.7.7.7" });
   assert.equal(payloadOf(moved.saved, approved, moved.st.servers).payload.allowed.opt2, "10.7.7.7");
 });
@@ -127,7 +129,7 @@ test("the meaning of a tick changed elsewhere: ticks are dropped and said, SSH u
 });
 
 test("the Allowed cell says why, and a tick that would change nothing cannot be made", () => {
-  const servers = [row("opt1", "outside"), row("opt2", "unresolved", { not_allowed_reason: "Fix it in Admin → SSH" }), row("opt3", "denied"), row("opt4", "denied", { host: "10.0.0.3" }), row("opt5", "none", { not_allowed_reason: "Invalid SSH host" })];
+  const servers = [row("opt1", "outside"), row("opt2", "unresolved", { not_allowed_reason: "Fix it in the SSH settings" }), row("opt3", "denied"), row("opt4", "denied", { host: "10.0.0.3" }), row("opt5", "none", { not_allowed_reason: "Invalid SSH host" }), row("opt6", "skipped"), row("opt7")];
   const { st, saved } = setup(servers, {}, { denied: ["opt3"] });
   const said = Object.fromEntries(rowsOf(saved, st).map(r => [r.key, [r.access.word, r.access.can, r.access.part, r.off]]));
   assert.deepEqual(said.opt1, ["Outside the lab networks", false, "networks", false]);
@@ -135,7 +137,10 @@ test("the Allowed cell says why, and a tick that would change nothing cannot be 
   assert.deepEqual(said.opt3, ["Turned off", true, "", true]);
   assert.deepEqual(said.opt4, ["Off, same address as OPT3", false, "", true]);
   assert.deepEqual(said.opt5, ["Address not valid", false, "networks", false]);
-  assert.equal(leftOut(rowsOf(saved, st)).find(r => r.key === "opt2").why, "Fix it on this page.");
+  // Allowed networks lists every server that is left out because of its address, whatever auto_allow says, with the reason.
+  const out = leftOut(rowsOf(saved, st));
+  assert.deepEqual(out.map(r => [r.key, r.word]), [["opt1", "Outside the lab networks"], ["opt2", "Address not found"], ["opt5", "Address not valid"], ["opt6", "No usable address"]]);
+  assert.equal(out[1].why, "Fix it on this page.");
   // Lab Manager's own pins count only when it checks the host keys itself.
   const changed = row("opt9", "auto", { host_key: { fingerprint: "SHA256:a", confirmed: true, offered_fingerprint: "SHA256:b" } });
   const vm = setup([changed], { key_source: "vm" }), system = setup([changed]);
@@ -241,7 +246,7 @@ test("the lab networks are the ones around the PDU and KVM addresses", () => {
 
 test("one block per command: servers share it, a server whose address must be checked does not", () => {
   const install = (server, more = {}) => ({ server, key: server.toLowerCase(), command: "add key", manual: "add key", authorized_keys: "line", source_ip: "192.0.2.50", copy_command: `ssh ${server}`, ...more });
-  const groups = installGroups([install("OPT10"), install("OPT2"), install("OPT3", { command: "add <VM IP>", manual: "other", source_ip: "<VM IP>", address_changed: true, reason: 'press "Check addresses again" in Admin -> SSH' }), { server: "bad" }]);
+  const groups = installGroups([install("OPT10"), install("OPT2"), install("OPT3", { command: "add <VM IP>", manual: "other", source_ip: "<VM IP>", address_changed: true, reason: 'press "Check addresses again" in the SSH settings' }), { server: "bad" }]);
   assert.deepEqual(groups.map(g => [g.servers.map(s => s.name).join(" "), g.moved, g.noAddress, g.other]), [["OPT2 OPT10", false, false, ""], ["OPT3", true, true, "other"]]);
   assert.equal(groups[1].reason, 'press "Check addresses again" on this page.');
   assert.equal(groups[0].servers[1].fromVm, "ssh OPT10");

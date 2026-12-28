@@ -7,8 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkRename, deletedEntry, existingServer, floorNotes, ownerChangedSince, ownerUndoPlan, partialOwnerText, perKeyText, renameFrom,
   renameResult, sameSwitch, scanTarget, switchText, switchValue, writeEveryKey } from "../server/serverIdentity.js";
-import { addUnit, daysSince, editUnit, findUnit, floorServer, historyRows, moveUnit, placeChoices, rackChoices, unitOwner, unitPlace, unitTypeText,
-  unitU } from "../units/unitModel.js";
+import { addUnit, daysSince, editUnit, findUnit, floorServer, moveUnit, rackChoices, unitOwner, unitPlace, unitTypeText, unitU } from "../units/unitModel.js";
 import { buildRecord } from "../server/serverRecord.js";
 import { ownerWriteKeys } from "../server/ownerKey.js";
 import { setStorageRacks } from "../components/racks/floors.js";
@@ -167,7 +166,7 @@ test("unit model: find, place, owner by the lab owner's rule (the server's on it
   assert.equal(unitTypeText("weird"), "Other");
 });
 
-test("unit model: edit, move (another rack clears the shelf position; Storage-Main), add, choices, history", () => {
+test("unit model: edit, move (another rack clears the shelf position; Storage-Main), add, the racks to choose from", () => {
   setStorageRacks(["Storage-Main"]);
   const edited = editUnit(rackItems, "u-tray53", { serial_number: "SN-1" });
   assert.equal(edited["Rack-05"][0].serial_number, "SN-1");
@@ -186,13 +185,8 @@ test("unit model: edit, move (another rack clears the shelf position; Storage-Ma
   assert.throws(() => addUnit(rackItems, " ", {}), /Choose a rack/);
   assert.deepEqual(rackChoices(data).slice(0, 2), ["Storage-Main", "Rack-05"]);
   assert.ok(rackChoices(data).includes("Rack-08") && rackChoices(data).includes("Rack-09"), "device racks and empty unit lists count");
-  assert.deepEqual(placeChoices("Rack-05").map(p => p.value), ["1", "2", "3", "4", "0"]);
-  assert.equal(placeChoices("Storage-Main").length, 17);
-  assert.equal(placeChoices("Storage-Main").at(-1).label, "Whole storage (no shelf)");
   assert.equal(daysSince("2026-01-01T00:00:00Z", Date.parse("2026-01-31T12:00:00Z")), 30);
   assert.equal(daysSince(null), null);
-  assert.deepEqual(historyRows({ tracking_history: [{ at: "t1", action: "scanned", to: "Rack-04 · floor 3" }, { at: "t2", action: "moved", from: "A", to: "B", note: "QA" }] }),
-    [{ at: "t2", text: "Moved from A to B · QA" }, { at: "t1", text: "Scanned to Rack-04 · floor 3" }]);
 });
 
 test("window files write owners per key only, and the unit window saves with If-Match", () => {

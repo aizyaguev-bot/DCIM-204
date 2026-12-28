@@ -70,7 +70,7 @@ function KeySource({ s, admin, go, choice, setChoice, onSave }) {
     <Said setting={setting} kind="key_source"/>
     {admin && selected === "vm" && vmKeys.length > 0 && <div className="ss-vm"><h3 className="k-h3">Keys of this VM account</h3>
       <ul>{vmKeys.map(key => <li key={key.name}><span className="k-mono">{key.name}</span>{key.type && <span className="k-mono k-dim">{key.type}</span>}
-        {key.usable === true ? <span className="k-ok">Used</span> : key.usable === false ? <span className="k-warn">Not used{key.reason ? `: ${key.reason}` : ""}</span> : <span className="k-dim">Found</span>}</li>)}</ul></div>}
+        {key.usable === true ? <span className="k-ok">Used</span> : key.usable === false ? <span className="k-warn">Not used{key.reason ? `: ${onPage(key.reason)}` : ""}</span> : <span className="k-dim">Found</span>}</li>)}</ul></div>}
     {admin && selected === "vm" && Array.isArray(config?.vm_keys) && vmKeys.every(key => key.usable === false)
       && <p className="k-warn">This VM account has no usable default SSH key (~/.ssh/id_ed25519, id_ecdsa or id_rsa without a passphrase), so only the Lab Manager key is offered.</p>}
   </div>;

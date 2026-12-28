@@ -7,10 +7,10 @@ import { useEffect, useRef } from "react";
 // the key there so the dialog underneath (and its window Escape listener) does not react as well.
 const stack = [];
 
-const FOCUSABLE = "button, input, textarea, select, [href], [tabindex]:not([tabindex='-1'])";
+const FOCUSABLE = "button, input, textarea, select, summary, [href], [tabindex]";
 export function focusableIn(panel) {
   if (!panel) return [];
-  return [...panel.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled && el.offsetParent !== null && !el.closest("[hidden]"));
+  return [...panel.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null && !el.closest("[hidden]"));
 }
 
 // Tab stays inside a dialog or window; the buttons of a message (what was just done, with its Undo: .lab-toasts), which

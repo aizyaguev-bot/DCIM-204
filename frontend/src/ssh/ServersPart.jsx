@@ -37,7 +37,7 @@ export default function ServersPart({ s, admin, accountMode, go, focus, phone, a
   const defaultUser = s.status && <div className="ss-default"><span>Default SSH user</span>
     <UserValue label="Default SSH user" value={s.view.default_user} shown={s.view.default_user || "none"} own changed={s.edits.default_user != null} placeholder="root" disabled={!admin || s.busy || !s.ready} side
       error={editing === "*" && !s.asked ? "" : s.errors.default_user} open={editing === "*"} onOpen={on => setEditing(on ? "*" : "")} onChange={value => s.edit("", { default_user: value })}/></div>;
-  const filtered = !!(q.trim() || only), empty = !s.status ? (s.error ? "" : "Reading the servers") : !rows.length ? "No known servers yet. Servers come from Ping Monitor and PDU/KVM labels."
+  const filtered = !!(q.trim() || only), empty = !s.status ? (s.error ? "" : "Reading the servers") : !rows.length ? "No known servers yet. They come from the Ping monitor and from the names on PDU outlets and KVM ports."
     : !list.length ? `No server matches${q.trim() ? ` “${q.trim()}”` : " this filter"}.` : "";
 
   return <section className="ss-part" aria-labelledby="ss-h-servers" data-part="servers">
@@ -114,7 +114,7 @@ export function ServerName({ row, act }) {
 function Address({ row, s, admin }) {
   const same = row.address.toLowerCase() === row.name.toLowerCase();
   return <><span className={cx("k-cut k-mono", same && "k-dim")} title={row.address}>{row.address || "No address"}</span>
-    {row.moved && <span className="ss-more k-warn">Now discovered as <span className="k-mono">{row.host}</span>.{admin && <> <button type="button" className="k-lk" disabled={s.busy || !s.ready} onClick={() => s.edit(row.key, { host: row.host })}>Approve this host</button></>}</span>}
+    {row.moved && <span className="ss-more k-warn">Now discovered as <span className="k-mono">{row.host}</span>.{admin && <> <button type="button" className="k-lk" disabled={s.busy || !s.ready} onClick={() => s.edit(row.key, { host: row.host })}>Approve this address</button></>}</span>}
     {s.asked && row.errors.host && <span className="ss-more k-bad" data-error="">{row.errors.host}</span>}</>;
 }
 // What the tick means for this server. Where a tick changes nothing (its address cannot be used) the words lead to why.

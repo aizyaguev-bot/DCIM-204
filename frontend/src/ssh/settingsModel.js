@@ -2,12 +2,12 @@
 // sentences; this file says what they mean for the page: whether SSH works, what is missing, the table of servers with
 // the changes that are not saved yet, the networks, the commands for the keys, and the log.
 import {
-  allowChange, APPROVAL_LABELS, buildConfigPayload, DISABLED_TEXT, endReasonLabel, eventLabel, formatBytes, formFromStatus, hasOptIn, hostKeyState,
+  ADDRESS_SKIP_STATES, allowChange, APPROVAL_LABELS, buildConfigPayload, DISABLED_TEXT, endReasonLabel, eventLabel, formatBytes, formFromStatus, hasOptIn, hostKeyState,
   INSECURE_TEXT, keySourceOf, NO_KEY_TEXT, NOT_INSTALLED_TEXT, sameHost, sessionKeyLabel, supportsAutoAllow, SYSTEM_SSH_UNAVAILABLE_TEXT,
   systemSshReason, systemSshUnavailable, toMillis, transportBlocked, VM_NO_KEY_TEXT, vmKeyRows,
 } from "../api/ssh.js";
 import { fullStamp, span, stamp } from "../monitor/time.js";
-import { plainWords, sentence } from "./terminalModel.js";
+import { sentence } from "./terminalModel.js";
 
 const text = value => (value == null ? "" : String(value)).trim();
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -19,8 +19,8 @@ export function nameList(names, most = 3) {
   if (list.length > most + 1) return `${list.slice(0, most).join(", ")} and ${list.length - most} more`;
   return list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
 }
-// The server's and api/ssh.js' sentences send people to "Admin → SSH", which is this page.
-export const onPage = value => plainWords(value).replace(/\bin the SSH settings\b/g, "on this page");
+// Everywhere else these sentences send people to the SSH settings, which is this page.
+export const onPage = value => text(value).replace(/\bin the SSH settings\b/g, "on this page").replace("(SSH settings)", "(on this page)");
 
 // ── the parts of the page and their addresses (?tab=admin&section=ssh[&show=][&focus=<server>]) ──
 export const PARTS = [
@@ -115,12 +115,10 @@ const hasMoved = (entry, server) => !!(entry.allowed && entry.approved_host && s
 // { ok, errors, payload } for PUT /api/ssh/config. servers: all of them, so that a server removed from the lab keeps its
 // settings; shown: the ones on the page. Nobody could approve the moved address of a removed server here, and its old
 // approval opens nothing, so it is left out instead of stopping every save.
-export const USER_RULE = "Use small letters, digits, _ or -, starting with a letter, at most 32 characters.";
 export function payloadOf(saved, edits, servers, shown = servers) {
   const view = viewOf(saved, edits, servers), here = new Set(shown.map(s => s.key));
   for (const server of servers) if (server?.key && !here.has(server.key) && hasMoved(view.servers[server.key], server)) view.servers[server.key] = { ...view.servers[server.key], allowed: false, explicit: false };
-  const answer = buildConfigPayload(view, servers, { optIn: saved.optIn, autoAllow: saved.autoSupported ? saved.auto : undefined });
-  return { ...answer, errors: Object.fromEntries(Object.entries(answer.errors).map(([key, said]) => [key, /POSIX/.test(said) ? USER_RULE : said])) };
+  return buildConfigPayload(view, servers, { optIn: saved.optIn, autoAllow: saved.autoSupported ? saved.auto : undefined });
 }
 export function changesOf(saved, edits, servers) {
   const out = edits.default_user != null ? [`default user ${text(edits.default_user) || "empty"}`] : [];
@@ -141,7 +139,7 @@ const isSession = row => ["terminal", "connect_failed"].includes(row?.event || "
 export function resultOf(row) {
   const reason = text(row?.end_reason), silent = !(row?.bytes_out > 0);
   if (toMillis(row?.ended_at) == null && row?.event !== "connect_failed") return { state: "open", word: "Open now" };
-  if (row.event === "connect_failed" || FAILED.has(reason) || (silent && FAILED_IF_SILENT.has(reason))) return { state: "failed", word: endReasonLabel(reason) === "—" ? "Could not connect" : endReasonLabel(reason) };
+  if (row.event === "connect_failed" || FAILED.has(reason) || (silent && FAILED_IF_SILENT.has(reason))) return { state: "failed", word: endReasonLabel(reason) || eventLabel("connect_failed") };
   if (silent && STOPPED_IF_SILENT.has(reason)) return { state: "none", word: "Closed while connecting" };
   return reason === "service_interrupted" ? { state: "none", word: "Lab Manager restarted" } : { state: "worked", word: "Worked" };
 }
@@ -172,7 +170,7 @@ export function accessOf(server, entry, base, saved, servers = []) {
     ? say("Allowed", "ok", { why: approval === "explicit" && saved.auto ? "Allowed by itself: it stays allowed when “Allow every server with an address” is turned off" : "" })
     : say("Host key changed", "bad", { part: "host-keys", why: `The host key of ${name} changed. An Admin must check and accept the new key.` });
   if (approval === "denied") return say(APPROVAL_LABELS.denied, "", { off: true });
-  if (["outside", "unresolved", "skipped"].includes(approval)) return say(APPROVAL_LABELS[approval], "warn", { part: "networks", can: false });
+  if (ADDRESS_SKIP_STATES.includes(approval)) return say(APPROVAL_LABELS[approval], "warn", { part: "networks", can: false });
   if (approval === "address_changed") return say(saved.auto ? APPROVAL_LABELS.address_changed : "Address changed", "warn");
   return saved.auto ? say("Address not valid", "warn", { part: "networks", can: false }) : say(APPROVAL_LABELS.none, "", { off: true });
 }
@@ -300,11 +298,11 @@ export function logRows(sessions, { names = new Map(), now, timeZone } = {}) {
     const start = toMillis(row.started_at), end = toMillis(row.ended_at), session = isSession(row), key = text(row.server_key || row.server);
     const reason = text(row.end_reason), running = session && end == null && row.event !== "connect_failed";
     return {
-      id: row.id ?? i, started: stamp(start, { now, timeZone }), full: fullStamp(start, { timeZone }), session, event: row.event === "connect_failed" ? "Could not connect" : eventLabel(row.event),
+      id: row.id ?? i, started: stamp(start, { now, timeZone }), full: fullStamp(start, { timeZone }), session, event: eventLabel(row.event),
       user: text(row.user), person: text(row.user_name), server: names.get(key) || key, key, host: text(row.host),
-      signedIn: session ? sessionKeyLabel(row).split(" · ").join(", ").replace("—", "") : "", running, duration: session && !running && start != null && end != null ? span(Math.max(0, (end - start) / 1000)) : "",
-      ended: running || reason === "admin_action" || !reason ? "" : endReasonLabel(reason), failed: session && !running && resultOf(row).state === "failed",
-      sent: session ? formatBytes(row.bytes_in).replace("—", "") : "", received: session ? formatBytes(row.bytes_out).replace("—", "") : "",
+      signedIn: session ? sessionKeyLabel(row) : "", running, duration: session && !running && start != null && end != null ? span(Math.max(0, (end - start) / 1000)) : "",
+      ended: running ? "" : endReasonLabel(reason), failed: session && !running && resultOf(row).state === "failed",
+      sent: session ? formatBytes(row.bytes_in) : "", received: session ? formatBytes(row.bytes_out) : "",
     };
   });
 }

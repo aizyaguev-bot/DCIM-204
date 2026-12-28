@@ -2,7 +2,7 @@
 // it, and the earlier jobs. The table is the big thing; the next step is always in the column at the right.
 import { rebootMethods } from "../api/pxe.js";
 import { Btn, cx, Mark, Name } from "../ui/kit.jsx";
-import { METHOD_WORDS, kvmKey, outletText, portText } from "./installModel.js";
+import { kvmKey, outletText, portText } from "./installModel.js";
 
 const COLUMNS = [["name", "Computer"], ["place", "Place"], ["owner", "Owner"], ["address", "Address"], ["seen", "Last seen"], ["console", "Console port"], ["outlet", "Outlet"], ["state", "State"]];
 const Dash = () => <span className="k-dim">–</span>;
@@ -28,7 +28,7 @@ export function ComputerTable({ rows, total, loading, error, note, chosen, onPic
           ? <button type="button" className="k-lk" data-own="" title={`Job ${row.state.jobId}`} onClick={() => onOpenJob(row.state.jobId)}><span className={row.state.tone === "warn" ? "k-warn" : "k-ok"}>{row.state.word}</span></button>
           : <span className={row.state.tone === "warn" ? "k-warn" : "k-dim"}>{row.state.word}</span>}</td>
       </tr>)}</tbody>
-    </table> : !error && <p className="k-empty pi-none" role="status">{loading ? "Loading computers…" : total ? "No computers match the search." : "No computers are mapped to a KVM port."}</p>}
+    </table> : !error && <p className="k-empty pi-none" role="status">{loading ? "Reading the computers" : total ? "No computers match the search." : "No computers are mapped to a KVM port."}</p>}
   </section>;
 }
 
@@ -67,7 +67,7 @@ export function StartPanel({ row, hidden, running, kvm, kvmChoice, method, refus
       <fieldset className="pi-part pi-methods"><legend className="k-h3">Reboot method</legend>
         {rebootMethods(config).map(m => { const off = m.id === "pdu_cycle" && !(computer.pdu || []).length; return <label key={m.id} data-off={off ? "" : undefined}>
           <input type="radio" name="pxe-method" value={m.id} checked={method === m.id} disabled={off} onChange={() => onMethod(m.id)}/>
-          <span>{METHOD_WORDS[m.id] || m.label}{HELP[m.id] && <small>{HELP[m.id](computer)}</small>}</span></label>; })}
+          <span>{m.label}{HELP[m.id] && <small>{HELP[m.id](computer)}</small>}</span></label>; })}
       </fieldset>
       {method === "pdu_cycle" && (computer.pdu || []).length > 0 && <p role="alert" className="k-note" data-tone="bad">PDU power cycle cuts power to {computer.pdu.map(outletText).join(", ")} and turns it back on. The computer is not shut down cleanly: unsaved work and open sessions are lost.</p>}
     </>}
@@ -89,6 +89,6 @@ export function JobTable({ jobs, loading, error, onOpen }) {
         <th scope="row"><button type="button" className="pi-open" title={`Job ${j.id}`} onClick={e => { e.stopPropagation(); onOpen(j.id); }}><Name as="b">{j.name}</Name></button></th>
         <td className={j.tone === "bad" ? "k-bad" : j.tone === "warn" ? "k-warn" : undefined} title={j.why || undefined}>{j.word}</td><td className="k-num">{j.at}</td><td dir="auto" className="k-cut" title={j.by || undefined}>{j.by}</td>
       </tr>)}</tbody>
-    </table></div> : !error && <p className="k-dim" role="status">{loading ? "Loading jobs…" : "No jobs yet."}</p>}
+    </table></div> : !error && <p className="k-dim" role="status">{loading ? "Reading the jobs" : "No jobs yet."}</p>}
   </section>;
 }

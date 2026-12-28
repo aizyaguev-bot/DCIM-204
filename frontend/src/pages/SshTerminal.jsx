@@ -11,7 +11,7 @@ import {
   sshStatusStore, shouldAutoConnect, copyText, KEY_SOURCE_TEXT, keySourceOf,
 } from "../api/ssh";
 import KeyInstallPanel from "../ssh/KeyInstallPanel.jsx";
-import { DEFAULT_SIZE, LOG_TEXT, PHONE_KEYS, PHONE_SIZE, TEXT_SIZES, closedText, copiedWords, headline, keyData, labKey, newSessionMark, nextSize, pasteKeys, placeOf, plainWords, screenText, sentence, settingsLink, stateWord } from "../ssh/terminalModel.js";
+import { DEFAULT_SIZE, LOG_TEXT, PHONE_KEYS, PHONE_SIZE, TEXT_SIZES, closedText, copiedWords, headline, keyData, labKey, newSessionMark, nextSize, pasteKeys, placeOf, screenText, sentence, settingsLink, stateWord } from "../ssh/terminalModel.js";
 import { Btn, Icon, IconBtn, Page } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { windowSearch } from "../window/windowUrl.js";
@@ -288,11 +288,11 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
   // After a changed host key Reconnect is not the advice (the text says when it is safe), so it is not the green button.
   const primary = live
     ? <Btn ref={primaryRef} onClick={() => disconnect(true)}>{busy ? "Cancel" : "Disconnect"}</Btn>
-    : <Btn ref={primaryRef} kind={/host-key|4409/.test(conn.closed?.kind || "") ? "" : "go"} onClick={start} disabled={!canStart} title={blockedReason ? plainWords(blockedReason) : undefined}>{conn.phase === "idle" ? "Connect" : "Reconnect"}</Btn>;
+    : <Btn ref={primaryRef} kind={conn.closed?.kind === "host-key-changed" ? "" : "go"} onClick={start} disabled={!canStart} title={blockedReason || undefined}>{conn.phase === "idle" ? "Connect" : "Reconnect"}</Btn>;
 
   // What happened and the next step stand together: in the middle while the terminal is empty, else under the line.
   const place = placeOf(conn.phase, printed);
-  const blocked = !live && blockedReason ? plainWords(blockedReason) : "";
+  const blocked = live ? "" : blockedReason;
   const reason = closed ? closedText(closed, printed) : blocked;
   const words = reason ? headline(reason, closed ? `The SSH session to ${name} did not open` : `SSH to ${name} is not available`)
     : statusError ? { title: "The SSH status could not load", rest: `${sentence(statusError)} Press Connect to try anyway.` }
@@ -331,7 +331,7 @@ function TerminalSession({ serverKey, onExit, canAdmin, accountMode }) {
       <Btn className="st-close" onClick={close} title="Ends the session and closes this tab">Close</Btn>
     </header>
     {conn.notice && noticeRead !== conn.notice && <div role="status" className="st-note" data-tone="warn">
-      <p>{plainWords(conn.notice)}</p>
+      <p>{conn.notice}</p>
       {canAdmin && <Btn size="sm" href={settingsLink({ kind: "host-key-changed", serverKey })} target="_blank" rel="noopener noreferrer">Compare the key</Btn>}
       <IconBtn kind="quiet" size="sm" icon="close" label="Hide this note" onClick={() => { setNoticeRead(conn.notice); termRef.current?.focus(); }}/>
     </div>}

@@ -1,15 +1,10 @@
 // The SSH terminal page's words and small rules (pure: no React, no DOM, no network). The connection itself, the close
 // reasons and the messages are api/ssh.js.
-import { serverKey } from "../api/ssh.js";
+import { ADDRESS_SKIP_STATES, serverKey } from "../api/ssh.js";
 
 const text = value => (value == null ? "" : String(value)).trim();
-
-// api/ssh.js and the server's own sentences name the settings by their old menu path (the page is called SSH settings) and
-// join two sentences with a dash.
-export const plainWords = value => text(value).replace(/\(Admin\s*(?:→|->)\s*SSH\)/g, "(SSH settings)").replace(/Admin\s*(?:→|->)\s*SSH(?:\s*(?:→|->)\s*Keys)?/g, "the SSH settings")
-  .replace(/ [-–—] (an Admin|install the)\b/g, (_, next) => `. ${next[0].toUpperCase()}${next.slice(1)}`);
 // Text of a server or a browser as a sentence, so that more can follow it.
-export const sentence = value => { const said = plainWords(value); return !said || /[.!?]$/.test(said) ? said : `${said}.`; };
+export const sentence = value => { const said = text(value); return !said || /[.!?]$/.test(said) ? said : `${said}.`; };
 
 export const STATE_WORDS = { idle: "Not connected", opening: "Connecting", authorizing: "Connecting", connecting: "Opening the SSH session", connected: "Connected", closed: "Disconnected" };
 export const stateWord = phase => STATE_WORDS[phase] || text(phase);
@@ -25,13 +20,13 @@ export function placeOf(phase, printed) {
 
 // A close reason or a refusal as a heading and what to do: its first sentence when that is short, else a fixed heading.
 export function headline(value, fallback) {
-  const all = plainWords(value), end = all.indexOf(". ");
+  const all = text(value), end = all.indexOf(". ");
   if (end > 0 && end <= 90) return { title: all.slice(0, end), rest: all.slice(end + 2) };
   return all.length <= 90 ? { title: all.replace(/\.$/, ""), rest: "" } : { title: fallback, rest: all };
 }
 
 // What to say about a session that ended. The person's own Disconnect and Cancel need no reason.
-export const closedText = (closed, printed) => (closed?.kind === "local" ? (printed ? "You ended this session." : "The connection was cancelled.") : plainWords(closed?.text));
+export const closedText = (closed, printed) => (closed?.kind === "local" ? (printed ? "You ended this session." : "The connection was cancelled.") : text(closed?.text));
 
 // Between two sessions on one terminal: leave a full screen program (only then: outside one, that code puts the cursor at
 // the top, over the old text), forget its modes, go on below. Fixed text only, never server data.
@@ -77,11 +72,11 @@ export function keyData(id, app = false) {
 }
 
 // The part of the SSH settings where this can be put right, for an Admin: "" when nothing there helps.
-const PART = { "host-key-changed": "host-keys", "code-4409": "host-keys", "no-key": "keys", "system-unavailable": "keys", "outside-networks": "networks" };
-const BY_ADDRESS = ["skipped", "outside", "unresolved"], BY_ADMIN = ["denied", "none", "address_changed"];
+const PART = { "host-key-changed": "host-keys", "no-key": "keys", "system-unavailable": "keys", "outside-networks": "networks" };
+const BY_ADMIN = ["denied", "none", "address_changed"];
 export function settingsLink({ kind = "", approval = "", text: said = "", serverKey: key = "" } = {}) {
-  if (!PART[kind] && ![...BY_ADDRESS, ...BY_ADMIN].includes(approval) && !["not-allowed", "denied"].includes(kind) && !/SSH settings|turned off in the Lab Manager settings|not installed|SSH_ALLOW_INSECURE/.test(plainWords(said))) return "";
-  const part = PART[kind] || (BY_ADDRESS.includes(approval) ? "networks" : kind || BY_ADMIN.includes(approval) ? "" : /key source|SSH key|ssh command/i.test(said) ? "keys" : /host key/i.test(said) ? "host-keys" : "");
+  if (!PART[kind] && ![...ADDRESS_SKIP_STATES, ...BY_ADMIN].includes(approval) && !["not-allowed", "denied"].includes(kind) && !/SSH settings|turned off in the Lab Manager settings|not installed|SSH_ALLOW_INSECURE/.test(said)) return "";
+  const part = PART[kind] || (ADDRESS_SKIP_STATES.includes(approval) ? "networks" : kind || BY_ADMIN.includes(approval) ? "" : /key source|SSH key|ssh command/i.test(said) ? "keys" : /host key/i.test(said) ? "host-keys" : "");
   const params = new URLSearchParams({ tab: "admin", section: "ssh" });
   if (part) params.set("show", part);
   if (key && part !== "keys") params.set("focus", key);

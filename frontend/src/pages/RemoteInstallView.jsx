@@ -7,9 +7,8 @@ import PxeConfirmDialog from "../components/PxeConfirmDialog";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useAccounts } from "../accounts";
 import { isRemovedServer } from "../api/removedServers.js";
-import { asList, canFlags, errorText, isSimulated, isTerminal, jobActionChange, rebootMethods, shortId, stateLabel, takeoverConsole } from "../api/pxe";
-import { pxeApi } from "../install/installApi.js";
-import { METHOD_WORDS, computerRows, filterRows, installAddress, installSearch, jobRows, kvmKey, kvmOf, portText, profileOf, restartText, startRefusal, takeoverWord, whenText } from "../install/installModel.js";
+import { asList, canFlags, errorText, isSimulated, isTerminal, jobActionChange, pxeApi, REBOOT_METHOD_LABELS, rebootMethods, shortId, stateLabel, takeoverConsole } from "../api/pxe";
+import { computerRows, filterRows, installAddress, installSearch, jobRows, kvmKey, kvmOf, portText, profileOf, restartText, startRefusal, takeoverWord, whenText } from "../install/installModel.js";
 import { ComputerTable, JobTable, RunningJob, StartPanel } from "../install/InstallList.jsx";
 import JobView from "../install/JobView.jsx";
 import { buildMap } from "../map/mapModel.js";
@@ -454,22 +453,22 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
         onAgain={closeJob} onLab={key => lab.goTo("lab", { target: { kind: "server", id: key } })}/>
     </Page>}
 
-    {dialog?.kind === "start" && <PxeConfirmDialog title="Reboot and open boot menu" confirmLabel="Reboot" busyLabel="Starting…" requireReason
+    {dialog?.kind === "start" && <PxeConfirmDialog title="Reboot and open boot menu" confirmLabel="Reboot" busyLabel="Starting" requireReason
       danger={dialog.method === "pdu_cycle"} passwordMode={passwordMode} onSubmit={submitStart} onClose={closeDialog}>
       <p><strong dir="auto">{dialog.computer.name}</strong><br/>{[dialog.facts, dialog.kvmLabel].filter(Boolean).join(", ")}</p>
       {dialog.resumed && <p title={`Job ${dialog.jobId}`}>Starts the existing job #{shortId(dialog.jobId)}{dialog.createdBy ? `, created by ${dialog.createdBy}` : ""}.</p>}
-      <p>Reboot method: <strong>{METHOD_WORDS[dialog.method] || dialog.method}</strong></p>
+      <p>Reboot method: <strong>{REBOOT_METHOD_LABELS[dialog.method] || dialog.method}</strong></p>
       {dialog.method === "pdu_cycle" && <p className="k-bad">Power to the computer's PDU outlets will be cut and restored. The computer is not shut down cleanly.</p>}
       <p>Nothing is installed at this step. You will choose the boot entry and confirm the install separately.</p>
       <p dir="rtl" lang="he">הפעולה מאתחלת את המחשב ופותחת את תפריט האתחול. נדרשת סיסמה לאישור.</p>
     </PxeConfirmDialog>}
-    {dialog?.kind === "install" && current && <PxeConfirmDialog title="Start install" confirmLabel="Start install" busyLabel="Starting install…" danger
+    {dialog?.kind === "install" && current && <PxeConfirmDialog title="Start install" confirmLabel="Start install" busyLabel="Starting the install" danger
       passwordMode={passwordMode} onSubmit={submitInstall} onClose={closeDialog}>
       <p><strong dir="auto">{current.computer_name}</strong><br/>{kvmOf(current, kvmNames)}, <span dir="auto">{profileOf(current)}</span></p>
       <p className="k-bad">The installer may erase the disk and overwrite the operating system and all data on this computer, depending on the profile. This cannot be undone or cancelled once sent.</p>
       <p dir="rtl" lang="he">ההתקנה עלולה לדרוס את מערכת ההפעלה והמידע במחשב. נדרשת סיסמה לאישור.</p>
     </PxeConfirmDialog>}
-    {dialog?.kind === "complete" && current && <PxeConfirmDialog title="Mark as completed" confirmLabel="Mark as completed" busyLabel="Saving…"
+    {dialog?.kind === "complete" && current && <PxeConfirmDialog title="Mark as completed" confirmLabel="Mark as completed" busyLabel="Saving"
       passwordMode={passwordMode} onSubmit={submitComplete} onClose={closeDialog}>
       <p><strong dir="auto">{current.computer_name}</strong></p>
       <p>Confirm only after you have checked that the install finished successfully on this computer.</p>

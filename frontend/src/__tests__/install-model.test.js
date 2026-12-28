@@ -4,9 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { STATE_LABELS, blockedNotice, jobActionChange, stateLabel } from "../api/pxe.js";
-import { STEPS, computerRows, computerState, eventRows, filterRows, heldText, inEnglish, installAddress, installSearch, isRunning, jobRows, lastSeen,
-  lengthText, nowOf, profileOf, screenAt, startRefusal, stateWord, stepAt, stepsOf, stopOf, takeoverWord, whenText } from "../install/installModel.js";
+import { STATE_LABELS, jobActionChange, stateWord } from "../api/pxe.js";
+import { STEPS, computerRows, computerState, eventRows, filterRows, heldText, installAddress, installSearch, isRunning, jobRows, lastSeen,
+  lengthText, nowOf, profileOf, screenAt, startRefusal, stepAt, stepsOf, stopOf, takeoverWord, whenText } from "../install/installModel.js";
 
 const HEBREW = /[\u0590-\u05ff]/;
 const STATES = Object.keys(STATE_LABELS);
@@ -41,12 +41,11 @@ test("every state of the server has an English word, one block of text and, but 
   assert.equal(stateWord("something_new"), "something_new", "a state this page does not know is shown as it is");
 });
 
-test("a job read from the server says its state in English everywhere, also in the refusals of api/pxe.js", () => {
-  assert.equal(stateLabel(inEnglish(JOB)), "ready to install");
-  const refusal = jobActionChange(inEnglish(JOB), inEnglish({ ...JOB, state: "manual_takeover", can: {} }), "cancel");
+test("a refusal about a job read from the server is in English, whatever label the server sends", () => {
+  assert.match(JOB.state_label, HEBREW);
+  const refusal = jobActionChange(JOB, { ...JOB, state: "manual_takeover", can: {} }, "cancel");
   assert.match(refusal, /^The job for Opt94 is taken over by hand now; this is no longer possible\. Nothing was sent/);
   assert.doesNotMatch(refusal, HEBREW);
-  assert.equal(inEnglish(null), null);
 });
 
 test("a manual restart asks the person to act; the automatic states say that nothing is needed", () => {
@@ -83,6 +82,8 @@ test("a job that ended early shows where: the failed step, or the state it was c
   const cancelled = { ...JOB, state: "cancelled", events: [{ at: at(9, 8), from_state: "waiting_for_choice", to_state: "cancelled", action: "cancel" }, ...EVENTS.slice(4)] };
   assert.deepEqual(stepsOf(cancelled).map(s => s.status).slice(0, 4), ["done", "done", "left", "next"]);
   assert.equal(stepAt({ state: "cancelled", events: [{ from_state: "draft", to_state: "cancelled" }] }), -1, "a cancelled draft reached no step");
+  assert.equal(stepAt({ state: "failed", failed_step: "install_started" }), 8);
+  assert.equal(nowOf({ state: "failed", failed_step: "bogus" }).text, "The job failed. Nothing was installed.", "a step nobody knows is not named");
 });
 
 test("every stop code of the server has a plain sentence and an advice; the server's own code and sentence stay", () => {
@@ -101,16 +102,16 @@ test("every stop code of the server has a plain sentence and an advice; the serv
   assert.match(stopOf({ error_code: "reboot_timeout", reboot_method: "manual" }).todo, /restart the computer within a few minutes/);
 });
 
-test("the warning after an install may have started says the same as before: sent or not, held or released", () => {
-  assert.equal(heldText({ install_may_have_started: false }), "");
+test("the warning after an install may have started tells a sent command from a menu that booted by itself, and a held computer from a released one", () => {
+  assert.equal(heldText({ install_may_have_started: false, install_sent_at: null, needs_acknowledge: false }), "");
   assert.equal(heldText(null), "");
-  const cases = [[{ install_sent_at: 5, needs_acknowledge: true }, /may already have been sent/, /needs Admin acknowledgement/],
-    [{ install_sent_at: null, needs_acknowledge: true }, /No install command was sent, but the GRUB menu may have booted an entry on its own/, /needs Admin acknowledgement/],
-    [{ install_sent_at: 5, needs_acknowledge: false }, /may already have been sent/, /An Admin acknowledged this job.*released for new installs/]];
-  for (const [job, first, last] of cases) {
-    const full = { ...job, install_may_have_started: true };
-    for (const say of [heldText(full), blockedNotice(full)]) { assert.match(say, first); assert.match(say, last); assert.match(say, /console/); }
-  }
+  const sent = "The install command may already have been sent.", grub = "No install command was sent, but the GRUB menu may have booted an entry on its own.";
+  const held = "A new job for this computer needs Admin acknowledgement.", released = "An Admin acknowledged this job: the computer is released for new installs.";
+  const cases = [[{ install_sent_at: 5, needs_acknowledge: true }, sent, held], [{ install_sent_at: 5, needs_acknowledge: false }, sent, released],
+    [{ install_sent_at: null, needs_acknowledge: true }, grub, held], [{ install_sent_at: null, needs_acknowledge: false }, grub, released],
+    // An older server that does not say whether the computer is held: the careful words.
+    [{ install_sent_at: 0 }, sent, held], [{}, grub, held]];
+  for (const [job, first, last] of cases) assert.equal(heldText({ ...job, install_may_have_started: true }), `${first} Do not start again before you looked at the console. ${last}`);
 });
 
 test("the events are newest first, in words, and Lab Manager is named instead of the runner", () => {

@@ -1,7 +1,7 @@
 // Remote install (?tab=pxe): what the page says about the computers and the jobs, and the rules behind it. Pure (no React,
-// no DOM). The server's own state labels are Hebrew and the page speaks English, so every state, step, stop and event has
-// its words here. "Computer" is the word of the server's messages and of the confirmations; the page keeps to it.
-import { blockerText, isSimulated, isTerminal, normalizeOptions, shortId, toMillis } from "../api/pxe.js";
+// no DOM). Every step, stop and event has its words here, every state in api/pxe.js. "Computer" is the word of the
+// server's messages and of the confirmations; the page keeps to it.
+import { blockerText, isSimulated, isTerminal, normalizeOptions, shortId, stateWord, toMillis } from "../api/pxe.js";
 import { placeText } from "../map/tableModel.js";
 
 const asArray = value => (Array.isArray(value) ? value : []);
@@ -48,19 +48,6 @@ export const STEPS = [
 const ORDER = STEPS.map(step => step.state);
 export const stepName = state => STEPS.find(step => step.state === state)?.name || "";
 
-// A state in a word or two, for a table row and for the questions about a job.
-const WORDS = {
-  draft: "Not started", rebooting: "Restarting", waiting_for_menu: "Opening the boot menu", waiting_for_choice: "Waiting for the boot entry",
-  waiting_for_grub: "Starting from the network", waiting_for_grub_choice: "Waiting for the install profile", updating_urls: "Changing the addresses",
-  ready_to_install: "Ready to install", installing: "Starting the installer", install_started: "Installing",
-  completed: "Completed", failed: "Failed", cancelled: "Cancelled", manual_takeover: "Taken over by hand",
-};
-export const stateWord = state => WORDS[state] || text(state);
-const lower = word => word.charAt(0).toLowerCase() + word.slice(1);
-// The same job with an English label inside a sentence, so that every text built from it (api/pxe.js) is English too.
-export const inEnglish = job => (job && typeof job === "object" && job.state ? { ...job, state_label: lower(stateWord(job.state)) } : job);
-
-export const METHOD_WORDS = { kvm_cad: "Ctrl+Alt+Del via KVM", manual: "Manual, I restart the computer myself", pdu_cycle: "PDU power cycle, cuts power" };
 const METHOD_DONE = { kvm_cad: "Ctrl+Alt+Del via KVM", manual: "By hand", pdu_cycle: "PDU power cycle" };
 export const methodDone = method => METHOD_DONE[method] || text(method);
 const RESTARTS = { kvm_cad: "restart with Ctrl+Alt+Del", manual: "restart by hand", pdu_cycle: "restart by a PDU power cycle" };
@@ -127,7 +114,7 @@ export function nowOf(job, { expired = false, simulated = false } = {}) {
       : "Automation stopped. Continue manually in the KVM console." };
     case "failed": { const n = stepAt(job), nothing = job.install_may_have_started ? "" : " Nothing was installed.";
       return { title: stopOf(job).what.replace(/\.$/, ""), text: `${STEPS[n] ? `The job failed at step ${n + 1} of ${STEPS.length}, "${STEPS[n].name}".` : "The job failed."}${nothing}`, tone: "bad" }; }
-    default: return { title: stateWord(job?.state) || "Loading job", text: "", tone: null };
+    default: return { title: stateWord(job?.state) || "Reading the job", text: "", tone: null };
   }
 }
 

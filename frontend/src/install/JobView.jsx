@@ -15,7 +15,7 @@ function Choices({ job, kind, busy, onChoose }) {
   useEffect(() => { since.current = performance.now(); setSent(null); }, [job.id, shown, kind]);
   if (!options.length) return <p className="k-warn">No options were read from the screen yet. Refresh the screenshot or wait.</p>;
   return <ul className="pi-choices" aria-label="Options on screen">{options.map(o => {
-    const notes = [sent === o.id && busy && "Sending…", o.recommended && "Recommended", !o.selectable && (kind === "boot" ? "Not a network boot entry" : "Not an install entry"), o.highlighted && "Highlighted on screen"].filter(Boolean)
+    const notes = [sent === o.id && busy && "Sending", o.recommended && "Recommended", !o.selectable && (kind === "boot" ? "Not a network boot entry" : "Not an install entry"), o.highlighted && "Highlighted on screen"].filter(Boolean)
       .map((note, i) => (i ? note.charAt(0).toLowerCase() + note.slice(1) : note));
     return <li key={String(o.id)}><button type="button" data-main={o.recommended ? "" : undefined} disabled={busy || !o.selectable}
       onClick={() => { if (performance.now() - since.current < ARM_MS) return; setSent(o.id); onChoose(kind, o.id); }}><b dir="auto" className="k-mono">{o.label}</b>{notes.length > 0 && <small>{notes.join(", ")}</small>}</button></li>;
@@ -33,7 +33,7 @@ function Summary({ job, busy, sent, kvmNames, onInstall }) {
     {warnings.length > 0 && <div role="alert" className="k-note" data-tone="warn"><ul className="pi-warnings">{warnings.map((w, i) => <li key={i} dir="auto">{words(w)}</li>)}</ul></div>}
     <p>Starting the install boots the installer with this command line. Depending on the selected profile, it may <b className="k-bad">erase the disk and overwrite the operating system and all data</b> on this computer.</p>
     {!hash && <p role="alert" className="k-warn">The server did not provide the rewrite fingerprint. Refresh the job before starting.</p>}
-    {sent && <p role="status">The install command was sent. Waiting for the job to update…</p>}
+    {sent && <p role="status">The install command was sent. Waiting for the job to update.</p>}
     <div className="pi-go"><Btn kind="go" disabled={busy || sent || !hash} onClick={onInstall}>Start install</Btn></div>
   </>;
 }
@@ -72,7 +72,7 @@ function Events({ events }) {
 }
 
 export default function JobView({ job, error, now, busy, actionError, notice, consoleTarget, installSent, kvmNames, canAdmin, onChoose, onInstall, onRefreshShot, onOpenConsole, onComplete, onAcknowledge, onTakeover, onStart, onAgain, onLab }) {
-  if (!job) return error ? <p role="alert" dir="auto" className="k-note" data-tone="bad">{error}</p> : <p role="status">Loading job…</p>;
+  if (!job) return error ? <p role="alert" dir="auto" className="k-note" data-tone="bad">{error}</p> : <p role="status">Reading the job</p>;
   const can = canFlags(job), kind = choiceKind(job.state), simulated = isSimulated(job), ended = isTerminal(job.state);
   const countdown = ended ? null : formatCountdown(job.deadline_at, now), expired = isExpired(job.deadline_at, now);
   const target = simulated ? null : consoleTarget || (job.state === "manual_takeover" ? takeoverConsole(job).open || null : null);

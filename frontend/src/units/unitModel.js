@@ -3,7 +3,7 @@
 // (__tests__/server-identity.test.js); units/UnitWindow.jsx, UnitForm.jsx, AddUnitDialog.jsx and the server window's
 // Units section use it.
 import { MAIN_STORAGE } from "../api/inventory.js";
-import { floorsFor, placeWord, rackHasFloors, validFloor } from "../components/racks/floors.js";
+import { placeWord, rackHasFloors, validFloor } from "../components/racks/floors.js";
 import { itemOwnerKey } from "../unitOwner.js";
 import { drawnOf } from "../server/serverRecord.js";
 import { ownerOf } from "../server/ownerKey.js";
@@ -92,16 +92,6 @@ export function rackChoices({ locations, rackItems, devices } = {}) {
   return [MAIN_STORAGE, ...rest];
 }
 
-// The places of a rack a unit can go to: [{ value, label }] — its floors (or a storage rack's shelves), then the rack
-// level (a storage rack: the whole storage, no shelf), value "0".
-export function placeChoices(rack) {
-  const word = placeWord(rack);
-  const out = [];
-  for (let u = 1; u <= floorsFor(rack); u++) out.push({ value: String(u), label: `${word === "floor" ? "Floor" : "Shelf"} ${u}` });
-  out.push({ value: "0", label: rackHasFloors(rack) ? "Rack level (no floor)" : "Whole storage (no shelf)" });
-  return out;
-}
-
 // ── equipment-list edits (each returns a new document; the input is not changed) ──
 
 // The unit with these fields changed, where it is.
@@ -130,13 +120,4 @@ export function addUnit(doc, rack, unit) {
 
 export function newUnitId() {
   return `ci-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-// The unit's history (tracking_history), newest first: [{ at, text }].
-export function historyRows(item) {
-  return asArray(item?.tracking_history).filter(h => h && typeof h === "object").map(h => {
-    const what = text(h.action) || "changed";
-    const move = h.from || h.to ? ` ${h.from ? `from ${h.from} ` : ""}${h.to ? `to ${h.to}` : ""}`.trimEnd() : "";
-    return { at: h.at || null, text: `${what[0].toUpperCase()}${what.slice(1)}${move}${text(h.note) ? ` · ${text(h.note)}` : ""}` };
-  }).reverse();
 }
