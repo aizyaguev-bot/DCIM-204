@@ -1,4 +1,5 @@
 // Small parts of the details band shared by its views (map/Dock.jsx).
+import { useEffect, useRef } from "react";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { copyText } from "../ui/copyText.js";
 import { Btn, cx } from "../ui/kit.jsx";
@@ -30,6 +31,18 @@ export function ActBtn({ why = "", onClick, title, children, ...rest }) {
   const { act } = useLabWindow();
   return <Btn {...rest} aria-disabled={why ? "true" : undefined} title={why || title}
     onClick={e => { if (why) act.toast(why, { tone: "error", timeout: 6000 }); else onClick(e); }}>{children}</Btn>;
+}
+
+// What was pressed is disabled while it saves, and what is disabled loses the focus: hold() remembers it, and after the
+// save it has the focus again.
+export function useFocusHold(busy) {
+  const held = useRef(null);
+  useEffect(() => {
+    if (busy) return;
+    if (document.activeElement === document.body) held.current?.focus({ preventScroll: true });
+    held.current = null;
+  }, [busy]);
+  return () => { held.current = document.activeElement; };
 }
 
 export const Lk = ({ children, ...rest }) => <button type="button" className="k-lk" {...rest}>{children}</button>;

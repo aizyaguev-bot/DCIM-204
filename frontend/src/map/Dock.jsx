@@ -18,7 +18,7 @@ import "./dock.css";
 const NAMES = { server: "server", pdu: "PDU", kvm: "KVM", free: "free floor", shelf: "shelf", rack: "rack", missing: "selection" };
 
 export default function Dock(props) {
-  const { map, lab, thing, moving, filling, phone, folded, q, placeName, onFold, onClose } = props;
+  const { map, lab, thing, moving, filling, phone, folded, q, placeName, onFold, onClose, onInside } = props;
   const { act, can, dialog, closeDialog } = lab;
   const root = useRef(null);
   const [labels, setLabels] = useState(null);      // the shelf labels asked for: { rack } | { rack, u }
@@ -66,7 +66,9 @@ export default function Dock(props) {
       default: return <DockList {...shared}/>;
     }
   };
-  return <section ref={root} className="dock" data-dock={asking ? "ask" : thing.kind || "list"} data-finding={finding ? "" : undefined} aria-label={asking ? "Moving a server" : thing.kind ? `Details of the ${NAMES[thing.kind]}` : "What needs a look"}>
+  // onInside: the focus is in the band. React tells no blur of a button that is taken away, so it stays true then.
+  return <section ref={root} className="dock" data-dock={asking ? "ask" : thing.kind || "list"} data-finding={finding ? "" : undefined} aria-label={asking ? "Moving a server" : thing.kind ? `Details of the ${NAMES[thing.kind]}` : "What needs a look"}
+    onFocus={() => onInside(true)} onBlur={() => onInside(false)}>
     <div className="d-ctl">
       {/* the second click of a double click on × must not fold the band that is left */}
       <Btn size="xs" className="d-fold" icon={folded ? "up" : "down"} aria-expanded={!folded} onClick={e => { if (e.detail < 2) onFold(); }}>{folded ? "Unfold" : "Fold"}</Btn>

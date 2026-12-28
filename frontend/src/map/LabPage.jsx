@@ -32,6 +32,13 @@ function focusFloor(key) {
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
   return true;
 }
+// Where a selection stands on the page: its floor, its line in the table, its device or its rack.
+function buttonOf(map, { floor, server, device, rack }) {
+  const at = floor || floorOf(map, server), one = selector => document.querySelector(selector);
+  if (device) return one(`[data-device="${CSS.escape(device.id)}"]`);
+  if (rack) return one(`.map-rack[aria-label="${CSS.escape(rack.name)}"] h2 button`);
+  return (at && floorButton(at.key)) || (server && one(`.lab-table [data-row="${CSS.escape(server.key)}"] [data-focus]`)) || null;
+}
 
 // visit: App counts every way to this page (the bar's Lab, Show on the map), also while it is open already.
 export default function LabPage({ lastUpdated = null, onRefresh = null, remoteInstall = false, visit = 0 }) {
@@ -130,10 +137,13 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
 
   // ── moving a server: pick a floor on the map; the move is previewed and saved by the move dialog ──
   const mover = moving ? map.byKey.get(moving) || null : null;
+  // Every floor can be chosen then, so a filter that dims the others ends, like it does when something is typed.
+  const whole = () => { if (state.show) patch({ show: "" }); };
+  const drag = key => { if (key) whole(); setMoving(key); };
   // In the table there is no floor to point at, so its Move opens the dialog with the list of places.
   function startMove(key) {
     if (state.view === "table") { act.openDialog("move", { key, mode: "move" }); return; }
-    setFilling(null); setMoving(key);
+    whole(); setFilling(null); setMoving(key);
     if (phone) window.scrollTo(0, 0);
     // The arrows walk from its floor; without one, from the first.
     const from = floorOf(map, map.byKey.get(key))?.key || map.racks[0]?.floors[0]?.key;
@@ -176,6 +186,17 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
   const stopMove = useCallback(() => { setMoving(null); setFilling(null); }, []);
   useEffect(() => { if (filling && thing.floor?.key !== filling.key) setFilling(null); }, [thing.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The band's button that had the focus went away with what the band showed (×, Escape, a row of its list, Cancel of a
+  // move): the focus goes on at the selected thing, or at the one that was selected, and the arrows walk from there.
+  const inBand = useRef(false), before = useRef(thing);
+  useEffect(() => {
+    const was = before.current;
+    before.current = thing;
+    if (!inBand.current || document.activeElement !== document.body) return;
+    inBand.current = false;
+    buttonOf(map, thing.kind ? thing : was)?.focus({ preventScroll: true });
+  }, [thing.id, moving, filling]);                  // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── the keyboard: the arrows walk the floors, Enter opens the selected server's console, Escape goes back one step ──
   function onSearchKey(e) {
     if (e.key === "Escape") { e.preventDefault(); if (text) setQ(""); else e.currentTarget.blur(); return true; }
@@ -189,8 +210,9 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     const onMap = e.target === document.body || !!e.target.closest?.("[data-map]");
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (step && onMap && state.view === "map" && !phone) {
-      // While a server is moved the arrows only point at a floor, so they start at the one that has the focus.
-      const here = moving || filling ? e.target.closest?.("[data-floor]")?.dataset.floor : null;
+      // They start at the selected floor. While a server is moved they only point at one, and after Escape none is
+      // selected: then they start at the one that has the focus.
+      const here = moving || filling || !thing.kind ? e.target.closest?.("[data-floor]")?.dataset.floor : null;
       const next = stepFloor(map, here ? { floor: floorAt(map, here) } : thing, ...step);
       if (next) { e.preventDefault(); if (!moving && !filling) select(targetOf(next)); requestAnimationFrame(() => focusFloor(next.key)); }
     } else if (e.key === "Escape") {
@@ -247,8 +269,8 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     {missed.length > 0 && <div role="alert" className="k-note lab-note" data-tone="warn"><p>Could not be read: {missed.map(name => LISTS[name]).join(", ")} ({errors[missed[0]]}). What is shown of them may be old or missing.</p>
       <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
     {table ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
-      : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? setMoving : null}/>}
+      : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? drag : null}/>}
     <Dock {...shared} found={found} results={results} q={text} show={state.show} at={at} folded={strip} view={state.view} remoteInstall={remoteInstall} focusForm={thing.kind === "free" && addAt.key === thing.floor.key ? addAt.n : 0} onFold={fold} onClose={() => leave()} onSelect={choose} onAddServer={addHere}
-      onMove={startMove} onCancelMove={stopMove} onFill={floor => { setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} draft={draft} onShow={show => setLook({ show })} placeName={placeName} isStorage={isStorageRack}/>
+      onMove={startMove} onCancelMove={stopMove} onFill={floor => { whole(); setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} onInside={inside => { inBand.current = inside; }} draft={draft} onShow={show => setLook({ show })} placeName={placeName} isStorage={isStorageRack}/>
   </main>;
 }

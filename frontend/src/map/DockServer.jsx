@@ -10,6 +10,7 @@ import { feedNotes } from "../server/sections/PowerBlock.jsx";
 import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
 import { perKeyText, scanTarget, switchValue } from "../server/serverIdentity.js";
 import { PACKAGES, ServerDialogs, useServerAct } from "../server/serverParts.jsx";
+import { blockWords } from "../server/serverText.js";
 import { saveMonitorAddress } from "../server/monitorAddress.js";
 import { useIncidents } from "../server/useIncidents.js";
 import { useOwnerSave } from "../server/useOwnerSave.js";
@@ -18,7 +19,7 @@ import { useSearch } from "../shell/searchContext.js";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { windowHref } from "../window/windowUrl.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ActBtn, Column, Links, Lk, shortTime, useCopyLink, Who } from "./dockParts.jsx";
+import { ActBtn, Column, Links, Lk, shortTime, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
 import { floorOf } from "./selection.js";
 
 const ICONS = { pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
@@ -138,8 +139,10 @@ function Owner({ server, record, map, act, can, data, onSelect }) {
   const save = useOwnerSave(record, act);
   const { setQ } = useSearch();
   const [state, setState] = useState({ busy: false, error: "" });
+  const hold = useFocusHold(state.busy);
   const also = server.owner ? map.servers.filter(s => s.owner === server.owner && s.key !== server.key) : [];
   async function choose(id) {
+    hold();
     setState({ busy: true, error: "" });
     try { await save(id); setState({ busy: false, error: "" }); }
     catch (e) { setState({ busy: false, error: e.message || String(e) }); }
@@ -156,9 +159,12 @@ function Owner({ server, record, map, act, can, data, onSelect }) {
 }
 
 // ── power ──
+// The column is narrow: the PDU's name stands above the note, and the refused buttons say what maintenance refuses.
+const brief = (note, pdu) => blockWords(note, pdu).replace(`${pdu} is in maintenance`, "In maintenance").replace(/ Power on and cycle are refused.*$/, "");
 function Power({ server, act, can, data, phone, onSelect }) {
   const group = act.power.group, feeds = group?.feeds || [], pending = act.power.pending, items = powerItems(group);
-  const say = f => (f.state === "on" ? `on${f.watts != null ? `, ${f.watts} W` : ""}` : f.state === "off" ? "off" : "no reading");
+  const unread = f => data.pduStatuses?.[f.pduId] == null;      // its first reading is under way: not a fault
+  const say = f => (f.state === "on" ? `on${f.watts != null ? `, ${f.watts} W` : ""}` : f.state === "off" ? "off" : unread(f) ? "reading it now" : "no reading");
   const press = (item, label) => item && <ActBtn key={item.id} data-power={item.action} why={pending ? "A power request is in progress" : item.note} aria-label={`${plain(item.label)}, ${server.name}`}
     onClick={e => act.power.request(item.action, e.currentTarget, { scope: item.scope, feedId: item.feedId })}>{label}</ActBtn>;
   const whole = action => items.find(i => i.action === action && i.scope === "server");
@@ -171,12 +177,12 @@ function Power({ server, act, can, data, phone, onSelect }) {
   </>}>
     {!server.feeds.length && <p className="k-dim">No PDU outlet carries its name</p>}
     {server.feeds.map((f, i) => {
-      const feed = feeds.find(x => x.pduId === f.pduId && x.outlet === f.n), notes = feed ? feedNotes(feed, data.maintenance) : [];
+      const feed = feeds.find(x => x.pduId === f.pduId && x.outlet === f.n), notes = feed && !unread(f) ? feedNotes(feed, data.maintenance) : [];
       return <div key={`${f.pduId}:${f.n}`}>
         <p className={i ? undefined : "d-f1"}><Lk onClick={() => onSelect({ kind: "dev", id: f.pduId, port: f.n })}>{f.pduName}</Lk></p>
         <p>Outlet {f.n}, {say(f)}</p>
         {f.away && <p className="k-warn" title={`${f.pduName} does not serve ${server.rack}`}>PDU of another rack</p>}
-        {notes.map(n => <p key={n.text} className={n.tone === "bad" ? "k-bad" : "k-warn"}>{n.text}</p>)}
+        {notes.map(n => <p key={n.text} className={n.tone === "bad" ? "k-bad" : "k-warn"} dir="auto">{brief(n.text, f.pduName)}</p>)}
       </div>;
     })}
   </Column>;
@@ -239,8 +245,9 @@ function Network({ server, record, act, can, data, lab, onSelect }) {
 }
 
 // ── the unit under it ──
-function Units({ server, record, floor, act, can }) {
+function Units({ server, record, floor, act, can, data }) {
   const entries = floor ? floor.slot : server.units, [first, ...rest] = entries;
+  const none = data.rackItems == null || data.chillers == null ? "The units are not read yet" : "No unit";
   const place = scanTarget(record);
   const open = entry => act.open({ kind: entry.kind, id: entry.id });
   return <Column title={entries.length > 1 ? `Units on this floor, ${entries.length}` : "Unit on this floor"} className="d-two d-units" rail={<>
@@ -254,7 +261,7 @@ function Units({ server, record, floor, act, can }) {
       <p className="d-f1 k-cut" dir="auto" title={first.name}>{first.name}</p>
       {first.kind === "cooling" ? <p>Cooling unit</p> : <><p>P/N <span className="k-mono">{first.pn || "–"}</span></p><p>S/N <span className="k-mono">{first.sn || "–"}</span></p></>}
       {rest.length > 0 && <p>And <Links items={rest} most={3} onPick={open}/></p>}
-    </> : <p className="k-dim">{place.target ? "No unit" : place.why}</p>}
+    </> : <p className="k-dim">{place.target ? none : place.why}</p>}
   </Column>;
 }
 

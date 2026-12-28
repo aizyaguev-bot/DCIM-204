@@ -8,7 +8,7 @@ import { useSearch } from "../shell/searchContext.js";
 import { rackRef, TWIN_ENABLED } from "../twinLinks.js";
 import { unitTypeText } from "../units/unitModel.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ActBtn, Column, Links, Lk, useCopyLink, Who } from "./dockParts.jsx";
+import { ActBtn, Column, Links, Lk, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
 import { kw, many, wattsText } from "./mapModel.js";
 import { floorTarget, freeFloors, targetOf } from "./selection.js";
 
@@ -26,7 +26,7 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
   const [form, setForm] = useState(() => draft.current || { name: "", address: "", owner: "" });
   const [outletId, setOutlet] = useState(undefined), [portId, setPort] = useState(undefined);   // undefined: not decided yet; "": none
   const [state, setState] = useState({ busy: false, error: "", touched: false });
-  const nameRef = useRef(null);
+  const nameRef = useRef(null), hold = useFocusHold(state.busy);
   const outlets = useMemo(() => addOutlets(data.devices, data.pduStatuses, floor.rack, data.locations?.empty_ports?.pdu), [data.devices, data.pduStatuses, data.locations, floor.rack]);
   const ports = useMemo(() => addKvmPorts(data.devices, floor.rack, data.locations?.empty_ports?.kvm), [data.devices, data.locations, floor.rack]);
   // What an outlet without a server's name does now, as the map draws it: one that draws power is in use by something.
@@ -62,6 +62,7 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
     if (blocked || taken) return;
     if (problem) { nameRef.current?.focus(); return; }
     if (!outlet || lostPort) { document.querySelector(`.dock [data-chips="${outlet ? "port" : "outlet"}"] button`)?.focus(); return; }
+    hold();
     setState({ busy: true, error: "", touched: true });
     try {
       const added = await saveNewServer({ act, devices: data.devices, rack: floor.rack, floor: floor.n, outlet, port, name: form.name, engineerId: form.owner || null, address: form.address });
@@ -207,7 +208,7 @@ export function DockMissing({ thing, lab, onClose }) {
   if (reading) return <Who name={thing.name}><p role="status">Reading the devices</p></Who>;
   return <Who mark={<Mark kind="none" size={18}/>} name={removed?.name || thing.name} rail={<>
     {removed && <Btn icon="restore" kind="go" onClick={() => lab.open({ kind: "server", id: thing.name, sec: "full" })}>Open its record</Btn>}
-    <Btn icon="search" onClick={() => setQ(thing.name)}>Search for it</Btn>
+    {thing.what !== "floor" && <Btn icon="search" onClick={() => setQ(thing.name)}>Search for it</Btn>}
     <IconBtn icon="close" label="Close" onClick={() => onClose()}/>
   </>}>
     <p role="status">{removed ? "This server was removed from the lab" : { server: "No server has this name now", device: "No PDU or KVM has this id now", rack: "No rack has this name now", floor: "There is no such floor" }[thing.what]}</p>

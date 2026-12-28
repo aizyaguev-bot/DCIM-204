@@ -1,4 +1,5 @@
 // What is selected on the Lab page, from the address's window target, and the way back: a floor's target. Pure.
+import { placeWord } from "../components/racks/floors.js";
 import { parseFloorKey } from "./mapModel.js";
 
 const NOTHING = { kind: "", id: "" };
@@ -25,8 +26,8 @@ export function selectedThing(map, target, held = "") {
     return rack ? { kind: "rack", id: `rack:${rack.name}`, rack } : { kind: "missing", id: `rack:${target.id}`, what: "rack", name: target.id };
   }
   if (target.kind === "floor") {
-    const floor = floorAt(map, target.id);
-    if (!floor) return { kind: "missing", id: `floor:${target.id}`, what: "floor", name: target.id };
+    const floor = floorAt(map, target.id), at = parseFloorKey(target.id);
+    if (!floor) return { kind: "missing", id: `floor:${target.id}`, what: "floor", name: at ? `${at.rack}, ${placeWord(at.rack)} ${at.n}` : target.id };
     if (floor.server && held === floor.key) return { kind: "free", id: `floor:${floor.key}`, floor, taken: floor.server };
     if (floor.server) return { kind: "server", id: `server:${floor.server.key}`, server: floor.server, floor };
     return { kind: map.storages.some(s => s.name === floor.rack) ? "shelf" : "free", id: `floor:${floor.key}`, floor };
