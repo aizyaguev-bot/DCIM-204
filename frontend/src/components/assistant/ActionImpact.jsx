@@ -1,246 +1,135 @@
-import { Fragment } from "react";
-import { bidiSegments } from "../../api/assistant.js";
-import {
-  changeRows, excludedGroups, groupTargets, isDataKind, keptCount, movedPositions, outletsText, positionRows, unplacedLines,
-} from "../../api/assistantActions.js";
+// What a proposal changes and what it leaves as it is, exactly as the server computed it (proposal.impact, never the
+// model's words). What goes dark is said by name first; every outlet stands with its PDU and its number (SEC-ACT-17), a
+// long list folded in the conversation and at the end of the confirmation (full: AllTargets). A change of names and
+// places is one table: what stands there now, and after the change.
+import { actionTone, changesText, clientWarnings, dataChangeCount, dataWarnings, excludedGroups, groupTargets, isDataKind, isWide, keptCount, movedPositions, outletsText, pdusText, RISK_LABELS, riskOf,
+  serversText, unplacedLines } from "../../api/assistantActions.js";
+import { Mark } from "../../ui/kit.jsx";
+import { isDefaultName } from "../../map/mapModel.js";
+import { changeTable, keptByPdu, needsText, shownWarnings, targetNames, tidy } from "./panelModel.js";
+import { Fold, Names, Say } from "./parts.jsx";
+import { isLow } from "./useAssistantFrame.js";
 
-// What a proposal will switch and what it leaves alone, exactly as the server computed it (proposal.impact).
-// Every device, PDU and outlet name is plain text in <bdi>; each row always shows the PDU name and the outlet number
-// (SEC-ACT-17). `compact` is the card view; the full view is used in the confirm dialog.
-// Location changes (server_swap / server_move / server_clear) show the move-server dry run instead: one
-// "device · port: before → after" row per label, the rack positions, and who is left without a location.
+const STATES = { on: "דולק עכשיו", off: "כבוי עכשיו", cycling: "באתחול", unknown: "מצב לא ידוע" };
+// Once it is decided, the stored state is history and not what is so now.
+const PAST_STATES = { on: "היה דולק בעת ההצעה", off: "היה כבוי בעת ההצעה", cycling: "היה באתחול בעת ההצעה", unknown: "מצב לא ידוע בעת ההצעה" };
+const CAPTIONS = { off: "מה ייכבה", on: "מה יודלק", cycle: "מה יאותחל (ניתוק והחזרה)", maintenance_off: "מה ייכבה (מעבר לתחזוקה)", maintenance_on: "מה יודלק (חזרה מתחזוקה)" };
+const KEPT = { off: "לא ייכבו", maintenance_off: "לא ייכבו", cycle: "לא יאותחלו", on: "לא יודלקו", maintenance_on: "לא יודלקו" };
+// These may still carry power, so every one of them is named also in the short view.
+const ALWAYS_NAMED = ["unreachable", "unknown_state"];
+const FEW = 4;
 
-// "before → after" as one left-to-right island (the names are Latin), read aloud as "מ־before ל־after".
-export function DiffValue({ before, after }) {
-  return (
-    <span dir="ltr" className="inline-flex flex-wrap items-baseline gap-x-1 font-mono">
-      <span className="sr-only" lang="he">מ־</span>
-      <bdi className="break-all text-zinc-400">{before}</bdi>
-      <span aria-hidden="true" className="text-zinc-500">→</span>
-      <span className="sr-only" lang="he">ל־</span>
-      <bdi className="break-all text-zinc-100">{after}</bdi>
-    </span>
-  );
+const pdusOf = targets => new Set(targets.map(t => t.pdu_id)).size;
+const countsText = ({ outlets, pdus, servers }) => `${outletsText(outlets)} ב־${pdusText(pdus)}${servers > 0 ? `, ${serversText(servers)}` : ""}`;
+
+// What hangs on the outlets, by name: that is what a person checks, before the numbers.
+function Who({ targets, most }) {
+  const { names, bare } = targetNames(targets);
+  return <><Names list={names} most={most}/>{bare > 0 && `${names.length ? ", וגם " : ""}${outletsText(bare)} בלי תווית`}</>;
 }
 
-// Hebrew text with the Latin server names isolated (a local copy of AnswerView's Bidi: no import cycle).
-function Isolated({ text }) {
-  return bidiSegments(text).map((seg, i) => (seg.ltr ? <bdi key={i} className="font-mono">{seg.text}</bdi> : <Fragment key={i}>{seg.text}</Fragment>));
+function Outlets({ targets, pdu = true, past }) {
+  const words = past ? PAST_STATES : STATES;
+  return <table className="as-table">
+    <thead className="k-sr"><tr><th scope="col">שקע</th><th scope="col">ציוד</th><th scope="col">מצב</th></tr></thead>
+    <tbody>{targets.map(t => <tr key={`${t.pdu_id}:${t.outlet}`}>
+      <th scope="row">{pdu && <><bdi>{t.pdu_name}</bdi>, </>}שקע {t.outlet}</th>
+      <td>{isDefaultName(t.label) ? <span className="as-dim">בלי תווית</span> : <b><bdi dir="auto">{t.label}</bdi></b>}{t.server && t.server !== t.label && <small>שרת <bdi>{t.server}</bdi></small>}</td>
+      <td className="as-end" data-tone={t.state === "unknown" ? "warn" : undefined}>{words[t.state] || words.unknown}</td>
+    </tr>)}</tbody>
+  </table>;
 }
 
-// The applied/proposed list; also used by ActionProgress for the result of a location change. Positions that stay
-// the same are not listed; `warnings` (the server's warnings_he) supply the fuller "left without a location" text.
-export function DataChangeList({ changes, positions, unplaced, warnings = [], past = false, scroll = false }) {
-  const rows = changeRows(changes);
-  const spots = positionRows(positions);
-  const left = unplacedLines(unplaced, warnings, past);
-  const box = scroll && rows.length + spots.length > 8 ? "max-h-56 overflow-y-auto pe-1" : "";
-  return (
-    <div className="space-y-2">
-      {rows.length > 0 && (
-        <ul aria-label="תוויות שקעים ופורטים" className={`divide-y divide-zinc-800/60 ${box}`}>
-          {rows.map(r => (
-            <li key={r.key} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-xs">
-              <span className="text-zinc-300"><bdi className="font-mono text-zinc-200">{r.device}</bdi> · {r.word} <bdi>{r.port}</bdi>:</span>
-              <DiffValue before={r.before} after={r.after} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {spots.length > 0 && (
-        <div>
-          <p className="text-[11px] font-semibold text-zinc-400">מיקום בארון</p>
-          <ul aria-label="מיקום בארון" className="divide-y divide-zinc-800/60">
-            {spots.map(s => (
-              <li key={s.key} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-xs">
-                <span className="text-zinc-300"><bdi className="font-mono text-zinc-200">{s.server}</bdi>:</span>
-                <DiffValue before={s.before} after={s.after} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {left.length > 0 && (
-        <ul className="space-y-0.5 rounded border border-amber-800/70 bg-amber-950/30 px-2 py-1 text-xs text-amber-200">
-          {left.map(line => (
-            <li key={line.name}><span aria-hidden="true">⚠ </span><Isolated text={line.text} /></li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+// All of them: a line per PDU with its names, which opens to its outlets.
+function PduList({ targets, open, past }) {
+  return <ul className="as-pdus">{groupTargets(targets).flatMap(rack => rack.pdus).map(pdu => <li key={pdu.pdu_id}>
+    <Fold open={open || undefined} title={<b><bdi>{pdu.pdu_name}</bdi></b>} note={<>{outletsText(pdu.outlets.length)}{pdu.rack && <>, <bdi>{pdu.rack}</bdi></>}<span className="as-names"><Who targets={pdu.outlets}/></span></>}>
+      <Outlets targets={pdu.outlets} pdu={false} past={past}/>
+    </Fold>
+  </li>)}</ul>;
 }
 
-function DataImpact({ proposal, compact }) {
+// A line per PDU with its outlets; the PDUs that are left out as a whole stand together.
+const KeptLines = ({ whole, pdus }) => <>
+  {whole.length > 0 && <p><Names list={whole}/> (כל ה-PDU)</p>}
+  {pdus.map(p => <p key={p.name}><bdi>{p.name}</bdi>: {p.outlets.map((o, i) => <span key={i}>{i > 0 && ", "}שקע {o.outlet}{o.label && <> (<bdi dir="auto">{o.label}</bdi>)</>}</span>)}</p>)}
+</>;
+function Kept({ proposal, full }) {
+  const { excluded } = proposal.impact, groups = excludedGroups(excluded), n = keptCount(excluded);
+  if (!groups.length) return null;
+  const named = groups.filter(g => g.tone !== "zinc"), rest = groups.filter(g => g.tone === "zinc");
+  return <div className="as-part">
+    {n > 0 && <p><b>{KEPT[proposal.sw] || "לא ייכללו"}: {n === 1 ? "רכיב אחד" : `${n} רכיבים`}</b></p>}
+    {named.length > 0 && <ul className="as-warns">{named.map(g => {
+      const { shown, rest, more } = keptByPdu(g.items, full || ALWAYS_NAMED.includes(g.reason) ? Infinity : FEW);
+      return <li key={g.reason}><Mark kind="error"/><div>
+        <KeptLines {...shown}/>
+        <small>{tidy(g.row)}</small>
+        {more > 0 && <Fold title={`ועוד ${more}`}><KeptLines {...rest}/></Fold>}
+      </div></li>;
+    })}</ul>}
+    {rest.length > 0 && <p className="as-small">{rest.map(g => `${g.short}: ${g.count}`).join(", ")}</p>}
+  </div>;
+}
+
+// The change itself, also as the result of one (past). At most `most` lines before the rest is folded.
+export function DataChanges({ changes, positions, unplaced, warnings = [], past = false, most = Infinity }) {
+  const rows = changeTable(changes, positions), left = unplacedLines(unplaced, warnings, past);
+  const table = (lines, head) => <table className="as-table as-diff">
+    <thead className={head ? undefined : "k-sr"}><tr><th scope="col"><span className="k-sr">מה משתנה</span></th><th scope="col">{past ? "לפני" : "עכשיו"}</th><th scope="col">{past ? "אחרי" : "אחרי השינוי"}</th></tr></thead>
+    <tbody>{lines.map(r => <tr key={r.key}><th scope="row"><Say links={false}>{r.name}</Say><small>{r.what}</small></th><td><Say links={false}>{r.before}</Say></td><td><b><Say links={false}>{r.after}</Say></b></td></tr>)}</tbody>
+  </table>;
+  const shown = rows.length > most + 1 ? rows.slice(0, most) : rows;
+  return <>
+    {rows.length > 0 && table(shown, true)}
+    {rows.length > shown.length && <Fold title={`עוד ${changesText(rows.length - shown.length)}`}>{table(rows.slice(shown.length), false)}</Fold>}
+    {left.length > 0 && <ul className="as-warns">{left.map(line => <li key={line.name} data-server=""><Mark kind="error"/><p><Say links={false}>{line.text}</Say></p></li>)}</ul>}
+  </>;
+}
+
+function DataImpact({ proposal, full, past }) {
   const { changes, positions, unplaced, warnings_he: warnings } = proposal.impact;
-  const pending = proposal.status === "pending";
-  const moved = movedPositions(positions).length;
-  const empty = !changes.length && !moved;
-  // server_clear keeps the rack position; said here unless the server's own warning already says it.
-  const keptNote = proposal.kind === "server_clear" && !moved && !warnings.some(w => w.includes("המיקום בארון"));
-  return (
-    <div className="space-y-2">
-      <p className={compact ? "text-[11px] text-zinc-400" : "text-xs font-semibold text-zinc-300"}>
-        {pending ? "מה ישתנה" : "השינויים שהוצעו"} <span className="font-normal text-zinc-400">(החשמל לא ישתנה)</span>
-      </p>
-      {empty ? <p className="text-xs text-zinc-400">אין שינויים ברשימה.</p>
-        : <DataChangeList changes={changes} positions={positions} unplaced={unplaced} warnings={warnings} scroll />}
-      {keptNote && <p className="text-[11px] text-zinc-400">המיקום בארון לא ישתנה.</p>}
-    </div>
-  );
+  // Clearing the names keeps the place in the rack: said here unless the server says it.
+  const stays = proposal.kind === "server_clear" && !movedPositions(positions).length && !warnings.some(w => w.includes("המיקום בארון"));
+  return <div className="as-part">
+    <h5 className="as-h">{past ? "השינויים שהוצעו" : "מה ישתנה"} <small>(החשמל לא ישתנה)</small></h5>
+    {dataChangeCount(changes, positions) ? <DataChanges changes={changes} positions={positions} unplaced={unplaced} warnings={warnings} most={full ? Infinity : 8}/> : <p className="as-small">אין שינויים ברשימה.</p>}
+    {stays && <p className="as-small">המיקום בארון לא ישתנה.</p>}
+  </div>;
 }
 
-const STATE_TEXT = { on: "דולק עכשיו", off: "כבוי עכשיו", cycling: "באתחול", unknown: "מצב לא ידוע" };
-// After the proposal left "pending" the stored state is history, not the live state.
-const PAST_STATE_TEXT = { on: "היה דולק בעת ההצעה", off: "היה כבוי בעת ההצעה", cycling: "היה באתחול בעת ההצעה", unknown: "מצב לא ידוע בעת ההצעה" };
-const CAPTION = {
-  off: "מה ייכבה", on: "מה יודלק", cycle: "מה יאותחל (ניתוק והחזרה)", maintenance_off: "מה ייכבה (מעבר לתחזוקה)",
-  maintenance_on: "מה יודלק (חזרה מתחזוקה)",
-};
-const KEPT_HEADING = { off: "לא ייכבו", maintenance_off: "לא ייכבו", cycle: "לא יאותחלו", on: "לא יודלקו", maintenance_on: "לא יודלקו" };
-const ALWAYS_LISTED = ["unreachable", "unknown_state"];
-
-function TargetRow({ t, showPdu = true, past = false }) {
-  const states = past ? PAST_STATE_TEXT : STATE_TEXT;
-  return (
-    <li className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-xs">
-      {showPdu && <><bdi className="font-mono text-zinc-200">{t.pdu_name}</bdi><span aria-hidden="true" className="text-zinc-500">·</span></>}
-      <span className="text-zinc-300">שקע {t.outlet}</span>
-      {t.label && <><span aria-hidden="true" className="text-zinc-500">·</span><bdi className="font-mono break-all text-zinc-100">{t.label}</bdi></>}
-      {t.server && t.server !== t.label && <span className="text-zinc-400">(שרת <bdi className="font-mono">{t.server}</bdi>)</span>}
-      <span className={t.state === "unknown" ? "text-amber-300" : "text-zinc-400"}>— {states[t.state] || states.unknown}</span>
-    </li>
-  );
+// The whole rack or lab going dark is said on a red ground; a small or a safe one in a plain line.
+export function Risk({ proposal }) {
+  const risk = riskOf(proposal), quiet = risk === "info" || risk === "data";
+  return <p className="as-risk" data-wide={isWide(proposal) && actionTone(proposal) === "danger" ? "" : undefined}>{!quiet && <Mark kind="error"/>}<span><b>{tidy(RISK_LABELS[risk])}</b>. {needsText(proposal)}</span></p>;
 }
 
-function ExcludedRow({ e, text }) {
-  return (
-    <li className="py-0.5 text-xs">
-      <bdi className="font-mono text-zinc-200">{e.pdu_name}</bdi>
-      <span className="text-zinc-300"> · {e.outlet !== null ? `שקע ${e.outlet}` : "כל ה-PDU"}</span>
-      {e.label && <> · <bdi className="font-mono break-all text-zinc-100">{e.label}</bdi></>}
-      <span className="block text-amber-200/90 sm:inline"> — {text}</span>
-    </li>
-  );
-}
+// What the server warns about, and what this page adds from the server's own numbers while it still matters.
+export const proposalWarnings = proposal => (isDataKind(proposal) ? dataWarnings(proposal).map(text => ({ text, server: true }))
+  : [...shownWarnings(proposal.impact.warnings_he, proposal.impact.excluded).map(text => ({ text, server: true })), ...(proposal.status === "pending" ? clientWarnings(proposal) : []).map(text => ({ text }))]);
+export const Warnings = ({ list }) => list.length > 0 && <ul className="as-warns">{list.map((w, i) => <li key={i} data-server={w.server ? "" : undefined}>{w.server && <Mark kind="error"/>}<p><Say links={false}>{w.text}</Say></p></li>)}</ul>;
 
-function GroupedTargets({ targets, open, past }) {
-  return (
-    <div className="space-y-2">
-      {groupTargets(targets).map(rack => (
-        <div key={rack.rack || "-"}>
-          {rack.rack && <p className="text-[11px] font-semibold text-zinc-400">ארון <bdi className="font-mono">{rack.rack}</bdi></p>}
-          {rack.pdus.map(pdu => (
-            <details key={pdu.pdu_id} open={open} className="rounded border border-zinc-800 bg-zinc-950/60 px-2 py-1">
-              <summary className="cursor-pointer text-xs text-zinc-200">
-                <bdi className="font-mono">{pdu.pdu_name}</bdi> · {outletsText(pdu.outlets.length)}
-              </summary>
-              <ul className="mt-1 divide-y divide-zinc-800/60">
-                {pdu.outlets.map(t => <TargetRow key={`${t.pdu_id}:${t.outlet}`} t={t} showPdu={false} past={past} />)}
-              </ul>
-            </details>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ExcludedList({ groups, only }) {
-  const shown = only ? groups.filter(g => only.includes(g.reason)) : groups;
-  if (!shown.length) return null;
-  return (
-    <ul className="space-y-0.5">
-      {shown.flatMap(g => g.items.map((e, i) => <ExcludedRow key={`${g.reason}:${e.pdu_id}:${e.outlet ?? "pdu"}:${i}`} e={e} text={g.row} />))}
-    </ul>
-  );
-}
-
-export default function ActionImpact({ proposal, compact = false }) {
+// past: what was proposed, and not what is going to happen.
+export default function ActionImpact({ proposal, full = false, past = false }) {
   if (!proposal) return null;
-  if (isDataKind(proposal)) return <DataImpact proposal={proposal} compact={compact} />;
-  const { impact, sw } = proposal;
-  const { counts, targets, excluded, servers } = impact;
-  const groups = excludedGroups(excluded);
-  const kept = keptCount(excluded);
-  const tone = sw === "on" || sw === "maintenance_on" ? "text-nv-300" : "text-rose-300";
-  const past = proposal.status !== "pending";
-
-  if (sw === "none") {
-    return servers.length ? (
-      <p className="text-xs text-zinc-300">שרת: {servers.map((s, i) => <bdi key={s} className="font-mono">{i ? ", " : ""}{s}</bdi>)}</p>
-    ) : null;
-  }
-
-  const stats = (
-    <dl className="grid grid-cols-3 gap-1.5 text-center">
-      {[["שרתים", counts.servers], ["PDU", counts.pdus], ["שקעים", counts.outlets]].map(([label, n]) => (
-        <div key={label} className="flex flex-col-reverse rounded border border-zinc-800 bg-zinc-950 px-1 py-1">
-          <dt className="text-[11px] text-zinc-400">{label}</dt>
-          <dd className={`text-lg font-bold leading-6 ${n ? tone : "text-zinc-400"}`}>{n}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-
-  const keptBox = groups.length > 0 && (
-    <div className="space-y-1 rounded border border-amber-800/70 bg-amber-950/30 p-2">
-      {kept > 0 && <p className="text-xs font-semibold text-amber-200">{KEPT_HEADING[sw] || "לא ייכללו"}: {kept === 1 ? "רכיב אחד" : `${kept} רכיבים`}</p>}
-      <ul className="flex flex-wrap gap-1" aria-label="סיבות">
-        {groups.map(g => (
-          <li key={g.reason} className={`rounded border px-1.5 py-0.5 text-[11px] ${g.tone === "zinc" ? "border-zinc-700 text-zinc-400" : "border-amber-700 text-amber-200"}`}>
-            {g.short} {g.count}
-          </li>
-        ))}
-      </ul>
-      {compact ? <ExcludedList groups={groups} only={ALWAYS_LISTED} /> : (
-        <div className="max-h-48 overflow-y-auto"><ExcludedList groups={groups.filter(g => g.tone !== "zinc")} /></div>
-      )}
+  if (isDataKind(proposal)) return <DataImpact proposal={proposal} full={full} past={past}/>;
+  const { counts, targets, servers } = proposal.impact;
+  if (proposal.sw === "none") return servers.length ? <p className="as-part">שרת: <Names list={servers}/></p> : null;
+  return <>
+    <div className="as-part">
+      <h5 className="as-h">{CAPTIONS[proposal.sw] || "מה ישתנה"} <small><Say links={false}>{countsText(counts)}</Say></small></h5>
+      {!targets.length ? null : targets.length <= FEW ? <Outlets targets={targets} past={past}/> : <>
+        <p className="as-who"><Who targets={targets} most={full ? Infinity : 8}/></p>
+        {!full && <Fold title="רשימה מלאה" note={`(${outletsText(targets.length)})`}><PduList targets={targets} open={pdusOf(targets) === 1} past={past}/></Fold>}
+      </>}
     </div>
-  );
+    <Kept proposal={proposal} full={full}/>
+  </>;
+}
 
-  if (!compact) {
-    return (
-      <div className="space-y-3">
-        <p className="text-xs font-semibold text-zinc-300">{CAPTION[sw] || "מה ישתנה"}</p>
-        {stats}
-        {targets.length > 0 && <div className="max-h-64 overflow-y-auto pe-1"><GroupedTargets targets={targets} open past={past} /></div>}
-        {keptBox}
-      </div>
-    );
-  }
-
-  const small = targets.length <= 4;
-  const shownServers = servers.slice(0, 4);
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] text-zinc-400">{CAPTION[sw] || "מה ישתנה"}</p>
-      {stats}
-      {small ? (
-        targets.length > 0 && <ul className="divide-y divide-zinc-800/60">{targets.map(t => <TargetRow key={`${t.pdu_id}:${t.outlet}`} t={t} past={past} />)}</ul>
-      ) : (
-        <>
-          {shownServers.length > 0 && (
-            <ul className="flex flex-wrap gap-1" aria-label="שרתים מושפעים">
-              {shownServers.map(s => <li key={s} className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[11px] text-zinc-200"><bdi className="font-mono">{s}</bdi></li>)}
-              {servers.length > shownServers.length && <li className="px-1 py-0.5 text-[11px] text-zinc-400">ועוד {servers.length - shownServers.length}</li>}
-            </ul>
-          )}
-          <details className="rounded border border-zinc-800 px-2 py-1">
-            <summary className="cursor-pointer text-xs text-zinc-300">רשימה מלאה ({outletsText(targets.length)})</summary>
-            <div className="mt-1 max-h-48 overflow-y-auto pe-1">
-              <GroupedTargets targets={targets} open={false} past={past} />
-              {groups.some(g => g.tone !== "zinc" && !ALWAYS_LISTED.includes(g.reason)) && (
-                <div className="mt-2">
-                  <p className="text-[11px] font-semibold text-amber-200">לא ייכללו</p>
-                  <ExcludedList groups={groups.filter(g => g.tone !== "zinc" && !ALWAYS_LISTED.includes(g.reason))} />
-                </div>
-              )}
-            </div>
-          </details>
-        </>
-      )}
-      {keptBox}
-    </div>
-  );
+// Every outlet of a long list, for the confirmation: after everything else that must be read. Folded on a low screen,
+// where the fields come after it.
+export function AllTargets({ proposal }) {
+  const { targets } = proposal.impact;
+  return !isDataKind(proposal) && targets.length > FEW && <div className="as-part"><h5 className="as-h">כל השקעים <small>{targets.length}</small></h5><PduList targets={targets} open={pdusOf(targets) <= 2 && !isLow()}/></div>;
 }

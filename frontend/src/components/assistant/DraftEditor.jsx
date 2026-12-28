@@ -1,42 +1,20 @@
+// A work item before it is saved: what the assistant proposed, changed here as the person likes, and then exactly what
+// will be stored, to be confirmed. Nothing is saved by itself, and nothing here switches anything. A Viewer reads it as a
+// text: there is no field to type in.
+//   onSaved(item) after the server stored it; onCancel() when it is closed without that.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAccounts } from "../../accounts.jsx";
-import { errorText, formatAsOf, normalizeDraft, PRIORITIES, priorityLabel, saveWorkItem } from "../../api/assistant.js";
-
-// Editable work-item draft from an assistant recommendation. Three clearly labelled states:
-// "הצעה" (as the assistant proposed it) -> "טיוטה" (edited here, not stored) -> "נשמרה" (after the server's 201).
-// Saving always goes through a final confirmation that shows exactly what will be stored; nothing is saved
-// automatically. onSaved(item) is called once, when the user closes the dialog after a successful save;
-// onCancel() when it is closed without saving.
+import { errorText, normalizeDraft, PRIORITIES, priorityLabel, saveWorkItem } from "../../api/assistant.js";
+import { Btn, Field, IconBtn, Seg } from "../../ui/kit.jsx";
+import { gearText, textDir } from "./panelModel.js";
+import { Problem, Say, useGrow, WorkBtn } from "./parts.jsx";
+import { isSheet, tabStops } from "./useAssistantFrame.js";
 
 // Same caps as the work-item API (SEC-AI-14); over-long text is cut here so the confirmation shows what is stored.
 export const LIMITS = { title: 200, description: 4000, rationale: 2000, step: 500, steps: 20, refs: 20, refId: 120, refLabel: 200 };
-export const KIND_LABELS = {
-  server: "שרת", pdu: "PDU", kvm: "KVM", rack: "ארון", item: "פריט", incident: "תקלה", maintenance: "תחזוקה", work_item: "משימה",
-};
-export const PRIORITY_STYLES = {
-  high: "border-rose-800 bg-rose-950/40 text-rose-300",
-  medium: "border-amber-800 bg-amber-950/30 text-amber-300",
-  low: "border-zinc-700 bg-zinc-900 text-zinc-300",
-};
+export const REF_KINDS = ["server", "pdu", "kvm", "rack", "item", "incident", "maintenance", "work_item"];
 export const WORK_ITEMS_CHANGED_EVENT = "dcim-assistant-work-items-changed";
-const FORBIDDEN_TEXT = "נדרשת הרשאת Operator כדי לשמור";
-// AM-3: a Viewer sees the draft read-only. Nothing there can be saved or handed on, so nothing invites editing.
-const READ_ONLY_TEXT = `${FORBIDDEN_TEXT}. הטיוטה מוצגת לקריאה בלבד ולא תישמר.`;
-const READ_ONLY_STATE_NOTE = "הצעה מהעוזר, לקריאה בלבד. לא נשמרה.";
-
-const STATES = {
-  suggestion: { label: "הצעה", note: "הצעה מהעוזר. עדיין לא נשמרה; אפשר לערוך כל שדה לפני השמירה.", cls: "border-zinc-600 bg-zinc-900 text-zinc-200" },
-  draft: { label: "טיוטה", note: "טיוטה שנערכה כאן. עדיין לא נשמרה.", cls: "border-amber-700 bg-amber-950/30 text-amber-300" },
-  saved: { label: "נשמרה", note: "המשימה נשמרה במערכת ותופיע ברשימת המשימות של הצוות.", cls: "border-nv-400 bg-nv-400/10 text-nv-300" },
-};
-
-const FIELD = "w-full bg-zinc-900 border border-zinc-800 rounded-md px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-nv-400/60 disabled:opacity-60";
-const READ_ONLY_FIELD = "w-full bg-zinc-900/40 border border-zinc-800 rounded-md px-3 py-2 text-sm text-zinc-300 focus:outline-none focus:border-nv-400/60 disabled:opacity-60";
-const LABEL = "block text-xs text-zinc-400 mb-1";
-const SMALL_BUTTON = "w-7 h-7 shrink-0 inline-flex items-center justify-center rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-30 disabled:hover:bg-transparent";
-const PRIMARY = "text-sm px-3.5 py-1.5 rounded bg-nv-400 hover:bg-nv-300 text-zinc-950 font-medium disabled:opacity-50";
-const SECONDARY = "text-sm px-3 py-1.5 rounded hover:bg-zinc-800 text-zinc-300 disabled:opacity-40";
 
 // Characters the work-item API rejects (C0/C1 control characters except tab, newline and carriage return, and
 // bidi embedding/override/isolate marks, which could make a team-visible item read differently from what it
@@ -48,7 +26,7 @@ const oneLine = text => clean(text).replace(/\s+/g, " ").trim();
 let stepSeq = 0;
 const newStep = (text = "") => ({ key: `step-${++stepSeq}`, text });
 
-function formFromDraft(draft) {
+export function formFromDraft(draft) {
   const d = normalizeDraft(draft);
   return {
     title: oneLine(d.title).slice(0, LIMITS.title),
@@ -59,7 +37,7 @@ function formFromDraft(draft) {
     // Read-only: refs whose id the API would reject are left out rather than altered.
     entity_refs: d.entity_refs
       .map(r => ({ kind: r.kind, id: oneLine(r.id), label: oneLine(r.label).slice(0, LIMITS.refLabel) }))
-      .filter(r => KIND_LABELS[r.kind] && r.id && r.id.length <= LIMITS.refId)
+      .filter(r => REF_KINDS.includes(r.kind) && r.id && r.id.length <= LIMITS.refId)
       .slice(0, LIMITS.refs),
   };
 }
@@ -78,372 +56,186 @@ export function draftPayload(form) {
   };
 }
 
-export function PriorityBadge({ priority }) {
-  return (
-    <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[11px] ${PRIORITY_STYLES[priority] || PRIORITY_STYLES.low}`}>
-      עדיפות {priorityLabel(priority)}
-    </span>
-  );
+export function PriorityBadge({ priority }) { return <>עדיפות {priorityLabel(priority)}</>; }
+
+const NO_ROLE = "נדרשת הרשאת Operator כדי לשמור";
+const STATES = {
+  offered: { word: "הצעה", tone: "muted", note: "הצעה מהעוזר. עדיין לא נשמרה; אפשר לערוך כל שדה לפני השמירה." },
+  draft: { word: "טיוטה", tone: "warn", note: "טיוטה שנערכה כאן. עדיין לא נשמרה." },
+};
+
+const spliced = (list, ...how) => { const next = [...list]; next.splice(...how); return next; };
+
+// The whole draft as a text: exactly what is stored, once more in one place, and what a Viewer reads.
+function Stored({ payload }) {
+  const nothing = word => <span className="as-small">{word}</span>;
+  return <dl className="as-dl">
+    <dt>כותרת</dt><dd data-strong=""><Say links={false}>{payload.title}</Say></dd>
+    <dt>עדיפות</dt><dd>{priorityLabel(payload.priority)}</dd>
+    <dt>תיאור</dt><dd className="as-lines">{payload.description ? <Say links={false}>{payload.description}</Say> : nothing("(ללא תיאור)")}</dd>
+    <dt>שלבים מוצעים</dt><dd>{payload.steps.length ? <ol className="as-ol">{payload.steps.map((s, i) => <li key={i}><Say links={false}>{s}</Say></li>)}</ol> : nothing("(ללא שלבים)")}</dd>
+    <dt>ציוד קשור</dt><dd><Say links={false}>{gearText(payload.entity_refs) || "אין ציוד מקושר."}</Say></dd>
+    <dt>נימוק</dt><dd className="as-lines">{payload.rationale ? <Say links={false}>{payload.rationale}</Say> : nothing("(ללא נימוק)")}</dd>
+  </dl>;
 }
 
-// Equipment named by the assistant or a saved item: plain text only, never links (SEC-AI-7).
-export function EntityChips({ refs }) {
-  if (!refs?.length) return <p className="text-xs text-zinc-500">אין ציוד מקושר.</p>;
-  return (
-    <ul className="flex flex-wrap gap-1.5" aria-label="ציוד קשור">
-      {refs.map((ref, i) => (
-        <li key={`${ref.kind}:${ref.id}:${i}`} className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-800 bg-zinc-900 text-xs">
-          <span className="text-zinc-500">{KIND_LABELS[ref.kind] || ref.kind}</span>
-          <bdi className="font-mono text-zinc-200">{ref.label || ref.id}</bdi>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Summary({ payload }) {
-  return (
-    <dl className="space-y-3 text-sm">
-      <div>
-        <dt className="text-xs text-zinc-500">כותרת</dt>
-        <dd dir="auto" className="text-zinc-100 font-medium break-words">{payload.title}</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-zinc-500">עדיפות</dt>
-        <dd className="mt-0.5"><PriorityBadge priority={payload.priority} /></dd>
-      </div>
-      <div>
-        <dt className="text-xs text-zinc-500">תיאור</dt>
-        <dd dir="auto" className="text-zinc-300 whitespace-pre-wrap break-words">{payload.description || <span className="text-zinc-500">(ללא תיאור)</span>}</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-zinc-500">שלבים מוצעים</dt>
-        <dd>
-          {payload.steps.length ? (
-            <ol className="list-decimal pr-5 space-y-0.5 text-zinc-300">
-              {payload.steps.map((s, i) => <li key={i} dir="auto" className="break-words">{s}</li>)}
-            </ol>
-          ) : <span className="text-zinc-500">(ללא שלבים)</span>}
-        </dd>
-      </div>
-      <div>
-        <dt className="text-xs text-zinc-500 mb-1">ציוד קשור</dt>
-        <dd><EntityChips refs={payload.entity_refs} /></dd>
-      </div>
-      <div>
-        <dt className="text-xs text-zinc-500">נימוק</dt>
-        <dd dir="auto" className="text-zinc-300 whitespace-pre-wrap break-words">{payload.rationale || <span className="text-zinc-500">(ללא נימוק)</span>}</dd>
-      </div>
-    </dl>
-  );
+// One step: a line of text that is shown whole, also a long one on a phone. Enter starts the next step.
+function StepText({ value, onText, onEnter, fieldRef, ...field }) {
+  const own = useRef(null);
+  useGrow(own, value);
+  return <textarea ref={el => { own.current = el; fieldRef(el); }} className="k-in" rows={1} dir={textDir(value)} value={value} maxLength={LIMITS.step} {...field}
+    onChange={e => onText(e.target.value.replace(/[\r\n]+/g, " "))} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter(); } }}/>;
 }
 
 export default function DraftEditor({ draft, conversationId, onSaved, onCancel }) {
-  const { canOperate } = useAccounts();
-  const readOnly = !canOperate;
-  const field = readOnly ? READ_ONLY_FIELD : FIELD;
+  const { canOperate } = useAccounts(), readOnly = !canOperate;
   const [form, setForm] = useState(() => formFromDraft(draft));
-  const [initialJson] = useState(() => JSON.stringify(draftPayload(form)));
-  const [phase, setPhase] = useState("edit");          // edit | confirm | saved
+  const [initial] = useState(() => JSON.stringify(draftPayload(form)));
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [fieldError, setFieldError] = useState("");
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [saved, setSaved] = useState(null);
-  const [focusTarget, setFocusTarget] = useState(null); // {key, part} for the steps editor
-  const panelRef = useRef(null);
-  const titleRef = useRef(null);
-  const confirmHeadingRef = useRef(null);
-  const closeSavedRef = useRef(null);
-  const keepEditingRef = useRef(null);
-  const addStepRef = useRef(null);
-  const stepRefs = useRef({});
-  const busyRef = useRef(false);
-  const mounted = useRef(true);
-  const keyHandler = useRef(null);
-  // Read during the first render, before any effect moves focus into the dialog.
-  const openerRef = useRef(typeof document !== "undefined" ? document.activeElement : null);
-  const baseId = useId();
-  const ids = {
-    heading: `${baseId}-heading`, state: `${baseId}-state`, title: `${baseId}-title`, description: `${baseId}-description`,
-    priority: `${baseId}-priority`, rationale: `${baseId}-rationale`, titleError: `${baseId}-title-error`, error: `${baseId}-error`,
+  const [noTitle, setNoTitle] = useState(false);
+  const [leaving, setLeaving] = useState(false);                  // "close without saving?"
+  const [focusStep, setFocusStep] = useState(null);               // { key, part } after a step moved, came or went
+  const panelRef = useRef(null), headRef = useRef(null), titleRef = useRef(null), confirmRef = useRef(null), stayRef = useRef(null), addRef = useRef(null), steps = useRef({});
+  const busyRef = useRef(false), mounted = useRef(true), onKey = useRef(null);
+  // Read while drawing for the first time, before the focus moves in here.
+  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+  const base = useId(), id = name => `${base}-${name}`;
+
+  const payload = draftPayload(form), dirty = JSON.stringify(payload) !== initial;
+  const state = dirty ? STATES.draft : STATES.offered;
+  const set = (field, value) => {
+    setForm(f => ({ ...f, [field]: value }));
+    if (field === "title" && value.trim()) setNoTitle(false);
   };
 
-  const payload = draftPayload(form);
-  const dirty = JSON.stringify(payload) !== initialJson;
-  const state = phase === "saved" ? STATES.saved : dirty ? STATES.draft : STATES.suggestion;
-  const stateNote = readOnly && phase === "edit" && !dirty ? READ_ONLY_STATE_NOTE : state.note;
-
-  function update(field, value) {
-    if (readOnly) return;
-    setForm(f => ({ ...f, [field]: value }));
-    if (field === "title" && value.trim()) setFieldError("");
-  }
-
-  // ---- steps -----------------------------------------------------------------------------------------------
-  function setStepText(key, text) {
-    if (readOnly) return;
-    setForm(f => ({ ...f, steps: f.steps.map(s => (s.key === key ? { ...s, text } : s)) }));
-  }
-  function addStep(afterIndex) {
-    if (readOnly || form.steps.length >= LIMITS.steps) return;
+  // ── the steps ──
+  const setSteps = change => setForm(f => ({ ...f, steps: change(f.steps) }));
+  function addStep(after) {
+    if (form.steps.length >= LIMITS.steps) return;
     const step = newStep();
-    setForm(f => {
-      const steps = [...f.steps];
-      steps.splice(afterIndex === undefined ? steps.length : afterIndex + 1, 0, step);
-      return { ...f, steps };
-    });
-    setFocusTarget({ key: step.key, part: "input" });
+    setSteps(list => spliced(list, after === undefined ? list.length : after + 1, 0, step));
+    setFocusStep({ key: step.key, part: "text" });
   }
-  function moveStep(index, delta) {
-    const to = index + delta;
-    if (readOnly || to < 0 || to >= form.steps.length) return;
-    const key = form.steps[index].key;
-    setForm(f => {
-      const steps = [...f.steps];
-      const [moved] = steps.splice(index, 1);
-      steps.splice(to, 0, moved);
-      return { ...f, steps };
-    });
-    const edge = to === 0 || to === form.steps.length - 1;
-    setFocusTarget({ key, part: edge ? "input" : delta < 0 ? "up" : "down" });
+  function moveStep(i, by) {
+    const to = i + by;
+    if (to < 0 || to >= form.steps.length) return;
+    const step = form.steps[i];
+    setSteps(list => spliced(spliced(list, i, 1), to, 0, step));
+    setFocusStep({ key: step.key, part: to === 0 || to === form.steps.length - 1 ? "text" : by < 0 ? "up" : "down" });
   }
-  function removeStep(index) {
-    if (readOnly) return;
-    const next = form.steps[index + 1] || form.steps[index - 1];
-    setForm(f => ({ ...f, steps: f.steps.filter((_, i) => i !== index) }));
-    setFocusTarget(next ? { key: next.key, part: "input" } : { key: "add", part: "add" });
+  function removeStep(i) {
+    const next = form.steps[i + 1] || form.steps[i - 1];
+    setSteps(list => spliced(list, i, 1));
+    setFocusStep(next ? { key: next.key, part: "text" } : { key: "add" });
   }
-
   useEffect(() => {
-    if (!focusTarget) return;
-    if (focusTarget.part === "add") addStepRef.current?.focus();
-    else stepRefs.current[`${focusTarget.key}:${focusTarget.part}`]?.focus();
-    setFocusTarget(null);
-  }, [focusTarget]);
+    if (!focusStep) return;
+    (focusStep.key === "add" ? addRef.current : steps.current[`${focusStep.key}:${focusStep.part}`])?.focus();
+    setFocusStep(null);
+  }, [focusStep]);
+  const stepRef = (key, part) => el => { if (el) steps.current[`${key}:${part}`] = el; else delete steps.current[`${key}:${part}`]; };
 
-  // ---- phases ----------------------------------------------------------------------------------------------
+  // ── edit, look at it, save ──
   function toConfirm(e) {
-    e?.preventDefault();
-    if (busyRef.current || !canOperate) return;
-    if (!payload.title) {
-      setFieldError("יש למלא כותרת למשימה.");
-      titleRef.current?.focus();
-      return;
-    }
-    setError("");
-    setConfirmDiscard(false);
-    setPhase("confirm");
+    e.preventDefault();
+    if (readOnly) return;
+    if (!payload.title) { setNoTitle(true); titleRef.current?.focus(); return; }
+    setError(""); setLeaving(false); setConfirming(true);
   }
-
-  function backToEdit() {
+  function toEdit() { if (!busyRef.current) { setError(""); setConfirming(false); } }
+  async function save(e) {
+    e.preventDefault();
     if (busyRef.current) return;
-    setError("");
-    setPhase("edit");
-  }
-
-  async function save() {
-    if (busyRef.current || phase !== "confirm") return;
-    const body = draftPayload(form);
     busyRef.current = true;
-    setBusy(true);
-    setError("");
+    setBusy(true); setError("");
+    const body = draftPayload(form);
     try {
       const item = await saveWorkItem(body, conversationId || undefined);
-      if (!mounted.current) return;
-      setSaved(item && typeof item === "object" ? item : { ...body, status: "saved" });
-      setConfirmDiscard(false);
-      setPhase("saved");
-      try { window.dispatchEvent(new CustomEvent(WORK_ITEMS_CHANGED_EVENT, { detail: { id: item?.id ?? null } })); } catch { /* no listeners */ }
-    } catch (err) {
-      if (!mounted.current) return;
-      setError(err?.status === 403 ? FORBIDDEN_TEXT : errorText(err));
-    } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
-    }
+      window.dispatchEvent(new CustomEvent(WORK_ITEMS_CHANGED_EVENT, { detail: { id: item?.id ?? null } }));
+      if (mounted.current) onSaved(item && typeof item === "object" ? item : { ...body, status: "saved" });
+    } catch (err) { if (mounted.current) setError(err?.status === 403 ? `${NO_ROLE}.` : errorText(err)); } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
   }
-
-  function requestClose() {
+  function close() {
     if (busyRef.current) return;
-    if (phase === "saved") { onSaved?.(saved); return; }
-    if (dirty && !confirmDiscard) { setConfirmDiscard(true); return; }
-    onCancel?.();
+    if (dirty && !leaving) setLeaving(true); else onCancel();
   }
 
-  // Focus follows the step of the flow.
-  useEffect(() => {
-    if (phase === "edit") titleRef.current?.focus();
-    else if (phase === "confirm") confirmHeadingRef.current?.focus();
-    else if (phase === "saved") closeSavedRef.current?.focus();
-  }, [phase]);
-
-  useEffect(() => {
-    if (confirmDiscard) keepEditingRef.current?.focus();
-  }, [confirmDiscard]);
-
-  // Capture phase on the document: Escape and Tab are handled here before the assistant panel or page-level
-  // Escape handlers see them, also when a click on plain text has moved focus to <body>.
-  keyHandler.current = e => {
+  // The focus follows: the title (on a phone the heading: a field would open the keyboard over the draft), the question
+  // what will be stored, the button that keeps the text.
+  useEffect(() => { (confirming ? confirmRef : readOnly || isSheet() ? headRef : titleRef).current?.focus(); }, [confirming]);     // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (leaving) stayRef.current?.focus(); }, [leaving]);
+  // On the document and first, so neither the panel nor the page sees Escape and Tab.
+  onKey.current = e => {
     if (e.isComposing) return;
     if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
+      e.preventDefault(); e.stopPropagation();
       if (busyRef.current) return;
-      if (confirmDiscard) { setConfirmDiscard(false); return; }
-      if (phase === "confirm") { backToEdit(); return; }
-      requestClose();
+      if (leaving) setLeaving(false); else if (confirming) toEdit(); else close();
       return;
     }
-    if (e.key !== "Tab" || !panelRef.current) return;
-    const focusable = [...panelRef.current.querySelectorAll("button, input, textarea, select, [href], [tabindex]:not([tabindex='-1'])")]
-      .filter(el => !el.disabled && el.offsetParent !== null);
-    if (!focusable.length) return;
-    const first = focusable[0], last = focusable[focusable.length - 1];
-    if (!panelRef.current.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    }
+    const panel = panelRef.current;
+    if (e.key !== "Tab" || !panel) return;
+    const list = tabStops(panel), first = list[0], last = list[list.length - 1], at = document.activeElement;
+    if (list.length && (!panel.contains(at) || at === (e.shiftKey ? first : last) || (e.shiftKey && (at === confirmRef.current || at === headRef.current)))) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
   };
-
   useEffect(() => {
     mounted.current = true;
-    const opener = openerRef.current;
-    const listener = e => keyHandler.current(e);
+    const back = opener.current, listener = e => onKey.current(e);
     document.addEventListener("keydown", listener, true);
     return () => {
       mounted.current = false;
       document.removeEventListener("keydown", listener, true);
-      if (opener instanceof HTMLElement && opener !== document.body && document.contains(opener)) opener.focus();
+      if (back instanceof HTMLElement && back !== document.body && document.contains(back)) back.focus();
     };
   }, []);
 
-  const stepRef = (key, part) => el => { if (el) stepRefs.current[`${key}:${part}`] = el; else delete stepRefs.current[`${key}:${part}`]; };
+  const foot = leaving ? <footer className="dlg-foot" role="group" aria-labelledby={id("leave")}>
+    <p id={id("leave")}>לסגור בלי לשמור? השינויים בטיוטה יאבדו.</p>
+    <Btn ref={stayRef} onClick={() => setLeaving(false)}>המשך לערוך</Btn><Btn kind="danger" onClick={onCancel}>סגור בלי לשמור</Btn>
+  </footer> : confirming ? <footer className="dlg-foot"><Btn onClick={toEdit} disabled={busy}>חזור לעריכה</Btn><WorkBtn type="submit" kind="go" busy={busy} doing="שומר">שמור משימה</WorkBtn></footer>
+    : <footer className="dlg-foot">{readOnly && <p>{NO_ROLE}</p>}<Btn onClick={close}>{readOnly ? "סגור" : "ביטול"}</Btn><Btn type="submit" kind="go" disabled={readOnly}>המשך לשמירה</Btn></footer>;
 
-  const dialog = (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-      onMouseDown={e => { if (e.target === e.currentTarget) requestClose(); }}>
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={ids.heading} aria-describedby={ids.state} dir="rtl" lang="he"
-        className="bg-zinc-950 border border-zinc-800 rounded-xl w-full max-w-lg max-h-[calc(100vh-24px)] flex flex-col text-right">
-        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center gap-2">
-          <h2 id={ids.heading} className="font-medium text-zinc-100">טיוטת עבודה</h2>
-          <span className={`text-[11px] px-1.5 py-0.5 rounded border ${state.cls}`}>{state.label}</span>
-          <button type="button" onClick={requestClose} disabled={busy} aria-label="סגור"
-            className="mr-auto text-zinc-400 hover:text-zinc-100 w-7 h-7 rounded hover:bg-zinc-800 disabled:opacity-40">✕</button>
+  return createPortal(<div className="fixed inset-0 as-over" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+    <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={id("title")} aria-describedby={id("state")} dir="rtl" lang="he" className="racks-dialog racks-dialog-wide dlg as-dlg" data-dialog="assistant-draft">
+      <header className="dlg-head">
+        <h2 id={id("title")} ref={headRef} tabIndex={-1} className="racks-dialog-title">טיוטת עבודה</h2>
+        <span className="as-left as-state" data-tone={state.tone}>{state.word}</span>
+        <IconBtn kind="quiet" size="sm" icon="close" className="dlg-x" label="סגור" onClick={close} disabled={busy}/>
+        <p id={id("state")} role="status" className="dlg-sub as-small">{readOnly ? "הצעה מהעוזר, לקריאה בלבד. היא לא נשמרה." : state.note}</p>
+      </header>
+      {confirming ? <form onSubmit={save}>
+        <div className="dlg-body">
+          <h3 ref={confirmRef} tabIndex={-1} className="as-lead">לשמור משימה חדשה?</h3>
+          <p>זה בדיוק מה שיישמר. המשימה תהיה גלויה לכל הצוות. העוזר אינו מפעיל ציוד ואינו משנה תשתיות.</p>
+          <Stored payload={payload}/>
+          {error && <Problem>{error}</Problem>}
         </div>
-        <p id={ids.state} role="status" className="px-5 pt-3 text-xs text-zinc-400">{stateNote}</p>
-
-        {phase === "saved" ? (
-          <>
-            <div className="p-5 space-y-3 text-sm overflow-y-auto">
-              <div dir="auto" className="font-medium text-zinc-100 break-words">{saved?.title || payload.title}</div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-                <PriorityBadge priority={saved?.priority || payload.priority} />
-                {saved?.created_by && <span>נוצרה על ידי <bdi className="text-zinc-300">{saved.created_by}</bdi></span>}
-                {saved?.created_at && <span>{formatAsOf(saved.created_at)}</span>}
-              </div>
-            </div>
-            <div className="px-5 py-3 border-t border-zinc-800 flex justify-start gap-2">
-              <button type="button" ref={closeSavedRef} onClick={requestClose} className={PRIMARY}>סגור</button>
-            </div>
-          </>
-        ) : phase === "confirm" ? (
-          <>
-            <div className="p-5 space-y-4 overflow-y-auto">
-              <h3 ref={confirmHeadingRef} tabIndex={-1} className="text-base font-medium text-zinc-100 focus:outline-none">לשמור משימה חדשה?</h3>
-              <p className="text-xs text-zinc-400">זה בדיוק מה שיישמר. המשימה תהיה גלויה לכל הצוות. העוזר אינו מפעיל ציוד ואינו משנה תשתיות.</p>
-              <div className="rounded border border-zinc-800 bg-zinc-900/60 p-3"><Summary payload={payload} /></div>
-              {error && <p id={ids.error} role="alert" className="text-sm text-rose-300">{error}</p>}
-            </div>
-            {confirmDiscard && <DiscardBar keepRef={keepEditingRef} onKeep={() => setConfirmDiscard(false)} onDiscard={() => onCancel?.()} />}
-            <div className="px-5 py-3 border-t border-zinc-800 flex justify-start gap-2">
-              <button type="button" onClick={save} disabled={busy} aria-describedby={error ? ids.error : undefined} className={PRIMARY}>
-                {busy ? "שומר…" : "שמור משימה"}
-              </button>
-              <button type="button" onClick={backToEdit} disabled={busy} className={SECONDARY}>חזור לעריכה</button>
-            </div>
-          </>
-        ) : (
-          <form onSubmit={toConfirm} noValidate className="flex flex-col min-h-0">
-            <div className="p-5 space-y-4 overflow-y-auto">
-              {readOnly && (
-                <p role="note" className="rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-xs text-amber-300">{READ_ONLY_TEXT}</p>
-              )}
-              <div>
-                <label htmlFor={ids.title} className={LABEL}>כותרת <span className="text-rose-400" aria-hidden="true">*</span></label>
-                <input id={ids.title} ref={titleRef} value={form.title} onChange={e => update("title", e.target.value)} required
-                  readOnly={readOnly} maxLength={LIMITS.title} dir="auto" aria-invalid={fieldError ? "true" : undefined}
-                  aria-describedby={fieldError ? ids.titleError : undefined} className={field} />
-                {fieldError && <p id={ids.titleError} role="alert" className="mt-1 text-xs text-rose-300">{fieldError}</p>}
-              </div>
-              <div>
-                <label htmlFor={ids.priority} className={LABEL}>עדיפות</label>
-                <select id={ids.priority} value={form.priority} onChange={e => update("priority", e.target.value)} disabled={readOnly} className={field}>
-                  {PRIORITIES.map(p => <option key={p} value={p}>{priorityLabel(p)}</option>)}
-                </select>
-              </div>
-              <div>
-                <label htmlFor={ids.description} className={LABEL}>תיאור</label>
-                <textarea id={ids.description} value={form.description} onChange={e => update("description", e.target.value)}
-                  readOnly={readOnly} rows={4} maxLength={LIMITS.description} dir="auto" className={`${field} resize-y`} />
-              </div>
-              <fieldset>
-                <legend className={LABEL}>שלבים מוצעים</legend>
-                {form.steps.length > 0 && (
-                  <ol className="space-y-1.5 mb-2">
-                    {form.steps.map((step, i) => (
-                      <li key={step.key} className="flex items-center gap-1">
-                        <span className="w-5 shrink-0 text-xs font-mono text-zinc-500 text-center" aria-hidden="true">{i + 1}.</span>
-                        <input ref={stepRef(step.key, "input")} value={step.text} onChange={e => setStepText(step.key, e.target.value)}
-                          onKeyDown={e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addStep(i); } }}
-                          readOnly={readOnly} aria-label={`שלב ${i + 1}`} maxLength={LIMITS.step} dir="auto" className={`${field} py-1.5`} />
-                        <button type="button" ref={stepRef(step.key, "up")} onClick={() => moveStep(i, -1)} disabled={readOnly || i === 0}
-                          aria-label={`העבר את שלב ${i + 1} למעלה`} title="למעלה" className={SMALL_BUTTON}>↑</button>
-                        <button type="button" ref={stepRef(step.key, "down")} onClick={() => moveStep(i, 1)} disabled={readOnly || i === form.steps.length - 1}
-                          aria-label={`העבר את שלב ${i + 1} למטה`} title="למטה" className={SMALL_BUTTON}>↓</button>
-                        <button type="button" onClick={() => removeStep(i)} disabled={readOnly} aria-label={`מחק את שלב ${i + 1}`} title="מחק"
-                          className={`${SMALL_BUTTON} hover:text-rose-300`}>✕</button>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                <button type="button" ref={addStepRef} onClick={() => addStep()} disabled={readOnly || form.steps.length >= LIMITS.steps}
-                  className="text-xs px-2.5 py-1 rounded border border-zinc-800 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">
-                  + הוסף שלב
-                </button>
-                {!readOnly && form.steps.length >= LIMITS.steps && <span className="mr-2 text-xs text-zinc-500">עד {LIMITS.steps} שלבים.</span>}
-              </fieldset>
-              <div>
-                <div className={LABEL}>ציוד קשור (מנתוני המערכת, לא ניתן לעריכה)</div>
-                <EntityChips refs={form.entity_refs} />
-              </div>
-              <div>
-                <label htmlFor={ids.rationale} className={LABEL}>נימוק</label>
-                <textarea id={ids.rationale} value={form.rationale} onChange={e => update("rationale", e.target.value)}
-                  readOnly={readOnly} rows={3} maxLength={LIMITS.rationale} dir="auto" className={`${field} resize-y`} />
-              </div>
-            </div>
-            {confirmDiscard && <DiscardBar keepRef={keepEditingRef} onKeep={() => setConfirmDiscard(false)} onDiscard={() => onCancel?.()} />}
-            <div className="px-5 py-3 border-t border-zinc-800 flex justify-start gap-2">
-              <button type="submit" disabled={!canOperate} className={PRIMARY}>המשך לשמירה…</button>
-              <button type="button" onClick={requestClose} className={SECONDARY}>ביטול</button>
-            </div>
-          </form>
-        )}
-      </div>
+        {foot}
+      </form> : <form onSubmit={toConfirm} noValidate>
+        {readOnly ? <div className="dlg-body"><Stored payload={payload}/></div> : <div className="dlg-body as-form">
+          <Field label="כותרת"><input ref={titleRef} className="k-in" dir={textDir(form.title)} value={form.title} onChange={e => set("title", e.target.value)} required maxLength={LIMITS.title}
+            aria-invalid={noTitle || undefined} aria-describedby={noTitle ? id("no-title") : undefined}/></Field>
+          {noTitle && <p id={id("no-title")} role="alert" className="as-err">יש למלא כותרת למשימה.</p>}
+          <div className="k-field"><span>עדיפות</span><Seg label="עדיפות" value={form.priority} onChange={value => set("priority", value)} options={PRIORITIES.map(p => [p, priorityLabel(p)])}/></div>
+          <Field label="תיאור"><textarea className="k-in" dir={textDir(form.description)} rows={4} value={form.description} onChange={e => set("description", e.target.value)} maxLength={LIMITS.description}/></Field>
+          <fieldset>
+            <legend>שלבים מוצעים</legend>
+            {form.steps.length > 0 && <ol>{form.steps.map((step, i) => <li key={step.key} className="as-step">
+              <i aria-hidden="true">{i + 1}</i>
+              <StepText fieldRef={stepRef(step.key, "text")} aria-label={`שלב ${i + 1}`} value={step.text} onText={text => setSteps(list => list.map(s => (s.key === step.key ? { ...s, text } : s)))} onEnter={() => addStep(i)}/>
+              <IconBtn ref={stepRef(step.key, "up")} kind="quiet" size="sm" icon="up" label={`העבר את שלב ${i + 1} למעלה`} title="למעלה" disabled={i === 0} onClick={() => moveStep(i, -1)}/>
+              <IconBtn ref={stepRef(step.key, "down")} kind="quiet" size="sm" icon="down" label={`העבר את שלב ${i + 1} למטה`} title="למטה" disabled={i === form.steps.length - 1} onClick={() => moveStep(i, 1)}/>
+              <IconBtn kind="quiet" size="sm" icon="close" label={`מחק את שלב ${i + 1}`} title="מחק" onClick={() => removeStep(i)}/>
+            </li>)}</ol>}
+            <Btn ref={addRef} size="sm" icon="plus" onClick={() => addStep()} disabled={form.steps.length >= LIMITS.steps}>הוסף שלב</Btn>{form.steps.length >= LIMITS.steps && <span className="as-small"> עד {LIMITS.steps} שלבים.</span>}
+          </fieldset>
+          <div className="k-field"><span>ציוד קשור (מנתוני המערכת, לא ניתן לעריכה)</span><p><Say links={false}>{gearText(form.entity_refs) || "אין ציוד מקושר."}</Say></p></div>
+          <Field label="נימוק"><textarea className="k-in" dir={textDir(form.rationale)} rows={3} value={form.rationale} onChange={e => set("rationale", e.target.value)} maxLength={LIMITS.rationale}/></Field>
+        </div>}
+        {foot}
+      </form>}
     </div>
-  );
-
-  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
-}
-
-function DiscardBar({ keepRef, onKeep, onDiscard }) {
-  const id = useId();
-  return (
-    <div role="group" aria-labelledby={id} className="mx-5 mb-3 rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-xs text-amber-300 flex flex-wrap items-center gap-2">
-      <span id={id} className="flex-1 min-w-[10rem]">לסגור בלי לשמור? השינויים בטיוטה יאבדו.</span>
-      <button type="button" ref={keepRef} onClick={onKeep} className="px-2.5 py-1 rounded border border-zinc-700 text-zinc-200 hover:bg-zinc-800">המשך לערוך</button>
-      <button type="button" onClick={onDiscard} className="px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-600 text-white">סגור בלי לשמור</button>
-    </div>
-  );
+  </div>, document.body);
 }

@@ -1,29 +1,18 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useAccounts } from "../../accounts.jsx";
-import { errorText, formatAsOf, listWorkItems, normalizeDraft, updateWorkItem } from "../../api/assistant.js";
-import { EntityChips, PriorityBadge, WORK_ITEMS_CHANGED_EVENT } from "./DraftEditor.jsx";
-
-// Saved work items (team-wide). Everyone with access sees them; Operators can mark an open item done or
-// cancelled (the only transitions the API allows), each after an inline confirmation. The PATCH carries the
-// item's updated_at as expected_updated_at; a 409 (changed by someone else) reloads the list and says so.
-// Server data is never changed locally before the server confirms, and a list response that is older than a
-// confirmed update never overwrites it. Equipment is shown as plain text (SEC-AI-7).
-// Optional prop: refreshKey (reload when it changes). An onOpenRef prop is accepted and ignored.
+// The saved work items of the team ("משימות עבודה"). Everybody with access reads them; an Operator marks an open one as
+// done or cancels it (the only changes the server allows), each after a question in its place. work: useWorkItems.
+// Equipment here is text and never a link (SEC-AI-7).
+import { useEffect, useId, useRef, useState } from "react";
+import { formatAsOf, normalizeDraft, priorityLabel } from "../../api/assistant.js";
+import { cx, Mark, Seg } from "../../ui/kit.jsx";
+import { gearText } from "./panelModel.js";
+import { AskBtn, Loading, Problem, Say, Spin, WorkBtn } from "./parts.jsx";
 
 const STATUS = {
-  saved: { label: "פתוחה", cls: "border-sky-800 bg-sky-950/30 text-sky-300" },
-  done: { label: "בוצעה", cls: "border-nv-400/60 bg-nv-400/10 text-nv-300" },
-  cancelled: { label: "בוטלה", cls: "border-zinc-700 bg-zinc-900 text-zinc-400" },
-};
-const ACTIONS = {
-  done: { button: "סמן כבוצעה", question: "לסמן את המשימה כבוצעה?", confirm: "כן, בוצעה", announce: "סומנה כבוצעה" },
-  cancelled: { button: "בטל משימה", question: "לבטל את המשימה? היא תישאר ברשימה כמבוטלת.", confirm: "כן, בטל", announce: "בוטלה" },
+  saved: { label: "פתוחה" },
+  done: { label: "בוצעה" },
+  cancelled: { label: "בוטלה" },
 };
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
-const FORBIDDEN_UPDATE = "נדרשת הרשאת Operator כדי לעדכן משימה";
-const CONFLICT_UPDATE = "עודכן על ידי משתמש אחר";
-const SMALL = "text-xs px-2.5 py-1 rounded border disabled:opacity-40";
-
 const timeOf = iso => { const ms = Date.parse(iso || ""); return Number.isFinite(ms) ? ms : 0; };
 
 function normalizeItem(raw) {
@@ -37,6 +26,7 @@ function normalizeItem(raw) {
     created_at: text(raw?.created_at) || null,
     updated_at: text(raw?.updated_at) || null,
     updated_by: text(raw?.updated_by),
+    conversation_id: text(raw?.conversation_id) || null,
   };
 }
 
@@ -46,247 +36,82 @@ export function normalizeItems(raw) {
 }
 
 // Open items first, then by priority, then the most recently changed.
-function sortItems(items) {
+export function sortItems(items) {
   return [...items].sort((a, b) => Number(a.status !== "saved") - Number(b.status !== "saved")
     || (a.status === "saved" ? PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] : 0)
     || timeOf(b.updated_at || b.created_at) - timeOf(a.updated_at || a.created_at));
 }
 
-export default function WorkItemsList({ refreshKey }) {
-  const { canOperate } = useAccounts();
-  const [items, setItems] = useState(null);          // null = not loaded yet
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState("");
+export default function WorkItemsList({ work, canOperate }) {
+  const headingId = useId();
   const [filter, setFilter] = useState("open");
-  const [expanded, setExpanded] = useState({});
-  const [confirm, setConfirm] = useState(null);      // {id, status}
-  const [pending, setPending] = useState({});        // id -> true while a PATCH runs
-  const [itemErrors, setItemErrors] = useState({});
   const [announce, setAnnounce] = useState("");
-  const seq = useRef(0);
-  const confirmed = useRef({});                      // id -> updated_at of the last update the server confirmed
-  const pendingRef = useRef({});                     // same as `pending`, readable before React re-renders
+  const [refused, setRefused] = useState({});                     // id -> { title, text }: what the server did not change, and why
+  const headingRef = useRef(null), listRef = useRef(null);
+  useEffect(() => { work.load(); }, []);         // eslint-disable-line react-hooks/exhaustive-deps
+
+  const all = work.items ? sortItems(work.items) : [], open = all.filter(x => x.status === "saved"), shown = filter === "open" ? open : all;
+  const settle = (id, entry) => setRefused(({ [id]: _, ...rest }) => (entry ? { ...rest, [id]: entry } : rest));
+  // A line that left the list takes the focus with it: the next one gets it, or the heading.
+  async function change(item, status, said) {
+    const at = shown.findIndex(x => x.id === item.id);
+    settle(item.id, null);
+    const problem = await work.change(item, status);
+    if (problem) { settle(item.id, { title: item.title, text: problem }); return; }
+    setAnnounce(`המשימה "${item.title}" ${said}.`);
+    requestAnimationFrame(() => { const buttons = listRef.current?.querySelectorAll(".as-open") || []; (buttons[Math.min(at, buttons.length - 1)] || headingRef.current)?.focus(); });
+  }
+  // Changed by somebody else, it may have left the list that is shown: why it was not changed is said above the list then.
+  const gone = Object.entries(refused).filter(([id]) => !shown.some(x => x.id === id));
+
+  return <section aria-labelledby={headingId}>
+    <div className="as-list-head"><h3 id={headingId} ref={headingRef} tabIndex={-1}>משימות שמורות</h3><span className="k-sp"/><WorkBtn size="sm" kind="quiet" onClick={work.load} busy={work.loading} doing={work.items ? "טוען" : ""}>רענון</WorkBtn></div>
+    {all.length > 0 && <Seg label="סינון משימות" value={filter} onChange={setFilter} options={[["open", `פתוחות (${open.length})`], ["all", `הכל (${all.length})`]]}/>}
+    {!canOperate && all.length > 0 && <p className="as-small">צפייה בלבד: נדרשת הרשאת Operator כדי לעדכן משימה.</p>}
+    <p role="status" className="k-sr">{announce}</p>
+    {work.error && <Problem onAction={work.load} busy={work.loading}>{work.items ? `לא ניתן לרענן את הרשימה; מוצגת הרשימה האחרונה שנטענה. ${work.error}` : `לא ניתן לטעון את המשימות. ${work.error}`}</Problem>}
+    {gone.map(([id, { title, text }]) => <Problem key={id} tone="warn" onClose={() => settle(id, null)}>{`המשימה "${title}" לא שונתה. ${text}`}</Problem>)}
+    {!work.items && !work.error && <Loading>טוען משימות</Loading>}
+    {work.items && !shown.length && <p className="as-empty">{all.length ? "אין משימות פתוחות. אפשר לבחור \"הכל\" כדי לראות משימות שבוצעו או בוטלו."
+      : canOperate ? "אין עדיין משימות שמורות. אפשר ליצור טיוטת עבודה מתוך המלצה בתשובה של העוזר, לערוך אותה ולשמור."
+      : "אין עדיין משימות שמורות. כדי לשמור משימה נדרשת הרשאת Operator."}</p>}
+    {shown.length > 0 && <ul ref={listRef} className="as-rows">{shown.map(item => <Item key={item.id} item={item} canOperate={canOperate} problem={refused[item.id]?.text} onChange={change}/>)}</ul>}
+  </section>;
+}
+
+function Item({ item, canOperate, problem, onChange }) {
+  const moreId = useId();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState("");
   const mounted = useRef(true);
-  const headingRef = useRef(null);
-  const confirmButtonRef = useRef(null);
-  const actionRefs = useRef({});
-  const baseId = useId();
-
-  const load = useCallback(async () => {
-    const mine = ++seq.current;
-    setLoading(true);
-    setLoadError("");
-    try {
-      const fresh = normalizeItems(await listWorkItems());
-      if (!mounted.current || mine !== seq.current) return;
-      // Keep a confirmed update when this list was read before it was committed.
-      setItems(current => {
-        const local = new Map((current || []).map(x => [x.id, x]));
-        return fresh.map(item => {
-          const known = local.get(item.id);
-          const confirmedAt = confirmed.current[item.id];
-          return known && confirmedAt && timeOf(confirmedAt) > timeOf(item.updated_at) ? known : item;
-        });
-      });
-    } catch (err) {
-      if (!mounted.current || mine !== seq.current) return;
-      setLoadError(errorText(err));
-    } finally {
-      if (mounted.current && mine === seq.current) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-
-  useEffect(() => { load(); }, [load, refreshKey]);
-
-  useEffect(() => {
-    const onChanged = () => load();
-    window.addEventListener(WORK_ITEMS_CHANGED_EVENT, onChanged);
-    return () => window.removeEventListener(WORK_ITEMS_CHANGED_EVENT, onChanged);
-  }, [load]);
-
-  useEffect(() => {
-    if (confirm) confirmButtonRef.current?.focus();
-  }, [confirm]);
-
-  // Focus the item's first action, or the list heading when the item left the current filter.
-  function focusInList(id) {
-    const target = actionRefs.current[id];
-    (target?.isConnected ? target : headingRef.current)?.focus();
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const active = item.status === "saved", gear = gearText(item.entity_refs);
+  async function change(status, said) {
+    if (busy) return;
+    setBusy(status);
+    await onChange(item, status, said);
+    if (mounted.current) setBusy("");
   }
-
-  function askConfirm(item, status) {
-    setItemErrors(e => ({ ...e, [item.id]: "" }));
-    setConfirm({ id: item.id, status });
-  }
-
-  function cancelConfirm() {
-    const id = confirm?.id;
-    setConfirm(null);
-    if (id) requestAnimationFrame(() => focusInList(id));
-  }
-
-  async function applyStatus(item, status) {
-    if (pendingRef.current[item.id]) return;
-    pendingRef.current[item.id] = true;
-    setPending(p => ({ ...p, [item.id]: true }));
-    setItemErrors(e => ({ ...e, [item.id]: "" }));
-    try {
-      const patch = { status };
-      if (item.updated_at) patch.expected_updated_at = item.updated_at;
-      const raw = await updateWorkItem(item.id, patch);
-      if (!mounted.current) return;
-      const updated = raw && typeof raw === "object" && raw.id ? normalizeItem(raw) : { ...item, status, updated_at: new Date().toISOString() };
-      confirmed.current[item.id] = updated.updated_at || new Date().toISOString();
-      setItems(list => (list || []).map(x => (x.id === item.id ? updated : x)));
-      setConfirm(null);
-      setAnnounce(`המשימה "${item.title}" ${ACTIONS[status].announce}.`);
-      // The item may leave the current filter; keep focus in the list.
-      requestAnimationFrame(() => focusInList(item.id));
-    } catch (err) {
-      if (!mounted.current) return;
-      const message = err?.status === 403 ? FORBIDDEN_UPDATE
-        : err?.status === 409 ? `${CONFLICT_UPDATE}. הרשימה רועננה; בדוק את המצב העדכני ונסה שוב אם צריך.`
-        : err?.status === 404 ? "המשימה לא נמצאה. ייתכן שנמחקה; הרשימה רועננה."
-        : errorText(err);
-      setItemErrors(e => ({ ...e, [item.id]: message }));
-      setConfirm(null);
-      if (err?.status === 404 || err?.status === 409) load();
-    } finally {
-      delete pendingRef.current[item.id];
-      if (mounted.current) setPending(p => { const next = { ...p }; delete next[item.id]; return next; });
-    }
-  }
-
-  const all = items ? sortItems(items) : [];
-  const openCount = all.filter(x => x.status === "saved").length;
-  const shown = filter === "open" ? all.filter(x => x.status === "saved") : all;
-
-  return (
-    <section dir="rtl" lang="he" aria-labelledby={`${baseId}-heading`} className="space-y-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id={`${baseId}-heading`} ref={headingRef} tabIndex={-1} className="font-medium text-zinc-100 focus:outline-none">משימות שמורות</h3>
-        <div role="group" aria-label="סינון משימות" className="flex rounded border border-zinc-800 overflow-hidden text-xs">
-          <button type="button" aria-pressed={filter === "open"} onClick={() => setFilter("open")}
-            className={`px-2.5 py-1 ${filter === "open" ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-900"}`}>
-            פתוחות{items ? ` (${openCount})` : ""}
-          </button>
-          <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}
-            className={`px-2.5 py-1 border-r border-zinc-800 ${filter === "all" ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-900"}`}>
-            הכל{items ? ` (${all.length})` : ""}
-          </button>
-        </div>
-        <button type="button" onClick={load} disabled={loading} className={`mr-auto ${SMALL} border-zinc-800 text-zinc-300 hover:bg-zinc-800`}>
-          {loading ? "טוען…" : "רענן"}
-        </button>
+  return <li aria-busy={!!busy || undefined} data-item={item.id}>
+    <div className="as-row">
+      <div>
+        <button type="button" className={cx("as-open", !active && "past")} aria-expanded={open} aria-controls={open ? moreId : undefined} onClick={() => setOpen(o => !o)}><Say links={false}>{item.title || "(ללא כותרת)"}</Say></button>
+        <p className="as-meta">{active ? <>עדיפות <b>{priorityLabel(item.priority)}</b></> : <b>{STATUS[item.status].label}</b>}{gear && !open && <>, <Say links={false}>{gear}</Say></>}</p>
       </div>
-
-      {!canOperate && (
-        <p className="text-xs text-zinc-500">צפייה בלבד: {FORBIDDEN_UPDATE}.</p>
-      )}
-
-      <p role="status" aria-live="polite" className="sr-only">{announce}</p>
-
-      {loadError && (
-        <div role="alert" className="rounded-lg border border-rose-900 bg-rose-950/30 p-3 text-xs text-rose-300 flex flex-wrap items-center gap-2">
-          <span className="flex-1">{items ? `לא ניתן לרענן את הרשימה; מוצגת הרשימה האחרונה שנטענה. ${loadError}` : `לא ניתן לטעון את המשימות. ${loadError}`}</span>
-          <button type="button" onClick={load} disabled={loading} className={`${SMALL} border-rose-800 text-rose-200 hover:bg-rose-950/60`}>נסה שוב</button>
-        </div>
-      )}
-
-      {items === null && !loadError && <p role="status" className="text-xs text-zinc-400">טוען משימות…</p>}
-
-      {items !== null && shown.length === 0 && (
-        <p className="text-xs text-zinc-500">
-          {all.length === 0
-            ? "אין עדיין משימות שמורות. אפשר ליצור טיוטת עבודה מתוך המלצה בתשובה של העוזר, לערוך אותה ולשמור."
-            : "אין משימות פתוחות. אפשר לבחור \"הכל\" כדי לראות משימות שבוצעו או בוטלו."}
-        </p>
-      )}
-
-      {shown.length > 0 && (
-        <ul className="space-y-2">
-          {shown.map(item => {
-            const open = !!expanded[item.id];
-            const detailsId = `${baseId}-details-${item.id}`;
-            const busy = !!pending[item.id];
-            const asking = confirm?.id === item.id ? confirm.status : null;
-            const actions = item.status === "saved" ? ["done", "cancelled"] : [];
-            return (
-              <li key={item.id} className="rounded border border-zinc-800 bg-zinc-900/60 p-3 space-y-2" aria-busy={busy || undefined}>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <PriorityBadge priority={item.priority} />
-                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[11px] ${STATUS[item.status].cls}`}>{STATUS[item.status].label}</span>
-                </div>
-                <h4 dir="auto" className="font-medium text-zinc-100 break-words">{item.title || "(ללא כותרת)"}</h4>
-                <EntityChips refs={item.entity_refs} />
-                <div className="text-xs text-zinc-500 space-y-0.5">
-                  <div>נוצרה על ידי <bdi className="text-zinc-300">{item.created_by || "לא ידוע"}</bdi> · {formatAsOf(item.created_at)}</div>
-                  {item.status !== "saved" && item.updated_by && (
-                    <div>{STATUS[item.status].label} על ידי <bdi className="text-zinc-300">{item.updated_by}</bdi> · {formatAsOf(item.updated_at)}</div>
-                  )}
-                </div>
-
-                <button type="button" aria-expanded={open} aria-controls={detailsId}
-                  onClick={() => setExpanded(x => ({ ...x, [item.id]: !open }))}
-                  className="text-xs text-nv-300 hover:underline">
-                  {open ? "הסתר פרטים" : "הצג פרטים"}
-                </button>
-                {open && (
-                  <div id={detailsId} className="space-y-2 text-xs text-zinc-300 border-t border-zinc-800 pt-2">
-                    {item.description && <p dir="auto" className="whitespace-pre-wrap break-words">{item.description}</p>}
-                    {item.steps.length > 0 && (
-                      <div>
-                        <div className="text-zinc-500 mb-0.5">שלבים</div>
-                        <ol className="list-decimal pr-5 space-y-0.5">{item.steps.map((s, i) => <li key={i} dir="auto" className="break-words">{s}</li>)}</ol>
-                      </div>
-                    )}
-                    {item.rationale && (
-                      <div>
-                        <div className="text-zinc-500 mb-0.5">נימוק</div>
-                        <p dir="auto" className="whitespace-pre-wrap break-words">{item.rationale}</p>
-                      </div>
-                    )}
-                    {!item.description && !item.steps.length && !item.rationale && <p className="text-zinc-500">אין פרטים נוספים.</p>}
-                  </div>
-                )}
-
-                {canOperate && !asking && actions.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {actions.map((status, i) => (
-                      <button key={status} type="button" disabled={busy}
-                        ref={i === 0 ? el => { if (el) actionRefs.current[item.id] = el; else delete actionRefs.current[item.id]; } : undefined}
-                        onClick={() => askConfirm(item, status)}
-                        className={`${SMALL} ${status === "cancelled" ? "border-zinc-700 text-zinc-300 hover:bg-zinc-800" : "border-nv-400/60 text-nv-300 hover:bg-nv-400/10"}`}>
-                        {busy ? "מעדכן…" : ACTIONS[status].button}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {canOperate && asking && (
-                  <div role="group" aria-labelledby={`${detailsId}-q`}
-                    onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!busy) cancelConfirm(); } }}
-                    className="rounded border border-zinc-700 bg-zinc-950 p-2.5 space-y-2">
-                    <p id={`${detailsId}-q`} className="text-xs text-zinc-200">{ACTIONS[asking].question}</p>
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" ref={confirmButtonRef} disabled={busy} onClick={() => applyStatus(item, asking)}
-                        className={`${SMALL} ${asking === "cancelled" ? "border-rose-700 bg-rose-700 text-white hover:bg-rose-600" : "border-nv-400 bg-nv-400 text-zinc-950 hover:bg-nv-300"}`}>
-                        {busy ? "מעדכן…" : ACTIONS[asking].confirm}
-                      </button>
-                      <button type="button" disabled={busy} onClick={cancelConfirm} className={`${SMALL} border-zinc-700 text-zinc-300 hover:bg-zinc-800`}>חזור</button>
-                    </div>
-                  </div>
-                )}
-                {itemErrors[item.id] && <p role="alert" className="text-xs text-rose-300">{itemErrors[item.id]}</p>}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
+      {canOperate && active && <AskBtn size="sm" question="לסמן את המשימה כבוצעה?" yes="כן, בוצעה" no="חזור" danger={false} onYes={() => change("done", "סומנה כבוצעה")}>{busy === "done" ? <><Spin/>מעדכן</> : "סמן כבוצעה"}</AskBtn>}
+    </div>
+    {open && <div id={moreId} className="as-more">
+      {item.description && <p className="as-lines"><Say links={false}>{item.description}</Say></p>}
+      <dl className="as-dl">
+        {item.steps.length > 0 && <><dt>שלבים</dt><dd><ol className="as-ol">{item.steps.map((s, i) => <li key={i}><Say links={false}>{s}</Say></li>)}</ol></dd></>}
+        {item.rationale && <><dt>נימוק</dt><dd className="as-lines"><Say links={false}>{item.rationale}</Say></dd></>}
+        <dt>ציוד קשור</dt><dd><Say links={false}>{gear || "אין ציוד מקושר."}</Say></dd>
+        <dt>נוצרה</dt><dd><bdi dir="auto">{item.created_by || "לא ידוע"}</bdi>, <bdi>{formatAsOf(item.created_at)}</bdi></dd>
+        {!active && item.updated_by && <><dt>{STATUS[item.status].label}</dt><dd><bdi dir="auto">{item.updated_by}</bdi>, <bdi>{formatAsOf(item.updated_at)}</bdi>, עדיפות {priorityLabel(item.priority)}</dd></>}
+      </dl>
+      {!item.description && !item.steps.length && !item.rationale && <p className="as-small">אין פרטים נוספים.</p>}
+      {canOperate && active && <p><AskBtn size="sm" question="לבטל את המשימה? היא תישאר ברשימה כמבוטלת." yes="כן, בטל" no="חזור" onYes={() => change("cancelled", "בוטלה")}>{busy === "cancelled" ? <><Spin/>מעדכן</> : "בטל משימה"}</AskBtn></p>}
+    </div>}
+    {problem && <p role="alert" className="as-err"><Mark kind="error"/><span>{problem}</span></p>}
+  </li>;
 }
