@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import nvidiaLogo from "./assets/nvidia-logo.svg";
-import { lazyPart } from "./components/LazyPart.jsx";
+import { BareScreen, lazyPart } from "./components/LazyPart.jsx";
 
 // The account pages (pages/AccountPages.jsx) load when first shown: they are not fetched before sign-in. Used like the
 // pages themselves; AccountSettings is also the forced password change below.
@@ -39,8 +39,11 @@ export function announceSessionChange(type = "change") {
   try { sessionChannel?.postMessage({ type }); } catch { /* channel unavailable: focus and 403 rechecks still apply */ }
 }
 
+const UNREACHABLE = "The server could not be reached. Check the connection and try again.";
+
 export async function accountRequest(path, method = "GET", body) {
-  const response = await fetch(`/api${path}`, { method, cache: "no-store", headers: body ? {"Content-Type":"application/json"} : {}, body: body ? JSON.stringify(body) : undefined });
+  const response = await fetch(`/api${path}`, { method, cache: "no-store", headers: body ? {"Content-Type":"application/json"} : {}, body: body ? JSON.stringify(body) : undefined })
+    .catch(() => { throw new Error(UNREACHABLE); });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = typeof data.detail === "string" ? data.detail : Array.isArray(data.detail) ? data.detail.map(e => e?.msg).filter(Boolean).join("; ") : "";
@@ -100,6 +103,8 @@ export function AccountsProvider({ children }) {
   const pending = useRef(null);
   const epoch = useRef(0);   // bumped when this tab signs in or out or its session ends; status answers requested before are stale
   const { auth, ended, notice } = session;
+  const over = useRef(false);   // the sign-in lies over a page whose session ended
+  over.current = !!ended && auth?.mode === "accounts" && !auth.user;
   const update = event => setSession(state => nextSession(state, event));
   function local(event, announce) {
     epoch.current += 1;
@@ -127,16 +132,16 @@ export function AccountsProvider({ children }) {
         // An older VM can serve the new design before account support is installed.
         if (response.status === 404 || (response.ok && !response.headers.get("content-type")?.includes("application/json"))) data = {mode:"legacy", user:null};
         else {
-          if (!response.ok) throw new Error("Could not check sign-in status. Retry when the backend is available.");
+          if (!response.ok) throw new Error("The server could not say who is signed in. It may be restarting; try again in a minute.");
           data = await response.json();
-          if (!["legacy", "accounts"].includes(data.mode)) throw new Error("Unexpected sign-in response from the backend.");
+          if (!["legacy", "accounts"].includes(data.mode)) throw new Error("The server gave an unexpected answer about who is signed in.");
         }
         if (started !== epoch.current) return;
         transport.mode = data.mode;
         transport.csrf = data.csrf_token || null;
         update({ type: "status", data, reason });
         setError("");
-      } catch (e) { if (started === epoch.current) setError(e.message); }
+      } catch (e) { if (started === epoch.current) setError(e instanceof TypeError ? UNREACHABLE : e.message); }
     })().finally(() => { if (pending.current?.promise === promise) pending.current = null; });
     pending.current = { epoch: started, promise };
     return promise;
@@ -160,12 +165,17 @@ export function AccountsProvider({ children }) {
       if (event.data?.type === "logout") { end("signed-out-elsewhere"); refresh("signed-out-elsewhere"); }
       else refresh();
     };
+    // Registered before any page exists, so it runs first: nothing under the sign-in hears a key. A dialog left open there
+    // would close on Escape together with what was typed in it, and would keep Tab from moving in the form.
+    const keys = event => { if (over.current) event.stopImmediatePropagation(); };
+    window.addEventListener("keydown", keys, true);
     window.addEventListener("dcim-session-expired", expired);
     window.addEventListener("dcim-session-check", check);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", visible);
     sessionChannel?.addEventListener("message", message);
     return () => {
+      window.removeEventListener("keydown", keys, true);
       window.removeEventListener("dcim-session-expired", expired);
       window.removeEventListener("dcim-session-check", check);
       window.removeEventListener("focus", check);
@@ -175,7 +185,10 @@ export function AccountsProvider({ children }) {
   }, []);
   // However the end was noticed, the page's own listeners (assistant, voice) stop as they do on a 401.
   useEffect(() => { if (ended) window.dispatchEvent(new CustomEvent("dcim-session-expired", { detail: { fromAccounts: true } })); }, [ended]);
-  if (!auth) return <div className="auth-screen"><div className="auth-panel"><strong className="text-xl">DCIM</strong><p>{error || "Connecting to Lab Manager…"}</p>{error && <button className="account-primary" onClick={() => refresh("load")}>Retry</button>}</div></div>;
+  if (!auth) return <BareScreen>{error
+    ? <><h1>Lab Manager does not answer</h1><p role="alert" className="k-note" data-tone="bad">{error}</p>
+        <div className="ac-save"><button type="button" className="k-btn go" onClick={() => { setError(""); refresh("load"); }}>Try again</button></div></>
+    : <p role="status" className="k-dim" data-late="">Connecting to Lab Manager…</p>}</BareScreen>;
   const accounts = auth.mode === "accounts";
   const user = accounts ? auth.user || null : null;
   // While the session-ended overlay is up, the page underneath keeps the account it was built for.
@@ -197,8 +210,8 @@ export function AccountsProvider({ children }) {
   // screen readers announce the text when it appears.
   const showNotice = !!notice && !covered;
   return <AccountContext.Provider value={value}>
-    <div role="status" className={showNotice ? "mx-4 mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-nv-500/60 bg-nv-500/10 p-3 text-sm text-zinc-100" : "sr-only"}>
-      {showNotice && <><span className="flex-1 min-w-0">{notice}</span><button type="button" className="account-secondary" aria-label="Dismiss account notice" onClick={() => update({ type: "dismiss" })}>Dismiss</button></>}
+    <div role="status" className={showNotice ? "ac-notice" : "k-sr"}>
+      {showNotice && <><span dir="auto">{notice}</span><button type="button" className="k-btn sm" aria-label="Dismiss account notice" onClick={() => update({ type: "dismiss" })}>Dismiss</button></>}
     </div>
     {slot && <div key={slot} style={{display:"contents"}} inert={covered ? "" : undefined} aria-hidden={covered ? "true" : undefined}>{children}</div>}
     {covered && <SignIn key={ended ? "ended" : "sign-in"} ended={ended} />}
@@ -212,15 +225,19 @@ const ENDED_TEXT = {
   ended: "Your session ended: it expired or an administrator changed your account. Sign in again to continue.",
   "signed-out-elsewhere": "You signed out in another tab. Sign in again to continue.",
 };
+// The field an answer is about: the focus goes there, and what was typed stays.
+const FIELD_OF = { 401: "password", 409: "username" };
 
 function SignIn({ ended = null }) {
-  const {accept,registration_enabled,setup_required} = useAccounts();
+  const {accept,refresh,registration_enabled,setup_required} = useAccounts();
   const tv = onLabDisplay();
   const [signup,setSignup] = useState(false);
   const [form,setForm] = useState(() => ({name:"",username:ended?.user?.username || "",password:"",confirm:"",remember:false}));
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const overlay = useRef(null);
+  const formRef = useRef(null);
+  const [typingIn] = useState(() => document.activeElement);   // the page's field the overlay took the focus from
   // The page's portals (assistant launcher, dialogs) live directly in <body>, outside the inert slot: cover them too.
   useEffect(() => {
     const own = overlay.current;
@@ -233,7 +250,11 @@ function SignIn({ ended = null }) {
     [...document.body.children].forEach(cover);
     const observer = new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(cover)));
     observer.observe(document.body, {childList:true});
-    return () => { observer.disconnect(); marked.forEach(node => node.removeAttribute("inert")); };
+    return () => {
+      observer.disconnect(); marked.forEach(node => node.removeAttribute("inert"));
+      // Signed in again as the same user: the page is still there, and so is the place where the person was typing.
+      if (typingIn instanceof HTMLElement && typingIn !== document.body && typingIn.isConnected) typingIn.focus({ preventScroll: true });
+    };
   }, []);
   const change = e => setForm({...form,[e.target.name]:e.target.type === "checkbox" ? e.target.checked : e.target.value});
   function selectTab(create) {
@@ -241,65 +262,99 @@ function SignIn({ ended = null }) {
     setSignup(create);
     setError("");
   }
+  // What was typed stays; the field to correct gets the focus, its text selected so typing replaces it.
+  function refuse(text, field) {
+    setError(text);
+    const input = field && formRef.current?.elements[field];
+    if (input) requestAnimationFrame(() => { input.focus(); input.select?.(); });
+  }
   async function submit(e) {
     e.preventDefault();setError("");
-    if (signup && form.password !== form.confirm) return setError("Passwords do not match.");
+    if (busy) return;
+    if (signup && form.password !== form.confirm) return refuse("The two passwords are not the same.", "confirm");
     setBusy(true);
     try { const {confirm,name,...login} = form; accept(await accountRequest(signup ? "/auth/register" : "/auth/login","POST",signup ? {...login,name} : login)); }
-    catch(e){setError(e.message);setForm(f=>({...f,password:"",confirm:""}));}
+    catch(e){refuse(e.message, FIELD_OF[e.status]);}
     finally{setBusy(false);}
   }
-  const panel = <div className="auth-panel">
-    <div><img src={nvidiaLogo} alt="NVIDIA" width="120" height="24" className="mb-3"/>{tv
-      ? <h1 id="sign-in-title" className="auth-tv-title">Lab display signed out — sign in with the lab's Viewer account</h1>
-      : <h1 id="sign-in-title" className="text-xl font-bold text-white">Lab Manager</h1>}<p className="text-xs text-zinc-500 mt-1">Lab 204 · Yokneam · internal use only</p></div>
-    {ended && <p role="alert" className="text-sm text-amber-300">{ENDED_TEXT[ended.reason] || ENDED_TEXT.ended}{tv ? "" : " Unsaved input on this page is kept if you sign in as the same user."}</p>}
-    {setup_required ? <p role="alert">User accounts need initialization. A lab administrator must configure the initial admin on the VM.</p> : <>
-    {registration_enabled && <div className="auth-tabs" role="tablist"><button role="tab" aria-selected={!signup} onClick={()=>selectTab(false)}>Sign in</button><button role="tab" aria-selected={signup} onClick={()=>selectTab(true)}>Create account</button></div>}
-    <form onSubmit={submit} className="account-fields">
+  const parts = { ended, form, change, submit, formRef, error, busy, signup, selectTab, registration: registration_enabled, setup: setup_required, onCheck: () => refresh("load") };
+  if (tv) {
+    if (!ended) return <div className="auth-screen auth-tv"><TvForm {...parts}/></div>;
+    return <div ref={overlay} className="auth-screen fixed inset-0 z-[1000] overflow-y-auto bg-zinc-950 auth-tv" role="dialog" aria-modal="true" aria-labelledby="sign-in-title"><TvForm {...parts}/></div>;
+  }
+  if (!ended) return <BareScreen><SiteForm {...parts}/></BareScreen>;
+  // Opaque and above everything: the page underneath is inert until someone signs in.
+  return <BareScreen ref={overlay} className="fixed inset-0 z-[1000]" role="dialog" aria-modal="true" aria-labelledby="sign-in-title"><SiteForm {...parts}/></BareScreen>;
+}
+
+// The site's own form. It loads before sign-in, so it is drawn with the class names of the kit (ui/kit.css) and of
+// pages/account.css and imports no control.
+function SiteForm({ ended, form, change, submit, formRef, error, busy, signup, selectTab, registration, setup, onCheck }) {
+  const [shown, setShown] = useState(false);     // the password as text
+  if (setup) return <>
+    <h1 id="sign-in-title">Lab Manager has no users yet</h1>
+    <p role="alert">The first account, an Admin, is made on the server and not on this page.</p>
+    <ol className="ac-steps">
+      <li>On the VM, set <code className="k-mono">LAB_MANAGER_PASSWORD</code> in Lab Manager's <code className="k-mono">.env</code> file. It becomes the first Admin's password.</li>
+      <li>Restart the Lab Manager service.</li>
+      <li>Come back here and sign in as <code className="k-mono">admin</code>, or as the name in <code className="k-mono">ACCOUNTS_ADMIN_USERNAME</code> if it is set.</li>
+    </ol>
+    <button type="button" className="k-btn go is-wide" onClick={onCheck}>Check again</button>
+  </>;
+  const secret = (name, label, more) => <div className="ac-secret">
+    <label className="k-field"><span>{label}</span><input name={name} className="k-in" type={shown ? "text" : "password"} value={form[name]} onChange={change} required maxLength={256}
+      autoCapitalize="none" autoCorrect="off" spellCheck={false} {...more}/></label>
+    {name === "password" && <button type="button" aria-pressed={shown} onClick={() => setShown(s => !s)}>{shown ? "Hide" : "Show"}<span className="k-sr"> password</span></button>}
+  </div>;
+  return <>
+    <h1 id="sign-in-title">{ended ? "Sign in to Lab Manager again" : signup ? "Create your account" : "Sign in to Lab Manager"}</h1>
+    {ended ? <p role="alert" className="k-note">{ENDED_TEXT[ended.reason] || ENDED_TEXT.ended} Unsaved input on this page is kept if you sign in as the same user.</p>
+      : <p>Lab 204 in Yokneam, for internal use only.</p>}
+    {registration && <div className="k-seg" role="tablist" aria-label="Sign in or create an account">
+      <button type="button" role="tab" aria-selected={!signup} onClick={() => selectTab(false)}>Sign in</button>
+      <button type="button" role="tab" aria-selected={signup} onClick={() => selectTab(true)}>Create account</button>
+    </div>}
+    {/* A form of its own per kind, so a password manager never mixes a saved password with a new one. */}
+    <form key={signup ? "new" : "known"} ref={formRef} onSubmit={submit}>
+      {signup && <label className="k-field"><span>Full name</span><input name="name" className="k-in" dir="auto" value={form.name} onChange={change} autoComplete="name" required maxLength={120} autoFocus/></label>}
+      <label className="k-field"><span>Username</span><input name="username" className="k-in" value={form.username} onChange={change} autoComplete="username" required maxLength={32}
+        autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus={!ended?.user && !signup}/></label>
+      {secret("password", "Password", { autoComplete: signup ? "new-password" : "current-password", minLength: signup ? 8 : 1, autoFocus: !!ended?.user, placeholder: signup ? "At least 8 characters" : undefined })}
+      {signup && secret("confirm", "Confirm password", { autoComplete: "new-password", minLength: 8 })}
+      <div className="ac-tick"><input id="sign-in-remember" name="remember" type="checkbox" aria-describedby="remember-help" checked={form.remember} onChange={change}/>
+        <label htmlFor="sign-in-remember">Keep me signed in</label>
+        <small id="remember-help">{form.remember ? "Your session renews while this browser is in use. You or an administrator can end it. Not for a shared computer."
+          : "You will be signed out after some hours. Leave this unticked on a shared computer."}</small></div>
+      {error && <p role="alert" className="k-note" data-tone="bad">{error}</p>}
+      <button type="submit" className="k-btn go is-wide" disabled={busy}>{busy ? signup ? "Creating the account" : "Signing in" : signup ? "Create account" : "Sign in"}</button>
+    </form>
+    <div className="ac-door-foot">
+      {signup ? <p>New accounts start as Viewer. An Admin can change your role.</p> : <>
+        <p><b>No account yet?</b> {registration ? "Create one above. It starts as Viewer." : "Ask a lab admin to add you."}</p>
+        <p><b>Forgot your password?</b> Ask a lab admin to reset it in Admin, Users.</p></>}
+    </div>
+  </>;
+}
+
+// The wall TV's form belongs to the lab display, not to the site: it keeps that page's scale and colours (index.css .auth-tv).
+function TvForm({ ended, form, change, submit, formRef, error, busy, signup, selectTab, registration, setup }) {
+  return <div className="auth-panel">
+    <div><img src={nvidiaLogo} alt="NVIDIA" width="120" height="24" className="mb-3"/>
+      <h1 id="sign-in-title" className="auth-tv-title">Lab display signed out — sign in with the lab's Viewer account</h1>
+      <p className="text-xs text-zinc-500 mt-1">Lab 204 in Yokneam, for internal use only.</p></div>
+    {ended && <p role="alert" className="text-sm text-amber-300">{ENDED_TEXT[ended.reason] || ENDED_TEXT.ended}</p>}
+    {setup ? <p role="alert">Lab Manager has no users yet. The first account, an Admin, is made on the server; the sign-in page on a computer says how.</p> : <>
+    {registration && <div className="auth-tabs" role="tablist"><button role="tab" aria-selected={!signup} onClick={()=>selectTab(false)}>Sign in</button><button role="tab" aria-selected={signup} onClick={()=>selectTab(true)}>Create account</button></div>}
+    <form ref={formRef} onSubmit={submit} className="account-fields">
       {signup && <label>Full name<input name="name" value={form.name} onChange={change} autoComplete="name" required maxLength={120}/></label>}
       <label>Username<input name="username" value={form.username} onChange={change} autoComplete="username" required maxLength={32} autoFocus={!ended?.user}/></label>
       <label>Password<input name="password" type="password" value={form.password} onChange={change} autoComplete={signup?"new-password":"current-password"} required minLength={signup?8:1} maxLength={256} autoFocus={!!ended?.user}/></label>
       {signup && <label>Confirm password<input name="confirm" type="password" value={form.confirm} onChange={change} autoComplete="new-password" required minLength={8} maxLength={256}/></label>}
       <label className="account-check"><input name="remember" type="checkbox" aria-describedby="remember-help" checked={form.remember} onChange={change}/>Keep me signed in</label>
+      <p id="remember-help" className="text-xs text-zinc-500">{form.remember ? "This TV’s session renews while the display is in use. You or an administrator can end it." : "Tick this box to keep the wall display signed in."}</p>
       {error && <p role="alert" className="account-error">{error}</p>}
-      <button className="account-primary" disabled={busy}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
-      <p id="remember-help" className="text-xs text-zinc-500">{tv
-        ? form.remember ? "This TV’s session renews while the display is in use. You or an administrator can end it." : "Tick this box to keep the wall display signed in."
-        : form.remember ? "Your session on this browser renews while in use. You or an administrator can end it. Clear this box on a shared computer." : "Your session will expire automatically. Leave this box unticked on a shared computer."}</p>
-      <p className="text-xs text-zinc-500">{signup ? "New accounts start as Viewer. An admin can change your role." : "Forgot your password? Ask a lab admin to reset it in Admin → Users."}</p>
+      <button className="account-primary" disabled={busy}>{busy ? signup ? "Creating the account" : "Signing in" : signup ? "Create account" : "Sign in"}</button>
+      <p className="text-xs text-zinc-500">{signup ? "New accounts start as Viewer. An Admin can change your role." : "Forgot the password? Ask a lab admin to reset it in Admin, Users."}</p>
     </form></>}
-  </div>;
-  if (!ended) return <div className={tv ? "auth-screen auth-tv" : "auth-screen"}>{panel}</div>;
-  // Opaque and above everything: the page underneath is inert until someone signs in.
-  return <div ref={overlay} className={`auth-screen fixed inset-0 z-[1000] overflow-y-auto bg-zinc-950${tv ? " auth-tv" : ""}`} role="dialog" aria-modal="true" aria-labelledby="sign-in-title">{panel}</div>;
-}
-
-export function UserMenu({onAccount,onUsers}) {
-  const {mode,user,canAdmin,logout} = useAccounts();
-  const [open,setOpen] = useState(false);
-  const [error,setError] = useState("");
-  const toggleRef = useRef(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = e => {
-      if (e.key !== "Escape") return;
-      if (toggleRef.current?.parentElement.contains(document.activeElement)) toggleRef.current.focus();
-      setOpen(false);
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [open]);
-  if(mode!=="accounts" || !user) return null;
-  const go = fn => {setOpen(false);fn();};
-  return <div className="account-menu-anchor">
-    <button ref={toggleRef} className="account-menu-toggle" onClick={()=>setOpen(!open)} aria-haspopup="menu" aria-expanded={open}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></svg>{user.name} <span>{user.role}</span></button>
-    {open && <><div className="fixed inset-0 z-30" onClick={()=>setOpen(false)}/><div role="menu" className="account-menu">
-      <div className="px-3 py-2 border-b border-zinc-800"><strong className="block text-white">{user.name}</strong><span className="text-xs text-zinc-500">{user.username} · {user.role}</span></div>
-      <button role="menuitem" onClick={()=>go(onAccount)}>Account settings</button>
-      {canAdmin && <button role="menuitem" onClick={()=>go(onUsers)}>Manage users</button>}
-      <button role="menuitem" className="text-rose-300" onClick={()=>logout().catch(e=>setError(e.message))}>Sign out</button>
-      {error && <p role="alert" className="account-error p-2">{error}</p>}
-    </div></>}
   </div>;
 }

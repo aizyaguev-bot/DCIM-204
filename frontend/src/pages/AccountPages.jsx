@@ -1,134 +1,303 @@
-import { useEffect, useState } from "react";
+// Account settings (?tab=account, and the forced change of a temporary password) and Admin, Users. accounts.jsx loads
+// this file when one of them is first shown, so nothing of it is fetched before sign-in. The rules: accountModel.js.
+import { useEffect, useId, useRef, useState } from "react";
 import { accountRequest, useAccounts } from "../accounts.jsx";
+import { useLiveReload } from "../api/useLiveReload.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
+import { BareScreen } from "../components/LazyPart.jsx";
+import useDialogFocus from "../components/racks/useDialogFocus.js";
+import { usePageSearch, useSearch } from "../shell/searchContext.js";
+import { copyText } from "../ui/copyText.js";
+import { Btn, Field, MenuBtn, Page, Seg } from "../ui/kit.jsx";
+import { useLabWindow } from "../window/labWindowContext.js";
+import { dayText, filterUsers, makePassword, preferencesBody, REFRESH_SECONDS, ROLES, roleYou, signInText, START_PAGES, startPageOf, suggestUsername,
+  userChanged, usernameError, userQuestion, usersNote, userStatus, userTarget, whenText } from "./accountModel.js";
 
-// The account pages (Account settings, also the forced password change, and Admin → Users). accounts.jsx loads them
-// when first shown, so they are not part of the code fetched before sign-in.
-
-function Card({title,hint,children}) { return <section className="account-card"><header><h2>{title}</h2><p>{hint}</p></header><div className="account-fields">{children}</div></section>; }
-function Result({error,message}) { return error ? <p className="account-error" role="alert">{error}</p> : message ? <p className="text-sm text-nv-300" role="status">{message}</p> : null; }
-
-export function AccountSettings({forcePassword=false}) {
-  const {user,preferences,updateUser,accept,logout} = useAccounts();
-  const [profile,setProfile] = useState({name:user?.name || "",email:user?.email || ""});
-  const [prefs,setPrefs] = useState({...preferences});
-  const [password,setPassword] = useState({current_password:"",new_password:"",confirm:""});
-  const [result,setResult] = useState({});
-  const [busy,setBusy] = useState("");
-  if(!user) return <p className="p-6 text-zinc-400">User accounts are not enabled on this VM yet.</p>;
-  async function save(section,fn) {
-    setBusy(section);setResult({});
-    try {const message = await fn();setResult({[section]:{message:typeof message === "string" ? message : "Saved."}});}
-    catch(e){setResult({[section]:{error:e.message}});}
-    finally{setBusy("");}
+// ── shared by the parts of these pages ──
+// The saves of one part: run(name, save) keeps what came of the last one. save() answers the text to show.
+function useSaves() {
+  const [busy, setBusy] = useState("");
+  const [last, setLast] = useState(null);
+  async function run(name, save) {
+    setBusy(name); setLast(null);
+    try { setLast({ name, text: await save() }); return true; }
+    catch (e) { setLast({ name, text: e.message, bad: true }); return false; }
+    finally { setBusy(""); }
   }
-  return <main className="account-page">
-    <div className="mb-5"><h1 className="text-2xl font-bold text-white">{forcePassword?"Change your temporary password":"Account settings"}</h1><p className="text-sm text-zinc-400 mt-2">{forcePassword?"Choose a new password before using Lab Manager.":"Your profile, password and preferences."}</p></div>
-    <div className="account-grid">
-      {!forcePassword && <Card title="Profile" hint="Your name and contact details."><form className="account-fields" onSubmit={e=>{e.preventDefault();save("profile",async()=>updateUser(await accountRequest("/me","PUT",profile)));}}>
-        <label>Full name<input value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})} required maxLength={120}/></label>
-        <label>Email<input type="email" value={profile.email} onChange={e=>setProfile({...profile,email:e.target.value})} maxLength={254} placeholder="name@nvidia.com"/></label>
-        <div className="grid grid-cols-2 gap-3"><label>Username<input value={user.username} readOnly/></label><label>Role<input value={user.role} readOnly/></label></div>
-        <Result {...result.profile}/><button className="account-primary" disabled={!!busy}>Save profile</button>
-      </form></Card>}
-      <Card title="Password" hint="At least 8 characters. Other sessions will be signed out."><form className="account-fields" onSubmit={e=>{e.preventDefault();save("password",async()=>{
-        if(password.new_password!==password.confirm) throw new Error("New passwords do not match.");
-        const {confirm,...body}=password;accept(await accountRequest("/me/password","PUT",body),"password");setPassword({current_password:"",new_password:"",confirm:""});
-      });}}>
-        <label>Current password<input type="password" autoComplete="current-password" value={password.current_password} onChange={e=>setPassword({...password,current_password:e.target.value})} required maxLength={256}/></label>
-        <label>New password<input type="password" autoComplete="new-password" value={password.new_password} onChange={e=>setPassword({...password,new_password:e.target.value})} required minLength={8} maxLength={256}/></label>
-        <label>Confirm new password<input type="password" autoComplete="new-password" value={password.confirm} onChange={e=>setPassword({...password,confirm:e.target.value})} required minLength={8} maxLength={256}/></label>
-        <Result {...result.password}/><button className="account-primary" disabled={!!busy}>Change password</button>
-      </form></Card>
-      {!forcePassword && <Card title="Preferences" hint="Saved to your account across browsers."><form className="account-fields" onSubmit={e=>{e.preventDefault();save("prefs",async()=>updateUser(await accountRequest("/me/preferences","PUT",prefs)));}}>
-        <label>Start page<select aria-label="Start page" value={prefs.start_page} onChange={e=>setPrefs({...prefs,start_page:e.target.value})}>{[["dashboard","Dashboard"],["racks","Racks"],["inventory","Inventory"],["power","Power"],["consoles","Consoles"],["monitoring","Ping Monitor"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-        <label>Auto-refresh<select aria-label="Auto-refresh" value={prefs.refresh_seconds} onChange={e=>setPrefs({...prefs,refresh_seconds:Number(e.target.value)})}>{[5,15,30,60].map(n=><option key={n} value={n}>{n} seconds</option>)}</select></label>
-        <label className="account-check"><input type="checkbox" checked={prefs.confirm_power} onChange={e=>setPrefs({...prefs,confirm_power:e.target.checked})}/>Ask before Power off and Power cycle</label>
-        <label className="account-check"><input type="checkbox" checked={prefs.compact_racks} onChange={e=>setPrefs({...prefs,compact_racks:e.target.checked})}/>Compact rack cards (hide empty shelves 05–08)</label>
-        <Result {...result.prefs}/><button className="account-primary" disabled={!!busy}>Save preferences</button>
-      </form></Card>}
-      <Card title="Session" hint={`${user.username} · ${user.role}`}><p className="text-sm text-zinc-500">Member since {new Date(user.created_at*1000).toLocaleDateString()}</p><button className="account-secondary" onClick={()=>save("session",logout)} disabled={!!busy}>Sign out</button><Result {...result.session}/>
-        {!forcePassword && <><p className="text-sm text-zinc-500">Kept sessions stay signed in until they are ended. Lost a laptop, or replaced the lab TV? End every other session of your account; this browser stays signed in.</p>
-        <button className="account-secondary" disabled={!!busy} onClick={()=>save("others",async()=>{const {ended}=await accountRequest("/me/end-other-sessions","POST");return ended ? `Signed out of ${ended} other ${ended===1?"browser":"browsers"}.` : "No other browser was signed in.";})}>Sign out other browsers</button><Result {...result.others}/></>}</Card>
-    </div>
-  </main>;
+  return { busy, run, clear: () => setLast(null), of: name => (last?.name === name ? last : null) };
+}
+// What came of a save, beside its button. The status is always there, so a screen reader hears it when it fills.
+const Result = ({ of }) => (of?.bad ? <p role="alert" className="ac-result k-bad">{of.text}</p> : <p role="status" className="ac-result">{of?.text || ""}</p>);
+
+// A password change: the old one, the new one twice. What was typed stays when it is refused.
+function PasswordForm({ current, action, onSaved = null, onCancel = null }) {
+  const { user, accept } = useAccounts();
+  const [form, setForm] = useState({ current: "", next: "", again: "" });
+  const [shown, setShown] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ref = useRef(null);
+  function refuse(text, field) {
+    setError(text);
+    requestAnimationFrame(() => { const input = ref.current?.elements[field]; input?.focus(); input?.select(); });
+  }
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setError("");
+    if (form.next !== form.again) { refuse("The two new passwords are not the same.", "again"); return; }
+    setBusy(true);
+    try { accept(await accountRequest("/me/password", "PUT", { current_password: form.current, new_password: form.next }), "password"); onSaved?.(); }
+    catch (e) { refuse(e.message, /new password/i.test(e.message) ? "next" : "current"); }
+    finally { setBusy(false); }
+  }
+  const secret = (name, label, more) => <div className="ac-secret">
+    <Field label={label}><input name={name} className="k-in" type={shown && name !== "current" ? "text" : "password"} value={form[name]} onChange={e => setForm(f => ({ ...f, [name]: e.target.value }))}
+      required maxLength={256} autoCapitalize="none" autoCorrect="off" spellCheck={false} {...more}/></Field>
+    {name === "next" && <button type="button" aria-pressed={shown} onClick={() => setShown(s => !s)}>{shown ? "Hide" : "Show"}<span className="k-sr"> the new password</span></button>}
+  </div>;
+  return <form ref={ref} onSubmit={submit}>
+    {/* For the password manager: whose password this is. */}
+    <input type="text" name="username" autoComplete="username" value={user.username} readOnly tabIndex={-1} aria-hidden="true" className="k-sr"/>
+    {secret("current", current, { autoComplete: "current-password", autoFocus: true })}
+    {secret("next", "New password", { autoComplete: "new-password", minLength: 8, placeholder: "At least 8 characters" })}
+    {secret("again", "New password again", { autoComplete: "new-password", minLength: 8 })}
+    {error && <p role="alert" className="k-note" data-tone="bad">{error}</p>}
+    <div className="ac-save"><Btn type="submit" kind="go" disabled={busy}>{busy ? "Saving" : action}</Btn>{onCancel && <Btn onClick={onCancel}>Cancel</Btn>}</div>
+  </form>;
 }
 
-// The user a question showed against the list read again when it is answered: a refusal text, or null when unchanged.
-function userChanged(shown, list) {
-  const now = (Array.isArray(list) ? list : []).find(u => u.id === shown.id);
-  if (!now) return `${shown.username} is no longer a user. Nothing was changed.`;
-  if (now.username !== shown.username || now.role !== shown.role || now.enabled !== shown.enabled)
-    return `${shown.username} was changed by someone else meanwhile (now ${now.role}, ${now.enabled ? "active" : "disabled"}). Nothing was changed; close this and try again.`;
-  return null;
+// ── Account settings ──
+export function AccountSettings({ forcePassword = false }) {
+  const { user } = useAccounts();
+  if (forcePassword) return <ForcedPassword/>;
+  return <Page title="Account settings" name="account">
+    {user ? <div className="ac-two"><You/><Behaviour/></div> : <p className="k-note">User accounts are not enabled on this VM yet, so there is nothing to set here.</p>}
+  </Page>;
 }
+
+// A temporary password opens nothing but this screen (accounts.jsx shows it instead of the site).
+function ForcedPassword() {
+  const { user, logout } = useAccounts();
+  const saves = useSaves();
+  return <BareScreen>
+    <h1>Change your temporary password</h1>
+    <p>You are signed in as <b>{user.username}</b>. Choose a password of your own before you use Lab Manager.</p>
+    <PasswordForm current="Temporary password" action="Save and continue"/>
+    <div className="ac-door-foot"><p><b>Not you?</b> <button type="button" className="k-lk" disabled={!!saves.busy} onClick={() => saves.run("out", logout)}>Sign out</button></p><Result of={saves.of("out")}/></div>
+  </BareScreen>;
+}
+
+// The name, the e-mail address, the password and where the account is signed in.
+function You() {
+  const { user, updateUser, logout } = useAccounts();
+  const saves = useSaves();
+  const [typed, setTyped] = useState({});                         // only what was typed: the rest follows what is saved
+  const [changing, setChanging] = useState(false);
+  const passwordRef = useRef(null);
+  const id = useId();
+  const saved = { name: user.name || "", email: user.email || "" }, profile = { ...saved, ...typed };
+  const changed = profile.name !== saved.name || profile.email !== saved.email;
+  const field = name => ({ className: "k-in", value: profile[name], onChange: e => { saves.clear(); setTyped(t => ({ ...t, [name]: e.target.value })); } });
+  const closePassword = () => { setChanging(false); requestAnimationFrame(() => passwordRef.current?.focus()); };
+  return <section className="k-card ac-part" aria-labelledby={id}>
+    <h2 id={id}>You</h2>
+    <form className="ac-fields" onSubmit={e => { e.preventDefault(); saves.run("profile", async () => { updateUser(await accountRequest("/me", "PUT", profile)); setTyped({}); return "Saved."; }); }}>
+      <Field label="Full name"><input {...field("name")} dir="auto" autoComplete="name" required maxLength={120}/></Field>
+      <Field label="Email"><input {...field("email")} type="email" autoComplete="email" maxLength={254} placeholder="name@nvidia.com"/></Field>
+      <div className="ac-save"><Btn type="submit" kind={changed ? "go" : ""} aria-label="Save profile" disabled={!changed || !!saves.busy}>Save</Btn><Result of={saves.of("profile")}/></div>
+    </form>
+    <div className="ac-row"><div><strong>Username</strong><p>You sign in with it. It cannot be changed. Added {dayText(user.created_at)}.</p></div><span className="k-mono">{user.username}</span></div>
+    <div className="ac-row"><div><strong>Role</strong><p>{roleYou(user.role)}{user.role !== "Admin" && " An Admin can change your role."}</p></div><b>{user.role}</b></div>
+    <div className="ac-row"><div><strong>Password</strong><p>Changing it signs you out everywhere else.</p></div>
+      {!changing && <Btn ref={passwordRef} onClick={() => { saves.clear(); setChanging(true); }}>Change password</Btn>}
+      {changing && <PasswordForm current="Current password" action="Save the new password" onCancel={closePassword}
+        onSaved={() => { closePassword(); saves.run("password", async () => "Password changed. Your other browsers are signed out."); }}/>}
+      {!changing && saves.of("password") && <Result of={saves.of("password")}/>}</div>
+    <div className="ac-row"><div><strong>Other browsers</strong><p>For a lost laptop or a TV that was replaced: this signs you out everywhere except here.</p></div>
+      <Btn disabled={!!saves.busy} onClick={() => saves.run("others", async () => { const { ended } = await accountRequest("/me/end-other-sessions", "POST"); return ended ? `Signed out of ${ended} other ${ended === 1 ? "browser" : "browsers"}.` : "No other browser was signed in."; })}>Sign out other browsers</Btn>
+      {saves.of("others") && <Result of={saves.of("others")}/>}</div>
+    <div className="ac-row"><div><strong>This browser</strong><p>Only this browser is signed out.</p></div>
+      <Btn icon="signout" disabled={!!saves.busy} onClick={() => saves.run("out", logout)}>Sign out</Btn>
+      {saves.of("out") && <Result of={saves.of("out")}/>}</div>
+  </section>;
+}
+
+// How the site behaves for this account, in every browser it is used in.
+function Behaviour() {
+  const { user, updateUser } = useAccounts();
+  const saves = useSaves();
+  const [typed, setTyped] = useState({});
+  const id = useId();
+  const stored = user.preferences || {};
+  const saved = { startPage: startPageOf(stored.start_page), refresh: REFRESH_SECONDS.includes(stored.refresh_seconds) ? stored.refresh_seconds : 15 };
+  const now = { ...saved, ...typed }, changed = now.startPage !== saved.startPage || now.refresh !== saved.refresh;
+  const set = (name, value) => { saves.clear(); setTyped(t => ({ ...t, [name]: value })); };
+  return <section className="k-card ac-part" aria-labelledby={id}>
+    <h2 id={id}>How the site behaves for you</h2>
+    <form onSubmit={e => { e.preventDefault(); saves.run("prefs", async () => { updateUser(await accountRequest("/me/preferences", "PUT", preferencesBody(stored, now))); setTyped({}); return "Saved."; }); }}>
+      <div className="ac-row"><div><strong>Start page</strong><p id={`${id}-start`}>Opens when you come to the site without a link to one of its pages.</p></div>
+        <select className="k-in" aria-label="Start page" aria-describedby={`${id}-start`} value={now.startPage} onChange={e => set("startPage", e.target.value)}>
+          {START_PAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+      <div className="ac-row"><div><strong>Read the devices every</strong><p>Outlets and console ports are read this often. What people change on the site shows at once.</p></div>
+        <Seg label="Read the devices every" value={now.refresh} options={REFRESH_SECONDS.map(n => [n, `${n} s`])} onChange={value => set("refresh", value)}/></div>
+      <div className="ac-save"><Btn type="submit" kind={changed ? "go" : ""} aria-label="Save preferences" disabled={!changed || !!saves.busy}>Save</Btn><Result of={saves.of("prefs")}/></div>
+    </form>
+    <p className="ac-aside">Both belong to your account, so they are the same in every browser you sign in with. Switching an outlet always asks first.</p>
+  </section>;
+}
+
+// ── Users ──
+// Why the own account is changed elsewhere, or by somebody else.
+const OWN = { password: "Change your own password in Account settings", sessions: "Sign out your other browsers in Account settings",
+  role: "Only another Admin can change your role", enabled: "You cannot disable your own account", remove: "You cannot remove your own account" };
+const WAIT = "Another change is being saved";
 
 export function UsersView() {
-  const {user,canAdmin} = useAccounts();
-  const [users,setUsers] = useState(null);
-  const [error,setError] = useState("");
-  const [busy,setBusy] = useState(false);
-  const [adding,setAdding] = useState(false);
-  const [temporary,setTemporary] = useState(null);
-  const [notice,setNotice] = useState("");
-  const [form,setForm] = useState({name:"",username:"",role:"Viewer",password:""});
+  const { user, canAdmin } = useAccounts();
+  const { act } = useLabWindow();
+  const { q } = useSearch();
+  const [users, setUsers] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [slip, setSlip] = useState(null);                         // sign-in details to hand over: { title, name, username, password }
   const confirm = useConfirm();
-  async function refresh(){setUsers(await accountRequest("/users"));}
-  useEffect(()=>{if(canAdmin)refresh().catch(e=>setError(e.message));},[canAdmin]);
-  if(!canAdmin) return <p role="alert" className="p-6">Only administrators can manage users.</p>;
-  async function action(fn){setBusy(true);setError("");setNotice("");try{await fn();await refresh();}catch(e){setError(e.message);}finally{setBusy(false);}}
-  // Every account change asks in the app and names the user as shown; the list is read again before the answer counts, and
-  // a user another administrator changed or removed meanwhile is not touched.
-  const ask = (u,question) => confirm({...question, targets:[`${u.name} (${u.username}) · ${u.role} · ${u.enabled?"Active":"Disabled"}`],
-    revalidate: async()=>{const list=await accountRequest("/users");setUsers(list);return userChanged(u,list);}});
+  async function refresh() { setUsers(await accountRequest("/users")); }
+  // A change by another Admin shows here at once; a change made here is read again when it is saved.
+  const live = useLiveReload(["other"], () => refresh().catch(() => {}));
+  const load = () => refresh().then(() => setError(""), e => setError(e.message));
+  useEffect(() => { if (canAdmin) load(); }, [canAdmin]);
+  const shown = users ? filterUsers(users, q) : [];
+  usePageSearch({ id: "users", placeholder: "Find a user by name or role", found: users && q.trim() ? shown.length : null });
+  if (!canAdmin) return <Page title="Users" name="users"><p role="alert" className="k-note">Only an Admin can manage users.</p></Page>;
+
+  async function action(change) {
+    if (busy) return;
+    setBusy(true); setError("");
+    try { await live.during(async () => { const done = await change(); await refresh(); if (done) act.toast(done); }); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+  // Every change of an account asks in the app and names the user as shown; the list is read again before the answer
+  // counts, and a user another Admin changed or removed meanwhile is not touched.
+  const ask = (u, change, role) => confirm({ ...userQuestion(change, u, role), targets: [userTarget(u)],
+    revalidate: async () => { const list = await accountRequest("/users"); setUsers(list); return userChanged(u, list); } });
   // Signs the user out everywhere (a lost laptop, a replaced TV) without disabling the account or changing its password.
-  async function endSessions(u){
-    if(!(await ask(u,{title:`End every session of ${u.username}?`,action:"End sessions",impact:"They are signed out on every browser and device and can sign in again with their password."}))) return;
-    action(async()=>{const {ended}=await accountRequest(`/users/${u.id}/end-sessions`,"POST");setNotice(`${u.username}: ${ended} ${ended===1?"session":"sessions"} ended.`);});
+  async function endSessions(u) {
+    if (!(await ask(u, "sessions"))) return;
+    action(async () => { const { ended } = await accountRequest(`/users/${u.id}/end-sessions`, "POST"); return `${u.username}: ${ended} ${ended === 1 ? "session" : "sessions"} ended.`; });
   }
-  // Each change ends the user's sessions, so a stray arrow key or click never applies it. On Cancel the controlled
-  // select stays on the saved role.
-  async function changeRole(u,role){
-    if(role===u.role || !(await ask(u,{title:`Change ${u.username} from ${u.role} to ${role}?`,action:"Change role",tone:"primary",impact:"Their sessions will end."}))) return;
-    action(()=>accountRequest(`/users/${u.id}`,"PATCH",{role}));
+  async function changeRole(u, role) {
+    if (role === u.role || !(await ask(u, "role", role))) return;
+    action(async () => { await accountRequest(`/users/${u.id}`, "PATCH", { role }); return `${u.username} is now ${role}.`; });
   }
-  async function toggleEnabled(u){
-    const question = u.enabled ? {title:`Disable ${u.username}?`,action:"Disable",impact:"Their sessions will end and they cannot sign in until an administrator enables the account again."}
-      : {title:`Enable ${u.username}?`,action:"Enable",tone:"primary",impact:"They can sign in again with their current password."};
-    if(await ask(u,question)) action(()=>accountRequest(`/users/${u.id}`,"PATCH",{enabled:!u.enabled}));
+  async function toggleEnabled(u) {
+    if (!(await ask(u, u.enabled ? "disable" : "enable"))) return;
+    action(async () => { await accountRequest(`/users/${u.id}`, "PATCH", { enabled: !u.enabled }); return `${u.username} is ${u.enabled ? "disabled" : "enabled"}.`; });
   }
-  async function resetPassword(u){
-    if(await ask(u,{title:`Reset the password for ${u.username}?`,action:"Reset password",impact:"Their sessions will end."}))
-      action(async()=>setTemporary({username:u.username,...await accountRequest(`/users/${u.id}/reset-password`,"POST")}));
+  async function resetPassword(u) {
+    if (!(await ask(u, "password"))) return;
+    action(async () => { const { temporary_password } = await accountRequest(`/users/${u.id}/reset-password`, "POST"); setSlip({ title: `Temporary password for ${u.username}`, username: u.username, password: temporary_password }); });
   }
-  async function removeUser(u){
-    if(await ask(u,{title:`Remove ${u.username}?`,action:"Remove",impact:"The account is deleted and its sessions end; they can no longer sign in."}))
-      action(()=>accountRequest(`/users/${u.id}`,"DELETE"));
+  async function removeUser(u) {
+    if (!(await ask(u, "remove"))) return;
+    action(async () => { await accountRequest(`/users/${u.id}`, "DELETE"); return `${u.username} is removed.`; });
   }
-  const formatTime = ts => ts ? new Date(ts*1000).toLocaleString() : "Never";
-  return <main className="account-page max-w-none">
-    <div className="flex flex-wrap justify-between items-end gap-4 mb-5"><div><h1 className="text-2xl font-bold text-white">Users</h1><p className="text-sm text-zinc-400 mt-2">Admin manages users and devices · Operator controls power and edits racks · Viewer can view.</p></div><button className="account-primary" onClick={()=>setAdding(true)}>Add user</button></div>
-    <div className="user-kpis">{[["Users",users?.length],["Admins",users?.filter(u=>u.role==="Admin").length],["Operators",users?.filter(u=>u.role==="Operator").length],["Disabled",users?.filter(u=>!u.enabled).length]].map(([label,count])=><div key={label}><span>{label}</span><strong>{count??"—"}</strong></div>)}</div>
-    {error && !adding && <p className="account-error my-3" role="alert">{error}</p>}
-    {notice && <p className="text-sm text-nv-300 my-3" role="status">{notice}</p>}
-    <div className="user-table-wrap"><table className="user-table"><thead><tr>{["Name","Username","Role","Status","Created","Last sign-in","Actions"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
-      {users?.map(u=><tr key={u.id} className={!u.enabled?"opacity-60":""}><td className="font-semibold text-white">{u.name} {u.id===user.id&&<span className="text-zinc-500 font-normal">(you)</span>}</td><td className="font-mono">{u.username}</td>
-        <td><select aria-label={`Role for ${u.username}`} value={u.role} disabled={busy||u.id===user.id} onChange={e=>changeRole(u,e.target.value)}>{["Admin","Operator","Viewer"].map(r=><option key={r}>{r}</option>)}</select></td>
-        <td className={u.enabled?"text-nv-300":"text-zinc-500"}>{u.enabled?"Active":"Disabled"}</td><td>{formatTime(u.created_at)}</td><td>{formatTime(u.last_login_at)}</td>
-        <td><div className="flex gap-2"><button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>resetPassword(u)}>Reset password</button>
-          <button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>endSessions(u)} title="Sign this user out on every browser and device">End sessions</button>
-          <button className="account-secondary" disabled={busy||u.id===user.id} onClick={()=>toggleEnabled(u)}>{u.enabled?"Disable":"Enable"}</button>
-          <button className="account-secondary text-rose-300" disabled={busy||u.id===user.id} onClick={()=>removeUser(u)}>Remove</button></div></td>
-      </tr>)}
-    </tbody></table>{users===null && !error && <p className="p-4 text-zinc-500">Loading users…</p>}</div>
-    {adding && <div className="account-modal"><form role="dialog" aria-modal="true" aria-label="Add user" className="auth-panel account-fields" onSubmit={e=>{e.preventDefault();action(async()=>{await accountRequest("/users","POST",form);setForm({name:"",username:"",role:"Viewer",password:""});setAdding(false);});}}>
-      <h2 className="text-xl font-bold text-white">Add user</h2>
-      <label>Full name<input required maxLength={120} value={form.name} onChange={e=>setForm({...form,name:e.target.value})} autoFocus/></label>
-      <label>Username<input required minLength={3} maxLength={32} value={form.username} onChange={e=>setForm({...form,username:e.target.value})}/></label>
-      <label>Role<select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}>{["Viewer","Operator","Admin"].map(r=><option key={r}>{r}</option>)}</select></label>
-      <label>Temporary password<input required type="password" autoComplete="new-password" minLength={8} maxLength={256} value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label>
-      <p className="text-xs text-zinc-500">The user must change this password at first sign-in.</p><Result error={error}/><button className="account-primary" disabled={busy}>Create user</button><button type="button" className="account-secondary" disabled={busy} onClick={()=>{setAdding(false);setError("");setForm({name:"",username:"",role:"Viewer",password:""});}}>Cancel</button>
-    </form></div>}
-    {temporary && <div className="account-modal"><div role="dialog" aria-modal="true" aria-label="Temporary password" className="auth-panel"><h2 className="text-lg font-bold">Temporary password for {temporary.username}</h2><p className="text-sm text-zinc-400">Shown only here. Share it privately; the user must change it at sign-in.</p><code className="break-all p-3 bg-zinc-950 border border-zinc-800 rounded">{temporary.temporary_password}</code><button className="account-primary" onClick={()=>setTemporary(null)}>Done</button></div></div>}
-  </main>;
+  // A refused choice stays in the menu and says why.
+  const why = (u, change) => { const note = u.id === user.id ? OWN[change] : busy ? WAIT : undefined; return { disabled: !!note, note }; };
+  const menu = u => [
+    { id: "password", label: "Reset password", icon: "key", ...why(u, "password"), onSelect: () => resetPassword(u) },
+    { id: "sessions", label: "End sessions", icon: "signout", ...why(u, "sessions"), onSelect: () => endSessions(u) }, "-",
+    { id: "enabled", label: u.enabled ? "Disable" : "Enable", icon: u.enabled ? "pause" : "play", ...why(u, "enabled"), onSelect: () => toggleEnabled(u) },
+    { id: "remove", label: "Remove", icon: "trash", tone: u.id === user.id ? undefined : "danger", ...why(u, "remove"), onSelect: () => removeUser(u) },
+  ];
+  const roles = u => {
+    const { disabled, note } = why(u, "role");
+    return [note, ...ROLES.map(role => ({ id: role.id, label: role.id, checked: role.id === u.role, disabled, note: role.may, onSelect: () => changeRole(u, role.id) }))];
+  };
+
+  return <Page title="Users" name="users" note={users && usersNote(users)} tools={<Btn icon="plus" kind="go" disabled={!users} onClick={() => setAdding(true)}>Add user</Btn>}>
+    {error && <div role="alert" className="k-note ac-failed" data-tone="bad"><p>{error}</p>{!users && <Btn size="sm" onClick={load}>Try again</Btn>}</div>}
+    {users ? <div className="k-table-wrap"><table className="k-table ac-table">
+      <thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Email</th><th scope="col">Last sign-in</th><th scope="col">Added</th><th scope="col"><span className="k-sr">Actions</span></th></tr></thead>
+      <tbody>{shown.map(u => <tr key={u.id} data-off={u.enabled ? undefined : ""}>
+        <td><b dir="auto">{u.name}</b>{u.id === user.id && <span className="k-dim"> (you)</span>}</td>
+        <td className="k-mono">{u.username}</td>
+        <td><MenuBtn kind="quiet" size="sm" className="ac-value" aria-label={`Role for ${u.username}: ${u.role}`} menuLabel={`Role for ${u.username}`} items={() => roles(u)}>{u.role}</MenuBtn></td>
+        <td data-usual={u.enabled && !u.must_change_password ? "" : undefined}><span className="ac-say"><span>{userStatus(u)}</span>{u.enabled && u.must_change_password && <small>temporary password</small>}</span></td>
+        <td className="ac-mail">{u.email}</td>
+        <td className="k-num" data-label="Last sign-in">{whenText(u.last_login_at)}</td>
+        <td className="k-num" data-label="Added">{dayText(u.created_at)}</td>
+        <td className="ac-do"><div>
+          {u.id !== user.id && <Btn size="sm" kind="quiet" className="is-quick" aria-disabled={busy || undefined} onClick={() => { if (!busy) resetPassword(u); }}>Reset password</Btn>}
+          <MenuBtn icon="more" kind="quiet" size="sm" square label={`Actions for ${u.username}`} items={() => menu(u)}/></div></td>
+      </tr>)}</tbody></table>
+      {!shown.length && <p className="ac-wait">{q.trim() ? `No user matches “${q.trim()}”.` : "There are no users."}</p>}</div>
+      : !error && <p role="status" className="ac-wait">Reading the users…</p>}
+    {adding && <AddUserDialog taken={(users || []).map(u => u.username)} onClose={() => setAdding(false)}
+      onAdd={async form => { const added = await live.during(async () => { const made = await accountRequest("/users", "POST", form); await refresh().catch(() => {}); return made; });
+        setAdding(false); setSlip({ title: "Sign-in details", name: added.name, username: added.username, password: form.password }); }}/>}
+    {slip && <SignInSlip {...slip} onClose={() => setSlip(null)}/>}
+  </Page>;
+}
+
+// The sheet of this page's two dialogs: a head, a body, its buttons. Escape closes it; a click beside it does not, so
+// nothing typed and no password shown once is lost to a stray click.
+function Sheet({ title, sub = null, foot, onClose, onSubmit = null, initialRef, busyRef, panelRef, children }) {
+  const id = useId();
+  const own = useRef(null), ref = panelRef || own;
+  useDialogFocus(ref, { initialRef, busyRef, onEscape: onClose });
+  const inside = <><div className="dlg-head"><h2 id={id} className="racks-dialog-title" dir="auto">{title}</h2>{sub && <p className="dlg-sub">{sub}</p>}</div>
+    <div className="dlg-body">{children}</div><div className="dlg-foot">{foot}</div></>;
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
+    <section ref={ref} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} className="racks-dialog dlg ac-dlg">{onSubmit ? <form onSubmit={onSubmit} noValidate>{inside}</form> : inside}</section>
+  </div>;
+}
+
+// taken: the usernames in use, so the suggested one is free. onAdd(form) adds the user or throws the server's refusal.
+function AddUserDialog({ taken, onAdd, onClose }) {
+  const [form, setForm] = useState(() => ({ name: "", username: null, role: "Viewer", password: makePassword() }));    // username null: follows the name
+  const [wrong, setWrong] = useState({});                         // { name | username | password | all: what is wrong }
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false), nameRef = useRef(null), userRef = useRef(null), passwordRef = useRef(null);
+  const username = form.username ?? suggestUsername(form.name, taken);
+  const set = (field, value) => { setForm(f => ({ ...f, [field]: value })); setWrong({}); };
+  const refuse = (field, text) => { setWrong({ [field]: text }); ({ name: nameRef, username: userRef, password: passwordRef })[field]?.current?.focus(); };
+  async function submit(e) {
+    e.preventDefault();
+    if (busyRef.current) return;
+    if (!form.name.trim()) return refuse("name", "Type the person's name.");
+    if (usernameError(username)) return refuse("username", usernameError(username));
+    if (form.password.length < 8) return refuse("password", "At least 8 characters.");
+    busyRef.current = true; setBusy(true); setWrong({});
+    try { await onAdd({ name: form.name.trim(), username: username.trim().toLowerCase(), role: form.role, password: form.password }); }
+    catch (error) { busyRef.current = false; setBusy(false); refuse(error.status === 409 ? "username" : "all", error.message); }
+  }
+  const mark = field => ({ "aria-invalid": wrong[field] ? "true" : undefined });
+  const hint = (field, text) => (wrong[field] ? <span role="alert" className="k-bad">{wrong[field]}</span> : text);
+  return <Sheet title="Add user" sub="They sign in with a temporary password and then choose their own." onClose={onClose} onSubmit={submit} initialRef={nameRef} busyRef={busyRef}
+    foot={<><Btn disabled={busy} onClick={onClose}>Cancel</Btn><Btn type="submit" kind="go" disabled={busy}>{busy ? "Adding" : "Add user"}</Btn></>}>
+    <Field label="Full name" hint={hint("name")}><input ref={nameRef} className="k-in" dir="auto" autoComplete="off" maxLength={120} value={form.name} onChange={e => set("name", e.target.value)} {...mark("name")}/></Field>
+    <Field label="Username" hint={hint("username", "Small letters, digits, dots and dashes.")}><input ref={userRef} className="k-in" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={32}
+      value={username} onChange={e => set("username", e.target.value)} {...mark("username")}/></Field>
+    <fieldset className="ac-roles"><legend>Role</legend>{ROLES.map(role => <label key={role.id}><input type="radio" name="role" value={role.id} checked={form.role === role.id} onChange={() => set("role", role.id)}/><span>{role.id}</span><small>{role.may}</small></label>)}</fieldset>
+    <Field label="Temporary password" hint={hint("password", "Made up for you. You can type another one.")}><input ref={passwordRef} className="k-in k-mono" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={256}
+      value={form.password} onChange={e => set("password", e.target.value)} {...mark("password")}/></Field>
+    {wrong.all && <p role="alert" className="k-note" data-tone="bad">{wrong.all}</p>}
+  </Sheet>;
+}
+
+// The details a person needs to sign in the first time. The password is shown here and nowhere else.
+function SignInSlip({ title, name = "", username, password, onClose }) {
+  const [copied, setCopied] = useState(null);                     // null | true | false
+  const copyRef = useRef(null), panelRef = useRef(null);
+  const address = `${window.location.origin}/`;
+  async function copy() { setCopied(await copyText(signInText({ address, username, password }), panelRef.current)); copyRef.current?.focus(); }
+  return <Sheet title={title} sub={name ? `${name} can sign in now.` : null} onClose={onClose} initialRef={copyRef} panelRef={panelRef}
+    foot={<><p role="status">{copied === true ? "Copied. Send it privately." : copied === false ? "The browser did not allow copying. Select the text and copy it." : ""}</p>
+      <Btn onClick={onClose}>Done</Btn><Btn ref={copyRef} kind="go" onClick={copy}>Copy sign-in details</Btn></>}>
+    <dl className="k-dl ac-slip"><dt>Address</dt><dd>{address}</dd><dt>Username</dt><dd className="k-mono">{username}</dd><dt>Temporary password</dt><dd className="is-key"><code className="k-mono">{password}</code></dd></dl>
+    <p>The password is shown only here. Send it privately. At the first sign-in Lab Manager asks for a new one.</p>
+  </Sheet>;
 }

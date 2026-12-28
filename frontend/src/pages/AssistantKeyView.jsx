@@ -1,44 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { useAccounts } from "../accounts";
+import { useAccounts } from "../accounts.jsx";
+import { getStatus } from "../api/assistant.js";
+import { getConfig } from "../api/assistantActions.js";
 import {
-  FORMAT_ERROR, HELP_SITE, HELP_TEXT, KEY_MAX_LENGTH, MODE_LABELS, SOURCE_LABELS, formatWhen, getKey, keyErrorText, looksLikeKey,
-  normalizeKeyStatus, removeKey, removedText, saveKey, saveResultText,
-} from "../api/assistantKey";
+  FORMAT_ERROR, HELP_SITE, KEY_MAX_LENGTH, getKey, keyErrorText, looksLikeKey, normalizeKeyStatus, removeKey, saveKey, saveResultText,
+} from "../api/assistantKey.js";
+import { assistantUseful } from "../components/assistant/useAssistantUseful.js";
+import { Btn, Mark, Page } from "../ui/kit.jsx";
+import { actionsText, connection, keyLine, modelFacts, removedLine } from "./assistantSettings.js";
 
-// Admin -> AI assistant: the Anthropic API key the lab assistant uses. The key goes to the server once and is never
-// read back; the page shows only its last 4 characters. Key and password leave component state right after a submit.
+// Admin, AI assistant: is it connected, the Anthropic API key, the model with its limits, and what it may do. The key
+// goes to the server once and is never read back; the page shows only its last 4 characters. Key and password leave
+// component state right after a submit. The words: assistantSettings.js.
 
-// A persistent live region, so a success message is announced; errors are alerts.
-function Outcome({ outcome }) {
-  return <>
-    <div role="status" aria-live="polite">{outcome?.message && <p className="text-sm text-nv-300">{outcome.message}</p>}</div>
-    {outcome?.error && <p role="alert" className="account-error">{outcome.error}</p>}
-  </>;
-}
-
-function Card({ title, hint, headingRef, children }) {
-  return <section className="account-card">
-    <header><h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="focus:outline-none">{title}</h2>{hint && <p>{hint}</p>}</header>
-    <div className="account-fields">{children}</div>
-  </section>;
-}
+const Facts = ({ facts }) => <dl className="k-dl">{facts.flatMap(([label, value]) => [<dt key={label}>{label}</dt>, <dd key={`${label}:`}>{value}</dd>])}</dl>;
 
 export default function AssistantKeyView() {
   const { canAdmin, mode: accountMode } = useAccounts();
-  const [status, setStatus] = useState(null);         // last status the server sent; kept when a reload fails
+  const [status, setStatus] = useState(null);         // last key status the server sent; kept when a reload fails
+  const [about, setAbout] = useState(null);           // { status, actions }: the model and what it may do; null in one that did not load
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [denied, setDenied] = useState(false);
+  const [denied, setDenied] = useState("");
   const [key, setKey] = useState("");
   const [password, setPassword] = useState("");
   const [testFirst, setTestFirst] = useState(true);
+  const [removing, setRemoving] = useState(false);    // the question before the site key is removed is open
   const [removePassword, setRemovePassword] = useState("");
   const [busy, setBusy] = useState("");               // "save" | "remove" while a request runs
-  const [saveOutcome, setSaveOutcome] = useState(null);
-  const [removeOutcome, setRemoveOutcome] = useState(null);
+  const [said, setSaid] = useState("");               // what the last save or removal did, under the connection
+  const [saveError, setSaveError] = useState("");
+  const [removeError, setRemoveError] = useState("");
   const seq = useRef(0);
   const keyInput = useRef(null);
   const removeInput = useRef(null);
+  const removeButton = useRef(null);
   const statusHeading = useRef(null);
   const focusNext = useRef(null);                     // focused once the request ends and the form is enabled again
 
@@ -46,22 +42,23 @@ export default function AssistantKeyView() {
     if (busy || !focusNext.current) return;
     focusNext.current.current?.focus();
     focusNext.current = null;
-  }, [busy, status]);
+  }, [busy, status, removing]);
 
-  // Only the newest request may update the status; an older reply arriving late is ignored. Returns the new status.
+  // Only the newest request may update the page; an older reply arriving late is ignored. Returns the new status.
   async function load() {
     const mine = ++seq.current;
     setLoading(true);
     setLoadError("");
+    Promise.all([getStatus().catch(() => null), getConfig().catch(() => null)]).then(([general, actions]) => { if (mine === seq.current) setAbout({ status: general, actions }); });
     try {
       const next = normalizeKeyStatus(await getKey());
       if (mine !== seq.current) return null;
       setStatus(next);
-      setDenied(false);
+      setDenied("");
       return next;
     } catch (e) {
       if (mine !== seq.current) return null;
-      if (e.status === 403) { setDenied(true); setStatus(null); }
+      if (e.status === 403) { setDenied(keyErrorText(e)); setStatus(null); }
       else setLoadError(keyErrorText(e));
       return null;
     } finally {
@@ -81,20 +78,22 @@ export default function AssistantKeyView() {
     const submitted = { key: key.trim(), password, test: testFirst };
     setKey("");
     setPassword("");
-    setSaveOutcome(null);
-    setRemoveOutcome(null);
+    setSaid("");
+    setSaveError("");
     if (!looksLikeKey(submitted.key)) {
-      setSaveOutcome({ error: FORMAT_ERROR });
+      setSaveError(FORMAT_ERROR);
       keyInput.current?.focus();   // nothing was sent, so the form is still enabled
       return;
     }
+    const hidden = !assistantUseful(about?.status, about?.actions);
     setBusy("save");
     try {
       const result = await saveKey(submitted);
-      setSaveOutcome({ message: saveResultText(result, submitted.test) });
+      setSaid(saveResultText(result, submitted.test) + (hidden ? " The Assistant button shows in the bar within five minutes, or at once when the page is loaded again." : ""));
       await load();
+      focusNext.current = statusHeading;   // the result stands there, over the form
     } catch (err) {
-      setSaveOutcome({ error: keyErrorText(err) });
+      setSaveError(keyErrorText(err));
       if (err.status === 409) load();   // shows why: the master key is missing
       focusNext.current = keyInput;
     } finally {
@@ -107,83 +106,98 @@ export default function AssistantKeyView() {
     if (busy) return;
     const submitted = { password: removePassword };
     setRemovePassword("");
-    setSaveOutcome(null);
-    setRemoveOutcome(null);
+    setSaid("");
+    setRemoveError("");
     setBusy("remove");
     try {
       const result = await removeKey(submitted);
       const next = await load();
-      setRemoveOutcome({ message: removedText(next || normalizeKeyStatus(result)) });
-      focusNext.current = statusHeading;   // the Remove form is gone once the site key is
+      setSaid(removedLine(next || normalizeKeyStatus(result)));
+      setRemoving(false);
+      focusNext.current = statusHeading;   // the question is gone once the site key is
     } catch (err) {
-      setRemoveOutcome({ error: keyErrorText(err) });
+      setRemoveError(keyErrorText(err));
       focusNext.current = removeInput;
     } finally {
       setBusy("");
     }
   }
+  function keepKey() { setRemoving(false); setRemovePassword(""); setRemoveError(""); focusNext.current = removeButton; }
 
-  const title = <div className="mb-5"><h1 className="text-2xl font-bold text-white">AI assistant</h1>
-    <p className="text-sm text-zinc-400 mt-2">The Anthropic API key the lab assistant uses for language model answers. Without a key it answers in Demo mode.</p></div>;
-  if (!canAdmin || denied) return <main className="account-page">{title}<p role="alert" className="text-zinc-400">Admin role needed</p></main>;
+  const page = (tools, children) => <Page title="AI assistant" name="assistant" note="It answers questions about the lab, in Hebrew, from what this site knows." tools={tools}>{children}</Page>;
+  if (!canAdmin || denied) return page(null, <p role="alert" className="k-note">{denied || "Only an Admin can see and change the assistant's settings."}</p>);
 
-  const masterMissing = status && !status.masterKeyConfigured;
   const hasSiteKey = status?.source === "site" || !!status?.storedKeyUnreadable;
   const canSave = !!status && status.masterKeyConfigured && !busy;
-  const passwordHint = accountMode === "accounts" ? "" : "Enter the shared Lab Manager password.";
-  const row = (label, value) => <><dt className="text-zinc-400">{label}</dt><dd className="min-w-0 break-words text-zinc-100">{value || "—"}</dd></>;
+  const link = status && connection(status, assistantUseful(about?.status, about?.actions), about?.status?.demo_reason_code);
+  const actions = about?.actions && actionsText(about.actions);
+  const missing = about && <p className="k-dim">This could not be read from the server.</p>;
 
-  return <main className="account-page">
-    {title}
-    <div className="account-grid">
-      <Card title="Status" hint="What the assistant uses now." headingRef={statusHeading}>
-        <p role="status" aria-live="polite" className="text-xs text-zinc-400">{loading ? "Loading the key status…" : ""}</p>
-        {loadError && <p role="alert" className="account-error">{loadError}{status ? " Showing the last loaded status." : ""} <button type="button" className="underline" onClick={load} disabled={loading}>Retry</button></p>}
-        {status && <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-          {row("Source", SOURCE_LABELS[status.source])}
-          {row("Key", status.hint && <span className="font-mono">{status.hint}</span>)}
-          {status.source === "site" && <>{row("Set by", status.setBy)}{row("Set at", formatWhen(status.setAt))}</>}
-          {row("Assistant mode", status.mode && <>{MODE_LABELS[status.mode]}{status.reason && <span className="block text-xs text-zinc-400 mt-0.5">{status.reason}</span>}</>)}
-        </dl>}
-        {status?.storedKeyUnreadable && <p className="border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200">A key saved on the site can no longer be decrypted (was LAB_MANAGER_MASTER_KEY changed?). Save a new key or remove the site key.</p>}
-        <Outcome outcome={removeOutcome?.message ? removeOutcome : null} />
-        <button type="button" className="account-secondary self-start disabled:opacity-50" onClick={load} disabled={loading || !!busy}>Refresh</button>
-      </Card>
+  return page(<Btn icon="cycle" onClick={load} disabled={loading || !!busy}>Read again</Btn>, <div className="ac-assist">
+    <div>
+      <section className="k-card">
+        <h2 ref={statusHeading} tabIndex={-1} className="ac-state">{link ? <><Mark kind={link.mark} size={14}/>{link.title}</> : "Connection"}</h2>
+        <div className="ac-card-text">
+          <div role="status" aria-live="polite">{said ? <p className="k-ok">{said}</p> : loading && !status ? <p>Reading the connection…</p> : null}</div>
+          {loadError && <div role="alert" className="k-note ac-failed" data-tone="bad"><p>{loadError}{status ? " This is what was read before." : ""}</p><Btn size="sm" onClick={load} disabled={loading}>Try again</Btn></div>}
+          {link?.lines.map(line => <p key={line}>{line}</p>)}
+          {status && <Facts facts={[["Key in use", keyLine(status)]]}/>}
+          {status?.storedKeyUnreadable && <p className="k-note" data-tone="warn">A key saved on this page can no longer be decrypted. Was LAB_MANAGER_MASTER_KEY changed? Save a new key, or remove this one.</p>}
+        </div>
+      </section>
 
-      <Card title="Set the API key" hint="A key saved here takes precedence over the VM .env key and applies within seconds, without a restart.">
-        <p className="text-sm text-zinc-300">{HELP_TEXT.split(HELP_SITE)[0]}<a href={`https://${HELP_SITE}/settings/keys`} target="_blank" rel="noopener noreferrer" className="text-nv-300 underline">{HELP_SITE}</a>{HELP_TEXT.split(HELP_SITE)[1]}</p>
-        {masterMissing && <p className="border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200">LAB_MANAGER_MASTER_KEY is not set on the VM, so a key saved here would not be protected. Saving is turned off until it is set in the VM's service environment.</p>}
-        <form className="account-fields" onSubmit={submitSave} aria-busy={busy === "save"}>
-          <fieldset disabled={!canSave} className="account-fields disabled:opacity-60">
-            <label>Anthropic API key
-              <input ref={keyInput} type="password" name="assistant-api-key" value={key} onChange={e => setKey(e.target.value)} required
+      <section className="k-card">
+        <h2>API key</h2>
+        <div className="ac-card-text">
+          <p>Create a key at <a className="k-lk" href={`https://${HELP_SITE}/settings/keys`} target="_blank" rel="noopener noreferrer">{HELP_SITE}</a>, under Settings, API Keys, Create Key. It starts with sk-ant- and is shown only once.
+            {" "}Saved here, it is used instead of the key in the VM's .env file, within seconds and without a restart.</p>
+          <p>With a key, a question and the lab data needed to answer it are sent to Anthropic. Passwords, keys, email addresses and who asked are not.</p>
+          {status && !status.masterKeyConfigured && <p className="k-note" data-tone="warn">LAB_MANAGER_MASTER_KEY is not set on the VM, so a key saved here would not be protected. Saving is off until it is set in the VM's service environment.
+            {" "}Until then the key can stand in the VM's .env file, as ASSISTANT_ANTHROPIC_API_KEY.</p>}
+        </div>
+        <form onSubmit={submitSave} aria-busy={busy === "save"}>
+          <fieldset disabled={!canSave} className="ac-keyform">
+            <label className="k-field"><span>Anthropic API key</span>
+              <input ref={keyInput} className="k-in" type="password" name="assistant-api-key" value={key} onChange={e => setKey(e.target.value)} required
                 autoComplete="one-time-code" spellCheck={false} autoCapitalize="off" autoCorrect="off" maxLength={KEY_MAX_LENGTH}
-                placeholder="sk-ant-…" data-1p-ignore="" data-lpignore="true" aria-describedby="assistant-key-note" />
-            </label>
-            <p id="assistant-key-note" className="text-xs text-zinc-500 -mt-2">Stored encrypted on the server. Only its last 4 characters are ever shown.</p>
-            <label>Your password
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete="current-password" maxLength={256}
-                aria-describedby={passwordHint ? "assistant-key-password-note" : undefined} />
-            </label>
-            {passwordHint && <p id="assistant-key-password-note" className="text-xs text-zinc-500 -mt-2">{passwordHint}</p>}
-            <label className="account-check"><input type="checkbox" checked={testFirst} onChange={e => setTestFirst(e.target.checked)} />Test the key before saving</label>
-            <button className="account-primary self-start disabled:opacity-50 disabled:cursor-not-allowed">{busy === "save" ? (testFirst ? "Testing the key…" : "Saving…") : "Save"}</button>
+                placeholder="sk-ant-" data-1p-ignore="" data-lpignore="true"/>
+              <small>Kept encrypted on the server. Only its last 4 characters are ever shown.</small></label>
+            <label className="k-field"><span>Your password</span>
+              <input className="k-in" type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete="current-password" maxLength={256}/>
+              {accountMode !== "accounts" && <small>The shared Lab Manager password.</small>}</label>
+            <label className="k-check"><input type="checkbox" checked={testFirst} onChange={e => setTestFirst(e.target.checked)}/>Test the key before saving</label>
+            {saveError && <p role="alert" className="k-note" data-tone="bad">{saveError}</p>}
+            <div className="ac-save"><Btn type="submit" kind="go">{busy === "save" ? (testFirst ? "Testing the key" : "Saving") : "Save the key"}</Btn>
+              {busy === "save" && testFirst && <span className="k-dim">The test asks Anthropic once and can take 15 seconds.</span>}
+              {!status && !loading && <span className="k-dim">Saving is possible once the connection has been read.</span>}</div>
           </fieldset>
-          {busy === "save" && testFirst && <p className="text-xs text-zinc-400">The test asks Anthropic once and can take up to 15 seconds.</p>}
-          {!status && !loading && <p className="text-xs text-zinc-500">Saving is available once the key status has loaded.</p>}
-          <Outcome outcome={saveOutcome} />
         </form>
-      </Card>
-
-      {(hasSiteKey || removeOutcome?.error) && <Card title="Remove the site key" hint={hasSiteKey ? "The assistant falls back to the VM .env key if one is set, otherwise to Demo mode." : undefined}>
-        {hasSiteKey && <form className="account-fields" onSubmit={submitRemove} aria-busy={busy === "remove"}>
-          <label>Your password
-            <input ref={removeInput} type="password" value={removePassword} onChange={e => setRemovePassword(e.target.value)} required autoComplete="current-password" maxLength={256} disabled={!!busy} />
-          </label>
-          <button className="account-secondary self-start text-rose-300 disabled:opacity-50" disabled={!!busy}>{busy === "remove" ? "Removing…" : "Remove the site key"}</button>
-        </form>}
-        <Outcome outcome={removeOutcome?.error ? removeOutcome : null} />
-      </Card>}
+        {hasSiteKey && <div className="ac-remove">{!removing ? <Btn kind="quiet" icon="trash" ref={removeButton} disabled={!!busy} onClick={() => { setRemoving(true); setSaid(""); focusNext.current = removeInput; }}>Remove the site key</Btn>
+          : <form className="ac-keyform" onSubmit={submitRemove} aria-busy={busy === "remove"} onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); keepKey(); } }}>
+            <p>Remove the key that was saved here? The assistant then uses the key in the VM's .env file. Without one it is not connected.</p>
+            <label className="k-field"><span>Your password</span>
+              <input ref={removeInput} className="k-in" type="password" value={removePassword} onChange={e => setRemovePassword(e.target.value)} required autoComplete="current-password" maxLength={256} disabled={!!busy}/></label>
+            {removeError && <p role="alert" className="k-note" data-tone="bad">{removeError}</p>}
+            <div className="ac-save"><Btn type="submit" kind="danger" disabled={!!busy}>{busy === "remove" ? "Removing" : "Remove the key"}</Btn><Btn disabled={!!busy} onClick={keepKey}>Cancel</Btn></div>
+          </form>}</div>}
+      </section>
     </div>
-  </main>;
+
+    <div>
+      <section className="k-card">
+        <h2>Model and limits</h2>
+        <div className="ac-card-text">
+          {about?.status ? <Facts facts={modelFacts(about.status)}/> : missing || <p className="k-dim">Reading…</p>}
+          <p>These settings are in the VM's service environment and change with a restart: ASSISTANT_MODEL, ASSISTANT_PER_MINUTE, ASSISTANT_PER_HOUR, and ASSISTANT_DAILY_LIMIT for everyone together.</p>
+        </div>
+      </section>
+      <section className="k-card">
+        <h2>Actions{actions && <span className="ac-onoff" data-on={actions.on || undefined}>{actions.title}</span>}</h2>
+        <div className="ac-card-text">
+          {actions ? actions.lines.map(line => <p key={line}>{line}</p>) : missing || <p className="k-dim">Reading…</p>}
+          {actions && <p>{actions.on ? "To turn them off, remove" : "To turn them on, set"} ASSISTANT_ACTIONS_ENABLED{actions.on ? "" : "=true"} in the VM's service environment and restart the service. The project's docs/assistant-actions.md says what to check first.</p>}
+        </div>
+      </section>
+    </div>
+  </div>);
 }
