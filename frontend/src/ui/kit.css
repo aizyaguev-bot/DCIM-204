@@ -14,7 +14,7 @@
   /* status */
   --ok: #76b900;
   --bad: #ff5c50; --on-bad: #2a0705; --bad-ink: #ffa199; --bad-bg: #35140f; --bad-line: #87302a; --bad-fill: #6e241d; --bad-fill-hi: #802d24; --danger: #a5362d; --danger-hi: #b84036;
-  --warn: #f6b730; --on-warn: #2a1d00; --warn-ink: #ffd179; --warn-bg: #2f240a; --warn-line: #725716; --warn-fill: #604a10; --warn-fill-hi: #705715;
+  --warn: #f6b730; --on-warn: #2a1d00; --warn-ink: #ffd179; --warn-bg: #2f240a; --warn-line: #725716; --warn-fill: #604a10; --warn-fill-hi: #6a5213;
   /* unit types, only on the edge of a unit */
   --t-switch: #5aa9f0; --t-ups: #76b900; --t-cooling: #63d0dc; --t-other: #737d70;
   --focus: #b9f04d;
@@ -75,7 +75,7 @@
 .k-in { width: 100%; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: var(--key); color: var(--ink); font: 400 14px/20px var(--sans); }
 textarea.k-in { height: auto; min-height: 72px; padding: 8px 10px; resize: vertical; }
 .k-in::placeholder { color: var(--ink-3); opacity: 1; }
-.k-in:hover:not(:disabled) { background: var(--key-hi); }
+.k-in:hover:not(:disabled) { background: var(--key-hi); } .k-in:hover:not(:disabled)::placeholder { color: var(--ink-2); }
 .k-in:disabled, .k-in[readonly] { background: var(--key-lo); color: var(--ink-3); }
 .k-in[aria-invalid="true"] { border-color: var(--bad); }
 .k-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 18px; color: var(--ink-2); }

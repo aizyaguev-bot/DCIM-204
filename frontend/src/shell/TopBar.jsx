@@ -33,9 +33,9 @@ export default function TopBar({ page, section, go, goAdmin, remoteInstall = fal
     { id: "sign-out", label: "Sign out", icon: "signout", onSelect: () => logout().catch(e => act.toast?.(`Not signed out: ${e.message}`, { tone: "error" })) }];
   const everything = () => ["Lab 204", { id: "lab", label: "Lab", icon: "map", href: "/?tab=lab", checked: entry === "lab" || undefined, onSelect: () => go("lab") }, tool({ id: "power", label: "Power", icon: "bolt" }),
     TWIN_ENABLED && tool({ id: "twin", label: "3D twin", icon: "box" }),
-    canOperate && { id: "add-server", label: "Add server", icon: "plus", onSelect: () => act.openAddServer({}) }, "-", "Equipment", ...equipment(), "-", "Admin", ...admin(), "-",
-    { id: "display", label: "Lab display (TV)", icon: "tv", href: TV, newTab: true },
-    assistant && { id: "assistant-panel", label: "Lab assistant", icon: "chat", onSelect: assistant.toggle }, ...(accounts && user ? ["-", ...account()] : [])];
+    canOperate && { id: "add-server", label: "Add server", icon: "plus", onSelect: () => act.openAddServer({}) },
+    assistant && { id: "assistant-panel", label: "Lab assistant", icon: "chat", onSelect: assistant.toggle }, "-", "Equipment", ...equipment(), "-", "Admin", ...admin(), "-",
+    { id: "display", label: "Lab display (TV)", icon: "tv", href: TV, newTab: true }, ...(accounts && user ? ["-", ...account()] : [])];
 
   const link = (id, label) => <a href={`/?tab=${id}`} className="sh-nav" aria-current={entry === id ? "page" : undefined}
     onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); go(id); }}>{label}</a>;

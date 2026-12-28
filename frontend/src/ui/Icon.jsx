@@ -58,6 +58,9 @@ const PATHS = {
   pause: <path d="M8.500 5v14M15.500 5v14"/>,
   play: <path d="M7 4.500v15l12-7.500z"/>,
   tool: <path d="M20 7.500a5 5 0 0 1-6.700 5.500L7 19.300a1.900 1.900 0 0 1-2.700-2.700L10.700 10.300A5 5 0 0 1 16.500 4l-3 3 .5 2.500 2.500.5z"/>,
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></>,
+  speaker: <><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></>,
+  stop: <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/>,
 };
 export const iconNames = Object.keys(PATHS);
 
