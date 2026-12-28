@@ -50,6 +50,6 @@ function Outlet({ id, o, server, word, reading, says, on, dim, tab, onPick }) {
   const down = server?.status.tone === "bad";
   return <button type="button" className="pw-o" data-o={id} data-kind={o.kind} data-off={o.state === "off" ? "" : undefined} data-dim={dim ? "" : undefined}
     aria-pressed={on} aria-label={says} title={says} tabIndex={tab ? 0 : -1} onClick={e => onPick(id, { mouse: e.detail > 0, key: e.detail === 0 })}>
-    <i>{o.n}</i><em>{reading}</em>{word && <strong dir="auto" style={{ "--w": nameWidth(word) }}>{down && <Mark kind="down" size={11}/>}{word}</strong>}
+    <i>{o.n}</i>{" "}<em>{reading}</em>{" "}{word && <strong dir="auto" style={{ "--w": nameWidth(word) }}>{down && <Mark kind="down" size={11}/>}{word}</strong>}
   </button>;
 }

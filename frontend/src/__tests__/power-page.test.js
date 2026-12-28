@@ -76,8 +76,8 @@ test("an outlet says on, off or no reading, and never 0 for a value that is miss
   assert.equal(outletWord(at(map, "p1", 5)), "No name");
   assert.equal(outletWord(at(map, "p1", 1)), "Free");
   assert.equal(outletWord(at(map, "p2", 13)), "", "an outlet without a reading and without a name is not called free");
-  assert.equal(outletSays(at(map, "p1", 5)), "Outlet 5, no name, on, 200 W");
-  assert.equal(outletSays(at(map, "p1", 7)), "Outlet 7, KVM Power, on, 17 W, protected");
+  assert.equal(outletSays(at(map, "p1", 5)), "Outlet 5, 200 W, no name, on");
+  assert.equal(outletSays(at(map, "p1", 7)), "Outlet 7, 17 W, KVM Power, on, protected");
   assert.equal(outletSays(at(map, "p2", 13)), "Outlet 13, no reading");
   assert.equal(outletSays(at(map, "p1", 1)), "Outlet 1, free, on");
 });
@@ -87,13 +87,13 @@ test("an outlet that is off and has no name is not free: somebody may have switc
   data.pduStatuses.p3.outlets[4].state = "off";
   const m = buildMap(data, { operate: true }), o = at(m, "p3", 5);
   o.kind = "dark";
-  assert.deepEqual([outletWord(o), outletReading(o), outletSays(o)], ["No name", "Off", "Outlet 5, no name, off"]);
+  assert.deepEqual([outletWord(o), outletReading(o), outletSays(o)], ["No name", "Off", "Outlet 5, off, no name"]);
   const { off, noname, free } = countOutlets(m), before = countOutlets(map);
   assert.deepEqual([off, noname, free], [before.off + 1, before.noname, before.free - 1], "it counts as off; the ones without a name are those that draw power");
   assert.ok(!connectList(m).find(c => c.pdu.id === "p3").free.includes(5), "a new unit is not sent there");
   assert.deepEqual(ids(findOutlets(m, { q: "rack-04 no name" })), ["p3:5"]);
   assert.ok(!ids(findOutlets(m, { q: "free" })).includes("p3:5"));
-  assert.deepEqual([outletWord(at(map, "p1", 9)), outletSays(at(map, "p1", 9))], ["Free", "Outlet 9, free, off"], "labelled Spare: somebody wrote that it is free");
+  assert.deepEqual([outletWord(at(map, "p1", 9)), outletSays(at(map, "p1", 9))], ["Free", "Outlet 9, off, free"], "labelled Spare: somebody wrote that it is free");
 });
 
 test("filters and the search find outlets; the text wins over the filter", () => {
