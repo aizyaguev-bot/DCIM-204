@@ -13,6 +13,7 @@ import { isStorageRack, placeWord, RACK_FLOORS, STORAGE_SHELVES, setStorageRacks
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
 import { stamp } from "../monitor/time.js";
 import { sumKnown } from "../power.js";
+import { unitTypeText } from "../units/unitModel.js";
 
 export const RATED_AMPS = 16;                 // the lab's own assumption for every PDU inlet
 // The kind of an outlet that is off and has no name: switched off by somebody, so nobody can say that nothing hangs on it.
@@ -132,10 +133,13 @@ export function deviceTrouble(d) {
   }
 }
 
-// owner: the unit's own, which counts where no server stands (on a server's floor it belongs to the server's owner).
+// owner: the unit's own. It counts only where no server stands (unitOwner.js), so beside one floorsOf puts the server's.
 const unitEntry = (item, owners = null) => ({ kind: "unit", id: String(item.id), name: text(item.name) || String(item.id), type: text(item.type) || "other",
   pn: text(item.part_number), sn: text(item.serial_number) || text(item.barcode), owner: text(owners?.[`item:${item.id}`]), item });
 const coolingEntry = unit => ({ kind: "cooling", id: String(unit.id), name: text(unit.name) || "Cooling unit", type: "cooling", pn: "", sn: "", owner: "", item: unit });
+// All that is known of a unit, a line each: the tooltip of its slot, which has room for its name, P/N and S/N only.
+export const unitTip = ({ kind, name, type, pn, sn, owner, item }) => [name, kind === "cooling" ? "Cooling unit" : unitTypeText(type), ...[["P/N", pn], ["S/N", sn], ["Model", text(item?.model)], ["MAC", text(item?.mac)],
+  ["Position", text(item?.shelf_position)], ["Owner", owner]].filter(([, value]) => value).map(pair => pair.join(" "))].join("\n");
 const floorNumber = value => {
   const n = typeof value === "string" && value.trim() ? Number(value) : value;
   return Number.isInteger(n) && n >= 0 ? n : 0;
@@ -245,6 +249,10 @@ export function buildMap(data, { operate = false } = {}) {
     if (s.floor && fits(s.rack, s.floor)) spot(s.rack, s.floor).servers.push(s);
     else { outside(s.rack, { kind: "server", id: s.key, name: s.name, server: s }, s.floor || 0); s.floor = null; }
   }
+  // Of several servers on one floor the first in the rack's saved order stands for it, then the first by name: its owner
+  // is the owner of the units there, as in their windows (units/unitModel.js floorServer).
+  const turn = s => { const at = asArray(data.rackOrder?.[s.rack]).findIndex(id => s.record.dcim_ids.includes(id)); return at < 0 ? 1e9 : at; };
+  for (const here of placed.values()) here.servers.sort((a, b) => turn(a) - turn(b));
   for (const [rack, list] of Object.entries(items)) for (const item of asArray(list)) {
     if (!item || item.id == null) continue;
     const n = floorNumber(item.u);
@@ -296,8 +304,8 @@ export function buildMap(data, { operate = false } = {}) {
   // ── racks ──
   const floorsOf = (rack, count) => Array.from({ length: count }, (_, i) => {
     const n = i + 1, here = placed.get(floorKey(rack, n)) || { servers: [], slot: [] };
-    const [server = null, ...more] = here.servers;
-    return { key: floorKey(rack, n), rack, n, server, more, slot: here.slot, auto: here.servers.some(s => s.auto) };
+    const [server = null, ...more] = here.servers, slot = server ? here.slot.map(e => ({ ...e, owner: server.owner })) : here.slot;
+    return { key: floorKey(rack, n), rack, n, server, more, slot, auto: here.servers.some(s => s.auto) };
   });
   const all = [...names].sort(natural);
   const racks = all.filter(name => !isStorage(name)).map(name => {
@@ -327,7 +335,7 @@ export function buildMap(data, { operate = false } = {}) {
 
 // ── finding ──
 // Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N.
-const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac_address, entry.item?.notes];
+const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac, entry.item?.notes];
 export const serverText = s => [s.name, s.key, s.address, s.owner, s.rack, s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word,
   ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
@@ -435,7 +443,9 @@ export function devicesNeedLook(map) {
 export function foundBy(server, q = "") {
   const shown = [server.name, server.owner, server.rack, server.floor && `${placeWord(server.rack)} ${server.floor}`].filter(Boolean).join(" ").toLowerCase();
   const words = searchWords(q).filter(w => !hasWords(shown, [w])), has = value => !!value && words.some(w => hasWords(String(value).toLowerCase(), [w]));
-  const unit = server.units.find(u => has(u.name) || has(u.pn) || has(u.sn));
+  // Of several units on its floor the one that has the most of the words.
+  const count = u => words.filter(w => hasWords([u.name, u.pn, u.sn].join(" ").toLowerCase(), [w])).length;
+  const unit = server.units.reduce((best, u) => (count(u) > (best ? count(best) : 0) ? u : best), null);
   if (unit) return [unit.name, has(unit.sn) ? `S/N ${unit.sn}` : unit.pn ? `P/N ${unit.pn}` : ""].filter(Boolean).join(", ");
   if (has(server.switchPort)) return `Switch ${server.switchPort}`;
   if (has(server.address)) return `Address ${server.address}`;

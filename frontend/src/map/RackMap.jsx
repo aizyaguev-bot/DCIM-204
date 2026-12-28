@@ -2,14 +2,15 @@
 // the PDUs and the KVMs, each as wide as the racks it serves. Every floor has one fixed size; its server is on top and
 // its unit (or its connections) under it. Hovering or selecting draws the wires to the outlet and the port.
 import { memo, useMemo, useRef } from "react";
+import { midSplit } from "../components/racks/rackView.js";
 import { cx, Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
-import { deviceTrouble, feedWords, freeText, kw, many, shortKvm, wattsText } from "./mapModel.js";
+import { deviceTrouble, feedWords, freeText, kw, many, shortKvm, unitTip, wattsText } from "./mapModel.js";
 import { floorOf } from "./selection.js";
 import Wires, { litBy } from "./Wires.jsx";
 
 const LONG = 12;                                    // a longer name keeps its whole line
 const tileName = name => { const m = /^(optn?)\s*[-_]?\s*(\d+)/i.exec(name); return m ? <><small>{m[1]}</small>{m[2]}</> : <small className="k-cut">{name.split(/\s/)[0]}</small>; };
-const AUTO = "This floor is not saved: it changes when the servers before it change. Pin it in the server's More menu.";
+const autoTip = word => `This ${word} is not saved: it changes when the servers before it change. Pin it in the server's More menu.`;
 const UNREAD = "The units are not read yet";
 const sayHere = f => `${f.rack}, floor ${f.n}`;
 const isHit = (hits, f) => !hits || hits.has(f.key) || [f.server, ...f.more].some(s => s && hits.has(s.key));
@@ -50,7 +51,7 @@ export default function RackMap({ map, lab, thing, hits, moving, filling, peek, 
       </div>
       {map.storages.map((storage, i) => <section key={storage.name} className="map-rack map-store" aria-label={storage.name} style={{ gridColumn: map.racks.length + 2 + i }}>
         <header><h2><button type="button" data-on={thing.kind === "rack" && thing.rack.name === storage.name ? "" : undefined} onClick={() => onRack(storage.name)}>{storage.name}</button></h2>
-          <span title={storage.used == null ? UNREAD : undefined}>{storage.used ?? "–"} of {storage.floors.length}</span><Others place={storage} onRack={onRack}/></header>
+          <Others place={storage} onRack={onRack}/><span className="map-way" title={storage.used == null ? UNREAD : undefined}>{storage.used ?? "–"} of {storage.floors.length}</span></header>
         {[0, 4, 8, 12].map(from => <div key={from} className="map-group">{storage.floors.slice(from, from + 4).map(f => <Shelf key={f.key} {...common(f)}/>)}</div>)}
       </section>)}
       <span className="map-bi" data-row="pdu" aria-hidden="true"><Icon name="bolt" size={13}/></span>
@@ -61,7 +62,7 @@ export default function RackMap({ map, lab, thing, hits, moving, filling, peek, 
       <Band kind="kvm" title="Consoles" note={freePorts(map.totals.freePorts)} cells={map.bands.kvms} devices={map.kvms} columns={columns}>
         {kvm => <KvmStrip key={kvm.id} kvm={kvm} map={map} hits={hits} selected={thing.kind === "kvm" && thing.device.id === kvm.id} at={thing.kind === "kvm" && thing.device.id === kvm.id ? thing.n : 0} lit={show} soft={!!soft} onDevice={onDevice}/>}
       </Band>
-      <div className="map-key" style={{ gridColumn: columns + 1 }}>
+      <div className="map-key" style={{ gridColumn: `${map.bands.pdus && map.bands.kvms && map.storages.length ? map.racks.length + 2 : columns + 1} / -1` }}>
         <Loose map={map} act={act} onShow={onShow}/>
         <span><i className="map-o" data-kind="server"/>Server</span><span><i className="map-o" data-kind="server" data-off=""/>Off</span><span><i className="map-o"/>Free</span>
         <span><i className="map-o" data-kind="anon"/>No name</span><span><i className="map-o" data-kind="unknown"/>No reading</span>
@@ -99,7 +100,13 @@ function Loose({ map, act, onShow }) {
 // The names a screen reader says start with the words on the screen, in their order, so "click OPT11 412 W" works by voice.
 const said = (seen, ...more) => [seen.filter(Boolean).join(" "), ...more.filter(Boolean)].join(", ");
 
-const Field = ({ label, value }) => <span className="map-id"><span>{label}</span>{value && <code className="k-cut" title={value}>{value}</code>}</span>;
+// Too long for its line, a name or a number is cut before its last characters: they tell "adapter 1" from "adapter 2".
+function Mid({ as: Tag = "span", className, children, ...rest }) {
+  const { head, tail } = midSplit(children, 6);
+  return <Tag className={cx("map-mid", className)} dir="auto" {...rest}><span>{head}</span>{tail && <span>{tail}</span>}</Tag>;
+}
+const Field = ({ label, value }) => <span className="map-id"><span>{label}</span>{value && <Mid as="code">{value}</Mid>}</span>;
+const Plus = ({ of }) => of.length > 0 && <span className="map-xtra" title={of.map(x => x.name).join(", ")}>+{of.length}</span>;
 
 // Dragging a server: its own tile starts it, every other floor and shelf takes it.
 const dragged = (s, drag, on) => (s && drag ? { draggable: true, onDragStart: e => { e.dataTransfer.setData("text/plain", s.name); e.dataTransfer.effectAllowed = "move"; on.drag(s.key); }, onDragEnd: () => on.drag(null) } : { draggable: false });
@@ -117,7 +124,7 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
   const long = !!s && s.name.length > LONG, label = s?.feeds.find(f => f.label && f.label !== s.name)?.label;        // "Optn114 (VM)" as its outlet names it
   const draw = s && (s.power.state === "unknown" ? "– W" : s.power.off ? `${s.power.off} of ${s.feeds.length} off` : wattsText(s)), who = s && (s.owner || (s.noOwner ? "No owner" : ""));
   const watts = s && <span className={cx("map-w", s.power.off > 0 && "k-warn")} title={s.power.state === "unknown" ? "The PDU gave no reading for its outlet" : s.power.off ? wattsText(s) : s.power.partial ? "At least: one of its outlets gave no reading" : undefined}>{draw}</span>;
-  const auto = s?.auto && <span className="map-auto" title={AUTO}>auto</span>;
+  const auto = s?.auto && <span className="map-auto">auto</span>, tip = s && [label || s.name, s.auto && autoTip("floor")].filter(Boolean).join("\n");
   const feeds = s && feedWords(s);
   return <div className={cx("map-floor", !s && "is-free", selected && "is-sel", hit && "is-hit", drop && "is-target", self && "is-self")} data-tone={tone} data-off={off ? "" : undefined} data-floor={floor.key} data-key={s?.key || undefined}
     onClick={e => { if (!e.target.closest("[data-own]")) on.floor(floor); }} {...dropped(floor, moving, drop, on)}>
@@ -125,19 +132,19 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
       aria-label={s ? said([s.name, !long && auto && "auto", others > 0 && `+${others}`, !long && draw, who, bad ? s.status.word : long && draw], place, s.auto && "automatic floor", !bad && s.status.word, !who && "owner not read yet", s.power.state === "unknown" && "no power reading",
         others > 0 && `shares the floor with ${floor.more.map(x => x.name).join(", ")}`) : said([moving ? "Move here" : "Free"], place)} {...dragged(s, drag, on)}>
       {s ? <>
-        <span className="map-ln">{mark && <Mark kind={mark} size={13}/>}<b className={cx("map-nm k-cut", long && "is-long")} dir="auto" title={label || s.name}>{s.name}</b>{!long && auto}{others > 0 && <span className="map-xtra">+{others}</span>}{!long && watts}</span>
-        <span className="map-ln">{s.owner ? <Name>{s.owner}</Name> : <span className="map-none">{who}</span>}{long && auto}{bad ? <span className="map-st">{s.status.word}</span> : long ? watts : null}</span>
+        <span className="map-ln" title={tip}>{mark && <Mark kind={mark} size={13}/>}<Mid as="b" className={cx("map-nm", long && "is-long")}>{s.name}</Mid>{!long && auto && <span className="map-way">{auto}</span>}<Plus of={floor.more}/>{!long && watts}</span>
+        <span className="map-ln">{s.owner ? <Name>{s.owner}</Name> : <span className="map-none map-way">{who}</span>}{long && auto}{bad ? <span className="map-st">{s.status.word}</span> : long ? watts : null}</span>
         <span className="map-tile" aria-hidden="true">{mark && <Mark kind={mark} size={11}/>}{tileName(s.name)}</span>
       </> : <><span className="map-ln"><span className="map-nm">{moving ? "Move here" : "Free"}</span></span><span className="map-tile" aria-hidden="true">{moving ? "Move here" : "Free"}</span></>}
     </button>
     {adds && !s && <button type="button" className="k-btn xs map-new" data-own="" tabIndex={tabStop ? 0 : -1} aria-label={`Add server on ${place}`} onClick={() => on.addServer(floor)}><Icon name="plus" size={13}/>Add server</button>}
     <div className="map-slot">
       {under === "connections" && s ? <dl className="map-con">
-        <div data-w="kvm"><dt>Console</dt><dd className={s.ports.length ? "k-cut" : "map-no"}>{s.ports.length ? <><span className="map-short">{shortKvm(s.ports[0].kvmName)}</span><span className="map-full">{s.ports[0].kvmName}</span> port {s.ports[0].n}{s.ports.length > 1 ? ` +${s.ports.length - 1}` : ""}</> : "–"}</dd></div>
+        <div data-w="kvm"><dt>Console</dt><dd className={s.ports.length ? "map-mid" : "map-no"} title={s.ports.map(p => `${p.kvmName} port ${p.n}`).join("; ") || undefined}>{s.ports.length ? <><span><span className="map-short">{shortKvm(s.ports[0].kvmName)}</span><span className="map-full">{s.ports[0].kvmName}</span></span><span> port {s.ports[0].n}{s.ports.length > 1 ? ` +${s.ports.length - 1}` : ""}</span></> : "–"}</dd></div>
         <div data-w="pdu" data-away={feeds.away ? "" : undefined}><dt>Power</dt><dd className={s.feeds.length ? cx("k-cut", feeds.away && "k-warn") : "map-no"} title={s.feeds.map(f => `${f.pduName} outlet ${f.n}${f.away ? `, a PDU that does not serve ${s.rack}` : ""}`).join("; ") || undefined}>{s.feeds.length ? feeds.long : "–"}</dd></div>
         <div><dt>Switch</dt><dd className={s.switchPort ? "k-cut" : "map-no"} title={s.switchPort || undefined}>{s.switchPort || "–"}</dd></div>
-      </dl> : unit ? <div className="map-unit" data-type={unit.kind === "cooling" ? "cooling" : unit.type}>
-        <span className="map-ln"><Name>{unit.name}</Name>{units.length > 1 && <span className="map-xtra" title={units.slice(1).map(u => u.name).join(", ")}>+{units.length - 1}</span>}</span>
+      </dl> : unit ? <div className="map-unit" data-type={unit.kind === "cooling" ? "cooling" : unit.type} title={unitTip(unit)}>
+        <span className="map-ln"><Mid>{unit.name}</Mid><Plus of={units.slice(1)}/></span>
         <Field label="P/N" value={unit.pn}/><Field label="S/N" value={unit.sn}/>
       </div> : <div className="map-unit is-none" aria-hidden="true" title={known ? undefined : UNREAD}><Field label="Name" value={known ? "" : "…"}/><Field label="P/N"/><Field label="S/N"/></div>}
     </div>
@@ -146,13 +153,13 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
 });
 
 const Shelf = memo(function Shelf({ floor, selected, hit, moving, self, tabStop, drag, known, on }) {
-  const s = floor.server, unit = floor.slot[0], more = floor.slot.length - 1 + floor.more.length + (s && unit ? 1 : 0), { bad, off, tone, mark } = seenAs(s);
+  const s = floor.server, unit = floor.slot[0], more = [...floor.more, ...(s ? floor.slot : floor.slot.slice(1))], { bad, off, tone, mark } = seenAs(s);
   const title = s?.name || unit?.name, drop = moving && !self, here = drop && !s && !unit, type = !s && unit ? (unit.kind === "cooling" ? "cooling" : unit.type) : undefined;
   const under = s ? [bad ? s.status.word : off ? "Off" : "", s.owner || (s.noOwner ? "No owner" : "")].filter(Boolean).join(", ") : unit?.pn || unit?.sn || "";
   return <button type="button" className={cx("map-shelf", title && "has", selected && "is-sel", hit && "is-hit", drop && "is-target", here && "is-open", self && "is-self")} data-focus="" data-floor={floor.key} data-key={s?.key || undefined} data-tone={tone} data-off={off ? "" : undefined} data-type={type} tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
-    aria-label={title ? said([floor.n, title, more > 0 && `+${more}`, under], `${floor.rack}, shelf ${floor.n}`, unit?.pn && unit.sn && !s && `S/N ${unit.sn}`) : said([floor.n, here && "Move here"], `${floor.rack}, shelf ${floor.n}`, known ? "free" : "not read yet")}
+    title={s ? [s.name, under, s.auto && autoTip("shelf")].filter(Boolean).join("\n") : unit && unitTip(unit)} aria-label={title ? said([floor.n, title, s?.auto && "auto", more.length > 0 && `+${more.length}`, under], `${floor.rack}, shelf ${floor.n}`, s?.auto && "automatic shelf", unit?.pn && unit.sn && !s && `S/N ${unit.sn}`, !s && unit?.owner && `owner ${unit.owner}`) : said([floor.n, here && "Move here"], `${floor.rack}, shelf ${floor.n}`, known ? "free" : "not read yet")}
     onClick={() => on.floor(floor)} {...dragged(s, drag, on)} {...dropped(floor, moving, drop, on)}>
-    <i>{floor.n}</i>{title ? <><span className="map-ln">{mark && <Mark kind={mark} size={11}/>}<Name>{title}</Name>{more > 0 && <span className="map-xtra">+{more}</span>}</span>{s ? <span className="map-sub k-cut" dir="auto">{under}</span> : <code className="k-cut">{under}</code>}</> : here && <span className="map-ln">Move here</span>}
+    <i>{floor.n}</i>{title ? <><span className="map-ln">{mark && <Mark kind={mark} size={11}/>}<Mid>{title}</Mid>{s?.auto && <span className="map-way"><span className="map-auto">auto</span></span>}<Plus of={more}/></span>{under && (s ? <span className="map-sub k-cut" dir="auto">{under}</span> : <Mid as="code">{under}</Mid>)}</> : here && <span className="map-ln">Move here</span>}
   </button>;
 });
 
