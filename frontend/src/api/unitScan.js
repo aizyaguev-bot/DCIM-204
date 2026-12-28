@@ -143,7 +143,7 @@ export function identityConflict(item, scanned) {
 
 async function placeOnce(parsed, target) {
   const { matches, revision, racks } = await lookUp(parsed);
-  if (!racks.includes(target.rack)) throw failure("This rack is not in the inventory. Add it in DCIM first.");
+  if (!racks.includes(target.rack)) throw failure("This rack is not in the inventory. Add the rack first.");
   if (matches.length > 1) {
     throw failure(`This barcode matches ${matches.length} units, so nothing was changed. Open each unit and fix its barcode or serial number.`, { matches, ambiguous: true });
   }
@@ -203,7 +203,7 @@ function findIn(items, id) {
   return rack ? { rack, item: items[rack].find(i => i.id === id) } : null;
 }
 
-// Resolves to the saved equipment list when it removed a created unit (DCIM keeps it as its new revision), else null.
+// Resolves to the saved equipment list when it removed a created unit (the page keeps it as its new revision), else null.
 export async function undoScannedUnit(result) {
   if (!canUndo(result)) throw failure("This scan cannot be undone.");
   const id = result.item.id;
