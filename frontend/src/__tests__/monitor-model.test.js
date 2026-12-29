@@ -1,6 +1,7 @@
 // The Ping monitor's list and words (monitor/monitorModel.js) and the times both pages write (monitor/time.js).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fullStamp, span, stamp } from "../monitor/time.js";
 import { FAILURES_READ, MONITOR_FILTERS, answering, bare, checkedText, consoleCell, deliveryText, emailState, endText, failsMost, failureStrip, failureText, findFailures, findRows, focusOf, headline, linkState, linkTip,
   monitorRows, monitorSearch, monitorState, pingText, placeCell, powerCell, powerRulesText, rowAt, rttText, serviceProblem, sinceOf, sortMonitorRows, stripText, stripsShown } from "../monitor/monitorModel.js";
@@ -81,6 +82,15 @@ test("the filters count what the shared rules count, and find by name, address, 
   assert.deepEqual(findRows(rows, { q: "opt", show: "down" }).map(r => r.key), ["opt3"]);
   assert.deepEqual(MONITOR_FILTERS.filter(f => f.main).map(f => f.key), ["all", "attention", "down", "up", "paused"]);
   assert.equal(deviceProblems(targets).length, 1, "a device that could not be read is one problem, not one per server");
+});
+
+test("what was not read is a dash and is named: the failures, the places and the owners", () => {
+  const page = readFileSync(new URL("../pages/MonitoringView.jsx", import.meta.url), "utf8");
+  assert.match(page, /counted = !!overview && incidents != null;/);
+  assert.match(page, /<b>\{counted \? failures\.length : "–"\}<\/b>/);
+  assert.match(page, /<b>\{counted \? notOver : "–"\}<\/b>/);
+  assert.match(page, /const missed = unreadText\(labErrors, \["locations", "owners"\]\);/);
+  assert.match(page, /<p>\{missed\}<\/p><Btn size="sm" onClick=\{\(\) => readLab\(\)\}>Try again<\/Btn>/);
 });
 
 test("the headline: how many answer of the ones that are checked, the last round and the next", () => {

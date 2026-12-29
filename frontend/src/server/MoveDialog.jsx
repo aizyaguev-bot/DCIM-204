@@ -29,18 +29,20 @@ import { windowKey } from "./serverKey.js";
 import SwapWithPicker from "./SwapWithPicker.jsx";
 import {
   defaultFloor, devicesUnread, feedDefaults, floorPorts, kvmDefault, moveBody, moveDataKey, moveError,
-  moveRacks, moveServers, moveSummary, occupants, outletValue, resultLines, undoBody, unitNamesOf,
+  moveRacks, moveServers, moveSummary, occupants, outletValue, resultLines, undoBody, undoes, unitNamesOf,
 } from "./moveModel.js";
 import { consoleChoices, floorChanged, floorRows, freeFloors, kvmWords, listWords, lostWords, outletHint, outletWords, portWords, standsWords, staysNote, takenParts, unitMoves } from "./moveText.js";
-import { ChangeTable, FloorChoice, Unchecked, useLastPlan } from "./placeParts.jsx";
+import { ChangeTable, FloorChoice, ReadAgain, Unchecked, useLastPlan } from "./placeParts.jsx";
 import { plain } from "./serverText.js";
 import "./place.css";
 
-// The toast's Undo of a swap or a move: the reverse move, previewed and applied with that preview's plan revision (the
-// Undo click is the confirmation). Refused (409 and the like) when something changed meanwhile: the toast says so.
-export async function undoMove(act, body, name) {
+// The toast's Undo of a swap, a move, a change of ports or a clear (body: undoBody; moved: the answer it got): the reverse
+// move, previewed and applied with that preview's plan revision (the Undo click is the confirmation). When one of these
+// ports or places was changed again meanwhile, or the server refuses it, nothing moves and the toast says so.
+export async function undoMove(act, body, name, moved) {
   try {
     const plan = await api.moveServer({ ...body, dry_run: true });
+    if (!undoes(plan, moved)) { act.toast(`Undo failed: ${name} or one of its ports was changed since then, so nothing was moved back.`, { tone: "error" }); return; }
     const result = await act.during(() => api.moveServer({ ...body, dry_run: false, plan_revision: plan.plan_revision }));
     act.showResult({ title: `Undone: ${name} is back where it was.`, lines: resultLines(result) });
     act.toast(`Undone: ${name} is back where it was.`);
@@ -67,7 +69,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
   if (other) picked.current = other;
   const racks = useMemo(() => moveRacks(data.locations), [data.locations]);
   const [rack, setRack] = useState(() => dialog.moveTo?.rack || record.drawn?.rack || record.rack || racks[0] || "");
-  const freeFloor = where => { const u = defaultFloor(servers, where, record); return occupants(servers, where, u, record.key).length ? null : u; };
+  const freeFloor = where => { const u = defaultFloor(servers, where, record, data.rackItems); return occupants(servers, where, u, record.key).length ? null : u; };
   const standing = (where, u) => (u == null ? [] : occupants(servers, where, u, record.key));
   const [floor, setFloor] = useState(() => (Number.isInteger(dialog.moveTo?.u) ? dialog.moveTo.u : freeFloor(rack)));   // null: none chosen
   const [seen, setSeen] = useState(() => standing(rack, floor));   // who stood there when it was chosen
@@ -116,7 +118,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
     : null;
   const bodyKey = body ? JSON.stringify(body) : "";
   const choiceKey = body ? JSON.stringify({ ...body, units_follow: true }) : "";
-  const dataKey = moveDataKey(data.locations, data.etags?.rackItems, devices);
+  const dataKey = moveDataKey(data.locations, data.etags?.rackItems, devices, data.etags?.switches);
   // A preview counts only for this body, this state of the lab data and this attempt: anything newer reads it again.
   const planKey = bodyKey ? `${bodyKey}|${dataKey}|${again}` : "";
 
@@ -175,8 +177,8 @@ export default function MoveDialog({ dialog, record, act, close }) {
       const place = effective === "pin" ? { rack: record.drawn?.rack, slot: record.drawn?.u } : { rack, slot: floor };
       const title = plain(moveSummary(effective, record, target?.name, place));
       act.showResult({ title, lines: resultLines(result) });
-      const undo = undoBody(effective, record, body);
-      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name) } : {});
+      const undo = undoBody(effective, record, body, result);
+      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name, result) } : {});
       act.reload?.();
       close();
     } catch (e) {
@@ -200,14 +202,16 @@ export default function MoveDialog({ dialog, record, act, close }) {
     : record.drawn || record.rack ? <>It is on {standsWords(record)}.</> : "It has no place yet.";
   const verb = effective === "swap" ? "Swap" : effective === "takeover" ? "Take over" : effective === "pin" ? "Pin" : "Move";
   const doing = { Swap: "Swapping", "Take over": "Saving", Pin: "Saving", Move: "Moving" }[verb];
-  // What the button cannot say itself: a take-over cannot be undone, a swap or a move can.
+  // What the button cannot say itself: a take-over cannot be undone, a swap can, and a move when everything can be as before.
   const note = effective === "takeover" ? (target ? <>{second} loses its {listWords([...parts.slice(1), "place"])}. There is no Undo: to put it back, open it and use Move or Choose ports.</> : null)
-    : effective !== "pin" && body && undoBody(effective, record, body) ? "You can undo it right after." : null;
+    : body && undoBody(effective, record, body, shown) ? "You can undo it right after." : null;
   // A pin (any move-server) also pins the other automatically placed servers of the rack to the floors they show now.
   const pinAlso = effective === "pin" ? servers.filter(s => s.key !== record.key && !s.removed && s.drawn?.auto
     && s.drawn.rack === record.drawn?.rack).map(s => s.name) : [];
   const goAlong = unitMoves(planned || shown), stays = staysNote(record.drawn?.rack, data);
   const noUnits = unitsFollow && !!planned && !plannedUnits.length;
+  // Without a unit the checkbox goes, and the focus with it when it was there.
+  useEffect(() => { if (noUnits && document.activeElement === document.body) refocus(); }, [noUnits]);
 
   // ── the fields of an empty floor ──
   const ports = empty && (unread ? <p className="k-dim" role="status" data-ports-unread="">Reading the outlets and the console ports</p> : <>
@@ -260,7 +264,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
   </>;
 
   return <DialogFrame data-dialog="server-move" title={title} sub={sub} wide={effective !== "pin"} busyRef={busyRef} initialRef={mode === "swap" || mode === "takeover" ? pickerRef : null} onClose={close}
-    data-mode={effective} error={error || current.error || null} note={note}
+    data-mode={effective} error={current.error ? <ReadAgain onAgain={() => setAgain(n => n + 1)}>{current.error}</ReadAgain> : error || null} note={note}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="confirm-move" disabled={!ready || crowded} onClick={confirm}>{busy ? doing : verb}</Btn></>}>
     {(mode === "swap" || mode === "takeover") && !fixed && <SwapWithPicker inputRef={pickerRef}
       label={mode === "swap" ? "Swap with" : "Take over the place of"} servers={servers} except={record.key} value={other}

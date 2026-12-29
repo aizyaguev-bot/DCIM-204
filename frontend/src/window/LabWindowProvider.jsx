@@ -129,7 +129,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const open = useCallback((target, { replace = false } = {}) => {
     // The twin's "Add server here" ({ kind: "add-server", rack, shelf }, twinOpenRequest) is the add-server dialog.
     if (target?.kind === ADD_SERVER_KIND) { openAddServerRef.current?.(target); return; }
-    const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port, target?.outlet);
+    const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port, target?.outlet, target?.unit);
     if (!clean) return;
     if (leaving.current) { leaving.current.next = [target, { replace }]; return; }      // opened when the Back has arrived
     // On the Lab page the first selection is a history step and the next ones replace it, so Back clears the selection
@@ -310,12 +310,13 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   // ── toasts and the "Last change" panel: kept here so a result outlives its window ──
   const [toasts, setToasts] = useState([]);
   const toastSeq = useRef(0);
-  const dismissToast = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), []);
+  // which: its id, or what it is about ("delete:<batch>") when that was undone somewhere else and its Undo has nothing left to do.
+  const dismissToast = useCallback(which => setToasts(list => list.filter(t => t.id !== which && t.about !== which)), []);
   // A plain confirmation makes room for the next message; one with an Undo stays until its time is over, an error until it
   // is dismissed: somebody who looked away still sees that the switch failed.
-  const toast = useCallback((text, { undo = null, tone = "ok", timeout = tone === "error" ? 0 : undo ? UNDO_MS : NOTE_MS } = {}) => {
+  const toast = useCallback((text, { undo = null, tone = "ok", about = "", timeout = tone === "error" ? 0 : undo ? UNDO_MS : NOTE_MS } = {}) => {
     const id = ++toastSeq.current;
-    setToasts(list => [...list.filter(t => t.undo || t.tone === "error").slice(-2), { id, text, undo, tone }]);
+    setToasts(list => [...list.filter(t => t.undo || t.tone === "error").slice(-2), { id, text, undo, tone, about }]);
     if (timeout) setTimeout(() => dismissToast(id), timeout);
     return id;
   }, [dismissToast]);
@@ -325,10 +326,13 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const dismissLastChange = useCallback(key => setChanges(c => { const next = { ...c }; delete next[key]; return next; }), []);
 
   // ── dialogs a window opens: its own (act.openDialog) and the shared delete and power dialogs ──
-  const [dialog, setDialog] = useState(null);
-  const openDialog = useCallback((type, props = {}) => setDialog({ type, ...props }), []);
-  const closeDialog = useCallback(() => setDialog(null), []);
-  useEffect(() => { if (!current) setDialog(null); }, [current]);
+  // A dialog belongs to the window it was opened in (at; open() may have been asked for that one a moment ago). It goes with
+  // that window, and Back does not bring it up again over another one.
+  const [asked, setAsked] = useState(null), shownId = windowId(current);
+  const openDialog = useCallback((type, props = {}) => setAsked({ type, ...props, at: windowId(leaving.current?.next?.[0] || currentRef.current) }), []);
+  const closeDialog = useCallback(() => setAsked(null), []);
+  useEffect(() => { setAsked(d => (d && d.at !== shownId ? null : d)); }, [shownId]);
+  const dialog = asked?.at === shownId ? asked : null;
   const [deleting, setDeleting] = useState(null);
   const openDelete = useCallback((targets, { options = null, onDone = null } = {}) => {
     const list = (Array.isArray(targets) ? targets : [targets]).filter(t => t && t.kind && t.id != null);
@@ -342,7 +346,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     [power.enabled, power.groupFor, power.pending, power.request, power.blocked]);
 
   const act = useMemo(() => ({
-    open, openServer, close, openDelete, openDialog, closeDialog, toast, showResult, showOnRacks, openAddServer,
+    open, openServer, close, openDelete, openDialog, closeDialog, toast, dismissToast, showResult, showOnRacks, openAddServer,
     during: live.during, reload,
     goTo: (tab, target) => appRef.current.goTo?.(tab, target),
     showIn3d: ref => appRef.current.goTo?.("twin", { ref }),
@@ -357,7 +361,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
       switchFeeds: (...a) => appRef.current.switchFeeds?.(...a),
       refresh: (...a) => appRef.current.refresh?.(...a),
     },
-  }), [open, openServer, close, openDelete, openDialog, closeDialog, toast, showResult, showOnRacks, openAddServer, live.during, reload, powerApi]);
+  }), [open, openServer, close, openDelete, openDialog, closeDialog, toast, dismissToast, showResult, showOnRacks, openAddServer, live.during, reload, powerApi]);
 
   if (apiRef) apiRef.current = { open, openServer, close, current, openAddServer, toast };
 

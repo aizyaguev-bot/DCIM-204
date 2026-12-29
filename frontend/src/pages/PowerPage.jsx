@@ -54,7 +54,8 @@ function useChoice() {
   return { focus, setFocus, choose, close };
 }
 
-export default function PowerPage({ lastUpdated = null, maintenanceError = "" }) {
+// visit: App counts every way to this page (Power in the bar), also while it is open already.
+export default function PowerPage({ lastUpdated = null, maintenanceError = "", visit = 0 }) {
   const lab = useLabData("all");
   const { data, can, act, errors } = lab;
   const phone = useMediaQuery("(max-width: 1180px)");       // strips under each other and a sheet: phones and tablets (power.css)
@@ -64,6 +65,8 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
 
   const { focus, setFocus, choose, close } = useChoice();
   const [show, setFilter] = useState(() => parsePower(window.location.search).show);
+  const [seen, setSeen] = useState(visit);                  // asked for again: the page is what the address says now
+  if (seen !== visit) { const here = parsePower(window.location.search); setSeen(visit); setFocus(here.focus); setFilter(here.show); }
   const [at, setAt] = useState(0);                          // the result the keyboard is on
   const [typeIn, setTypeIn] = useState(0);                  // counts up: the name field takes the cursor
   const [running, setRunning] = useState({});               // { [outlet id]: the power action that runs }
@@ -181,7 +184,7 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
   // ── what is done here ── An outlet is switched after a question that names it and reads it again (outletConfirm.js).
   async function power(pdu, o, action) {
     const id = outletId(pdu.id, o.n), name = outletName(o, map.byKey.get(o.serverKey));
-    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: o.n, action, ssh: sshNote(data.use), reread: () => api.getPduStatus(pdu.id) }));
+    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: o.n, action, ssh: sshNote(lab), reread: () => api.getPduStatus(pdu.id) }));
     if (!accepted) return;
     setRunning(r => ({ ...r, [id]: action }));
     try {

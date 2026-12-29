@@ -129,7 +129,7 @@ const PASSWORD='test-password-123';
   await rowOf(page,C).waitFor();await looked(page);
   assert.deepEqual((await listOf(page)).map(r=>[r[0],r[2]]),[['new',C],['here',A],['saved',B]]);
   assert.equal((await withCode(C)).length,0,'it waits for the next Save');
-  await scan(page,C);await dialog.getByText('Switch is in the list already.',{exact:true}).waitFor();assert.equal((await listOf(page)).length,3);
+  await scan(page,C);await dialog.getByText(`Switch, ${C}, is in the list already.`,{exact:true}).waitFor();assert.equal((await listOf(page)).length,3);
   await slowly(SAVE,async()=>{
    await page.keyboard.press('Enter');await rowOf(page,C).getByText('Saving',{exact:true}).waitFor();assert.equal(await dialog.getByText('Everything is saved').count(),0,'not said before it is true');
    await page.keyboard.press('Escape');assert.equal(await dialog.count(),1,'a save is not left');});

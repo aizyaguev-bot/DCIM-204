@@ -11,7 +11,7 @@ and Manage pages are gone; what they did is on these pages. Old addresses still 
 | **Equipment** | Lists of every record (servers, units, PDUs, KVMs, racks, cooling units), then the tools: Consoles, Scan & Track, Ping monitor, Remote install, and Deleted items |
 | **Power** | Every PDU: readings, outlets, loads and maintenance |
 | **Admin** | Users, Engineers, SSH, AI assistant, Help & About, What's new |
-| The search field | Finds a server, a device, a unit, an owner, a P/N, an S/N or a barcode. Press **/** to go to it |
+| The search field | On Lab it finds a server, a device, a unit, an owner, a P/N, an S/N or a barcode, on Power an outlet by its number, PDU, server or owner. On the lists it filters the list. Press **/** to go to it |
 | **Lab display** | The read-only page for the TV at the entrance, in a new tab |
 | **Assistant** | The lab assistant, when it is switched on |
 | Your name | Account settings, Manage users (Admin) and Sign out |
@@ -30,19 +30,26 @@ A menu shows only what your role can use. On a phone the bar has the search and 
   them, and the table has the column **SSH use**. A server's details say who is connected, from which VM and what runs,
   with **Check now**; an Operator gives an address a name with **Name it**. See
   [SSH terminal, section 8a](ssh-terminal.md).
-- **Under each server** switches between its unit and its connections (console port, PDU outlet, switch port).
+- **Assign**, beside Move in a server's details and in its window, marks the server as given to an engineer: since when,
+  until when, and a note (Operator). It then stands out in violet on the map with the engineer's name, and with **late**
+  after the day it was due back. It is not counted as free. The violet mark beside the server's name is the button from
+  then on: **Returned** ends it. While any server is assigned, the table has the column **Assigned to** and the line
+  above the map has the filter **assigned**.
+- **Units** and **Connections** above the map switch what stands under each server: its unit, or its console port, PDU
+  outlet and switch port.
 - **Click a server, a floor, a PDU, a KVM or a rack** and its details open in the band at the bottom, with everything you
-  can do there: Console, SSH, Power, Move, owner, address, switch port, units, history. **All details** in its More menu
-  opens the whole window.
+  can do there: Console, SSH, Power, Move, owner, address, switch port, units, history. **All details** in the More menu
+  of a server or a rack opens the whole window; for a PDU or a KVM it is **Open PDU** or **Open KVM**.
 - **A free floor** shows the form that adds a server there, and the outlets and console ports that are free for it.
 - **+** on a floor or a shelf, under the pointer, scans units into it. **Scan barcode** and **Add unit** in its details do
-  the same; see [barcode scanning](barcode-scanning.md).
+  the same; on a free floor they are in More: **Scan a unit here** and **Add a unit here**. See
+  [barcode scanning](barcode-scanning.md).
 - **Move**: choose Move and then a floor on the map, or drag the server to it. A free floor moves it, a floor with a
   server swaps the two. Every move is shown first and saved only when you confirm.
 - **Keyboard**: the arrow keys walk over the floors, Enter opens the console of the selected server, Escape goes back one
   step, **/** goes to the search.
-- **More** at the right end of the line: print shelf labels, save the table as a CSV file, cooling units, the lab display,
-  and reading the devices again.
+- **The "..." menu** at the right end of the line: print shelf labels, save the table as a CSV file, cooling units, the
+  lab display, and reading the devices again.
 
 ## Equipment
 
@@ -54,9 +61,11 @@ outlet, free ports.
 - **Sort**: click a heading. In a window too narrow for headings the button **Sort** does it, on a phone the "..." menu.
   **Rack by rack** is the order of the lab.
 - **A red word** in the column of a PDU is an alarm: a water leak, heat or a high load. **Offline** means that it does not
-  answer. **Not read yet** means that nobody knows, and is no fault.
-- **Tick several lines** to delete them together. It asks first, and they stay in **Deleted items** for 90 days.
-- **The "..." menu** saves the list as a CSV file and shows the earlier places of the cooling units.
+  answer. **No reading** means that Lab Manager could not read it; the PDU itself may be fine.
+- **Tick several lines** to delete them together: an Operator can tick units, an Admin every kind. It asks first, and they
+  stay in **Deleted items** for 90 days.
+- **Export CSV** saves the list as a file. **The "..." menu** has the file of all servers with every feed and the earlier
+  places of the cooling units; in a narrow window it has the file of the list too.
 
 ## Consoles
 
@@ -85,8 +94,8 @@ port without a name is **Free**. A name that is no server of the lab says **Not 
 **In use** means that somebody opened the console of this port in Lab Manager and may be working on it now. Opening it
 then asks first. Lab Manager does not record who it is or since when.
 
-- Close, Escape, Back, another page and closing the browser tab all free the port. While you type in the picture, Escape
-  goes to the server like every other key.
+- Close, Escape, Back, another page, **Sign out** and closing the browser tab all free the port. While you type in the
+  picture, Escape goes to the server like every other key.
 - A console in a tab of its own frees the port when that tab is closed, as long as the page that opened it is still open.
 - A mark ends by itself after 4 hours at the latest, also when the console is still open. **Mark all free** clears every
   mark of a KVM at once; it asks first and disconnects nobody.
@@ -102,7 +111,7 @@ then asks first. Lab Manager does not record who it is or since when.
 | Racks, owner and switch port on a server | The server's details band: Owner, Console and network |
 | Racks, **+** and Scan barcode | **Lab**: **+** on a floor or a shelf, or Scan barcode in its details. **Save** writes the list |
 | Racks, Cooling units | **Equipment › Cooling units** |
-| Racks, Print shelf labels | **Lab**, More |
+| Racks, Print shelf labels | **Lab**, the "..." menu at the right end of the line above the map |
 | Manage | **Equipment**, every record in one list |
 | Manage, Deleted | **Equipment › Deleted items** |
 | Inventory | **Equipment** |
@@ -115,12 +124,12 @@ Every page, and what is open on it, has an address that can be shared.
 
 | Address | Opens |
 |---|---|
-| `/?tab=lab` | The map. `&view=table`: the table. `&show=down`: only the servers with no reply. `&show=free`: only the servers nobody uses (also `inuse`, `job`, `idle`). `&q=text`: a search |
+| `/?tab=lab` | The map. `&view=table`: the table, `&sort=power` in the order of a column (`-power` from its other end). `&show=down`: only the servers with no reply. `&show=free`: only the free servers (also `inuse`, `job`, `idle`, `assigned`). `&q=text`: a search |
 | `/?tab=lab&srv=opt11` | A server. `&sec=activity`: its monitor and history. `&sec=units`: its units. `&sec=full`: the whole window |
 | `/?tab=lab&open=rack:Rack-05` | A rack |
 | `/?tab=lab&open=floor:Rack-05.2` | A floor of a rack, or a shelf |
 | `/?tab=lab&open=dev:<device id>&port=3` | A PDU or a KVM, with one outlet or port chosen |
-| `/?tab=inventory&type=server` | Equipment. Also `unit`, `pdu`, `kvm`, `rack`, `cooling`; `show=deleted`: the deleted items |
+| `/?tab=inventory&type=server` | Equipment. Also `unit`, `pdu`, `kvm`, `rack`, `cooling`; `show=deleted`: the deleted items; `sort=` as on Lab |
 | `/?tab=power`, `consoles`, `scan`, `monitoring`, `pxe` | Power, Consoles, Scan & Track, Ping monitor, Remote install |
 | `/?tab=consoles&q=free` | Consoles, only the free ports. `&q=in%20use`: only the ports in use now |
 | `/?tab=admin&section=users` | Admin. Also `engineers`, `ssh`, `assistant`, `help` |

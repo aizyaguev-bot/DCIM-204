@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   defaultFloor, devicesUnread, feedDefaults, floorKvmPort, floorPorts, freeKvmPorts, kvmDefault, matchServers, moveBody,
   moveDataKey, moveError, moveRacks, moveServers, moveSummary, movedPlaces, occupants, ownPorts, pickable, rackKvms,
-  resultLines, switchChanges, switchLine, switchText, undoBody, whereText,
+  resultLines, switchChanges, switchLine, switchText, undoBody, undoes, whereText,
 } from "../server/moveModel.js";
 import { freeOutlets } from "../components/racks/serverMove.js";
 import { setStorageRacks } from "../components/racks/floors.js";
@@ -59,6 +59,9 @@ test("servers and floors come from /locations alone: drawn floors, removed serve
   const full = [1, 2, 3, 4].map(u => ({ key: `opt9${u}`, name: `OPT9${u}`, drawn: { rack: "Rack-09", u, auto: false }, removed: false }));
   assert.equal(defaultFloor(full, "Rack-09", full[0]), 2, "every other floor taken: the first other one (a swap, previewed first)");
   assert.equal(defaultFloor(servers, "Rack-06", record("opt61")), 2, "the floor it shares is not free");
+  const units = { "Rack-06": [{ id: "a", u: 2 }, { id: "b", u: "3" }, { id: "c", u: 0 }] };
+  assert.equal(defaultFloor(servers, "Rack-06", record("opt61"), units), 4, "before a floor where other units lie: they would not be its own");
+  assert.equal(defaultFloor(servers, "Rack-06", record("opt61"), { "Rack-06": [...units["Rack-06"], { id: "d", u: 4 }] }), 2, "units on every free floor: the first of them");
   assert.deepEqual(moveRacks(LOCATIONS), ["Rack-01", "Rack-02", "Rack-05", "Rack-06", "Rack-07", "Rack-10", "Storage-Main"]);
 });
 
@@ -140,27 +143,76 @@ test("move-server bodies: swap, take over, move and pin, each with units_follow"
   assert.equal(moveBody({ mode: "pin", record: record("opt90") }), null, "a server that is not drawn has no floor to pin");
 });
 
-test("Undo: a swap is the same swap; a move goes back to its ports and floor; a take-over and a pin have none", () => {
+// What a move answers (POST /api/devices/move-server), as far as its Undo reads it.
+const label = (id, port, before, after) => ({ device_id: id, port: String(port), before, after });
+const place = (server, before, after) => ({ server, before: { rack: before[0], slot: before[1] }, after: { rack: after[0], slot: after[1] } });
+const went = (server, ...ids) => ({ server, units: ids.map(id => ({ id, name: `Unit ${id}` })) });
+
+test("Undo: back to the ports and the floor, and only the units that went along go back; a take-over and a pin have none", () => {
   const swap = moveBody({ mode: "swap", record: record("opt11"), other: "OPT13" });
-  assert.deepEqual(undoBody("swap", record("opt11"), swap), swap);
-  const move = moveBody({ mode: "move", record: record("opt11"), rack: "Rack-05", u: 2, ports: [{ device_id: "pdu5", port: "2" }, { device_id: "kvm1", port: "1" }] });
-  assert.deepEqual(undoBody("move", record("opt11"), move), { server: "OPT11", target_ports: [{ device_id: "pdu1", port: "1" }, { device_id: "kvm1", port: "1" }],
-    target_rack: "Rack-01", target_slot: 1, swap: false, units_follow: true });
-  assert.deepEqual(undoBody("move", record("opt90"), move), { server: "OPT90", target_ports: [{ device_id: "kvm2", port: "2" }], target_rack: "Rack-02", swap: false, units_follow: true },
-    "a server that was not drawn goes back to its rack");
-  assert.equal(undoBody("move", record("opt96"), move), null, "it had no port to go back to");
-  assert.equal(undoBody("takeover", record("opt11"), swap), null);
-  assert.equal(undoBody("pin", record("opt11"), swap), null);
+  const swapped = { changes: [label("pdu1", 1, "OPT11", "OPT13"), label("pdu1", 3, "OPT13", "OPT11")], positions: [place("OPT11", ["Rack-01", 1], ["Rack-01", 3]), place("OPT13", ["Rack-01", 3], ["Rack-01", 1])] };
+  assert.deepEqual(undoBody("swap", record("opt11"), swap, swapped), { ...swap, units_follow: false }, "no unit went along, so none goes back");
+  assert.deepEqual(undoBody("swap", record("opt11"), swap, { ...swapped, units: [went("OPT11", "a", "b"), went("OPT13", "c")] }), { ...swap, units_follow: true, unit_ids: ["a", "b", "c"] });
+  const moved = { changes: [label("pdu1", 1, "OPT11", "Outlet 1"), label("pdu5", 2, "Outlet 2", "OPT11")], positions: [place("OPT11", ["Rack-01", 1], ["Rack-05", 2])] };
+  const back = { server: "OPT11", target_ports: [{ device_id: "pdu1", port: "1" }, { device_id: "kvm1", port: "1" }], target_rack: "Rack-01", target_slot: 1, swap: false };
+  assert.deepEqual(undoBody("move", record("opt11"), {}, moved), { ...back, units_follow: false }, "a unit that lay on the new floor before stays there");
+  assert.deepEqual(undoBody("move", record("opt11"), {}, { ...moved, units: [went("OPT11", "a")] }), { ...back, units_follow: true, unit_ids: ["a"] });
+  assert.equal(undoBody("move", record("opt11"), {}, null), null, "nothing is promised before the preview is read");
+  assert.deepEqual(undoBody("move", record("opt90"), {}, { changes: [], positions: [place("OPT90", ["Rack-02", null], ["Rack-05", 2])] }),
+    { server: "OPT90", target_ports: [{ device_id: "kvm2", port: "2" }], target_rack: "Rack-02", swap: false, units_follow: false }, "a server that was not drawn goes back to its rack");
+  assert.equal(undoBody("move", record("opt96"), {}, moved), null, "it had no port to go back to");
+  assert.equal(undoBody("takeover", record("opt11"), swap, swapped), null);
+  assert.equal(undoBody("pin", record("opt11"), swap, swapped), null);
 });
 
-test("a preview is tied to the lab data: /locations, the rack-items ETag and every PDU/KVM labels_revision", () => {
-  const key = moveDataKey(LOCATIONS, "etag-1", DEVICES);
-  assert.equal(moveDataKey(structuredClone(LOCATIONS), "etag-1", structuredClone(DEVICES)), key, "the same data, the same key");
-  assert.notEqual(moveDataKey(LOCATIONS, "etag-2", DEVICES), key, "a unit saved elsewhere");
-  assert.notEqual(moveDataKey(LOCATIONS, "etag-1", DEVICES.map(d => (d.id === "kvm2" ? { ...d, labels_revision: "k3" } : d))), key, "a KVM label saved elsewhere");
+test("Undo is offered only when everything can be exactly as before", () => {
+  const one = { ...record("opt51"), monitor: { name: "OPT51" } }, two = record("opt53");
+  const own = { target_ports: [{ device_id: "pdu5", port: "1" }], swap: false, units_follow: false };
+  // Choose ports: the ports alone never move a server, so its floor (a saved or an automatic one) is not touched again.
+  const added = { changes: [label("pdu5", 2, null, "OPT51")], positions: [place("OPT51", ["Rack-05", 1], ["Rack-05", 1])] };
+  assert.deepEqual(undoBody("ports", one, null, added), { server: "OPT51", ...own });
+  assert.deepEqual(undoBody("ports", one, null, { changes: [], positions: [place("OPT51", ["Rack-05", 1], ["Rack-05", 4])] }), { server: "OPT51", ...own, target_rack: "Rack-05", target_slot: 1 });
+  // The names: a server gets its plain name on a port again, a port it gives back its default name.
+  assert.equal(undoBody("ports", one, null, { ...added, changes: [label("pdu5", 2, "Spare", "OPT51")] }), null, "the outlet's own name would be lost");
+  assert.ok(undoBody("ports", two, null, { changes: [label("pdu1", 2, "outlet 2", "OPT53")], positions: [] }), "a port that is only added can be taken off again");
+  assert.equal(undoBody("ports", two, null, { changes: [label("pdu5", 4, "OPT53 (PSU2)", "Outlet 4")], positions: [] }), null, "the name of the feed would be lost");
+  assert.equal(undoBody("move", two, {}, { changes: [label("pdu5", 3, "OPT53 (PSU1)", "Outlet 3")], positions: [place("OPT53", ["Rack-05", 3], ["Rack-05", 4])] }), null, "with Move as well");
+  // Clear location: only its monitor still knows how its name is written.
+  const cleared = { changes: [label("pdu5", 1, "OPT51", "Outlet 1")], positions: [place("OPT51", ["Rack-05", 1], ["Rack-05", 1])] };
+  assert.deepEqual(undoBody("clear", one, null, cleared), { server: "OPT51", ...own, target_rack: "Rack-05", target_slot: 1 });
+  assert.equal(undoBody("clear", { ...one, monitor: null }, null, cleared), null);
+  assert.equal(undoBody("clear", { ...one, monitor: { name: "opt51" } }, null, cleared), null);
+  // The place: a floor with another server on it takes no move, and a server without a floor cannot be sent back inside its rack.
+  const left = { changes: [], positions: [place("OPT61", ["Rack-06", 1], ["Rack-06", 3])] };
+  assert.equal(undoBody("move", { ...record("opt61"), floorShared: ["OPT62"] }, {}, left), null);
+  const none = { ...record("opt61"), drawn: { rack: "Rack-06", u: 5, auto: true }, slot: null };
+  assert.equal(undoBody("move", none, {}, left), null, "it would keep the new floor");
+  assert.equal(undoBody("move", none, {}, { changes: [], positions: [place("OPT61", ["Rack-06", 5], ["Rack-05", 4])] }).target_rack, "Rack-06");
+});
+
+test("Undo moves nothing back when one of the ports or the places was changed again since then", () => {
+  const moved = { changes: [label("pdu1", 1, "OPT11", "Outlet 1"), label("pdu5", 2, null, "OPT11")], positions: [place("OPT11", ["Rack-01", 1], ["Rack-05", 2])] };
+  const back = { changes: [label("pdu1", 1, "Outlet 1", "OPT11"), label("pdu5", 2, "OPT11", "Outlet 2")], positions: [place("OPT11", ["Rack-05", 2], ["Rack-01", 1])] };
+  assert.equal(undoes(back, moved), true);
+  assert.equal(undoes({ ...back, positions: [place("OPT11", ["Rack-05", 4], ["Rack-01", 1])] }, moved), false, "it was moved on");
+  assert.equal(undoes({ ...back, changes: [...back.changes, label("kvm1", 4, "OPT11", "Port 4")] }, moved), false, "it got another port, which the Undo would take off");
+  assert.equal(undoes({ ...back, changes: back.changes.slice(1) }, moved), false, "one of its ports was given back already");
+  assert.equal(undoes({ ...back, changes: [label("pdu1", 1, "Spare", "OPT11"), back.changes[1]] }, moved), false, "the outlet it left got a name");
+  assert.equal(undoes({ changes: [], positions: [place("OPT11", ["Rack-05", 2], ["Rack-01", 1])] }, { changes: [], positions: [place("OPT11", ["Rack-01", 1], ["Rack-05", null])] }), true, "an automatic floor is named only in the next dry run");
+  assert.equal(undoes({ changes: [], positions: [place("OPT11", [null, null], ["Rack-01", 1])] }, { changes: [], positions: [place("OPT11", ["Rack-01", 1], ["Rack-01", 1])] }), true, "a cleared server stands nowhere");
+  assert.match(read("../server/MoveDialog.jsx"), /const plan = await api\.moveServer\(\{ \.\.\.body, dry_run: true \}\);\n    if \(!undoes\(plan, moved\)\) \{ act\.toast\(`Undo failed: /);
+});
+
+test("a preview is tied to the lab data: /locations, the units, the switch ports and every PDU/KVM labels_revision", () => {
+  const key = moveDataKey(LOCATIONS, "etag-1", DEVICES, "sw-1");
+  assert.equal(moveDataKey(structuredClone(LOCATIONS), "etag-1", structuredClone(DEVICES), "sw-1"), key, "the same data, the same key");
+  assert.notEqual(moveDataKey(LOCATIONS, "etag-1", DEVICES, "sw-2"), key, "a switch port saved elsewhere");
+  for (const file of ["MoveDialog", "PortsMoveDialog"]) assert.match(read(`../server/${file}.jsx`), /moveDataKey\([^\n]*, data\.etags\?\.switches\)/, `${file}: the switch port is part of what it shows`);
+  assert.notEqual(moveDataKey(LOCATIONS, "etag-2", DEVICES, "sw-1"), key, "a unit saved elsewhere");
+  assert.notEqual(moveDataKey(LOCATIONS, "etag-1", DEVICES.map(d => (d.id === "kvm2" ? { ...d, labels_revision: "k3" } : d)), "sw-1"), key, "a KVM label saved elsewhere");
   const moved = structuredClone(LOCATIONS);
   moved.servers[0].drawn.u = 4;
-  assert.notEqual(moveDataKey(moved, "etag-1", DEVICES), key, "a server moved elsewhere");
+  assert.notEqual(moveDataKey(moved, "etag-1", DEVICES, "sw-1"), key, "a server moved elsewhere");
 });
 
 test("the preview and the Last change panel: labels, places, unplaced, units and switch ports", () => {
@@ -218,6 +270,7 @@ test("the dialogs: their own focus, above the window, named for tests; every sav
   assert.match(frame, /useDialogFocus\(panelRef, \{ initialRef, busyRef, onEscape: onClose \}\)/, "the frame uses useDialogFocus");
   assert.match(frame, /z-\[60\]/, "the frame sits above the window (z-[60])");
   assert.match(frame, /if \(e\.target === e\.currentTarget && e\.detail < 2 && !busyRef\?\.current\) onClose\(\);/, "a click on the dark area closes it, not while it saves and not the second press of the double click that opened it");
+  assert.match(read("../devices/Dialog.jsx"), /if \(e\.target === e\.currentTarget && e\.detail < 2\) leave\(\);/, "the same for the dialogs about devices, racks and units");
   assert.match(frame, /<section ref=\{panelRef\} role=\{role\} aria-modal="true"[^>]*\n[^>]*\{\.\.\.rest\}>/, "data-dialog reaches the panel");
   const dialogs = { "../server/MoveDialog.jsx": "server-move", "../server/PortsMoveDialog.jsx": "ports-move", "../server/ClearLocationDialog.jsx": "clear-location" };
   for (const [file, name] of Object.entries(dialogs)) {
@@ -232,7 +285,7 @@ test("the dialogs: their own focus, above the window, named for tests; every sav
   assert.match(move, /api\.moveServer\(\{ \.\.\.JSON\.parse\(bodyKey\), dry_run: true \}\)/, "the preview is the server's dry run");
   assert.match(move, /dry_run: false, plan_revision: planned\.plan_revision/, "Apply sends the preview's plan revision");
   assert.match(move, /const ready = !!body && !!planned\?\.plan_revision && !reading && !busy;/, "nothing is saved before its preview is read");
-  assert.match(move, /const freeFloor = where => \{ const u = defaultFloor\(servers, where, record\); return occupants\(servers, where, u, record\.key\)\.length \? null : u; \};/, "in a full rack no floor is chosen, so Move never starts as a swap nobody asked for");
+  assert.match(move, /const freeFloor = where => \{ const u = defaultFloor\(servers, where, record, data\.rackItems\); return occupants\(servers, where, u, record\.key\)\.length \? null : u; \};/, "in a full rack no floor is chosen, so Move never starts as a swap nobody asked for");
   assert.match(move, /Move the units on this floor with the server/);
   assert.match(move, /goAlong\.map\(m => <small key=\{m\.server\} data-moves-with=\{m\.server\}/, "it names the units that go along, server by server");
   assert.match(move, /record\.floorShared\?\.length \? <>No unit goes along: the ones on its \{placeWord\(record\.drawn\?\.rack\)\} belong to <bdi>\{listWords\(record\.floorShared\)\}<\/bdi> as well/, "the units of a shared floor stay, and whose they are too is said");
@@ -266,4 +319,23 @@ test("the dialogs: their own focus, above the window, named for tests; every sav
   assert.match(ports, /buildMoveRequest\(server, draft, true, \{ maxSlot: 999 \}\)/, "Choose ports takes a U up to 999");
   assert.match(ports, /api\.moveServer\(applyBody\(preview\)\)/, "Choose ports saves what its preview showed");
   assert.match(ports, /act\.openMove\(\{ mode: "swap", swapWith: slotOwner\.name \}\)/, "a taken slot is offered as a swap");
+});
+
+test("Choose ports: what can be saved is always shown, also after a refused save; the Undo comes from the answer", () => {
+  const ports = read("../server/PortsMoveDialog.jsx");
+  assert.match(ports, /const canApply = !!preview && !nothing && !busy;/);
+  assert.match(ports, /\{changed && !built\.error && \(preview \|\| !refusal \|\| refusal\.saving\) && \(shown \? <>\n\s*<ChangeTable plan=\{shown\.raw\}/, "a preview that can be saved is on screen");
+  assert.match(ports, /setAnswer\(\{ key: planKey, preview: [^\n]*\n\s*setRefusal\(r => \(r\?\.saving && !r\.inUse && !r\.slotTaken \? r : null\)\);/, "a preview that was read ends the refusal of the one before");
+  assert.match(ports, /refused\(err, true\);\n\s*setBusy\(false\);\n\s*setAgain\(n => n \+ 1\);/, "why the save was refused stays beside the new preview");
+  for (const [file, answer] of [["MoveDialog", "undoBody\\(effective, record, body, result\\)"], ["PortsMoveDialog", "undoOf\\(raw\\)"], ["ClearLocationDialog", "undoOf\\(result\\)"]]) {
+    assert.match(read(`../server/${file}.jsx`), new RegExp(`undo = ${answer};`), `${file}: only what went along goes back`);
+  }
+});
+
+test("a preview that failed can be read again in each dialog, and the focus never leaves it", () => {
+  assert.match(read("../server/placeParts.jsx"), /e\.currentTarget\.closest\("\[data-dialog\]"\)\?\.focus\(\); onAgain\(\);/, "the button goes with the words");
+  for (const file of ["MoveDialog", "ClearLocationDialog"]) assert.match(read(`../server/${file}.jsx`), /error=\{current\.error \? <ReadAgain onAgain=\{\(\) => setAgain\(n => n \+ 1\)\}>/, file);
+  assert.match(read("../server/PortsMoveDialog.jsx"), /<ReadAgain onAgain=\{\(\) => \{ setRefusal\(null\); setAgain\(n => n \+ 1\); \}\}>/);
+  assert.match(read("../server/RenameAction.jsx"), /error=\{refusal\.unread \? <ReadAgain onAgain=\{\(\) => \{ inputRef\.current\?\.focus\(\); setRefusal\(\{ text: "", exists: null \}\); setAgain\(n => n \+ 1\); \}\}>/);
+  assert.match(read("../server/MoveDialog.jsx"), /useEffect\(\(\) => \{ if \(noUnits && document\.activeElement === document\.body\) refocus\(\); \}, \[noUnits\]\);/, "the checkbox goes when no unit goes along");
 });

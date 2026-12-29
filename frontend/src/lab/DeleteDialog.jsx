@@ -13,18 +13,29 @@
 // (cooling unit id), twin (lab-data.json id). A window's "dev" target is a device here. Words: deleteText.js.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyDelete, previewDelete, undoDelete } from "../api/labDelete.js";
+import { assignedOf } from "../api/assignments.js";
+import { restoredResult } from "../equipment/pastModel.js";
 import DialogFrame from "../server/DialogFrame.jsx";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { Btn, Icon } from "../ui/kit.jsx";
+import { findUnit } from "../units/unitModel.js";
+import { unitWhere } from "../units/unitText.js";
 import { useLabWindow } from "../window/labWindowContext.js";
+import { parseWindow } from "../window/windowUrl.js";
 import { MAX_REASON, applyOrRepreview, confirmRule, confirmed, defaultOptions, groupPlan, hasEvidence, initialSelection,
-  optionsFor, restoredText, targetKey, undoText } from "./deletePlan.js";
+  optionsFor, targetKey, undoText } from "./deletePlan.js";
 import { changeRows, deleteTitle, deleteWords, kindWord, offered, optionWords, refusedWords, restoreWords, screenWords } from "./deleteText.js";
 import "./deleteDialog.css";
 
 const KIND = { dev: "device" };
 const normalize = targets => (Array.isArray(targets) ? targets : [targets]).filter(t => t && t.kind && t.id != null)
   .map(t => ({ kind: KIND[t.kind] || t.kind, id: String(t.id) }));
+// What tells an item from another one of its name, from the lists the page has: a unit's S/N and place, who has a server.
+function aboutItem(item, data) {
+  if (item.kind === "server") { const has = assignedOf(data?.assigned, item.id); return has ? [has.brief] : []; }
+  const found = item.kind === "unit" ? findUnit(data?.rackItems, item.id) : null;
+  return found ? [found.item.serial_number && `S/N ${found.item.serial_number}`, unitWhere(found.item, found.rack)].filter(Boolean) : [];
+}
 // While the 3D view is switched off, what a delete does to its records is a detail.
 const DETAIL_OPTIONS = TWIN_ENABLED ? [] : ["twin_records", "twin_frame"];
 
@@ -98,7 +109,7 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
   const changes = useMemo(() => changeRows(plan, id => (servers || []).find(s => String(s.name).toLowerCase() === id)?.name || id), [plan, servers]);
   const deleting = shown.items;
   // One item is shown as the newest preview knows it; in a list the first preview has every row, ticked or not.
-  const rows = ((!bulk && deleting.length ? deleting : first?.items) || []).map(item => ({ ...item, key: targetKey(item) }));
+  const rows = ((!bulk && deleting.length ? deleting : first?.items) || []).map(item => ({ ...item, key: targetKey(item), info: [...aboutItem(item, lab.data), ...(item.info || [])] }));
   const rule = deleting.length ? confirmRule(deleting) : null;
   const blocked = shown.blockers.length > 0;
   const ready = !!plan && !loading && !blocked && deleting.length > 0 && confirmed(rule, typed);
@@ -117,14 +128,25 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
     if (outcome.error) { setError(outcome.plan ? refusedWords(outcome.plan) : deleteWords(outcome.error)); return; }
     const result = outcome.result;
     const batch = result?.batch?.id;
-    if (lab.current) lab.close();
+    const was = lab.current, tab = () => new URLSearchParams(window.location.search).get("tab"), here = tab();
+    if (was) lab.close();
     act.showResult?.(`delete:${batch}`, { title: undoText(result), lines: groupPlan(result).also.flatMap(g => g.rows).slice(0, 12) });
     act.toast(undoText(result), {
+      about: `delete:${batch}`,
       undo: batch ? async () => {
         try {
           const undone = await undoDelete(batch);
-          if (undone.restored) act.toast(deleteWords(restoredText(undone.plan)));
-          else act.toast(`Nothing was restored: ${deleteWords(undone.plan.blockers[0]?.text || "something blocks it.")} The delete stays in Equipment, Deleted.`, { tone: "error" });
+          if (undone.restored) {
+            const { text, lost } = restoredResult(undone.plan);
+            act.toast(deleteWords([text, ...lost].join(" ")), lost.length ? { timeout: 15000 } : {});
+            window.dispatchEvent(new Event("dcim-removed-servers"));
+            await act.reload?.();
+            // What was open shows it again, so its place and its owner can be given back at once: not on another page, nor over
+            // what was opened since.
+            if (was && here === tab() && !parseWindow(window.location.search)) act.open({ kind: was.kind, id: was.id });
+            return;
+          }
+          act.toast(`Nothing was restored: ${deleteWords(undone.plan.blockers[0]?.text || "something blocks it.")} The delete stays in Equipment, Deleted.`, { tone: "error" });
         } catch (e) {
           act.toast(`Nothing was restored: ${deleteWords(e.message)}`, { tone: "error" });
         }
@@ -150,7 +172,7 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
           onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === "Enter") confirm(); }}/>
       </div>}
       <Btn ref={cancelRef} disabled={busy} onClick={onClose}>Cancel</Btn>
-      {!first && error && <Btn onClick={start}>Try again</Btn>}
+      {error && !plan && !loading && <Btn data-action="read-again" onClick={() => { cancelRef.current?.focus(); if (first) repreview(selected, options); else start(); }}>Try again</Btn>}
       <Btn kind="danger" data-action="delete" disabled={!ready || busy} title={blocked ? "First take care of what blocks it" : undefined} onClick={e => { if (e.detail < 2) confirm(); }}>
         {busy ? "Deleting" : rule && rule.label.length <= 36 ? rule.label : "Delete"}</Btn></>}>
     {!first && loading && <p className="k-dim" role="status">Checking what this deletes</p>}

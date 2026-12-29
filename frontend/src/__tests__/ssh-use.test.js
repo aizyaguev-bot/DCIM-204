@@ -87,8 +87,11 @@ test("servers that could not be read: the reason, since when, and the part that 
   for (const row of rows) assert.ok(row.part == null || PARTS.some(p => p.id === row.part), `${row.reason}: its part exists`);
   assert.deepEqual([changedKeys(data), changedKeys(null)], [["x"], []], "the part Host keys names them too");
   assert.ok(triedLater(rows));
-  assert.ok(!triedLater(unreadRows(answer({ a: failed("unreachable") }))));
-  assert.match(TRIED_LATER, /“Check all now”/);
+  // Every reason after which the server waits for an hour (backend server_use.py save(), CheckFailure.pause), and no other.
+  assert.deepEqual(["auth_failed", "host_key_changed", "no_answer", "connection_failed", "unreachable", "refused", "not_allowed"].map(reason => triedLater(unreadRows(answer({ a: failed(reason) })))), [true, true, true, true, false, false, false]);
+  assert.match(TRIED_LATER, /“Check all now” tries it earlier, but not within two and a half minutes of the last try\.$/);
+  assert.match(readFileSync(new URL("../../../backend/app/routers/server_use.py", import.meta.url), "utf8"), /^REFUSED_SECONDS = 150 /m);
+  assert.match(ABOUT[0], /signs in to every server that SSH is allowed for,/, "the others are never contacted");
   assert.deepEqual(filterUnread(rows, "opt2").map(r => r.name), ["OPT21", "OPT2 Dana", "OPT22"]);
   assert.deepEqual(filterUnread(rows, "sign-in opt21").map(r => r.name), ["OPT21"]);
   assert.equal(filterUnread(rows, " "), rows);

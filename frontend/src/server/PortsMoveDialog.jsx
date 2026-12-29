@@ -11,9 +11,9 @@ import { Btn, Field, IconBtn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DialogFrame from "./DialogFrame.jsx";
 import { undoMove } from "./MoveDialog.jsx";
-import { devicesUnread, moveDataKey, moveError, moveServers, moveSummary, resultLines } from "./moveModel.js";
-import { outletLoad, portChoices, portHolders, portWords, rebasePorts, spotWords, takenWords, undoPorts, unitMoves } from "./moveText.js";
-import { ChangeTable, PortChips, Unchecked, useLastPlan } from "./placeParts.jsx";
+import { devicesUnread, moveDataKey, moveError, moveServers, moveSummary, resultLines, undoBody } from "./moveModel.js";
+import { outletLoad, portChoices, portHolders, portWords, rebasePorts, spotWords, takenWords, unitMoves } from "./moveText.js";
+import { ChangeTable, PortChips, ReadAgain, Unchecked, useLastPlan } from "./placeParts.jsx";
 
 // The server's 409 when a move to ports names a slot another server holds: "U3 in Rack-01 is used by OPTN44. Choose
 // OPTN44 as the target to swap the two servers (their outlets and KVM ports swap too), or choose an empty slot."
@@ -39,7 +39,7 @@ export default function PortsMoveDialog({ record, act, close }) {
   const base = useRef(server);                                        // the server as the choice started from it
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   const [answer, setAnswer] = useState({ key: "", preview: null });   // the dry run of `key`: normalized, with its body
-  const [refusal, setRefusal] = useState(null);                       // { error, inUse, slotTaken }: the last refused try
+  const [refusal, setRefusal] = useState(null);                       // { error, inUse, slotTaken, saving }: the last refused try; saving: of a save
   const [again, setAgain] = useState(0);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -69,13 +69,17 @@ export default function PortsMoveDialog({ record, act, close }) {
   // ── the dry run of the choice: read again after every change of it, of the lab data and after a refused save ──
   const changed = !sameKey(draft.pdu, server.pdu) || !sameKey(draft.kvm, server.kvm) || !!draft.rack || String(draft.slot).trim() !== "";
   const built = buildMoveRequest(server, draft, true, { maxSlot: 999 });
-  const planKey = changed && !built.error ? `${JSON.stringify(built.body)}|${moveDataKey(data.locations, data.etags?.rackItems, data.devices)}|${again}` : "";
+  const planKey = changed && !built.error ? `${JSON.stringify(built.body)}|${moveDataKey(data.locations, data.etags?.rackItems, data.devices, data.etags?.switches)}|${again}` : "";
   useEffect(() => {
     if (!planKey) return;
     let alive = true;
     const timer = setTimeout(() => {
       api.moveServer(built.body)
-        .then(raw => { if (alive) setAnswer({ key: planKey, preview: { ...normalizeMoveResult(raw), raw, body: built.body } }); })
+        .then(raw => {
+          if (!alive) return;
+          setAnswer({ key: planKey, preview: { ...normalizeMoveResult(raw), raw, body: built.body } });
+          setRefusal(r => (r?.saving && !r.inUse && !r.slotTaken ? r : null));      // only why a save was refused stays, beside the new preview
+        })
         .catch(e => { if (alive) refused(e); });
     }, 250);
     return () => { alive = false; clearTimeout(timer); };
@@ -83,15 +87,15 @@ export default function PortsMoveDialog({ record, act, close }) {
   const preview = planKey && answer.key === planKey ? answer.preview : null, shown = useLastPlan(preview);
   const nothing = !!preview && moveResultIsEmpty(preview);
   const canApply = !!preview && !nothing && !busy;
-  const stay = new Set([...draft.pdu, ...draft.kvm].map(portKey)), undo = undoPorts(record, [...record.pdu, ...record.kvm].filter(p => !stay.has(portKey(p))));
+  const undoOf = plan => undoBody("ports", record, null, plan);
 
   function update(patch) {
     setDraft(d => ({ ...d, ...patch }));
     setRefusal(null);
   }
-  function refused(err) {
+  function refused(err, saving = false) {
     const inUse = err.status === 409 ? parsePortInUse(err.detail) : null, slotTaken = err.status === 409 ? parseSlotInUse(err.detail) : null;
-    setRefusal({ error: takenWords({ slotTaken, inUse }) || moveError(err), inUse, slotTaken });
+    setRefusal({ error: takenWords({ slotTaken, inUse }) || moveError(err), inUse, slotTaken, saving });
   }
 
   async function apply() {
@@ -102,28 +106,27 @@ export default function PortsMoveDialog({ record, act, close }) {
     try {
       const raw = await act.during(() => api.moveServer(applyBody(preview)));
       busyRef.current = false;
-      const title = moveSummary("ports", record);
+      const title = moveSummary("ports", record), undo = undoOf(raw);
       act.showResult({ title, lines: resultLines(raw) });
-      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name) } : {});
+      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name, raw) } : {});
       act.reload?.();
       close();
     } catch (err) {
       busyRef.current = false;
       if (!mounted.current) return;
-      refused(err);
+      refused(err, true);
       setBusy(false);
       setAgain(n => n + 1);   // read the latest and preview again, every choice kept
     }
   }
 
   const typed = String(draft.slot).trim() !== "", unread = devicesUnread(data.devices, data.locations);
-  const error = refusal?.error ? <>
-    <p>{refusal.error}</p>
-    {slotOwner && <p data-slot-taken=""><Btn size="sm" icon="swap" disabled={busy} onClick={() => act.openMove({ mode: "swap", swapWith: slotOwner.name })}>Swap with {slotOwner.name} instead</Btn></p>}
-  </> : changed && built.error ? built.error : null;
+  const error = !refusal?.error ? (changed && built.error ? built.error : null)
+    : slotOwner ? <><p>{refusal.error}</p><p data-slot-taken=""><Btn size="sm" icon="swap" disabled={busy} onClick={() => act.openMove({ mode: "swap", swapWith: slotOwner.name })}>Swap with {slotOwner.name} instead</Btn></p></>
+    : refusal.saving ? refusal.error : <ReadAgain onAgain={() => { setRefusal(null); setAgain(n => n + 1); }}>{refusal.error}</ReadAgain>;
   return <DialogFrame data-dialog="ports-move" title={<>Choose ports for <bdi>{server.name}</bdi></>} wide busyRef={busyRef} onClose={close} error={error}
     sub={server.rack ? <>It is on {spotWords({ rack: server.rack, slot: server.slot })}. A port you take off gets its default name back.</> : "It has no place yet. A port you take off gets its default name back."}
-    note={!changed || nothing ? "Nothing changes yet." : undo && canApply ? "You can undo it right after." : null}
+    note={!changed || nothing ? "Nothing changes yet." : canApply && undoOf(preview.raw) ? "You can undo it right after." : null}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="apply-ports" disabled={!canApply} onClick={apply}>{busy ? "Saving" : "Save ports"}</Btn></>}>
     <div className="pl-grid">
       <PortPicker kind="pdu" title="Outlets" options={pduOptions} chosen={draft.pdu} taken={taken} statuses={data.pduStatuses} devices={data.devices} unread={unread} rack={rack} disabled={busy} onChange={pdu => update({ pdu })}/>
@@ -141,7 +144,7 @@ export default function PortsMoveDialog({ record, act, close }) {
     </div>
     {changedElsewhere && <p className="k-warn pl-line" role="status" dir="auto" data-ports-changed="">{server.name} got other ports elsewhere meanwhile. This list goes on from the ones it has now.</p>}
     <div data-move-preview="" aria-live="polite">
-      {changed && !built.error && !refusal && (shown ? <>
+      {changed && !built.error && (preview || !refusal || refusal.saving) && (shown ? <>
         <ChangeTable plan={shown.raw} servers={servers} only={server.key} busy={!preview}/>
         {unitMoves(shown.raw).map(m => <p key={m.server} className="pl-line" dir="auto" data-list="units">{m.text}</p>)}
       </> : <p className="k-dim pl-line" role="status">Checking what changes</p>)}

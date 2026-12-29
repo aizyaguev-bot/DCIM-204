@@ -1,7 +1,7 @@
 // What the dialogs about a server's place share: the floors of a rack to choose from, the "Now / After" table of a dry
 // run, and what stands beside them. Words and rows: moveText.js. Styles: place.css (prefix pl-).
 import { useId, useMemo, useRef } from "react";
-import { cx } from "../ui/kit.jsx";
+import { Btn, cx } from "../ui/kit.jsx";
 import { changeGroups, floorSays, floorWord, uncheckedWords } from "./moveText.js";
 import "./place.css";
 
@@ -68,6 +68,12 @@ export function useLastPlan(plan) {
   const last = useRef(null);
   if (plan) last.current = plan;
   return plan || last.current;
+}
+
+// Why what changes could not be read, with a button that asks again. The button goes with these words, so the dialog itself
+// takes the focus.
+export function ReadAgain({ children, onAgain }) {
+  return <>{children}<p><Btn size="sm" data-action="read-again" onClick={e => { e.currentTarget.closest("[data-dialog]")?.focus(); onAgain(); }}>Try again</Btn></p></>;
 }
 
 // Ports nobody could read, so a name may stay on them. reading: they are being asked now.

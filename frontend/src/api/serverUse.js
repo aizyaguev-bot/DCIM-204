@@ -22,7 +22,7 @@ export const serverUseApi = {
   get: () => req("GET", ""),                                          // { enabled, interval_minutes, intervals, can_check, why_not, checking, checked_at, next_at, servers }
   set: settings => req("PUT", "", settings),                          // Admin: { enabled, interval_minutes }, either one -> the same answer
   checkAll: () => req("POST", "/check"),                              // Operator: { started }
-  check: key => req("POST", `/${encodeURIComponent(key)}/check`),     // Operator: { server }, up to 25 s
+  check: key => req("POST", `/${encodeURIComponent(key)}/check`),     // Operator: { server, again_at }, up to 25 s
   addresses: () => req("GET", "/addresses"),                          // Operator: { addresses }
   saveAddress: entry => req("PUT", "/addresses", entry),              // Operator: { address, name }, Admin also { address, counts } -> { address }
 };
@@ -107,6 +107,11 @@ function atText(value, options) {
 
 // ── the sentences ──
 const joined = (parts, by = ", ") => parts.filter(Boolean).join(by);
+// "In use over SSH since 08:44"; "…, seen since 08:44" where the server tells no time: a check saw it then for the first time.
+function lasts(said, use, options) {
+  const at = sinceText(use.since, options);
+  return at ? `${said}${use.since_seen ? ", seen" : ""} ${at}` : said;
+}
 const whyText = use => use.why || reasonText(use.reason);
 const inside = sentence => sentence.replace(/^(Its?|The|An)\b/, word => word.toLowerCase());      // "SSH …" and "Lab Manager …" stay
 const oldest = jobs => jobs.reduce((first, job) => (toMillis(job.since) < toMillis(first) ? job.since : first), jobs[0].since);
@@ -121,26 +126,33 @@ export function sentenceOf(use, options) {
   const { state, people, jobs } = use, who = whoText(people), ssh = bySsh(people);
   const runs = listText(people.flatMap(p => asArray(p.running))), from = listText(jobs.map(job => job.from)), idle = people.map(p => p.idle_minutes).filter(m => m != null);
   switch (state) {
-    case "in_use": return joined([joined(["In use", ssh && "over SSH", who && `by ${who}`, sinceText(use.since, options)], " "), runs && `running ${runs}`]);
+    case "in_use": return joined([lasts(joined(["In use", ssh && "over SSH", who && `by ${who}`], " "), use, options), runs && `running ${runs}`]);
     case "running": return jobs.length ? joined([joined(["Running", listText(jobs.map(job => job.name)), sinceText(oldest(jobs), options)], " "), from && `left by ${from}`])
-      : joined([joined(["Running a job", sinceText(use.since, options)], " "), use.busy && busyText(use)], ": ");
+      : joined([lasts("Running a job", use, options), use.busy && busyText(use)], ": ");
     case "idle": return joined([joined(["Idle", ssh && "SSH", "session", who && `of ${who}`], " "), idle.length > 0 && `last active ${ago(Math.min(...idle) * 60)}`]);
     case "free": return `${use.given ? "No SSH session" : "Free"}, ${lastUsed(use, options) || "not seen in use yet"}`;
     default: return `SSH use not known: ${inside(whyText(use))}`;
   }
 }
-// What a check of one server came out with. entry: its answer, as the server sends it.
-export const checkedText = entry => `Checked just now: ${["free", "idle", "running", "in_use"].includes(entry?.state) ? STATES[entry.state].word.toLowerCase() : inside(reasonText(entry?.reason))}`;
+// What a check of one server came out with, from the answer as it is sent. again_at: it was not asked, because it refused
+// or hung a moment ago. Then this is what it said at that time, and whoever has put it right since must not read "just now".
+export function checkedText(answer, options) {
+  const { server: entry, again_at } = answer || {}, again = toMillis(again_at);
+  if (again != null) return `Tried ${atText(entry?.checked_at, options)}. It can be checked again from ${stamp(Math.ceil(again / 60000) * 60000, options)}.`;
+  return `Checked just now: ${["free", "idle", "running", "in_use"].includes(entry?.state) ? STATES[entry.state].word.toLowerCase() : inside(reasonText(entry?.reason))}`;
+}
+// How all this is known, under a server's own facts (docs/ssh-terminal.md 8a; the Help page says more).
+export const howKnown = minutes => `Lab Manager signs in to the server every ${minutes || "few"} minutes and asks which SSH sessions are open. It knows a person by the address (IP) of the computer or VM they come from.`;
 
 // The same line by line, for a server's details (the band of the Lab page and the server's window):
 //   { head, people, jobs, notes, read }   notes: whole sentences; read: when it was read, or tried
 // people and jobs: { id, name, address, text, more, unnamed }   more: for a tooltip, or a line of its own where there is
 // room; unnamed: the address, when nobody has given it a name yet
 export function factsOf(use, options) {
-  const { state, people, jobs, jobs_total: total = 0 } = use, since = sinceText(use.since, options), ssh = bySsh(people), last = lastUsed(use, options), read = atText(use.checked_at, options);
-  const head = { in_use: ["In use", ssh && "over SSH", since], running: ["Running a job", since], idle: ["Idle", ssh && "SSH", "session", since], free: [use.given ? "No SSH session" : "Free, no SSH session"], unknown: ["SSH use not known"] }[state];
+  const { state, people, jobs, jobs_total: total = 0 } = use, ssh = bySsh(people), last = lastUsed(use, options), read = atText(use.checked_at, options);
+  const head = joined({ in_use: ["In use", ssh && "over SSH"], running: ["Running a job"], idle: ["Idle", ssh && "SSH", "session"], free: [use.given ? "No SSH session" : "Free, no SSH session"], unknown: ["SSH use not known"] }[state], " ");
   return {
-    head: joined(head, " "), people: people.map((p, i) => personLine(p, i, options)), jobs: jobs.map((job, i) => jobLine(job, i, options)),
+    head: ["free", "unknown"].includes(state) ? head : lasts(head, use, options), people: people.map((p, i) => personLine(p, i, options)), jobs: jobs.map((job, i) => jobLine(job, i, options)),
     notes: [state === "unknown" && whyText(use), total > 0 && !jobs.length && `${total} ${total === 1 ? "program was" : "programs were"} left running`,      // a Viewer is told how many, not which
       (use.busy || (state === "running" && !total)) && upperFirst(busyText(use)), ["free", "unknown"].includes(state) && upperFirst(last), state === "free" && !last && "Not seen in use yet"].filter(Boolean),
     read: read && `${state !== "unknown" ? "Read" : use.reason === "late" ? "Last read" : "Tried"} ${read}`,

@@ -1083,7 +1083,7 @@ def install(root, commit, backup_frontend_lock=False, enable_accounts=False, fin
         if packages:
             print("Python packages added: " + ", ".join(packages) + " (earlier package list: "
                   + str(backup / PACKAGES_BEFORE) + ")")
-        print("Open the site with ?tab=dashboard and refresh existing DCIM / 3D Twin tabs.")
+        print("Open the site and load tabs again that were open.")
         if enable_accounts:
             print("Accounts enabled. First administrator: ACCOUNTS_ADMIN_USERNAME (admin by default), using the existing site password.")
         print("Ping Monitor: every 5 minutes 07:00-20:00; every 30 minutes overnight; Asia/Jerusalem.")

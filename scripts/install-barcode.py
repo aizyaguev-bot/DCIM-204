@@ -380,7 +380,7 @@ def install(root, commit, backup_frontend_lock=False):
             print("Update failed. Original source and live twin data restored. Backup: " + str(backup), file=sys.stderr)
             raise
         print("Installed " + commit[:7] + ". Inventory preserved. Backup: " + str(backup))
-        print("Open the site with ?tab=scan and refresh existing DCIM / 3D Twin tabs.")
+        print("Open the site and load tabs again that were open.")
         print("The backend is running in the background. VM boot startup remains unchanged.")
 
 

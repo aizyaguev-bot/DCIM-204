@@ -43,10 +43,13 @@ export const versionRows = text => splitSections(text).map(rowOf);
 export const siteVersion = (rows, version) => (/^[0-9a-f]{7,40}$/.test(version) && rows.find(row => row.version)?.version) || version;
 
 // The rows that are new to a browser that last saw `seen`: everything above that version, or the newest version (with
-// unreleased notes over it) when it saw none, or one that the list does not have.
+// unreleased notes over it, and the others of its day) when it saw none, or one that the list does not have: a site that
+// installs itself is named by its commit.
 export function newRows(rows, seen) {
-  const at = seen ? rows.findIndex(row => row.version === seen) : -1;
-  return rows.slice(0, at >= 0 ? at : rows.findIndex(row => row.version) + 1);
+  const at = seen ? rows.findIndex(row => row.version === seen) : -1, newest = rows.findIndex(row => row.version);
+  let end = at >= 0 ? at : newest + 1;
+  while (at < 0 && rows[end]?.date && rows[end].date === rows[newest]?.date) end += 1;
+  return rows.slice(0, end);
 }
 // What is open at first: what is new when that is not much, otherwise the newest version alone.
 export function openAtFirst(rows, seen) {

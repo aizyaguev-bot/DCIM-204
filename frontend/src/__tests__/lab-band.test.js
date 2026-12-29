@@ -132,6 +132,17 @@ test("switching off an outlet nobody named says that something runs on it; other
   assert.deepEqual(ask("OPT11", 0, "on", "off").targets, ["OPT11 (PDU 01 outlet 5), off now"]);
 });
 
+// DockServer.jsx cannot be loaded here, so its text is read: the first Save only names the newer switch port.
+test("the band's switch port: a newer one is told before anything is sent, and after a refusal by the server", () => {
+  const network = readFileSync(new URL("../map/DockServer.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n").split("function Network(")[1].split("\nfunction ")[0];
+  assert.match(network, /base\.current = what === "switch" \? record\.switch :/, "the form knows the value it started from");
+  assert.match(network, /const newer = edit === "switch" \? newerSwitch\(base\.current, record\.switch, draft\) : "";/);
+  const save = network.slice(network.indexOf("async function save()"));
+  assert.ok(save.indexOf("if (newer) {") > 0 && save.indexOf("if (newer) {") < save.indexOf("saveSwitch(switchValue(draft))"), "the refusal comes before the request");
+  assert.match(save, /if \(said === SWITCH_CHANGED\) \{[^}]*await new Promise[^]*?newerSwitch\(base\.current, latest\.current, draft\)/, "a change this page had not seen is named too");
+  assert.match(network, /: newer \? <p role="status"/, "and it is said as soon as it is read");
+});
+
 // monitorAddress.js imports a component, so its text is run with a made-up monitor service.
 const source = readFileSync(new URL("../server/monitorAddress.js", import.meta.url), "utf8").replace(/^import .*$/gm, "").replace("export async function", "async function");
 function monitors(targets) {

@@ -106,7 +106,7 @@ export default function RackWindow({ target, onClose }) {
       {rack.read && empty.length > 0 && <p className="k-dim">{empty.length === rack.floors.length ? `All ${empty.length} are free` : `${empty.length === 1 ? "Shelf" : "Shelves"} ${ranges(empty)} ${empty.length === 1 ? "is" : "are"} free`}</p>}
     </Section>}
     {rack.other.length > 0 && <Section title={`On no ${word}`} id="other">
-      {rack.other.map(o => <div key={`${o.kind}:${o.id}`} className="sv-line"><Lk dir="auto" onClick={() => openThing(o)}>{o.name}</Lk><span className="k-dim">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : typeWords(o.type)}</span>{o.kind === "unit" && o.owner && <span dir="auto">{o.owner}</span>}<span className="sv-end k-dim">{o.at ? `Saved at U ${o.at}` : storage ? "Whole storage" : "Whole rack"}</span></div>)}
+      {rack.other.map(o => <div key={`${o.kind}:${o.id}`} className="sv-line"><Lk dir="auto" onClick={() => openThing(o)}>{o.name}</Lk><span className="k-dim">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : typeWords(o.type)}</span>{o.kind === "unit" && o.owner && <span dir="auto">{o.owner}</span>}<span className="sv-end k-dim">{o.at && !o.server?.auto ? `Saved at U ${o.at}` : o.kind === "server" ? `No ${word}` : storage ? "Whole storage" : "Whole rack"}</span></div>)}
     </Section>}
     {dialog?.type === "edit" && can.admin && <EditRackDialog rack={rack} onClose={() => setDialog(null)} onRenaming={on => { renaming.current = on; }} onRenamed={(from, to) => {
       // Its window follows the name (Undo too), when it is still the one that is open.

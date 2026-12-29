@@ -183,7 +183,7 @@ example a VM host in a separate data center) needs no entry.
 2. In a signed-in browser, open `/api/devices` on the site. For each PDU it shows the device `id`, `name`,
    `rack` and the saved outlet `labels` (`{"<outlet>": "<label>"}`). The `id` is the safest way to name a
    PDU in the setting.
-3. The rack layout (and the 3D twin) shows where switches sit. The read-only assistant can also answer
+3. The map on the Lab page shows where switches sit. The read-only assistant can also answer
    "which outlets feed `<switch>`?" from the stored dependencies, but labels can be wrong or missing.
 4. **Confirm physically.** Labels are typed by people. Trace the power cords of the VM host, the switches and
    the KVMs to their PDU outlets, or ask whoever cabled the lab. An outlet still called `Outlet <n>` has no

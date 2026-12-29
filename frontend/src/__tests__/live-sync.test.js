@@ -197,6 +197,27 @@ test("every view that shows servers, racks, units or owners reloads on its domai
   assert.doesNotMatch(read("../pages/LabDisplay.jsx"), /OVERRIDES_EVERY/, "rack overrides are read every cycle");
 });
 
+test("the list of engineers that could not be read is asked for again while the page is in sight, until it is there", () => {
+  // The provider's effect, run as it is written with stubs for the timer and the page.
+  const source = read("../engineers.jsx"), head = "  useEffect(() => {\n    if (!error)", start = source.indexOf(head), end = source.indexOf("\n  }, [error]);", start);
+  assert.ok(start > 0 && end > start, "the effect is found in engineers.jsx");
+  const effect = (error, page) => {
+    const seen = { asked: 0, every: null, stopped: 0 };
+    const env = { error, document: page, AGAIN_MS: Number(/const AGAIN_MS = (\d+);/.exec(source)[1]), refresh: async () => { seen.asked++; throw new Error("still down"); },
+      setInterval: (run, ms) => { Object.assign(seen, { run, every: ms }); return 7; }, clearInterval: id => { assert.equal(id, 7); seen.stopped++; } };
+    const stop = new Function(...Object.keys(env), `return (${source.slice(start + "  useEffect(".length, end)}\n  })();`)(...Object.values(env));
+    return { ...seen, seen, stop };
+  };
+  assert.equal(effect("", { hidden: false }).every, null, "nothing failed: nothing is asked for");
+  const page = { hidden: false }, h = effect("Failed to fetch", page);
+  assert.equal(h.every, 15000);
+  h.run(); page.hidden = true; h.run();
+  assert.equal(h.seen.asked, 1, "not while nobody looks at the page");
+  h.stop();
+  assert.equal(h.seen.stopped, 1);
+  assert.match(source, /value=\{\{ engineers, error, refresh, revision \}\}/, "the error and a way to try again are handed out");
+});
+
 // ── the lab's lists (window/LabWindowProvider.jsx loadStore): answers in any order ──
 // loadStore is run as written, with the requests and the setters stubbed, so answers can arrive in any order.
 function labStores() {

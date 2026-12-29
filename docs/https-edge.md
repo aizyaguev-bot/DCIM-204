@@ -47,7 +47,7 @@ If a distribution package installs and starts its own `nginx.service` with a def
 ## 3. Inventory before the window
 
 - Bookmarks and links (wiki, docs, chat topics, scripts) to `http://ftlab.nvidia.com:8000/...` keep working through the 308. Scripts that send credentials must be changed to the HTTPS origin: their first request to the old address still leaves in clear text, even though the edge only redirects it.
-- Lab TVs and wall displays (`?tab=display`): list each one, who can sign it in with the Viewer account ("Keep me signed in" stays ticked), and whether its browser trusts the internal CA.
+- Lab TVs and wall displays (`?tab=display`): list each one, who can sign it in with the Viewer account (tick "Keep me signed in": it starts unticked), and whether its browser trusts the internal CA.
 - Browser state is per origin: `localStorage` such as `dcim.seenVersion` and view preferences starts empty on the new origin, so What's new shows once. Account preferences are stored on the server and stay. Do not try to copy browser state.
 - Cookie scope: `dcim_session` is a host-only cookie (`Path=/`, `HttpOnly`, `SameSite=Lax`), not `Secure` today. Browsers send host cookies regardless of port and scheme, so an old cookie would reach the new origin, and the first plain-HTTP request after the cutover still carries it. All sessions therefore end at the cutover (section 6, step 3) and everyone signs in again once, over HTTPS. Never transfer cookies or session tokens between origins (no scripts, no redirect parameters).
 - Warn users before the window: one sign-in afterwards, the new address, and that TVs need someone present to sign them in.

@@ -69,7 +69,8 @@ or change those connections.
 ## Scan units into a floor on the Lab page
 
 For units that stand in one place, the Lab page is quicker: point at the floor or the shelf on the map and press **+**,
-or press **Scan barcode** in its details. For a whole rack or a storage use **Scan units in** in its details.
+or press **Scan barcode** in its details (on a free floor: More, **Scan a unit here**). For a whole rack or a storage
+use **Scan units in** in its details.
 
 1. Scan the units one after the other. Each code is looked up and joins a list that says what saving will do: the unit is
    new and is added here, it moves here from another place, or it is here already.
@@ -109,8 +110,9 @@ whichever unit receives this single label.
 All three prefixes (`LOC:`, `RACK:`, `STORE:`) are reserved and cannot be linked to
 equipment.
 
-The labels for the equipment on a shelf (name, P/N, S/N) are something else: **Lab ›
-More › Print shelf labels**.
+The labels for the equipment on a shelf (name, P/N, S/N) are something else: **Print
+shelf labels** on the Lab page, in the "..." menu at the right end of the line above
+the map.
 
 For the Lab 204 printable set, the physical model lists Rack-01 through Rack-07,
 four shelves each except Rack-05 with three: 7 rack labels, 27 shelf labels and

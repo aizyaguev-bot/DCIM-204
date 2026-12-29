@@ -24,7 +24,7 @@ test("a job that no longer offers the action, another job or another kind of job
 
 test("Cancel job, Acknowledge and manual takeover ask in the app with the old questions, then act", () => {
   assert.match(view, /import \{ useConfirm \} from "\.\.\/components\/ConfirmDialog";/);
-  assert.match(view, /export default function RemoteInstallView\(\{ config, onOpenConsole, kvmNames \}\) \{\n  const confirm = useConfirm\(\);/);
+  assert.match(view, /export default function RemoteInstallView\(\{ config, onOpenConsole, kvmNames, visit = 0 \}\) \{\n  const confirm = useConfirm\(\);/);
   const ask = between("  function askAboutJob(", "  async function cancel(");
   assert.match(ask, /const refusal = jobActionChange\(shown, await pxeApi\.job\(shown\.id\), flag\);\n        if \(refusal\) loadJob\(shown\.id\);/);
   const cancel = between("  async function cancel(", "  async function acknowledge(");

@@ -8,13 +8,14 @@ import { useConfirm } from "../components/ConfirmDialog";
 import { useAccounts } from "../accounts";
 import { isRemovedServer } from "../api/removedServers.js";
 import { asList, canFlags, errorText, isSimulated, isTerminal, jobActionChange, pxeApi, REBOOT_METHOD_LABELS, rebootMethods, shortId, stateLabel, takeoverConsole } from "../api/pxe";
-import { computerRows, filterRows, installAddress, installSearch, jobRows, kvmKey, kvmOf, portText, profileOf, restartText, startRefusal, takeoverWord, whenText } from "../install/installModel.js";
+import { asksAgain, computerRows, filterRows, installAddress, installSearch, jobRows, kvmKey, kvmOf, portText, profileOf, restartText, startRefusal, takeoverWord, whenText } from "../install/installModel.js";
 import { ComputerTable, JobTable, RunningJob, StartPanel } from "../install/InstallList.jsx";
 import JobView from "../install/JobView.jsx";
 import { buildMap } from "../map/mapModel.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, IconBtn, Page } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
+import { unreadText } from "../window/unreadText.js";
 import SshNotice from "../server/SshNotice.jsx";
 import "../install/install.css";
 
@@ -22,7 +23,7 @@ const POLL_MS = 1500;
 const LIST_MS = 10000;
 const COMPUTERS_MS = 30000;
 // "Rack-04, floor 3, owner Limor Romano": where it stands and whose it is, wherever somebody decides about it.
-const whereabouts = row => [row?.place, row?.owner && `owner ${row.owner}`].filter(Boolean).join(", ");
+const whereabouts = row => [row?.place, row?.whose].filter(Boolean).join(", ");
 const isPhone = () => window.matchMedia("(max-width: 1000px)").matches;
 
 // The list: its filter is the search box of the bar. choice: { key, kvm, method }, kept by the page so that a look at a
@@ -65,10 +66,11 @@ function InstallList({ config, rows, note, loading, computersError, jobs, jobsEr
   </div>;
 }
 
-export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
+// visit: App counts every way to this page, also while it is open already.
+export default function RemoteInstallView({ config, onOpenConsole, kvmNames, visit = 0 }) {
   const confirm = useConfirm();
   const { canAdmin } = useAccounts();
-  const { data, can: role, act: lab, errors } = useLabData("all");
+  const { data, can: role, act: lab, errors, reload } = useLabData("all");
   const { setQ } = useSearch();
   const [choice, setChoice] = useState(() => ({ key: installAddress(window.location.search).computer, kvm: "", method: "kvm_cad" }));
   const [computers, setComputers] = useState(null);
@@ -77,7 +79,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
   const [jobsError, setJobsError] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [job, setJob] = useState(null);
-  const [jobError, setJobError] = useState("");
+  const [jobError, setJobError] = useState(null);        // why the open job could not be read: the error itself
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -158,9 +160,9 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
     const stillSelected = () => mounted.current && seq === jobSeq.current && String(selectedRef.current) === String(id);
     try {
       const data = await pxeApi.job(id);
-      if (stillSelected()) { jobVersion.current = { id: data?.id ?? id, version: data?.version }; setJob(data); setJobError(""); }
+      if (stillSelected()) { jobVersion.current = { id: data?.id ?? id, version: data?.version }; setJob(data); setJobError(null); }
     } catch (e) {
-      if (stillSelected()) setJobError(errorText(e));
+      if (stillSelected()) setJobError(e);
     }
   }
 
@@ -168,7 +170,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
     selectedRef.current = id;
     jobVersion.current = null;
     jobSeq.current++;
-    setSelectedId(id); setJob(null); setJobError(""); setActionError(""); setNotice(""); setConsoleTarget(null);
+    setSelectedId(id); setJob(null); setJobError(null); setActionError(""); setNotice(""); setConsoleTarget(null);
     if (id != null) loadJob(id);
   }
 
@@ -196,17 +198,17 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
     setChoice(old => ({ key, kvm: "", method: old.method === "pdu_cycle" ? "kvm_cad" : old.method }));
   }
 
-  useEffect(() => {
-    const onPop = () => {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("tab") !== "pxe") return;
-      const address = installAddress(window.location.search);
-      if (String(selectedRef.current ?? "") !== String(address.job ?? "")) selectJob(address.job);
-      if (!address.job) setChoice(old => (old.key === address.computer ? old : { key: address.computer, kvm: "", method: "kvm_cad" }));
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  // After a Back, and when the page is asked for again while it is open: it is what the address says.
+  function followAddress() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") !== "pxe") return;
+    const address = installAddress(window.location.search);
+    if (String(selectedRef.current ?? "") !== String(address.job ?? "")) selectJob(address.job);
+    if (!address.job) setChoice(old => (old.key === address.computer ? old : { key: address.computer, kvm: "", method: "kvm_cad" }));
+  }
+  useEffect(() => { window.addEventListener("popstate", followAddress); return () => window.removeEventListener("popstate", followAddress); }, []);
+  const asked = useRef(visit);
+  useEffect(() => { if (asked.current === visit) return; asked.current = visit; followAddress(); }, [visit]);
 
   useEffect(() => {
     const first = installAddress(window.location.search).job;
@@ -218,7 +220,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
   }, []);
 
   const current = job && String(job.id) === String(selectedId) ? job : null;
-  const active = !!current && !isTerminal(current.state);
+  const active = selectedId != null && asksAgain(current, jobError);
 
   useEffect(() => {
     if (selectedId == null || !active) return;
@@ -439,15 +441,15 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
     {!open ? <Page name="pxe" title="Remote install" note={`Reinstall a computer through its KVM screen.${config?.new_repo_host ? ` Install URLs are rewritten to ${config.new_repo_host}.` : ""}`}
       tools={<Btn onClick={() => { loadComputers(); loadJobs(); }}>Refresh list</Btn>}>
       {banners}
-      <InstallList config={config} rows={rows} loading={computers === null} note={!map.ready && errors.locations ? `The lab could not be read, so places, owners and addresses are missing: ${errors.locations}` : ""} computersError={computersError} jobs={jobs} jobsError={jobsError} choice={choice}
-        onPick={pick} onChoice={setChoice} onReload={loadComputers} onOpenJob={openJob} onStart={openStart}/>
+      <InstallList config={config} rows={rows} loading={computers === null} note={unreadText(errors, ["locations", "monitoring", "owners"])} computersError={computersError} jobs={jobs} jobsError={jobsError} choice={choice}
+        onPick={pick} onChoice={setChoice} onReload={() => { loadComputers(); reload(); }} onOpenJob={openJob} onStart={openStart}/>
     </Page> : <Page name="pxe" className="pi-open-job" title={current ? <>Install on <bdi>{current.computer_name}</bdi></> : "Remote install"}
       note={current ? <span dir="auto" title={`Job ${current.id}`}>{[whereabouts(rows.find(r => r.key === current.computer_key)), `${kvmOf(current, kvmNames)}, ${restartText(current.reboot_method)}`, `Job ${shortId(current.id)}${current.created_by ? ` by ${current.created_by}` : ""}, ${whenText(current.created_at)}`].filter(Boolean).join(". ")}</span> : null}
       tools={<><IconBtn kind="quiet" icon="back" label="Back to the computers" className="pi-back" onClick={() => closeJob()}/>
         {current && can.takeover && current.state !== "failed" && <Btn icon="console" disabled={busy} onClick={takeover}>{takeoverWord(current)}</Btn>}
         {current && can.cancel && <Btn disabled={busy} onClick={cancel}>Cancel job</Btn>}</>}>
       {banners}
-      <JobView job={current} error={jobError} now={now} busy={busy} actionError={actionError} notice={notice} canAdmin={canAdmin}
+      <JobView job={current} error={jobError ? errorText(jobError) : ""} onReload={jobError?.status === 404 ? null : () => loadJob()} now={now} busy={busy} actionError={actionError} notice={notice} canAdmin={canAdmin}
         consoleTarget={consoleTarget} installSent={!!current && installSent === `${current.id}:${current.version}`} kvmNames={kvmNames}
         onChoose={choose} onRefreshShot={refreshShot} onTakeover={takeover} onOpenConsole={openConsole} onAcknowledge={acknowledge} onStart={resumeStart}
         onInstall={() => { if (!busyRef.current) setDialog({ kind: "install" }); }} onComplete={() => setDialog({ kind: "complete" })}
@@ -460,7 +462,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
       {dialog.resumed && <p title={`Job ${dialog.jobId}`}>Starts the existing job #{shortId(dialog.jobId)}{dialog.createdBy ? `, created by ${dialog.createdBy}` : ""}.</p>}
       <p>Reboot method: <strong>{REBOOT_METHOD_LABELS[dialog.method] || dialog.method}</strong></p>
       {dialog.method === "pdu_cycle" && <p className="k-bad">Power to the computer's PDU outlets will be cut and restored. The computer is not shut down cleanly.</p>}
-      <SshNotice use={data.use} name={dialog.computer.name}/>
+      <SshNotice lab={{ data, errors }} name={dialog.computer.name}/>
       <p>Nothing is installed at this step. You will choose the boot entry and confirm the install separately.</p>
       <p dir="rtl" lang="he">הפעולה מאתחלת את המחשב ופותחת את תפריט האתחול. נדרשת סיסמה לאישור.</p>
     </PxeConfirmDialog>}
@@ -468,7 +470,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
       passwordMode={passwordMode} onSubmit={submitInstall} onClose={closeDialog}>
       <p><strong dir="auto">{current.computer_name}</strong><br/>{kvmOf(current, kvmNames)}, <span dir="auto">{profileOf(current)}</span></p>
       <p className="k-bad">The installer may erase the disk and overwrite the operating system and all data on this computer, depending on the profile. This cannot be undone or cancelled once sent.</p>
-      <SshNotice use={data.use} name={current.computer_name}/>
+      <SshNotice lab={{ data, errors }} name={current.computer_name}/>
       <p dir="rtl" lang="he">ההתקנה עלולה לדרוס את מערכת ההפעלה והמידע במחשב. נדרשת סיסמה לאישור.</p>
     </PxeConfirmDialog>}
     {dialog?.kind === "complete" && current && <PxeConfirmDialog title="Mark as completed" confirmLabel="Mark as completed" busyLabel="Saving"

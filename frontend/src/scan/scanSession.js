@@ -72,8 +72,9 @@ export const say = {
     return { tone: "ok", title: `${done.length} units saved`, place, text: [moved && `${moved} moved`, stay && `${stay} confirmed`].filter(Boolean).join(", ") + "." }; },
   undone: (name, before) => ({ tone: "ok", title: name, place: before, text: before ? "Undone. It is back here." : "Undone. The new unit was removed again." }),
   refreshed: notes => ({ tone: notes.length ? "ask" : "info", title: "List refreshed", text: notes.join(" ") || "This is the equipment as it is saved now." }),
-  gone: name => ({ tone: "bad", title: name, text: "This unit was removed in another session." }),
-  changed: item => ({ tone: "ask", title: item.name, place: placeOf(item), text: "This unit was changed in another session. Check its saved place before you save." }),
+  // By whom is not known here: it may have been this person, in the unit's window or with an import.
+  gone: name => ({ tone: "bad", title: name, text: "This unit was removed." }),
+  changed: item => ({ tone: "ask", title: item.name, place: placeOf(item), text: "This unit has changed. Check its saved place before you save." }),
   failed: (title, e, dropped, code) => ({ tone: "bad", title, code, text: errorText(e) + notProcessed(dropped) }),
 };
 
@@ -135,9 +136,9 @@ export function createScanSession({ api = {}, operate = false, during = fn => fn
     const { data, revision } = answerOf, items = data.items || [], byId = new Map(items.map(i => [i.id, i])), notes = [], waiting = [];
     for (const w of state.waiting) {
       const item = byId.get(w.id);
-      if (!item) { notes.push(`${w.name} was removed in another session.`); continue; }
+      if (!item) { notes.push(`${w.name} was removed meanwhile.`); continue; }
       const at = placeOf(item);
-      if (!samePlace(at, w.was)) notes.push(`${item.name} was moved to ${placeName(at)} in another session.`);
+      if (!samePlace(at, w.was)) notes.push(`${item.name} was moved to ${placeName(at)} meanwhile.`);
       waiting.push({ ...w, name: item.name, was: at });
     }
     set({ ready: true, items, racks: data.racks || [], historyLimit: data.history_limit || state.historyLimit, revision, waiting: role ? waiting : [], ...(notes.length && !quiet ? { notes: [...state.notes, ...notes].slice(-4) } : {}) });
@@ -259,7 +260,7 @@ export function createScanSession({ api = {}, operate = false, during = fn => fn
     catch (e) {
       if (e.status !== 409) throw e;
       const notes = take(await calls.loadInventory(), { quiet: true }), item = itemOf(entry.id);
-      if (!item || !samePlace(placeOf(item), entry.was)) throw Object.assign(new Error(notes.join(" ") || `${entry.name} was changed in another session. Check it, then save again.`), { about: entry.name });
+      if (!item || !samePlace(placeOf(item), entry.was)) throw Object.assign(new Error(notes.join(" ") || `${entry.name} has changed meanwhile. Check it, then save again.`), { about: entry.name });
       saved = await post();
     }
     put(saved);
@@ -274,7 +275,7 @@ export function createScanSession({ api = {}, operate = false, during = fn => fn
   function saveAll(entries) {
     return run(() => hooks.during(async () => {
       take(await calls.loadInventory(), { quiet: true });
-      const notes = entries.map(w => { const item = itemOf(w.id); return !item ? `${w.name} was removed in another session.` : samePlace(placeOf(item), w.was) ? "" : `${item.name} was moved to ${placeName(placeOf(item))} in another session.`; }).filter(Boolean);
+      const notes = entries.map(w => { const item = itemOf(w.id); return !item ? `${w.name} was removed meanwhile.` : samePlace(placeOf(item), w.was) ? "" : `${item.name} was moved to ${placeName(placeOf(item))} meanwhile.`; }).filter(Boolean);
       if (notes.length) throw Object.assign(new Error(`${notes.join(" ")} Nothing was saved. Check the list, then save again.`), { about: "Not saved" });
       set({ notes: [] });
       const done = [];

@@ -22,7 +22,7 @@ export default function StatusLine({ map, state, patch, mover, filling = null, o
   const chip = f => <Toggle key={f.key} on={state.show === f.key} tone={f.tone} data-filter={f.key} disabled={!f.n && state.show !== f.key} onClick={() => flip(f.key)}>
     {f.mark && <Mark kind={f.mark} size={13}/>}<span className={f.brief && "lab-whole"}><b>{f.n ?? "–"}</b> {f.word}</span>{f.brief && <span className="lab-brief"><b>{f.n ?? "–"}</b> {f.brief}</span>}</Toggle>;
   const first = map.filters.filter(f => f.main || (f.some && f.n > 0) || f.key === state.show);
-  const more = () => map.filters.filter(f => !f.main).map(f => ({ id: f.key, label: f.word[0].toUpperCase() + f.word.slice(1), icon: "filter", checked: f.key === state.show || undefined, hint: f.n ?? "–", disabled: !f.n && f.key !== state.show, onSelect: () => flip(f.key) }));
+  const more = () => map.filters.filter(f => !f.main || (phone && f.key === "noreading")).map(f => ({ id: f.key, label: f.word[0].toUpperCase() + f.word.slice(1), icon: "filter", checked: f.key === state.show || undefined, hint: f.n ?? "–", disabled: !f.n && f.key !== state.show, onSelect: () => flip(f.key) }));
   const refresh = async () => { setBusy(true); try { await onRefresh?.(); } finally { setBusy(false); } };
   const rest = () => [
     { id: "csv", label: "Save the list as a CSV file", icon: "download", onSelect: onExport },

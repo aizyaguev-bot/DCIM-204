@@ -92,7 +92,12 @@ export function createScanList({ place, floors = null, api = {}, during = work =
     try { parsed = parseUnitBarcode(code); }
     catch (e) { set({ rows: [{ n: ++number, code: code.trim().slice(0, 60), parsed: null, place: state.place, status: "bad", why: e.message, item: null, from: null, fills: [] }, ...state.rows.filter(r => !again(r))] }); return; }
     const to = state.place, same = state.rows.find(r => OPEN.includes(r.status) && r.parsed.code.toLowerCase() === parsed.code.toLowerCase());
-    if (same && samePlace(same.place, to)) { set({ rows: [same, ...state.rows.filter(r => r !== same)] }); say(`${rowWords(same).name} is in the list already.`); return; }
+    if (same && samePlace(same.place, to)) {
+      const { name } = rowWords(same);      // the units of a pile are all "Switch": the code says which one it is
+      set({ rows: [same, ...state.rows.filter(r => r !== same)] });
+      say(`${name.toLowerCase().includes(same.code.toLowerCase()) ? name : `${name}, ${same.code},`} is in the list already.`);
+      return;
+    }
     const n = ++number;
     set({ rows: [{ n, code: parsed.code, parsed, place: to, status: "reading", item: null, from: null, fills: [] }, ...state.rows.filter(r => r !== same && !again(r))] });
     try {

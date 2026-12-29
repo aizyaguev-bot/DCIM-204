@@ -44,7 +44,7 @@ const outletText = o => (isNamedOutlet(o) ? `${o.number} ${o.label}` : String(o.
 
 export default function MaintenanceDialog({ mode, device, status, state, passwordMode, onClose, onChanged }) {
   const shutdown = mode === "shutdown";
-  const { data, act } = useLabWindow();
+  const lab = useLabWindow(), { data, act } = lab;
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -191,7 +191,7 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
                 <h3 className="dlg-h">{shutdown ? "These lose power" : "These get power again"}</h3>
                 <ul className="md-list">{named.map(o => <li key={o.number}><i>{o.number}</i><b dir="auto" className="k-cut" title={o.label}>{o.label}</b><span>{shutdown && o.watts != null ? `${Math.round(o.watts)} W` : ""}</span></li>)}</ul>
               </>}
-              {!late && !unreachable && cut.length > 0 && <SshNotices use={data?.use} names={cut}/>}
+              {!late && !unreachable && cut.length > 0 && <SshNotices lab={lab} names={cut}/>}
               {!late && !unreachable && shutdown && drawing.length > 0 && <p className="racks-dialog-note k-warn">{drawing.length === 1 ? "1 outlet without a name draws power and loses it too" : `${drawing.length} outlets without a name draw power and lose it too`}: {drawing.map(o => `${o.number} (${Math.round(o.watts)} W)`).join(", ")}.</p>}
               {!late && !unreachable && unnamed.length > 0 && <p className="racks-dialog-note k-dim">{count(unnamed.length)} without a name{shutdown ? " and without load" : ""} {unnamed.length === 1 ? "is" : "are"} switched as well.</p>}
             </div>

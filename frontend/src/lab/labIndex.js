@@ -117,6 +117,9 @@ function serverRows(data, who, linksTo, now) {
     const lastUp = msOf(monitor?.last_up_at);
     const upRecently = monitor?.status === "up" || (Number.isFinite(lastUp) && now - lastUp < 7 * DAY_MS);
     const drawing = record.pdu.some(p => p.state === "on" && (p.watts ?? 0) > 5);
+    // Added just now: the ping monitor finds what an outlet or a port names in its next round, so nothing speaks for "gone"
+    // yet. A server that has neither never gets a monitor by itself, so there is nothing to wait for.
+    const unchecked = monitor ? monitor.status === "pending" : record.pdu.length + record.kvm.length > 0;
     const problems = new Set();
     if (removed) problems.add("deleted");
     if (!unit && !record.drawn && !record.rack) problems.add("no-location");
@@ -125,7 +128,7 @@ function serverRows(data, who, linksTo, now) {
     if (!record.pdu.length) problems.add("missing-pdu");
     if (monitor?.enabled && ["down", "stale"].includes(monitor.status)) problems.add("unreachable");
     if (monitorOnly) problems.add("not-in-lm");
-    if (unit ? !upRecently && !drawing && staleDays(unit, now) !== null : monitorOnly || (!drawing && !upRecently)) problems.add("maybe-gone");
+    if (!unchecked && (unit ? !upRecently && !drawing && staleDays(unit, now) !== null : monitorOnly || (!drawing && !upRecently))) problems.add("maybe-gone");
     const badges = [];
     if (removed) badges.push("Deleted");
     if (unit) badges.push("Unit");

@@ -12,6 +12,8 @@ const text = value => (value == null ? "" : String(value).trim());
 const listed = names => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] || "");
 
 export const placeOf = server => (!server.rack ? "Not on a rack" : server.floor ? floorName(server.rack, server.floor) : `${rackLabel(server.rack)}, no ${placeWord(server.rack)}`);
+// Whose it is, with the place: "No owner" is said only when the owners were read (map/mapModel.js noOwner).
+export const ownerText = server => server.owner || (server.noOwner ? "No owner" : "Owner not known");
 export const portText = port => `${port.kvmName} port ${port.n}`;
 export const feedText = feed => `${feed.pduName} outlet ${feed.n}, ${feed.state === "on" ? `on${feed.watts != null ? `, ${Math.round(feed.watts)} W` : ""}` : ["off", "cycling"].includes(feed.state) ? feed.state : "no reading"}`;
 

@@ -15,12 +15,16 @@
   .use-why { padding-top: 6px; } .use.use .use-why.use-why > .k-lk { padding-block: 6px 18px; margin-block: -6px -18px; } }
 
 /* A server that was given to an engineer: a violet band with that name in the place of the owner's, and a violet rim, so
-   that it is seen from across the map. Every other place has the name on the same violet. */
-.use-given { flex: none; max-width: 100%; padding: 1px 6px; border-radius: 4px; background: var(--given); color: var(--on-given); font-weight: 700; } .d-c > h2 > .use-given { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.d-flag.use-given { background: var(--given); color: var(--on-given); font-size: 13px; line-height: 20px; }
-.tb .use-given { display: inline-block; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; line-height: 18px; }
+   that it is seen from across the map. Every other place has the name on the same violet; beside the server's name it is
+   the button that ends it. */
+.use-given { flex: none; max-width: 100%; min-width: 0; padding: 1px 6px; border-radius: 4px; background: var(--given); color: var(--on-given); font-size: 13px; line-height: 20px; font-weight: 700; letter-spacing: 0; white-space: nowrap; }
+.k-btn.use-given.use-given { flex: 0 1 auto; justify-content: flex-start; height: 24px; padding: 0 6px; gap: 5px; background: var(--given); color: var(--on-given); } .k-btn.use-given.use-given:is(:hover, [aria-expanded="true"]) { background: #d3c2ff; }
+.tb .use-given { display: inline-block; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; font-size: inherit; line-height: 18px; }
+.d-b > .use-note { flex: 0 1 auto; max-width: 100%; color: var(--ink); }
 :is(.map-floor, .map-shelf)[data-given]::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--given); border-radius: inherit; pointer-events: none; }
-.map-ln.is-given { margin-inline: calc(-1 * var(--in)); padding-inline: var(--in); background: var(--given); } .map-ln.is-given.is-given :is(b, span) { color: var(--on-given); font-weight: 700; }
+.map-floor[data-given] .map-srv { justify-content: flex-start; padding-top: calc((var(--srv-h) - var(--nm) - 1lh) / 2); }
+.map-ln.is-given { flex: 1; margin-inline: calc(-1 * var(--in)); padding-inline: var(--in); background: var(--given); } .map-ln.is-given.is-given :is(b, span) { color: var(--on-given); font-weight: 700; }
+.map-ln.is-given.is-given > .map-late { flex: none; margin-right: auto; padding: 0 4px; border-radius: 3px; background: var(--on-given); color: #fff; line-height: 14px; }
 .map-sub.is-given.is-given { background: var(--given); color: var(--on-given); font-weight: 700; padding-inline: 4px; border-radius: 2px; }
 .map-given { width: 13px; height: 12px; border-radius: 3px; background: var(--given); }
 .use-days { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

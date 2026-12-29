@@ -265,7 +265,7 @@ test("Save checks every row first: a unit moved elsewhere stops it, nothing is w
   Object.assign(server.items.find(i => i.id === "b"), { rack: "Rack-02", u: 4 }); server.rev++;
   await session.save();
   assert.equal(server.posts.length, 0);
-  assert.match(state().result.text, /Unit b was moved to Rack-02, floor 4 in another session\. Nothing was saved\./);
+  assert.match(state().result.text, /Unit b was moved to Rack-02, floor 4 meanwhile\. Nothing was saved\./);
   assert.deepEqual(state().waiting.map(w => [w.id, placeName(w.was)]), [["b", "Rack-02, floor 4"], ["a", "Rack-01, floor 1"]]);
   await session.save();
   assert.deepEqual([server.posts.length, state().waiting.length], [2, 0]);
@@ -330,7 +330,7 @@ test("Confirm saves one unit where it is recorded, and refuses when it was moved
   Object.assign(server.items.find(i => i.id === "b"), { rack: "Rack-02", u: 1 }); server.rev++;
   await session.confirm("b");
   assert.equal(server.posts.length, 1);
-  assert.match(state().result.text, /Unit b was moved to Rack-02, floor 1 in another session\. Nothing was saved/);
+  assert.match(state().result.text, /Unit b was moved to Rack-02, floor 1 meanwhile\. Nothing was saved/);
 });
 
 test("changes made elsewhere are said about the shown and the waiting units, and never move the chosen place", async () => {
@@ -341,12 +341,12 @@ test("changes made elsewhere are said about the shown and the waiting units, and
   assert.equal(state().result.n, n, "the same revision changes nothing");
   server.items.find(i => i.id === "a").rack = "Rack-02"; server.rev++;
   await session.elsewhere();
-  assert.match(state().notes[0], /Unit a was moved to Rack-02, floor 1 in another session/);
-  assert.match(state().result.text, /changed in another session\. Check its saved place before you save/);
+  assert.match(state().notes[0], /Unit a was moved to Rack-02, floor 1 meanwhile/);
+  assert.match(state().result.text, /^This unit has changed\. Check its saved place before you save\.$/);
   assert.equal(placeName(state().place), "Rack-04");
   server.items = server.items.filter(i => i.id !== "a"); server.rev++;
   await session.elsewhere();
-  assert.deepEqual([state().waiting.length, state().result.text], [0, "This unit was removed in another session."]);
+  assert.deepEqual([state().waiting.length, state().result.text], [0, "This unit was removed."]);
 });
 
 test("a viewer looks up and chooses places; nothing waits and nothing is sent", async () => {

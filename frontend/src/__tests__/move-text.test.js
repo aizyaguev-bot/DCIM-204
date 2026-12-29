@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setStorageRacks } from "../components/racks/floors.js";
 import { changeGroups, consoleChoices, firstPlace, floorChanged, floorRows, floorSays, floorWord, freeFloors, freePlaces, kvmWords, listWords, lostWords, outletHint, outletLoad, outletWords, pinWords, portChoices,
-  portHolders, portWords, rebasePorts, renameRows, spotWords, standsWords, staysNote, takenParts, takenWords, uncheckedWords, undoPorts, unitMoves } from "../server/moveText.js";
+  portHolders, portWords, rebasePorts, renameRows, spotWords, standsWords, staysNote, takenParts, takenWords, uncheckedWords, unitMoves } from "../server/moveText.js";
 
 // The words and rows of the dialogs that change where a server stands. What is decided is moveModel.js and the server's
 // dry run; these turn a plan into a "Now / After" table in which nothing of the plan is left unsaid.
@@ -20,6 +20,8 @@ test("places and ports in words", () => {
   assert.equal(standsWords(server("opt94", "Opt94", "Rack-04", 3)), "Rack-04, floor 3");
   assert.equal(standsWords({ rack: "Rack-04" }), "Rack-04 (not drawn)");
   assert.equal(standsWords({}), "no place");
+  const above = auto => ({ rack: "Rack-06", drawn: { rack: "Rack-06", u: 5, auto } });
+  assert.deepEqual([standsWords(above(true)), standsWords(above(false))], ["Rack-06, no floor", "Rack-06, U 5"], "a number that is only counted on was never saved");
   assert.equal(portWords(pdu(18, "Opt94"), "pdu"), "PDU-Rack-04 outlet 18");
   assert.equal(portWords(pdu(18, "OPT53 (PSU1)"), "pdu"), "PDU-Rack-04 outlet 18 (PSU1)", "the feed its name carries");
   assert.equal(portWords(kvm(8, "Opt94"), "kvm"), "KVM-Unit-1 port 8");
@@ -54,6 +56,12 @@ test("what goes over with a place: the rule until the plan is read, then only wh
   // A take-over: what the other server gives up, not what the one that comes leaves behind.
   const over = { positions: places, changes: [change("pdu", pdu(9), "Opt60", "Opt94"), change("kvm", kvm(8), "Opt94", "Port 8")] };
   assert.deepEqual(takenParts(over, "opt60", true), ["place", "outlet"]);
+});
+
+test("a server without a floor that is moved: the number it was only counted on is not said, also when the plan names it", () => {
+  const a = { ...server("optn101", "Optn101", "Rack-06", 5), drawn: { rack: "Rack-06", u: 5, auto: true } };
+  const place = before => changeGroups({ positions: [{ server: "Optn101", before, after: { rack: "Rack-07", slot: 3 } }] }, [a]).groups[0].rows[0];
+  for (const slot of [5, null]) assert.deepEqual([place({ rack: "Rack-06", slot }).now, place({ rack: "Rack-06", slot }).after], [["Rack-06, no floor"], ["Rack-07, floor 3"]]);
 });
 
 test("a server on an automatic floor that gets another port stays where it is", () => {
@@ -145,20 +153,6 @@ test("the floors of a rack: whose each is, a storage unit has shelves", () => {
   assert.equal(floorWord("Rack-04"), "Floor");
   setStorageRacks(["Storage shelf"]);
   try { assert.equal(floorWord("Storage shelf"), "Shelf"); assert.equal(floorRows(list, list[0], "Storage shelf").length, 16); } finally { setStorageRacks([]); }
-});
-
-test("Undo of a change of ports or a clear: only when every port gets back exactly the name it had", () => {
-  const one = { ...server("opt94", "Opt94", "Rack-04", 3, { pdu: [pdu(18, "Opt94")], kvm: [kvm(8, "Opt94")] }), monitor: { name: "Opt94" } };
-  const back = { server: "Opt94", target_ports: [{ device_id: "pdu-rack-04", port: "18" }, { device_id: "kvm-unit-1", port: "8" }], target_rack: "Rack-04", target_slot: 3, swap: false, units_follow: true };
-  assert.deepEqual(undoPorts(one, []), back);
-  assert.deepEqual(undoPorts(one, one.pdu), back);
-  assert.deepEqual(undoPorts(one, [...one.pdu, ...one.kvm], { cleared: true }), back);
-  assert.equal(undoPorts({ ...one, monitor: null }, [...one.pdu, ...one.kvm], { cleared: true }), null, "without its monitor the lab no longer knows how a cleared server's name is written");
-  assert.equal(undoPorts({ ...one, monitor: { name: "OPT94" } }, one.pdu, { cleared: true }), null);
-  const two = server("opt53", "OPT53", "Rack-04", 1, { pdu: [pdu(1, "OPT53 (PSU1)"), pdu(2, "OPT53 (PSU2)")] });
-  assert.equal(undoPorts(two, [two.pdu[1]]), null, "the feed's own name would be lost");
-  assert.ok(undoPorts(two, []), "a port that is only added can be taken off again");
-  assert.equal(undoPorts(server("opt9", "OPT9", null, null), []), null, "it had no port to go back to");
 });
 
 test("a refused place or port: who has it and what one can do", () => {
@@ -270,5 +264,7 @@ test("adding a server: every free place, and why the other racks have none", () 
   assert.ok(!look("Rack-05").not.some(line => line.includes("Rack-05")), "and only once");
   assert.equal(look("Rack-08").blocked, "Rack-08 has no PDU, so a server there has no outlet. Add a PDU to it in Equipment first.");
   floors["Rack-07"] = [2];
-  assert.equal(look("Rack-07").blocked, "Rack-07 has no PDU of its own (it shares PDU-Rack-06/07 with Rack-06). Add the server on Rack-06, then move it here.");
+  assert.equal(look("Rack-07").blocked, "PDU-Rack-06/07, which Rack-07 shares with Rack-06, has no free outlet that Lab Manager knows of.");
+  outlets["Rack-07"] = 4;
+  assert.deepEqual([look("Rack-07").blocked, look("Rack-07").places.at(-1).id], ["", "Rack-07.2"], "a free outlet of the shared PDU is enough, also when the other rack is full");
 });

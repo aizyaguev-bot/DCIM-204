@@ -26,7 +26,8 @@ import "../scan/scan.css";
 const VIEWS = ["units", "serials", "labels"];
 const fromAddress = () => { const v = new URLSearchParams(window.location.search).get("view"); return VIEWS.includes(v) ? v : "units"; };
 
-export default function ScanView() {
+// visit: App counts every way to this page, also while it is open already: it is what the address says then.
+export default function ScanView({ visit = 0 }) {
   const { user } = useAccounts();
   const { data, can, act } = useLabData("all");
   const { session, state } = useScan({ operate: can.operate, user: user?.id ?? user?.username, during: act.during });
@@ -45,7 +46,8 @@ export default function ScanView() {
   const choose = place => { session.choose(place); requestAnimationFrame(focus); };
 
   // ── the lists under it ──
-  const [view, setView] = useState(fromAddress);
+  const [view, setView] = useState(fromAddress), [seen, setSeen] = useState(visit);
+  if (seen !== visit) { setSeen(visit); setView(fromAddress()); }
   const [show, setShow] = useState("all"), [sort, setSort] = useState({ key: "place", dir: 1 }), [serials, setSerials] = useState(null);
   const { q, setQ } = useSearch();
   const rows = useMemo(() => findUnits(state.items, { q, show, sort }), [state.items, q, show, sort]);

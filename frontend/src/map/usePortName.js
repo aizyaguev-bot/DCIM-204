@@ -27,7 +27,11 @@ export default function usePortName({ device, n, what, label, byKey }) {
   // Nothing typed yet: a name saved elsewhere simply appears. Typed text stays, and a line says what changed.
   const moved = open && saved !== edit.saved;
   useEffect(() => { if (open && !busy && edit.draft === edit.label && (moved || label !== edit.label)) setEdit({ draft: label, label, saved, over: false }); }, [open, moved, label]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const effect = open ? portNameEffect({ byKey, device: { id: device.id, kind: what === "outlet" ? "pdu" : "kvm" }, n, now: label, next: edit.draft, removed: data.removed?.servers, known: data.locations != null }) : null;
+  const fresh = open ? portNameEffect({ byKey, device: { id: device.id, kind: what === "outlet" ? "pdu" : "kvm" }, n, now: label, next: edit.draft, removed: data.removed?.servers, known: data.locations != null }) : null;
+  // While it is saved the new name arrives by itself: until then the line stays as it was, and nobody else changed anything.
+  const before = useRef(null);
+  if (!busy) before.current = fresh;
+  const effect = busy ? before.current : fresh;
 
   const refresh = () => Promise.all([act.app.refresh(), act.reload(["devices", "layout"])]);
   async function put(name, expected) {
@@ -76,7 +80,7 @@ export default function usePortName({ device, n, what, label, byKey }) {
     }
   }
 
-  const changed = moved || edit?.over ? `${what === "outlet" ? "Outlet" : "Port"} ${n} ${nowNamed(saved || label)} now; it was changed in another session.${edit.over && !moved ? " Save again to replace that." : ""}` : "";
+  const changed = !busy && (moved || edit?.over) ? `${what === "outlet" ? "Outlet" : "Port"} ${n} ${nowNamed(saved || label)} now; it was changed in another session.${edit.over && !moved ? " Save again to replace that." : ""}` : "";
   const note = !open ? "" : error || [changed, effect?.text].filter(Boolean).join(" ");
   return {
     open, busy, start, stop, dialog, where, note, tone: error || effect?.refused ? "bad" : changed || effect ? "warn" : null, alert: !!error, refused: !!effect?.refused, button: busy ? "Saving" : effect?.button || "Save",

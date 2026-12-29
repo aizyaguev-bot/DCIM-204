@@ -38,7 +38,8 @@ export const COLUMNS = [
   { key: "sn", label: "S/N", sort: s => unitOf(s)?.sn || "", csv: s => perUnit(s, "sn") },
 ];
 const allowed = (operate, use, given) => COLUMNS.filter(c => (operate || !c.operate) && (use || !c.use) && (given || !c.given));
-export const columnsFor = (operate, use = false, given = false) => allowed(operate, use, given).filter(c => !c.file);
+// tight: a window in which the names would be cut: there the switch port gives its room to "Assigned to".
+export const columnsFor = (operate, use = false, given = false, tight = false) => allowed(operate, use, given).filter(c => !c.file && !(given && tight && c.key === "switch"));
 
 // sort: { key, dir: 1 | -1 }. Equal values keep the lab's own order (rack, then floor).
 export function sortRows(rows, sort) {

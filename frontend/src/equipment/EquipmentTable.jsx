@@ -1,6 +1,6 @@
 // The list of Equipment: one dense line per record. On a phone, and in any window too narrow for the columns, the same
 // rows have two lines (LineList). Which rows and columns there are is equipmentModel.js; this file only draws them.
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { useAccounts } from "../accounts.jsx";
 import { sshAvailability, sshStatusStore, terminalPageUrl } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
@@ -107,13 +107,12 @@ function cellOf(key, row, ctx) {
 // ── the table ──
 // ctx: { act, can, data, view, edit, onEdit, onOpen, current }; edit: { uid, what: "owner" | "address" } | null.
 // byRack: the whole list in the lab's own order, where the servers of one rack stand together.
-export default function EquipmentTable({ groups, columns, type, sort, onSort, ctx, pick, byRack = false, selected, onToggle, onToggleAll, onTop }) {
+// folded: the keys of the closed groups; drawn: the lines of the others, which are the ones the heading's box is about.
+export default function EquipmentTable({ groups, drawn, folded, onFold, columns, type, sort, onSort, ctx, pick, byRack = false, selected, onToggle, onToggleAll, onTop }) {
   const { view, can, act, current, onOpen } = ctx;
   const menu = useRowMenu(ctx, onOpen);
   const root = useRef(null);
-  const [folded, setFolded] = useState(() => new Set());
-  const fold = key => setFolded(old => { const next = new Set(old); if (!next.delete(key)) next.add(key); return next; });
-  const rows = groups.flatMap(g => g.rows), pickable = pick ? rows.filter(canSelect) : [], picked = pickable.filter(r => selected.has(r.uid)).length;
+  const pickable = pick ? drawn.filter(canSelect) : [], picked = pickable.filter(r => selected.has(r.uid)).length;
   const span = columns.length + 1 + (pick ? 1 : 0);
   // A clearer line where the servers of the next rack start.
   const newRack = (rows, i) => byRack && !sort.key && i > 0 && rows[i].type === "server" && rows[i - 1].type === "server" && rows[i - 1].rack !== rows[i].rack;
@@ -136,7 +135,7 @@ export default function EquipmentTable({ groups, columns, type, sort, onSort, ct
       <th scope="col"><span className="k-sr">Actions</span></th>
     </tr></thead>
     {groups.map(g => <tbody key={g.key}>
-      {g.label && <tr className="eq-g" data-pick={pick ? "" : undefined}><th scope="rowgroup" colSpan={span}><button type="button" aria-expanded={!folded.has(g.key)} onClick={() => fold(g.key)}><Icon name="down" size={14}/><span><b>{g.label}</b>{g.rows.length}</span></button></th></tr>}
+      {g.label && <tr className="eq-g" data-pick={pick ? "" : undefined}><th scope="rowgroup" colSpan={span}><button type="button" aria-expanded={!folded.has(g.key)} onClick={() => onFold(g.key)}><Icon name="down" size={14}/><span><b>{g.label}</b>{g.rows.length}</span></button></th></tr>}
       {!folded.has(g.key) && g.rows.map((row, i) => {
         const port = row.server?.ports[0], on = selected.has(row.uid);
         // Text that is being marked (to copy a serial number) is no click on the row.

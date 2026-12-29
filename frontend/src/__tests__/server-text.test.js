@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BLOCK, planServerPower } from "../components/racks/serverPower.js";
-import { blockWords, conflictWords, eventDetail, eventTime, feedWords, feedsWords, fullTime, momentWords, offWords, perKeyWords, placeWords, plain, plainLabel, refusalWords, switchWords } from "../server/serverText.js";
+import { blockWords, conflictWords, eventDetail, eventTime, feedWords, feedsWords, fullTime, momentWords, newerSwitch, offWords, perKeyWords, placeWords, plain, plainLabel, refusalWords, shownAgain, switchWords } from "../server/serverText.js";
 
 // The words of the server window: the models' own texts without separators, and what is unknown said as unknown.
 
@@ -73,6 +73,25 @@ test("a moment inside a sentence: today, this year, another year, whatever form 
   assert.equal(momentWords(new Date(2025, 11, 21, 14, 5).getTime(), now), "on 21 Dec 2025 at 14:05");
   for (const unknown of [null, undefined, "", "soon"]) assert.equal(momentWords(unknown, now), "");
   assert.equal(fullTime(at.getTime()), "28 Dec 2026, 09:05", "always in English, whatever language the browser has");
+});
+
+test("a server that was removed and is shown again says so; one that is still removed, or never was, does not", () => {
+  const at = new Date(); at.setHours(14, 9, 0, 0);
+  assert.equal(shownAgain({ active: false, record: { removed_at: at.getTime() / 1000 } }), "Removed today at 14:09, but its name is on new ports now, so it shows again.");
+  assert.equal(shownAgain({ active: false, record: {} }), "Removed, but its name is on new ports now, so it shows again.");
+  assert.deepEqual([shownAgain({ active: true, record: { removed_at: 1 } }), shownAgain(null)], ["", ""]);
+});
+
+test("a switch port that somebody else saved while its form was open is named, on every feed", () => {
+  const of = (...ports) => ({ perKey: Object.fromEntries(ports.map(([name, port], i) => [`feed${i}`, { switch: name, port }])) });
+  const from = of(["leaf-1", "8"]), typed = { switch: "leaf-2", port: "3" };
+  assert.equal(newerSwitch(from, of(["leaf-1", "8"]), typed), "", "nothing changed");
+  assert.equal(newerSwitch(from, of(["spine-9", "44"]), typed), "Its switch port is spine-9, port 44 now: somebody else changed it meanwhile.");
+  assert.equal(newerSwitch(of(), of(["spine-9", "44"]), { switch: "", port: "" }), "Its switch port is spine-9, port 44 now: somebody else changed it meanwhile.", "it had none");
+  assert.equal(newerSwitch(from, of(), typed), "It has no switch port now: somebody else changed it meanwhile.");
+  assert.equal(newerSwitch(from, null, { switch: "", port: "" }), "", "both cleared it");
+  assert.equal(newerSwitch(from, of(["spine-9", "44"]), { switch: " spine-9 ", port: "44" }), "", "the same value replaces nothing");
+  assert.equal(newerSwitch(of(["leaf-1", "8"], ["leaf-1", "8"]), of(["leaf-1", "8"], ["spine-9", "44"]), typed), "Its feeds have leaf-1, port 8 and spine-9, port 44 now: somebody else changed it meanwhile.", "saving sets both feeds, so the second one counts");
 });
 
 test("why nothing is switched on an outlet: a sentence about its PDU, never the bare rule", () => {

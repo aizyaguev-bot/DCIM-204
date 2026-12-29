@@ -16,7 +16,7 @@ import DeviceEditDialog from "./DeviceEditDialog.jsx";
 import { deviceMap } from "./deviceModel.js";
 
 export default function PduWindow({ target, device, status, can, act, onClose }) {
-  const { data, dialog, closeDialog } = useLabWindow();
+  const lab = useLabWindow(), { data, dialog, closeDialog } = lab;
   const confirm = useConfirm();
   const copyLink = useCopyLink();
   const map = useMemo(() => deviceMap(data, can), [data, can]);
@@ -26,7 +26,7 @@ export default function PduWindow({ target, device, status, can, act, onClose })
   // confirm_power says), like everywhere else. The outlet is read again before it is switched, and compared with App's
   // reading: in the shown one the name of a removed server reads as the outlet's default name.
   const outletAction = async (n, a) => {
-    const question = outletQuestion({ device, shown: status, before: data.pduStatuses?.[device.id], number: n, action: a, ssh: sshNote(data.use),
+    const question = outletQuestion({ device, shown: status, before: data.pduStatuses?.[device.id], number: n, action: a, ssh: sshNote(lab),
       reread: () => api.getPduStatus(device.id) });
     if (!(await confirm(question))) return;
     return act.app.outletAction(device, n, a, true);

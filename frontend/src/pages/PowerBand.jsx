@@ -17,7 +17,7 @@ import { portNameEffect, undoPortName } from "../map/portName.js";
 import { floorTarget } from "../map/selection.js";
 import { maintenanceWhy, NEEDS_OPERATOR, outletWhy, turnOnAllWhy } from "../outletRules.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ampsText, climate, connectList, consumers, floorsFor, loadsText, logEntry, MAINTENANCE, nameField, outletId, outletName, outletReading, outletSays, outletWord, ownName, pduState, ranges, spareWatts, whole } from "./powerModel.js";
+import { ampsText, climate, connectList, consumers, floorsFor, loadsText, logEntry, MAINTENANCE, nameField, outletId, outletName, outletReading, outletSays, outletWord, ownName, pduState, ranges, restText, spareWatts, whole } from "./powerModel.js";
 import "../map/dock.css";
 
 const TONE = { bad: "k-bad", warn: "k-warn" };
@@ -77,7 +77,7 @@ function Overview({ map, lab, select, setShow, maintenance }) {
     </Column>
     <Column title={loadsText(map)} className="d-list pw-loads">
       {unread && <p className="k-dim">No reading yet</p>}
-      <Loads list={shown} select={select}>{loads.length > shown.length && <button type="button" className="d-load" data-action="all-loads" onClick={() => setShow("noname")}><span>{loads.length - shown.length} more</span><b>{kw(loads.slice(shown.length).reduce((sum, l) => sum + l.watts, 0))}</b></button>}</Loads>
+      <Loads list={shown} select={select}>{loads.length > shown.length && <button type="button" className="d-load" data-action="all-loads" onClick={() => setShow("noname")}><span>{loads.length - shown.length} more</span><b>{restText(loads.slice(shown.length))}</b></button>}</Loads>
     </Column>
     <Column title="Biggest consumers with a name" className="d-list pw-top">
       {!top.length && <p className="k-dim">{unread ? "No reading yet" : "Nothing with a name draws power"}</p>}

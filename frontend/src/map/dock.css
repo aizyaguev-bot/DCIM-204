@@ -7,11 +7,12 @@
 [data-dock="ask"] > .d-who { grid-column: 1 / 7; }
 .d-c > h3 { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--ink-3); padding-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d-c > h2 { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 26px; line-height: 32px; font-weight: 700; color: var(--ink); padding-bottom: 5px; white-space: nowrap; }
+.d-title { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; } .d-who > h2 { flex-wrap: wrap; row-gap: 2px; }      /* a mark that has no room beside the name takes a line of its own */
 .d-b { min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; overflow-wrap: anywhere; }
 .d-b p { font-size: 13px; line-height: 20px; } .d-b p.d-f1 { font-size: 14px; font-weight: 500; color: var(--ink); } .d-b .k-dim { font-weight: 400; }
 .d-b form, .d-form { display: grid; gap: 6px; align-content: start; padding-right: 2px; } .d-form .k-in, .d-b .k-in { height: 30px; font-size: 13px; }
 .d-rail { display: flex; align-items: center; gap: 5px; padding-top: 6px; min-width: 0; } .d-rail:empty { display: none; }
-.d-rail .k-btn { height: 32px; padding: 0 9px; gap: 6px; background: var(--key-lo); } .d-rail .k-btn.sq { width: 32px; padding: 0; } .d-rail .k-btn:not(:disabled, [aria-disabled="true"]):hover { background: var(--key-hi); }
+.d-rail .k-btn { height: 32px; padding: 0 9px; gap: 6px; background: var(--key-lo); } .d-rail .k-btn.sq { flex: none; width: 32px; padding: 0; } .d-rail .k-btn:not(:disabled, [aria-disabled="true"]):hover { background: var(--key-hi); }
 .d-who > .d-rail .k-btn, .d-six > .d-rail .k-btn, .d-strip .d-rail .k-btn { background: var(--key); } .d-rail .k-btn:is(:disabled, [aria-disabled="true"]) { background: var(--key-lo); }
 .d-rail .k-btn.go.go { background: var(--accent); } .d-rail .k-btn.go.go:hover { background: var(--accent-hi); } .d-rail .k-btn.go.go:is(:disabled, [aria-disabled="true"]) { background: var(--key-lo); }
 .d-rail p { font-size: 13px; line-height: 18px; min-width: 0; }
@@ -73,7 +74,11 @@
 .d-strip .d-rail .k-btn { height: 30px; } .d-strip .d-names { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
 
 @media (min-width: 1700px) { .d-b p, .d-row { font-size: 14px; line-height: 21px; } .d-b .use p, .d-b .use li { font-size: 14px; line-height: 17px; } .d-b .use-who { height: 17px; } .d-b .use-who > * { line-height: 17px; } .d-b p.d-f1 { font-size: 15px; } .d-c > h2 { font-size: 28px; } .d-load { font-size: 13px; } }
-@media (max-width: 1360px) and (min-width: 1181px) { .d-b .use p, .d-b .use li { font-size: 12px; } .d-b .use-head { --sp: 7px; } .d-rail .k-btn { padding: 0 7px; } .d-who > .d-rail .k-btn:not(.go, .sq) > .k-i:first-child { display: none; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
+/* The row of actions fits its column: under 1800 only Console keeps its sign, under 1420 none does. */
+@media (max-width: 1799px) and (min-width: 1181px) { .d-who > .d-rail .k-btn:not(.go, .sq) > .k-i:first-child { display: none; } }
+@media (max-width: 1420px) and (min-width: 1181px) { .d-who > .d-rail .k-btn:not(.sq) > .k-i:first-child { display: none; } }
+@media (max-width: 1360px) and (min-width: 1181px) { .d-b .use p, .d-b .use li { font-size: 12px; } .d-b .use-head { --sp: 7px; } .d-rail .k-btn { padding: 0 7px; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
+@media (max-width: 1250px) and (min-width: 1181px) { .d-who > .d-rail .k-btn:not(.sq) { padding: 0 5px; } }
 @media (max-height: 904px) and (min-width: 1181px) {
   .d-c > h2 { font-size: 22px; line-height: 26px; padding-bottom: 2px; } .d-b p { line-height: 18px; } .d-c > h3 { padding-bottom: 1px; } .d-rail .k-btn, .d-free .d-b .k-in { height: 28px; } .d-rail .k-btn.sq { width: 28px; } .d-cell { padding-block: 3px; } .d-cell strong { line-height: 12px; }
 }

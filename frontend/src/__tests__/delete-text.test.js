@@ -135,3 +135,14 @@ test("DeleteDialog: Cancel is focused, blockers and a missing preview keep Delet
   assert.ok(actions.indexOf("data-confirm=") < actions.indexOf("ref={cancelRef}"), "the name to type, then Cancel, then Delete");
   assert.doesNotMatch(source, /window\.confirm|window\.alert/);
 });
+
+test("DeleteDialog: the Undo says what did not come back and shows what was open; a preview that failed can be read again", () => {
+  const source = readFileSync(new URL("../lab/DeleteDialog.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(source, /const \{ text, lost \} = restoredResult\(undone\.plan\);\n\s*act\.toast\(deleteWords\(\[text, \.\.\.lost\]\.join\(" "\)\)/, "the words of Deleted items");
+  assert.match(source, /if \(was && here === tab\(\) && !parseWindow\(window\.location\.search\)\) act\.open\(\{ kind: was\.kind, id: was\.id \}\);/, "never over what was opened since");
+  assert.match(source, /about: `delete:\$\{batch\}`/);
+  assert.match(source, /\{error && !plan && !loading && <Btn data-action="read-again"/, "not only before the first preview");
+  const items = readFileSync(new URL("../equipment/DeletedItems.jsx", import.meta.url), "utf8");
+  assert.match(items, /if \(openEntries\(batch\)\.every\(e => back\.some\(b => uidOf\(b\) === uidOf\(e\)\)\)\) act\.dismissToast\(`delete:\$\{batch\.id\}`\);/, "restored there: the Undo in the message has nothing left to do");
+  assert.match(items, /purgeDeleted\(batch\.id\)\); act\.dismissToast\(`delete:\$\{batch\.id\}`\);/);
+});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { NON_SERVER_LABEL, isServerLabel, windowKey } from "../server/serverKey.js";
 import { ownerOf, ownerReadKeys, ownerWriteKeys, switchOf, withSwitch } from "../server/ownerKey.js";
-import { buildRecord, dcimIdsOf, drawnOf, placeText, serverList } from "../server/serverRecord.js";
+import { buildRecord, dcimIdsOf, drawnOf, placeText, renamedTo, serverList } from "../server/serverRecord.js";
 import { ADD_SERVER_KIND, isDocked, legacyViewTarget, parseWindow, sameWindow, windowHref, windowId, windowSearch, windowTarget } from "../window/windowUrl.js";
 import { buildLabIndex, PROBLEMS, TYPES } from "../lab/labIndex.js";
 import { storageRacksFromDevices } from "../components/racks/floors.js";
@@ -121,6 +121,19 @@ test("buildRecord: a two-PSU server without WP-B's fields (an older backend): id
   assert.deepEqual(buildRecord("opt53", { ...data, rackItems: old }).units.map(u => u.id), ["text"], "an old record can have its floor as text");
   assert.deepEqual(dcimIdsOf({ name: "OPT7", pdu: [], kvm: [] }), ["opt7"]);
   assert.equal(drawnOf({ rack: "Rack-01", slot: null, pdu: [], kvm: [{}] }), null, "no PDU outlet: not drawn");
+});
+
+test("a number above the floors is a place only when somebody saved it; one that is counted on is no floor", () => {
+  const drawn = (u, auto, rack = "Rack-06") => placeText({ rack, drawn: { rack, u, auto } });
+  assert.deepEqual([drawn(5, true), drawn(5, false), drawn(null, true), drawn(3, true), drawn(0, false)],
+    ["Rack-06 · no floor", "Rack-06 · U 5, above the floors", "Rack-06 · no floor", "Rack-06 · floor 3", "Rack-06 · rack level"]);
+});
+
+test("a renamed server: its ping monitor, which it keeps, says its new name", () => {
+  const targets = [{ id: "m1", server_key: "optn147", name: "Optn147" }, { id: "m2", server_key: "opt60", name: "Opt60" }, { id: "m3", server_key: null, name: "Printer" }];
+  assert.deepEqual(renamedTo("m1", "optn146", targets), { key: "optn147", name: "Optn147" });
+  assert.deepEqual([renamedTo("m2", "opt60", targets), renamedTo("m3", "x", targets), renamedTo("m9", "x", targets), renamedTo(undefined, "optn146", targets), renamedTo("m1", "optn146", null)], [null, null, null, null, null],
+    "the same name, no server, no such monitor, a server that was not shown, a list that was not read");
 });
 
 test("buildRecord: KVM-only, unplaced and monitor-only servers open too", () => {
@@ -385,6 +398,11 @@ test("messages: a confirmation goes after 7 seconds, one with an Undo after 15, 
   assert.deepEqual(wait(), [8000], "a time of its own");
   dismissToast(failed);
   assert.deepEqual(seen(), ["Moved.", "Outlet 4 is protected."]);
+  toast("Deleted OPT11", { undo: () => {}, about: "delete:7" });
+  dismissToast("delete:8");
+  assert.deepEqual(seen(), ["Moved.", "Deleted OPT11"]);
+  dismissToast("delete:7");
+  assert.deepEqual(seen(), ["Moved."], "restored on Deleted items: its message with the Undo goes");
   for (const n of [1, 2, 3, 4]) toast(`Fault ${n}`, { tone: "error" });
   assert.deepEqual(seen(), ["Fault 2", "Fault 3", "Fault 4"], "never more than three");
 });
@@ -417,6 +435,45 @@ test("a window is a history step: Back closes it, a second Close does not leave 
   const lab = pageWithWindows("?tab=lab", { dock: true });
   lab.openServer("opt11"); lab.openServer("opt12"); lab.open({ kind: "rack", id: "Rack-02" });
   assert.deepEqual([lab.entries.length, lab.shown(), lab.search()], [2, "rack:Rack-02", "?tab=lab&open=rack:Rack-02"]);
+});
+
+test("a dialog goes with the window it was opened in, and Back does not bring it up over another one", () => {
+  const provider = read("../window/LabWindowProvider.jsx"), at = provider.indexOf("  const [asked, setAsked]"), end = provider.indexOf("  const [deleting, setDeleting]", at);
+  assert.ok(at >= 0 && end > at);
+  const currentRef = { current: null }, leaving = { current: null }, state = { now: null };
+  const show = target => {       // one render with this window: that part of the provider, then its effects
+    currentRef.current = target;
+    const effects = [], deps = { windowId, leaving, currentRef, current: target, useCallback: fn => fn, useEffect: fn => effects.push(fn),
+      useState: () => [state.now, next => { state.now = typeof next === "function" ? next(state.now) : next; }] };
+    const part = new Function(...Object.keys(deps), `${provider.slice(at, end)}\nreturn { dialog, openDialog, closeDialog };`)(...Object.values(deps));
+    effects.forEach(run => run());
+    return part;
+  };
+  const pdu = { kind: "dev", id: "pdu1" }, kvm = { kind: "dev", id: "kvm1" }, server = { kind: "server", id: "opt11" };
+  show(kvm).openDialog("edit-device");
+  assert.equal(show(kvm).dialog.type, "edit-device");
+  assert.equal(show({ ...kvm, port: 3 }).dialog.type, "edit-device", "another port of the same window");
+  assert.equal(show(pdu).dialog, null, "Back shows another device: not its form");
+  assert.equal(show(kvm).dialog, null, "and it does not come back later");
+  // A server is chosen and its dialog opened in the same moment (a drag on the map), before the page shows the new one.
+  const page = show(pdu);
+  currentRef.current = server;
+  page.openDialog("move", { key: "opt11" });
+  assert.equal(show(server).dialog.key, "opt11");
+  // … also while a Back is still under way: the server is opened when it has arrived.
+  const late = show(kvm);
+  leaving.current = { next: [server, {}] };
+  late.openDialog("move", { key: "opt11" });
+  assert.equal(show(kvm).dialog, null);
+});
+
+test("a rename keeps the whole window open; a selection on the map stays a selection", () => {
+  const parts = read("../server/serverParts.jsx");
+  assert.match(parts, /const whole = lab\.current\?\.kind === "server" && lab\.current\.id === key && !isDocked\(lab\.current\) \? lab\.current\.sec : undefined;/);
+  assert.match(parts, /rekey: newKey => lab\.openServer\(newKey, \{ replace: true, sec: whole \}\)/);
+  const lab = pageWithWindows("?tab=lab&srv=opt11&sec=full", { dock: true });
+  lab.openServer("opt12", { replace: true, sec: "full" });
+  assert.equal(lab.search(), "?tab=lab&srv=opt12&sec=full");
 });
 
 // ── roles: every action the windows offer, read from the backend's reviewed route table ──

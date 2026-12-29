@@ -114,7 +114,9 @@ test("units on this floor: Scan barcode only on a floor, the reason otherwise", 
   assert.deepEqual(scanTarget(opt53), { target: { rack: "Rack-05", u: 3, position: "", label: "OPT53" } });
   assert.match(scanTarget(buildRecord("opt96", data)).why, /OPT96 is not drawn on a rack/);
   assert.match(scanTarget(buildRecord("opt90", data)).why, /only on a KVM port/);
-  assert.match(scanTarget(buildRecord("opt77", data)).why, /at U 7, above the floors in Rack-07/);
+  assert.match(scanTarget(buildRecord("opt77", data)).why, /at U 7, above the floors in Rack-07/, "a number somebody saved");
+  const counted = { ...data, locations: { ...data.locations, servers: data.locations.servers.map(s => (s.key === "opt77" ? { ...s, slot: null, drawn: { ...s.drawn, auto: true } } : s)) } };
+  assert.equal(scanTarget(buildRecord("opt77", counted)).why, "OPT77 has no floor in Rack-07, so there is no place for its units.", "a number that is only counted on is not named");
 });
 
 test("restore: a server in the Deleted list is restored from its batch; one removed before it by the old route", () => {

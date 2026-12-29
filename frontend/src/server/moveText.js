@@ -5,7 +5,7 @@
 import { floorName, floorsFor, isStorageRack, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { freeOutlets } from "../components/racks/serverMove.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
-import { freeKvmPorts, kvmValue, occupants, undoBody, unitNamesOf, whereText } from "./moveModel.js";
+import { freeKvmPorts, kvmValue, occupants, unitNamesOf, whereText } from "./moveModel.js";
 import { plain, switchWords } from "./serverText.js";
 
 const asArray = value => (Array.isArray(value) ? value : []);
@@ -17,9 +17,13 @@ export const listWords = names => (names.length > 1 ? `${names.slice(0, -1).join
 
 // A place of a plan ({ rack, slot }): "Rack-04, floor 3", "Rack-04, U 7", "Rack-04", "Not on a rack".
 export const spotWords = place => (place?.rack ? plain(whereText(place)) : "Not on a rack");
-// Where a server is drawn now, inside a sentence: "Rack-04, floor 3", "Rack-04 (not drawn)", "no place".
+// The same of a server that is drawn at `drawn`. A number above the floors that is only counted on (auto) was never saved
+// and changes when another name is added: such a server has no floor, "Rack-04, no floor".
+const spotOf = (place, drawn) => (drawn?.auto && !validFloor(drawn.u, drawn.rack) && place?.rack === drawn.rack && (place.slot ?? drawn.u) === drawn.u
+  ? `${rackLabel(drawn.rack)}, no ${placeWord(drawn.rack)}` : spotWords(place));
+// Where a server is drawn now, inside a sentence: "Rack-04, floor 3", "Rack-04, no floor", "Rack-04 (not drawn)", "no place".
 export function standsWords(server) {
-  if (server?.drawn?.rack) return spotWords({ rack: server.drawn.rack, slot: server.drawn.u });
+  if (server?.drawn?.rack) return spotOf({ rack: server.drawn.rack, slot: server.drawn.u }, server.drawn);
   return server?.rack ? `${rackLabel(server.rack)} (not drawn)` : "no place";
 }
 
@@ -53,7 +57,7 @@ export function changeGroups(plan, servers, { notDrawn = false } = {}) {
       // A place without a floor is a server on an automatic floor: the floor it is drawn on is the one a person sees.
       const drawn = known.get(key)?.drawn, was = position.before?.slot == null && drawn && drawn.rack === position.before?.rack ? { rack: drawn.rack, slot: drawn.u } : position.before;
       const then = position.after?.slot == null && position.before?.slot == null && position.after?.rack === position.before?.rack ? was : position.after;   // it stays on it
-      add("Place", [spotWords(was)], [!notDrawn ? spotWords(then) : position.after?.rack ? `${spotWords(position.after)}, not drawn` : "Not on a rack"]);
+      add("Place", [spotOf(was, drawn)], [!notDrawn ? spotOf(then, drawn) : position.after?.rack ? `${spotWords(position.after)}, not drawn` : "Not on a rack"]);
     }
     for (const [kind, one, more] of KINDS) {
       const mine = changes.filter(c => (c?.kind === "kvm") === (kind === "kvm"));
@@ -183,16 +187,6 @@ export function takenWords({ slotTaken = null, inUse = null } = {}) {
   return inUse ? `Port ${inUse.port} of ${inUse.device_name} is used by ${inUse.owner} now. Swap with it, or take off that port.` : "";
 }
 
-// The Undo of a change of ports or of a clear: a move back to the ports and the place it had (moveModel.js undoBody), or
-// null when that would not give every port the name it had. A port that is taken again gets the server's plain name, so
-// a feed name ("OPT53 (PSU2)") would be lost; and a cleared server has only its monitor's name left.
-//   gone: the ports it gives up; cleared: it gives up all of them
-export function undoPorts(record, gone, { cleared = false } = {}) {
-  if (asArray(gone).some(p => text(p?.label) !== text(record.name))) return null;
-  if (cleared && text(record.monitor?.name) !== text(record.name)) return null;
-  return undoBody("move", record, { units_follow: true });
-}
-
 // ── choosing a place ──
 
 // The floors of a rack (storage: shelves) for the list in Move: who is on each, how many units lie there, and which one is
@@ -271,17 +265,18 @@ export function firstPlace(places, { rack = null, u = null, read = true } = {}) 
 // Every free place a new server can take, rack by rack, and why the other racks are not offered.
 //   racks           the racks to look at; asked: the rack the dialog was opened for, always answered for
 //   floorsOf(rack)  addServerModel addFloors; outletsOf(rack) addServerModel addOutlets; hasPdu(rack): it has its own PDU
-//   shares(rack)    { name, rack } of the PDU it shares with another rack, or null
+//   shares(rack)    { name, rack } of the PDU it shares with another rack, or null: its outlets are the ones of a rack
+//                   without a PDU of its own
 //   -> { places: [{ id: "Rack-05.4", rack, u, words }], blocked: why the asked rack has none ("" when it has), not: [text] }
 export function freePlaces({ racks, asked = null, floorsOf, outletsOf, hasPdu, shares = () => null }) {
   const places = [], full = [], not = [];
   let blocked = "";
   for (const rack of racks) {
     const free = floorsOf(rack).filter(f => !f.taken.length), own = hasPdu(rack), other = shares(rack);
-    if (own && free.length && outletsOf(rack).length) { for (const f of free) places.push({ id: `${rack}.${f.u}`, rack, u: f.u, words: floorName(rack, f.u) }); continue; }
+    if ((own || other) && free.length && outletsOf(rack).length) { for (const f of free) places.push({ id: `${rack}.${f.u}`, rack, u: f.u, words: floorName(rack, f.u) }); continue; }
     if (!own && rack !== asked && !other) continue;       // a rack without power (the storage) is no place for a server
     const where = rackLabel(rack), why = !free.length ? "" : own ? `${where} has no free outlet that Lab Manager knows of.`
-      : other ? `${where} has no PDU of its own (it shares ${other.name} with ${other.rack}). Add the server on ${other.rack}, then move it here.` : `${where} has no PDU, so a server there has no outlet. Add a PDU to it in Equipment first.`;
+      : other ? `${other.name}, which ${where} shares with ${rackLabel(other.rack)}, has no free outlet that Lab Manager knows of.` : `${where} has no PDU, so a server there has no outlet. Add a PDU to it in Equipment first.`;
     if (rack === asked) blocked = why || `${where} has no free ${placeWord(rack)}.`;
     else if (why) not.push(why);
     else full.push(where);

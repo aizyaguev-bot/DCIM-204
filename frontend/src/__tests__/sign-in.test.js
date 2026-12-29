@@ -28,6 +28,48 @@ test("nothing under the sign-in of an ended session hears a key", () => {
   assert.ok(provider.indexOf("if (!auth) return <BareScreen>") < provider.indexOf("{children}</div>"));
 });
 
+// logout() as it stands in the file, with stubs for the request and for what follows it.
+function signOut({ request = async () => {}, wait = 40 } = {}) {
+  const seen = [], source = between(accounts, "const LEAVE_MS = 1500;", "\nconst UNREACHABLE").replace("1500", String(wait)).replace("export function", "function");
+  const made = new Function("accountRequest", "local", `${source}\n${between(provider, "  async function logout() {", "\n  }\n")}\n  }\nreturn { beforeSignOut, logout };`)(
+    async (...args) => { seen.push(args.join(" ")); return request(); }, event => seen.push(event.type));
+  return { ...made, seen };
+}
+
+test("signing out first does what still needs the session, and never waits for it for long", async () => {
+  const h = signOut();
+  let free;
+  const removed = h.beforeSignOut(() => assert.fail("a page that is gone has nothing to do"));
+  h.beforeSignOut(() => { h.seen.push("free the port"); return new Promise(done => { free = done; }).then(() => h.seen.push("freed")); });
+  removed();
+  const out = h.logout();
+  await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(h.seen, ["free the port"], "the sign-out waits for the answer");
+  free();
+  await out;
+  assert.deepEqual(h.seen, ["free the port", "freed", "/auth/logout POST", "signed-out"]);
+
+  for (const [why, step] of [["no answer", () => new Promise(() => {})], ["a refusal", async () => { throw new Error("503"); }], ["a fault", () => { throw new Error("x"); }]]) {
+    const other = signOut();
+    other.beforeSignOut(step);
+    await other.logout();
+    assert.deepEqual(other.seen, ["/auth/logout POST", "signed-out"], `${why}: signed out all the same`);
+  }
+  const plain = signOut({ request: async () => { throw Object.assign(new Error("over"), { status: 401 }); } });
+  await plain.logout();
+  assert.deepEqual(plain.seen, ["/auth/logout POST", "signed-out"], "nothing to do first, and the session was over already");
+  assert.match(accounts, /const LEAVE_MS = 1500;/);
+});
+
+test("every Sign out goes through the one sign-out", () => {
+  for (const file of ["../shell/TopBar.jsx", "../pages/AccountPages.jsx"]) {
+    const text = read(file);
+    assert.match(text, /\blogout\b/);
+    assert.doesNotMatch(text, /auth\/logout/, file);
+  }
+  assert.equal(accounts.split("/auth/logout").length, 2, "one place sends it");
+});
+
 test("the help under Keep me signed in promises no more than the server keeps", () => {
   const help = text => { const found = /id="remember-help"[^>]*>\{form\.remember \? "([^"]+)"\s*: "([^"]+)"\}/.exec(text); assert.ok(found); return { ticked: found[1], plain: found[2] }; };
   for (const { ticked, plain } of [help(site), help(tv)]) {

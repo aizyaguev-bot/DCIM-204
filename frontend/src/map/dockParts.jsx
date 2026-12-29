@@ -1,5 +1,6 @@
 // Small parts of the details band shared by its views (map/Dock.jsx).
 import { useEffect, useRef } from "react";
+import { useEngineers } from "../engineers.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { copyText } from "../ui/copyText.js";
 import { Btn, cx } from "../ui/kit.jsx";
@@ -20,7 +21,7 @@ export function Column({ title, className = "", rail = null, onSubmit = null, on
 // The first column: what is selected, how it is, and what can be done with it.
 export function Who({ mark = null, name, flag = null, rail = null, children }) {
   return <section className="d-c d-who">
-    <h2>{mark}<span className="k-cut" dir="auto" title={name}>{name}</span>{flag}</h2>
+    <h2><span className="d-title">{mark}<span className="k-cut" dir="auto" title={name}>{name}</span></span>{flag}</h2>
     <div className="d-b">{children}</div>
     <div className="d-rail">{rail}</div>
   </section>;
@@ -46,6 +47,16 @@ export function useFocusHold(busy) {
 }
 
 export const Lk = ({ children, ...rest }) => <button type="button" className="k-lk" {...rest}>{children}</button>;
+
+// Beside a choice of an owner that has nobody to offer: why, and the way to read the list again.
+export function NoEngineers() {
+  const { error, refresh } = useEngineers() || {};
+  return error ? <p role="alert" className="k-warn">The engineer list did not load. <Lk onClick={() => refresh?.().catch(() => {})}>Try again</Lk></p> : null;
+}
+
+// The ping monitor of every server that was shown here, by the server's key. A server that is renamed keeps its monitor, so
+// the band can say which one it is now when its old name is asked for (DockPlace.jsx DockMissing).
+export const seenMonitors = new Map();
 
 // A list of links in a sentence: "OPT11, OPT12 and 3 more".
 export function Links({ items, onPick, most = 4, onMore = null }) {

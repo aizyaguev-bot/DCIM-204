@@ -2,10 +2,11 @@
 // so the page, the CSV files and the tests read one thing. What a server, a PDU or a rack is comes from the Lab page's own
 // model (map/mapModel.js); which record needs what comes from the record index (lab/labIndex.js).
 //
-//   ?tab=inventory[&type=server,unit,...][&show=<check>][&rack=<name>][&q=<text>]
+//   ?tab=inventory[&type=server,unit,...][&show=<check>][&rack=<name>][&sort=[-]<column>][&q=<text>]
 import { ADMIN_ONLY, hasRack, OPERATOR_ONLY, PROBLEMS } from "../lab/labIndex.js";
 import { showParam, typeChoice } from "../api/serversList.js";
 import { alarmText, devicesNeedLook, deviceTrouble, feedWords, FILTERS, floorKey, freeText, hasWords, kw, many, portsText, searchWords, serverText, shortKvm, wattsText } from "../map/mapModel.js";
+import { sortOf } from "../map/mapState.js";
 import { placeWord, validFloor } from "../components/racks/floors.js";
 import { floorServer, unitTypeText, unitU } from "../units/unitModel.js";
 import { placeWords } from "../units/unitText.js";
@@ -40,7 +41,7 @@ const lower = label => label.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
 // What a list of gaps shows, in one sentence. The addresses (show=) are the ones that old links have.
 export const CHECKS = [
   { show: "unreachable", label: "Needs a look", note: "What does not answer or cannot be checked" },
-  { show: "maybe-gone", label: "Maybe gone", note: "No power and no reply for 7 days, or not scanned for 30 days" },
+  { show: "maybe-gone", label: "Maybe gone", note: "No power and no reply lately, not scanned for 30 days, or only monitored" },
   { show: "no-location", label: "No location", note: "No rack is known for these" },
   { show: "no-owner", label: "No owner", note: "Click the owner of a server to choose somebody" },
   { show: "single-feed", label: "Single feed", note: "Powered by one PDU outlet only" },
@@ -67,7 +68,7 @@ export function readView(search, { operate = true } = {}) {
   const p = new URLSearchParams(search || "");
   const show = showParam(p.get("show"), SHOWS), type = typeChoice(p.get("type"));
   const adding = (p.get("add") || "").trim().toLowerCase() === "server";
-  return { show: show === "deleted" && !operate ? null : show, type: type.value, types: type.types, rack: adding ? "" : text(p.get("rack")) };
+  return { show: show === "deleted" && !operate ? null : show, type: type.value, types: type.types, rack: adding ? "" : text(p.get("rack")), sort: sortOf(p.get("sort")) };
 }
 
 // A list's parameters and address. Every link of the page is one of these, so it can be opened in a new tab or sent.
@@ -307,7 +308,7 @@ const COLUMN = {
   notes: { label: "Notes", sort: r => r.notes },
   on: { label: "On", num: true, sort: r => (r.device?.reach === "online" ? r.used : null), csv: r => (r.device?.reach === "online" ? `${r.used} of ${r.total}` : "") },
   total: { label: "Ports", num: true, sort: r => r.total },
-  used: { label: "In use now", num: true, sort: r => r.used },
+  used: { label: "In use now", num: true, sort: r => (r.device?.reach === "online" ? r.used : null), csv: r => (r.device?.reach === "online" ? r.used : "No reading") },
   free: { label: "Free", num: true, sort: r => (r.unread ? null : r.free), csv: r => (r.unread ? "No reading" : r.free) },
   load: { label: "Load", num: true, sort: r => r.device?.load ?? null, csv: r => (r.device?.load == null ? "" : `${Math.round(r.device.load * 100)}%`) },
   servers: { label: "Servers", num: true, sort: r => r.servers },
@@ -372,6 +373,9 @@ export function groupRows(rows, { sort, types, show }) {
   const groups = TYPES.map(t => ({ key: t.type, label: t.label, rows: rows.filter(r => r.type === t.type) })).filter(g => g.rows.length);
   return groups.length > 1 ? groups : [{ key: "", label: "", rows }];
 }
+// The lines that are drawn: those of a folded group (folded: its keys) are not. The boxes, a range of them and what the bar
+// calls not shown go by these, so nothing that nobody sees is chosen, and deleted.
+export const drawnRows = (groups, folded) => groups.filter(g => !folded.has(g.key)).flatMap(g => g.rows);
 
 // ── the sentence beside the heading ──
 const plus = (value, partial) => (value == null ? "" : `${kw(value)}${partial ? " at least" : ""}`);
@@ -461,12 +465,12 @@ export function toggleAll(selected, rows) {
   return next;
 }
 
-// ── where a row is on the Lab page ──
+// ── where a row is on the Lab page ── (unit: which of several units on that floor or shelf is shown first)
 export function mapTarget(row) {
   if (row.type === "server" && (row.server.rack || !row.rack)) return { kind: "server", id: row.id };
   if (row.kind === "dev") return { kind: "dev", id: row.id };
   if (row.type === "rack") return { kind: "rack", id: row.id };
-  if (["server", "unit", "cooling"].includes(row.type) && row.rack && !row.lost) return validFloor(row.floor, row.rack) ? { kind: "floor", id: floorKey(row.rack, row.floor) } : { kind: "rack", id: row.rack };
+  if (["server", "unit", "cooling"].includes(row.type) && row.rack && !row.lost) return validFloor(row.floor, row.rack) ? { kind: "floor", id: floorKey(row.rack, row.floor), ...(row.type !== "server" && { unit: `${row.type === "cooling" ? "cooling:" : ""}${row.id}` }) } : { kind: "rack", id: row.rack };
   return null;
 }
 

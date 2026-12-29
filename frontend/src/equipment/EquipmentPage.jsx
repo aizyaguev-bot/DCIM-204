@@ -11,7 +11,9 @@ import { useMediaQuery } from "../components/racks/hooks.js";
 import AddDeviceDialog from "../devices/AddDeviceDialog.jsx";
 import { mismatchShown, mismatchText, rackNames } from "../lab/labIndex.js";
 import { buildMap } from "../map/mapModel.js";
+import { sortText } from "../map/mapState.js";
 import { rackLabel } from "../components/racks/floors.js";
+import { pageOfTab } from "../shell/nav.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, Menu, MenuBtn, Page } from "../ui/kit.jsx";
@@ -24,14 +26,14 @@ import DeletedItems from "./DeletedItems.jsx";
 import EquipmentTable, { LineList } from "./EquipmentTable.jsx";
 import { ListMenu, Rail, railGroups } from "./EquipmentRail.jsx";
 import FreePorts from "./FreePorts.jsx";
-import { BULK_MAX, byPower, canSelect, columnsFor, emptyText, equipmentRows, fileColumns, fileName, filterRows, FREE_FILE, freeDevices, groupRows, knownParts, listNote, listParams, listRows, listTitle, listType, nextSort, noneText, POWERS, railCounts,
+import { BULK_MAX, byPower, canSelect, columnsFor, drawnRows, emptyText, equipmentRows, fileColumns, fileName, filterRows, FREE_FILE, freeDevices, groupRows, knownParts, listNote, listParams, listRows, listTitle, listType, nextSort, noneText, POWERS, railCounts,
   readView, sortRows, toggleAll, toggleRow, TYPES, unreadIn, withParams } from "./equipmentModel.js";
 import { outletCountsQuestion, outletCountsText } from "./pastModel.js";
 import "./equipment.css";
 
 const ADMIN = "Needs the Admin role";
 const NO_SORT = { key: "", dir: 1 };
-// The order of each list is remembered for this browser tab.
+// The order of each list is remembered for this browser tab; the one that is shown is in the address too (sort=).
 const SORT_KEY = "dcim.equipment.sort";
 const readSorts = () => { try { return JSON.parse(sessionStorage.getItem(SORT_KEY)) || {}; } catch { return {}; } };
 const writeSorts = value => { try { sessionStorage.setItem(SORT_KEY, JSON.stringify(value)); } catch { /* storage unavailable */ } };
@@ -80,7 +82,11 @@ export default function EquipmentPage() {
   const kinds = mixed && kindOf ? whole.filter(r => r.type === kindOf) : whole;
   const type = listType(kinds, view);
   const columns = useMemo(() => columnsFor(kinds, view, { operate: can.operate, tight }), [kinds, view, can.operate, tight]);
-  const sort = columns.some(c => c.key === sorts[listKey]?.key) ? sorts[listKey] : NO_SORT;
+  const { key, dir } = asked.sort.key ? asked.sort : sorts[listKey] || NO_SORT;
+  const sort = useMemo(() => (columns.some(c => c.key === key) ? { key, dir } : NO_SORT), [columns, key, dir]);
+  // A Back to another page: for a moment this page is drawn with that page's address, which gets no order from here.
+  const ours = pageOfTab(new URLSearchParams(window.location.search).get("tab"), { fallback: "inventory" }) === "inventory";
+  useEffect(() => { if (ours && sort.key) replace({ sort: sortText(sort) }); }, [ours, sort, listKey]);      // eslint-disable-line react-hooks/exhaustive-deps
   const found = useMemo(() => filterRows(kinds, { q, rack }), [kinds, q, rack]);
   const sorted = useMemo(() => sortRows(type === "server" ? byPower(found, power) : found, sort), [found, type, power, sort]);
   // While a value is being edited every line stays where it is, whatever arrives from the lab meanwhile.
@@ -90,6 +96,10 @@ export default function EquipmentPage() {
   const list = editing ? kept.current.map(uid => byUid.get(uid)).filter(Boolean) : sorted;
   if (!editing) kept.current = sorted.map(r => r.uid);
   const groups = groupRows(list, { sort, types: view.types, show });
+  // What is drawn of them: all but the lines of a folded group (only the table folds), and nothing on the Deleted list.
+  const [folded, setFolded] = useState(() => new Set());
+  const fold = key => setFolded(old => { const next = new Set(old); if (!next.delete(key)) next.add(key); return next; });
+  const drawn = show === "deleted" ? [] : lines ? list : drawnRows(groups, folded);
   const known = knownParts(map, data), counts = railCounts(rows, { q, rack }, known);
   const devices = show === "free-ports" ? freeDevices(filterRows(listRows(rows, { types: view.types }), { q, rack }), map) : [];
   const none = show === "free-ports" ? !devices.length : !list.length;
@@ -100,7 +110,7 @@ export default function EquipmentPage() {
 
   // ── its order ── A click on a heading; rows of two lines have no headings, so the same orders are in a menu then: a
   // button of its own, and on a phone the menu "Sort this list" opens.
-  const setOrder = next => setSorts(old => { const all = { ...old, [listKey]: next }; writeSorts(all); return all; });
+  const setOrder = next => { setSorts(old => { const all = { ...old, [listKey]: next }; writeSorts(all); return all; }); replace({ sort: sortText(next) }); };
   const sortable = lines && whole.length > 1 && show !== "deleted" && show !== "free-ports";
   const by = columns.find(c => c.key === sort.key) || null, turned = !!by && sort.dir !== (by.num ? -1 : 1), sortedBy = by ? `Sorted by ${by.label}` : "";
   const orders = () => ["Sort by", { id: "own", label: "Rack by rack", checked: !by, onSelect: () => setOrder(NO_SORT) },
@@ -112,13 +122,14 @@ export default function EquipmentPage() {
   const [picking, setPicking] = useState(false);                    // two-line rows show their boxes
   const from = useRef(null);
   const picked = rows.filter(r => selected.has(r.uid) && canSelect(r));
-  const hidden = picked.filter(r => !list.includes(r)).length;
+  const hidden = picked.filter(r => !drawn.includes(r)).length;
   const pick = can.operate && kinds.some(canSelect);
   const stop = () => { setSelected(new Set()); setPicking(false); };
-  const toggle = (uid, range) => { const start = range ? from.current : null; from.current = uid; setSelected(old => toggleRow(old, list, uid, start)); };
+  const toggle = (uid, range) => { const start = range ? from.current : null; from.current = uid; setSelected(old => toggleRow(old, drawn, uid, start)); };
   const toggleShown = () => {
-    if (list.filter(canSelect).length > BULK_MAX && !list.some(r => selected.has(r.uid))) act.toast(`The first ${BULK_MAX} are chosen: that many can be deleted at once.`);
-    setSelected(old => toggleAll(old, list));
+    const next = toggleAll(selected, drawn);
+    if (next.size >= BULK_MAX && drawn.some(r => canSelect(r) && !next.has(r.uid))) act.toast(hidden ? `${BULK_MAX} are chosen, ${hidden} of them not shown. No more can be deleted at once.` : `The first ${BULK_MAX} are chosen: that many can be deleted at once.`);
+    setSelected(next);
   };
 
   // ── the keyboard's place ── A line that leaves the list while the focus is on it (it has an owner now, it was deleted)
@@ -221,7 +232,7 @@ export default function EquipmentPage() {
   ];
   const choosing = picked.length > 0 || (lines && picking);
   const chosen = <div className="eq-picked" role="region" aria-label="Chosen lines" data-bulk="">
-    <span role="status"><b>{picked.length}</b> selected{hidden > 0 && `, ${hidden} not in this list`}</span>
+    <span role="status"><b>{picked.length}</b> selected{hidden > 0 && `, ${hidden} not shown`}</span>
     <Btn icon="trash" data-action="bulk-delete" disabled={!picked.length} onClick={() => act.openDelete(picked.map(r => r.target), { onDone: stop })}>Delete</Btn>
     <Btn kind="quiet" onClick={stop}>Cancel</Btn></div>;
   const tools = <>
@@ -244,7 +255,7 @@ export default function EquipmentPage() {
       {(elsewhere > 0 || (filtered && whole.length > 0)) && <div>{elsewhere > 0 && <Btn onClick={() => go(keep)}>{`Show ${elsewhere} in all equipment`}</Btn>}{filtered && whole.length > 0 && <Btn onClick={clear}>Clear filters</Btn>}</div>}</div>
     : show === "free-ports" ? <FreePorts devices={devices} act={act} lines={lines}/>
     : lines ? <LineList {...shared} picking={picking}/>
-    : <EquipmentTable {...shared} columns={columns} sort={sort} pick={pick} byRack={!show && !filtered} onSort={key => setOrder(nextSort(sort, key))} onToggleAll={toggleShown} onTop={search.focus}/>;
+    : <EquipmentTable {...shared} drawn={drawn} folded={folded} onFold={fold} columns={columns} sort={sort} pick={pick} byRack={!show && !filtered} onSort={key => setOrder(nextSort(sort, key))} onToggleAll={toggleShown} onTop={search.focus}/>;
 
   return <>
     <Page name="equipment" className={phone && choosing && can.operate ? "eq is-picking" : "eq"} title={phone ? <ListMenu groups={groupsOfLists} view={view} keep={keep} go={go} title={[title, count].filter(Boolean).join(" ")}><span className="eq-now">{heading}</span></ListMenu> : heading} note={about ? <span title={about}>{about}</span> : null} tools={ready ? tools : null}>

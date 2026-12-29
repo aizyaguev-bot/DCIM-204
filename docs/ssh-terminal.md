@@ -394,11 +394,20 @@ VM cannot check, the page says why.
 | **Free** | Nobody is connected and nothing was left running |
 | **Not known** | The server could not be read, and the site says why. It is never shown as free |
 
+**Since when.** **In use** counts from the start of the oldest session that somebody works in, **Running a job** from the start
+of the oldest program that was left running, both as the server itself tells them. Where it tells no time (the SSH user is not
+`root`, only the processor is busy, or the session is idle), the site says **seen since**: when a check saw it for the first time.
+
 **Who it is.** People sign in with the same account, so the address a connection comes from tells them apart: the person's VM.
 The site shows the name that was given to the address, else its DNS name without the domain, else the address. A terminal of this
 site shows the person who is signed in to the site, and so does what they left running in it. **Where people connect from** lists every address that was seen, with the
 servers it is connected to now or when it was seen last. An Operator presses **Add a name** there; the person who opened a
-terminal of this site from the same address is offered first, then the engineers of the lab.
+terminal of this site from the same address is offered first, then the engineers of the lab. The window of a server says in one
+sentence how this is known, and **Admin › Help & About** in a few more.
+
+**Before a server is cut off.** The question before its power or its outlet is switched off, before all outlets of a PDU are
+shut down and before Remote install says who is connected or what runs, and reads the server again meanwhile. It also says who
+the server is assigned to, with this option on or off. What could not be read is named: "Who uses it over SSH could not be read."
 
 **A tool is not a person.** A dashboard that connects to many servers would make all of them "in use". An Admin takes away its
 tick **Counts as use**: its connections then count for nothing. A program that it has kept running for more than two minutes is
@@ -432,8 +441,8 @@ session ends, and that may be the one of the check.
 **A server that refuses or does not get well.** After a refused sign-in or a changed host key the next try is an hour later, so
 that nothing locks the VM out. The same goes for a server on which one of the commands hangs, and for one whose SSH connection
 has been failing for ten minutes. **Check all now** and the check of that one server try earlier, but not within two and a half
-minutes of the last try. One user starts at most 20 checks of single servers in a minute, and the VM never signs in to more than
-ten servers at the same moment.
+minutes of the last try: **Check now** then says when the server was tried and from when it can be checked again. One user
+starts at most 20 checks of single servers in a minute, and the VM never signs in to more than ten servers at the same moment.
 
 | Reason | The site says | Where it is put right |
 |---|---|---|
@@ -537,13 +546,15 @@ If pip refuses because a pinned package would have to change, stop there: that c
   source address per host is looked up in parallel with a 15-second total limit and remembered for 2 minutes. A row that
   could not be looked up shows `<VM IP>` with a reason.
 - `GET /api/ssh/use` (Viewer): `enabled`, `interval_minutes`, `intervals`, `can_check` with `why_not`, `checking`, `checked_at`,
-  `next_at`, and `servers`: per server key `name`, `state`, `reason`, `checked_at`, `since`, `people`, `jobs_total`, `last_used`.
+  `next_at`, and `servers`: per server key `name`, `state`, `reason`, `checked_at`, `since`, `since_seen` (true when `since` is
+  only the time of the check that saw it first), `people`, `jobs_total`, `last_used`.
   Operators also get `jobs`, `load`, `cores`, `busy`, `busiest` and everything about the people. `servers` is empty while the
   option is off.
 - `PUT /api/ssh/use` (Admin): `enabled` and `interval_minutes`, either one; the answer is that of the `GET`. `409` when the VM
   cannot check. `POST /api/ssh/use/check` (Operator) starts a round now, `POST /api/ssh/use/<server>/check` (Operator) reads one
-  server and answers with it (with its last reading when that is less than 15 seconds old, 150 for one that refused); `409`
-  while the option is off, `429` after 20 single checks of one user in a minute.
+  server and answers with it (with its last reading when that is less than 15 seconds old, 150 for one that refused; `again_at`
+  then says from when that one can be checked again, and is `null` otherwise); `409` while the option is off, `429` after 20
+  single checks of one user in a minute.
 - `GET /api/ssh/use/addresses` (Operator): `address`, `host`, `name`, `suggested`, `counts`, `first_seen`, `last_seen` and
   `servers` (where it is connected now). `PUT /api/ssh/use/addresses` takes `address` with `name` (Operator, at most 60
   characters, empty takes it away) or `counts` (Admin).

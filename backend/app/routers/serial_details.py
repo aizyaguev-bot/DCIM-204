@@ -30,7 +30,7 @@ GENERIC_NAMES = {name.casefold() for name in (
     "Unit", "Switch", "Cable", "PDU", "KVM", "UPS", "Computer", "Patch panel", "NIC", "Other", "Server", "Item",
     "Equipment", "patchpanel", "New unit", "New item", "Unknown")}
 DUPLICATE_ROW = "This serial number is listed more than once in the request; none of its rows were applied."
-AMBIGUOUS = "More than one unit has this serial number or barcode. Resolve the duplicate in DCIM first."
+AMBIGUOUS = "More than one unit has this serial number or barcode. Change the number of one of them on the Equipment page first."
 NAME_KEPT = "The unit already has its own name, so it was kept; overwrite=true replaces it."
 # Types that say nothing about the product: only a unit of one of these can become a switch (a PDU, cable, NIC, server
 # or any other real type stays what it is).

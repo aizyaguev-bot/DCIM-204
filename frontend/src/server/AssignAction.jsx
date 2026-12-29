@@ -1,6 +1,7 @@
 // Assign (Operator): who a server was given to, since when, until when, and a note (api/assignments.js). The button beside
-// Move in the details band takes an engineer from its menu; the dialog also takes another name, the days and a note, and
-// "Returned" ends it. Every change says what it did, with an Undo that never overwrites what somebody else did meanwhile.
+// Move takes an engineer from its menu, and the dialog takes any name, the days and a note. From then on the violet mark
+// beside the server's name is the button: "Returned" ends it. Every change says what it did, with an Undo that never
+// overwrites what somebody else did meanwhile.
 import { useCallback, useId, useRef, useState } from "react";
 import { assignedOf, assignmentsApi, dayOf, entryOf } from "../api/assignments.js";
 import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
@@ -22,10 +23,12 @@ function useAssign({ key, name, assigned }, act) {
       act.reload(["owners"]);
     };
     act.toast(now ? `${name} is assigned to ${now.name}.` : `${name} is back from ${assigned.name}.`, { undo });
+    // The button that was pressed is gone now: the one in its place has the focus.
+    requestAnimationFrame(() => { if (document.activeElement === document.body) document.querySelector('[data-action="assign"]')?.focus({ preventScroll: true }); });
   }, [key, name, assigned, act]);
 }
 
-export function AssignBtn({ server, act }) {
+function useAssignMenu(server, act) {
   const { data } = useLabWindow(), save = useAssign(server, act), [busy, setBusy] = useState(false), has = server.assigned;
   async function run(entry) {
     setBusy(true);
@@ -33,17 +36,24 @@ export function AssignBtn({ server, act }) {
     setBusy(false);
   }
   const dialog = label => ({ id: "assign-dialog", label, icon: "edit", onSelect: () => act.openDialog("assign", { key: server.key }) });
-  const items = () => [
+  return { disabled: busy || data.assigned == null, "data-action": "assign", items: () => [
     ...(has ? [{ id: "returned", label: "Returned", icon: "check", onSelect: () => run(null) }, dialog("Change the days or the note"), "-"] : []),
     ...(data.engineers || []).filter(e => e.active).map(e => ({ id: e.id, label: e.name, icon: "user", checked: has?.engineer_id === e.id || undefined, onSelect: () => run(entryOf(null, { engineer_id: e.id, rev: has?.rev || "" })) })),
     ...(has ? [] : ["-", dialog("Somebody else, a day or a note")]),
-  ];
-  return <MenuBtn icon="user" items={items} data-action="assign" disabled={busy || data.assigned == null} title={has ? has.text : "Mark that you gave this server to somebody"} menuLabel={`Assign ${server.name}`}>{has ? "Assigned" : "Assign"}</MenuBtn>;
+  ] };
 }
 
-// Beside the server's name in the band, and among the marks of its window: "Assigned to Eden Levi until 5 Jan".
-export function Given({ of, className = "" }) {
-  return <span className={cx("use-given", className)} data-late={of.late ? "" : undefined} dir="auto" title={[of.text, of.note, of.by && `Marked by ${of.by}`].filter(Boolean).join("\n")}>{of.brief}</span>;
+// In the row of actions, while nobody has the server.
+export function AssignBtn({ server, act }) {
+  const menu = useAssignMenu(server, act);
+  return server.assigned ? null : <MenuBtn icon="user" caret={false} className="use-assign" title="Mark that you gave this server to somebody" menuLabel={`Assign ${server.name}`} {...menu}>Assign</MenuBtn>;
+}
+
+// Beside the server's name, in the band and in its window: "Assigned to Eden Levi until 5 Jan".
+export function Given({ server, act, can, className = "" }) {
+  const of = server.assigned, menu = useAssignMenu(server, act);
+  const look = { className: cx("use-given", className), title: [of.text, of.note, of.by && `Marked by ${of.by}`].filter(Boolean).join("\n") }, words = <span className="k-cut" dir="auto">{of.brief}</span>;
+  return can.operate ? <MenuBtn {...look} {...menu} menuLabel={`${server.name}, assigned to ${of.name}`}>{words}</MenuBtn> : <span {...look}>{words}</span>;
 }
 
 function AssignDialog({ record, act, close }) {

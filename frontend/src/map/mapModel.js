@@ -35,11 +35,6 @@ export const kw = watts => (watts == null ? "–" : watts >= 1000 ? `${(watts / 
 export const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 export const shortKvm = name => text(name).replace(/^KVM[-_ ]*Unit[-_ ]*/i, "KVM ");
 export const shortPdu = name => text(name).replace(/^PDU[-_\s]*/i, "") || text(name);      // "Rack-05", where the common word only costs room
-export const clock = value => {
-  const at = value ? new Date(value) : null;
-  return at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
-};
-const atTime = value => (clock(value) ? ` at ${clock(value)}` : "");
 
 // A floor (or a storage shelf) as an address names it: "Rack-05.4", "Storage shelf.12" (a rack name may hold a dot).
 export const floorKey = (rack, n) => `${rack}.${n}`;
@@ -58,7 +53,7 @@ export function serverStatus({ power, monitor, read = true, timeZone = undefined
   if (power?.state === "off") return { key: "off", word: "Off", tone: "idle", mark: "off", detail: `${power.where} is off` };
   if (!read) return { key: "unread", word: "Not read yet", tone: "idle", mark: "none", detail: "The ping monitors are not read yet" };
   if (!monitor) return { key: "unmonitored", word: "Not monitored", tone: "idle", mark: "none", detail: "No ping monitor checks this server" };
-  const at = atTime(monitor.checked_at);
+  const checked = stamp(monitor.checked_at, { timeZone, now }), at = checked && ` at ${checked}`;
   switch (monitor.status) {
     case "up": return { key: "up", word: "Up", tone: "ok", mark: "up", brief: `Answered${at}`,
       detail: `Answered ping${at}${finite(monitor.rtt_ms) ? ` in ${monitor.rtt_ms < 1 ? monitor.rtt_ms.toFixed(1) : Math.round(monitor.rtt_ms)} ms` : ""}` };
@@ -75,15 +70,16 @@ export function serverStatus({ power, monitor, read = true, timeZone = undefined
   }
 }
 
-// A server's feeds as one reading: on when any feed is on, "cycling" while one is being power-cycled and none is on; watts of
-// the feeds that report (null when none does).
-// partial: the watts miss a feed that is not off; off: how many of its feeds are off while another is on.
+// A server's feeds as one reading: on when any feed is on, "cycling" while one is being power-cycled and none is on, off only
+// when every one is off (a feed without a reading may still be live); watts of the feeds that report (null when none does).
+// partial: the watts miss a feed that is not off; off: how many of its feeds are off while the server as a whole is not.
 function powerOf(feeds) {
   if (!feeds.length) return { state: "none", watts: null, partial: false, off: 0, where: "" };
-  const state = ["on", "cycling", "off"].find(is => feeds.some(f => f.state === is)) || "unknown";
+  const off = feeds.filter(f => f.state === "off").length;
+  const state = ["on", "cycling"].find(is => feeds.some(f => f.state === is)) || (off === feeds.length ? "off" : "unknown");
   const shown = feeds.find(f => f.state === state) || feeds[0], watts = sumKnown(feeds.map(f => f.watts));
   return { state, watts, partial: watts != null && feeds.some(f => f.state !== "off" && f.watts == null),
-    off: state === "on" ? feeds.filter(f => f.state === "off").length : 0, where: `${shown.pduName} outlet ${shown.n}` };
+    off: ["on", "unknown"].includes(state) ? off : 0, where: `${shown.pduName} outlet ${shown.n}` };
 }
 // "46 W" ("46 W+" when a feed gave no reading), "Off", "1 of 2 feeds off", "No outlet", or "No reading" when no PDU
 // reported this server's outlet, whatever number came with it. "Reading": its PDU was asked and has not answered yet.
@@ -384,8 +380,15 @@ export function searchWords(q) {
 // value: lower-case text.
 export const hasWords = (value, words) => words.every(w => (typeof w === "string" ? value.includes(w) : w.test(value)));
 
-// What the search text or the filter leaves, or null when neither is set: { servers, floors, others }.
-//   floors   the places with a unit that was found and whose server was not: { floor, entry }
+// Which of several units on a floor is meant, in an address ("&unit=") and in a selection; that one comes first.
+export const unitRef = entry => (entry.kind === "unit" ? entry.id : `${entry.kind}:${entry.id}`);
+export const unitFirst = (slot, ref) => (ref ? [...slot].sort((a, b) => (unitRef(b) === ref) - (unitRef(a) === ref)) : slot);
+// A unit beside others: its S/N (or P/N) where another one has the same name.
+export const unitName = (entry, all) => (all.some(e => e !== entry && e.name === entry.name) && (entry.sn || entry.pn) ? `${entry.name}, ${entry.sn ? `S/N ${entry.sn}` : `P/N ${entry.pn}`}` : entry.name);
+
+// What the search text or the filter leaves, or null when neither is set: { servers, floors, others, units }.
+//   floors   every unit that was found and whose server was not: { floor, entry }
+//   units    server key -> the unit on its floor that the text means, when that is not the first one there
 //   others   racks, PDUs, KVMs, units and cooling units saved on no floor, and outlets and ports whose name is no
 //            server's: { id, kind, name, detail, place, target, exact }. target: what a click selects or opens.
 export function findInMap(map, { q = "", show = "" } = {}) {
@@ -393,12 +396,12 @@ export function findInMap(map, { q = "", show = "" } = {}) {
   if (words.length) {
     const hit = value => hasWords(value.filter(Boolean).join(" ").toLowerCase(), words);
     const servers = map.servers.filter(s => hasWords(serverText(s), words));
-    const floors = [], others = [], typed = bare(q), kind = /^\s*(rack|pdu|kvm)\s*\d+\s*$/i.exec(q)?.[1].toLowerCase();      // "pdu 4" means that PDU
+    const floors = [], others = [], units = new Map(), typed = bare(q), kind = /^\s*(rack|pdu|kvm)\s*\d+\s*$/i.exec(q)?.[1].toLowerCase();      // "pdu 4" means that PDU
     const add = (row, more = []) => { if (hit([row.name, row.detail, row.place, ...more])) others.push({ ...row, exact: bare(row.name) === typed || (row.kind === kind && hit([row.name])) }); };
     for (const place of [...map.racks, ...map.storages]) for (const floor of place.floors) {
-      if (floor.server && servers.includes(floor.server)) continue;
-      const entry = floor.slot.find(e => hit([...slotText(e), rackWords(place.name), `${placeWord(place.name)} ${floor.n}`]));
-      if (entry) floors.push({ floor, entry });
+      const has = e => hit([...slotText(e), rackWords(place.name), `${placeWord(place.name)} ${floor.n}`, floor.server?.name]);
+      if (floor.server && servers.includes(floor.server)) { const at = floor.slot.findIndex(has); if (at > 0) units.set(floor.server.key, floor.slot[at]); }
+      else for (const entry of floor.slot) if (has(entry)) floors.push({ floor, entry });
     }
     for (const r of [...map.racks, ...map.storages]) add({ id: `rack:${r.name}`, kind: "rack", name: rackLabel(r.name), detail: "", note: rackLine(r), place: "", target: { kind: "rack", id: r.name } }, [r.name]);
     for (const d of [...map.pdus, ...map.kvms]) add({ id: `dev:${d.id}`, kind: d.device.kind, name: d.name, detail: d.ip, note: d.outlets ? freeText(d) : portsText(d), place: racksText(d), target: { kind: "dev", id: d.id } },
@@ -408,18 +411,19 @@ export function findInMap(map, { q = "", show = "" } = {}) {
     const loose = [...[...map.racks, ...map.storages].flatMap(r => r.other.map(entry => ({ ...entry, rack: r.name }))), ...map.looseCooling.filter(c => !c.rack)];
     for (const entry of loose) if (entry.kind !== "server") add({ id: `${entry.kind}:${entry.id}`, kind: entry.kind, name: entry.name, detail: entry.sn || entry.pn, place: rackLabel(entry.rack) || "Not on a rack",
       target: { kind: entry.kind, id: entry.id } }, [...slotText(entry), entry.rack]);
-    return { servers, floors, others };
+    return { servers, floors, others, units };
   }
   const filter = FILTERS.find(f => f.key === show && (f.needs !== "use" || map.known.use));
-  return filter ? { servers: map.servers.filter(filter.test), floors: [], others: [] } : null;
+  return filter ? { servers: map.servers.filter(filter.test), floors: [], others: [], units: new Map() } : null;
 }
 // The results in the order they are listed, one row each: { id, kind, target, server | floor, entry | other }. First what
 // was typed by its whole name, then the servers, the rest, and the units without a server.
 export function foundRows(found) {
   if (!found) return [];
-  const servers = found.servers.map(server => ({ id: `server:${server.key}`, kind: "server", server, target: { kind: "server", id: server.key } }));
+  const meant = entry => (entry ? { unit: unitRef(entry) } : {});
+  const servers = found.servers.map(server => ({ id: `server:${server.key}`, kind: "server", server, target: { kind: "server", id: server.key, ...meant(found.units?.get(server.key)) } }));
   const others = found.others.map(other => ({ id: other.id, kind: other.kind, other, target: other.target }));
-  const units = found.floors.map(({ floor, entry }) => ({ id: `floor:${floor.key}`, kind: "place", floor, entry, target: { kind: "floor", id: floor.key } }));
+  const units = found.floors.map(({ floor, entry }) => { const one = floor.slot.length > 1 ? meant(entry) : {}; return { id: ["floor", floor.key, one.unit].filter(Boolean).join(":"), kind: "place", floor, entry, target: { kind: "floor", id: floor.key, ...one } }; });
   return [...others.filter(r => r.other.exact), ...servers, ...others.filter(r => !r.other.exact), ...units];
 }
 // "3 servers, 1 PDU for “rack-04”": what was found, counted by kind, in the order of the rows.

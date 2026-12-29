@@ -70,7 +70,7 @@ const DANA = '10.7.12.33', NOAM = '10.7.12.40', TOOL = '10.7.12.99';
   assert.equal(await text(rail(page).getByRole('link', { name: 'SSH use' })), 'SSH use Off');
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   assert.equal(await part.locator('[data-tally], table').count(), 0, 'nothing was read, so nothing is said');
-  assert.match(await text(part), /signs in to every lab server every few minutes.*only reads and changes nothing on a server\. The server writes each check to its own log/);
+  assert.match(await text(part), /signs in to every server that SSH is allowed for, every few minutes.*only reads and changes nothing on a server\. The server writes each check to its own log/);
   assert.equal(await part.getByRole('group', { name: 'How often' }).getByRole('button', { pressed: true }).innerText().then(t => t.replace(/\s+/g, ' ')), '5 minutes');
   pass('USE-1 the part stands after Servers and is off at first');
 
@@ -90,7 +90,7 @@ const DANA = '10.7.12.33', NOAM = '10.7.12.40', TOOL = '10.7.12.99';
   const unread = part.locator('[data-table="unread"]');
   assert.equal(await unread.locator('tbody tr').count(), 3);
   for (const [key, said] of Object.entries(reasons)) assert.match(await text(line(unread, key)), said);
-  await part.getByText(/is tried again after an hour/).waitFor();
+  await part.getByText(/is tried again an hour later/).waitFor();
   await line(unread, 'opt21').getByRole('link', { name: 'Sign-in keys, for OPT21' }).click();
   await page.getByRole('heading', { name: 'Sign-in keys', level: 2 }).waitFor();
   assert.match(page.url(), /show=keys/);

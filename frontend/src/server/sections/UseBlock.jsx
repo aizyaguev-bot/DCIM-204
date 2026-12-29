@@ -4,7 +4,7 @@
 // server: of the lab's model (map/mapModel.js). server.use is null while the option is off: then the window says nothing,
 // and the band tells an Admin where it is turned on (UseOff).
 import { useEffect, useId, useRef, useState } from "react";
-import { checkedText, factsOf, PUT_RIGHT, serverUseApi } from "../../api/serverUse.js";
+import { checkedText, factsOf, howKnown, PUT_RIGHT, serverUseApi } from "../../api/serverUse.js";
 import { Lk } from "../../map/dockParts.jsx";
 import { Btn } from "../../ui/kit.jsx";
 import { useLabWindow } from "../../window/labWindowContext.js";
@@ -16,7 +16,9 @@ const SAID_MS = 8000;                               // so long the answer of a c
 const settingsOf = (show, focus) => ({ params: { section: "ssh", ...(show && { show }), ...(focus && { focus }) } });
 
 export function UseBlock({ server }) {
-  return server?.use ? <Section title="SSH use" id="use" data-use-block=""><UseFacts server={server} full/></Section> : null;
+  const { data } = useLabWindow(), use = server?.use;
+  return use ? <Section title="SSH use" id="use" data-use-block=""><UseFacts server={server} full/>
+    {use.state !== "unknown" && !use.why && <p className="k-dim" data-use-how="">{howKnown(data.use?.interval_minutes)}</p>}</Section> : null;
 }
 
 export function UseOff() {
@@ -44,7 +46,7 @@ export function UseFacts({ server, full = false, most = Infinity, onMore = null 
     held.current = false; last.current = "";
     next?.focus({ preventScroll: true });
   });
-  const facts = factsOf(use, { timeZone: data.monitoring?.timezone });
+  const time = { timeZone: data.monitoring?.timezone }, facts = factsOf(use, time);
   const rows = [...facts.people, ...facts.jobs], room = most - facts.notes.length, fit = rows.length > room ? rows.slice(0, Math.max(0, room - 1)) : rows, left = rows.length - fit.length;
   const alone = !!naming && most < Infinity, shown = alone ? rows.filter(row => [row.unnamed, row.address].includes(naming)) : fit;      // the form takes the room of the others
   const putRight = can.admin && use.state === "unknown" ? (use.why ? "use" : PUT_RIGHT[use.reason]) : undefined;      // why: this VM checks no server now
@@ -54,9 +56,9 @@ export function UseFacts({ server, full = false, most = Infinity, onMore = null 
     if (use.why) { act.toast(`${use.why}.`, { tone: "info", timeout: 6000 }); return; }
     setCheck({ busy: true, said: "", error: "" });
     try {
-      const { server: entry } = await serverUseApi.check(use.key);
+      const answer = await serverUseApi.check(use.key);
       await act.reload(["use"]);
-      setCheck({ busy: false, said: checkedText(entry), error: "" });
+      setCheck({ busy: false, said: checkedText(answer, time), error: "" });
     } catch (e) {
       setCheck({ busy: false, said: "", error: e.message });
       if (e.status) act.reload(["use"]);             // the option was turned off, or the server is gone

@@ -54,6 +54,7 @@ export default function DeletedItems({ lab, q, lines, onCount }) {
       if (plan?.blockers?.length) { say(batch.id, { tone: "bad", text: `Not restored. ${plan.blockers.map(said).join(" ")}` }); return; }
       const done = await act.during(() => restoreDeleted(batch.id, entries, { planRevision: plan.plan_revision, etag: list.etag }));
       const back = entries || openEntries(batch), outcome = restoredResult(done?.items?.length ? done : { ...plan, consequences: done?.consequences || plan.consequences });
+      if (openEntries(batch).every(e => back.some(b => uidOf(b) === uidOf(e)))) act.dismissToast(`delete:${batch.id}`);      // its Undo has nothing left to do
       say(batch.id, { tone: "ok", ...outcome, open: back.map(e => ({ name: nameOf(e), target: entryTarget(e) })).filter(e => e.target) });
     } catch (e) { say(batch.id, { tone: "bad", text: `Not restored. ${e.message}` }); }
     finally { window.dispatchEvent(new Event("dcim-removed-servers")); await load(); setBusy(""); act.reload().catch(() => {}); }
@@ -61,7 +62,7 @@ export default function DeletedItems({ lab, q, lines, onCount }) {
   async function purge(batch) {
     if (!(await confirm(purgeQuestion(batch)))) return;
     setBusy(batch.id);
-    try { await act.during(() => purgeDeleted(batch.id)); act.toast("Deleted for good."); }
+    try { await act.during(() => purgeDeleted(batch.id)); act.dismissToast(`delete:${batch.id}`); act.toast("Deleted for good."); }
     catch (e) { say(batch.id, { tone: "bad", text: `Not deleted. ${e.message}` }); }
     finally { await load(); setBusy(""); }
   }

@@ -1,7 +1,7 @@
 # Lab Manager v4.0.0: installation and way back
 
-Status: prepared, not installed. The VM runs v2.47.1 (`f279ca474d2661d679de2a7d24b00a8bb33df542`, plain HTTP on port 8000).
-Nothing in this document was run against the VM, the live site, lab devices or real accounts.
+Written before the installation, while the VM ran v2.47.1 (`f279ca474d2661d679de2a7d24b00a8bb33df542`, plain HTTP on port
+8000). Until then nothing in this document had been run against the VM, the live site, lab devices or real accounts.
 
 v4.0.0 is one installation that holds three steps, two of which were released in the CHANGELOG but never installed alone:
 
@@ -63,7 +63,8 @@ curl -sS http://ftlab.nvidia.com:8000/api/health    # {"status":"ok"}
 ```
 
 On the VM: `backend/.venv/bin/python scripts/lab-service.py status` shows exactly one PID, and
-`backend/.venv/bin/python scripts/alerts-setup.py verify` passes.
+`backend/.venv/bin/python scripts/alerts-setup.py verify` gives the same answer as before the installation, so run it once
+before too. It passes only while e-mail alerts are on (`EMAIL_ALERTS_ENABLED`); they are off by default.
 
 In a browser, without switching anything:
 
@@ -79,12 +80,15 @@ In a browser, without switching anything:
 ## 5. Way back
 
 The installer only moves forward: the commit to install must contain the VM's commit, so `f279ca4` cannot be installed again.
-The way back is one prepared commit on top of the release, on the branch `rollback/v2.47.1-from-v4`. It restores the v2.47.1
-application and keeps the launcher, the installer and the edge files:
+The way back is one commit on top of the release (`c57741c`), on the branch `rollback/v2.47.1-from-v4`. It restores the
+v2.47.1 application and keeps the launcher, the installer and the edge files:
 
 ```bash
-git push origin <ROLLBACK_SHA>:refs/heads/feat/lab-manager-v3-accounts
+git push origin 39c94da74a3e48feb0744212b06d1df32acf7a94:refs/heads/feat/lab-manager-v3-accounts
 ```
+
+It fits only while v4.0.0 is the version on the VM. After a later version the installer refuses it too: that version needs a
+way back of its own, made the same way on top of it.
 
 It is installed the same way, within about 5 minutes. Reasons to use it: a power or console action without its question or with
 a wrong target in it, sign-in that fails, repeated 5xx answers, or consoles that do not open.

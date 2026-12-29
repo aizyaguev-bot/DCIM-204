@@ -98,21 +98,19 @@ shows the time left.
 | State | Step | Limit | Failure code when it runs out |
 |---|---|---|---|
 | `draft` | Not started | 15 min | job cancelled, `draft_expired` |
-| `rebooting` | Rebooting | 3 min | `reboot_timeout` |
-| `waiting_for_menu` | Waiting for the boot menu (F12) | 2 min | `boot_menu_timeout` |
-| `waiting_for_choice` | Waiting for your choice (boot entry) | 10 min | `user_timeout` |
-| `waiting_for_grub` | Waiting for the GRUB menu | 3 min | `grub_timeout` |
-| `waiting_for_grub_choice` | Waiting for your choice (profile) | 10 min | `user_timeout` |
-| `updating_urls` | Updating addresses | 2 min | `rewrite_timeout` |
-| `ready_to_install` | Waiting for **Start install** | 15 min | `user_timeout` |
-| `installing` | Installing (waiting for the installer) | 5 min | `installer_timeout` |
-| `install_started` | Installing (waiting for completion) | 4 h | `completion_timeout` |
+| `rebooting` | Restarting | 3 min | `reboot_timeout` |
+| `waiting_for_menu` | Opening the boot menu | 2 min | `boot_menu_timeout` |
+| `waiting_for_choice` | Waiting for the boot entry | 10 min | `user_timeout` |
+| `waiting_for_grub` | Starting from the network | 3 min | `grub_timeout` |
+| `waiting_for_grub_choice` | Waiting for the install profile | 10 min | `user_timeout` |
+| `updating_urls` | Changing the addresses | 2 min | `rewrite_timeout` |
+| `ready_to_install` | Ready to install | 15 min | `user_timeout` |
+| `installing` | Starting the installer | 5 min | `installer_timeout` |
+| `install_started` | Installing | 4 h | `completion_timeout` |
 
 The final states are `completed`, `failed`, `cancelled` and `manual_takeover` (`runner.py:31`).
 
-The status labels in the current build are in Hebrew (`runner.py:46-49`, `frontend/src/api/pxe.js:60,82`). The
-site's interface is supposed to be in English. English labels are **(planned)**: Rebooting → Waiting for
-menu → Waiting for your choice → Updating addresses → Installing.
+The Step column has the words of the page (`STATE_LABELS` in `frontend/src/api/pxe.js`).
 
 ---
 
@@ -177,7 +175,7 @@ the owner approves different values.
   (`screen.py:20-33`).
 - A real job can start only when the console browser and a screen reader are installed
   (`raritan_driver.py:37-61`). Until then, creating or starting a job is refused with 503, the computer
-  list shows "Remote install driver unavailable", and `/api/pxe/config` reports `"available": false`
+  list shows "No driver", and `/api/pxe/config` reports `"available": false`
   (`routers/pxe.py:133,163-164,173-174,233-234`).
 - **The allowlist is mandatory.** With `raritan`, an empty `PXE_ALLOWED_COMPUTERS` allows **no**
   computer. The allowlist is checked when the list is shown, when a job is created and again when it is

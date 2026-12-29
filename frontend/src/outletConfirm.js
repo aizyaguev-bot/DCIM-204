@@ -41,7 +41,7 @@ export function outletChange(device, before, now, number) {
 }
 
 // One outlet. shown: the reading the window shows (its text); before: App's reading (compared with reread()); ssh: name =>
-// the line that says who is connected to that server over SSH (server/SshNotice.jsx), for a server that loses its power.
+// the lines that say who has that server, assigned or over SSH (server/SshNotice.jsx), for one that loses its power.
 export function outletQuestion({ device, shown, before = shown, number, action, reread, ssh = null }) {
   const target = outletTarget(device, shown, number), outlet = outletOf(shown, number);
   return {

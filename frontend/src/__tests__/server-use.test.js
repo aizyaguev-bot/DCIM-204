@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { agoText, cellOf, checkedText, factsOf, foundUse, PUT_RIGHT, reasonText, sentenceOf, serverUseApi, sinceText, STATES, usedBy, useOf, whoText, wordsOf } from "../api/serverUse.js";
+import { agoText, cellOf, checkedText, factsOf, foundUse, howKnown, PUT_RIGHT, reasonText, sentenceOf, serverUseApi, sinceText, STATES, usedBy, useOf, whoText, wordsOf } from "../api/serverUse.js";
 import { buildMap, FILTERS, findInMap, foundBy, leftBy, seenUse, serverText, whyFound } from "../map/mapModel.js";
 import { columnsFor, csvTable, sortRows } from "../map/tableModel.js";
 import { unreadRows } from "../ssh/serverUseModel.js";
@@ -109,6 +109,14 @@ test("one sentence says who, since when and what runs", () => {
   assert.equal(say({ state: "unknown", reason: "auth_failed" }), "SSH use not known: it did not accept Lab Manager's sign-in");
 });
 
+test("where the server tells no time, since when is when a check saw it first, and that is said", () => {
+  const both = change => { const use = one({ since: ago(45), since_seen: true, ...change }); return [sentenceOf(use, at), factsOf(use, at).head]; };
+  assert.deepEqual(both({ state: "in_use", people: [{ ...dana, since: null }] }), ["In use over SSH by Dana Levi, seen since 15:00, running bringup.py", "In use over SSH, seen since 15:00"]);
+  assert.deepEqual(both({ state: "running", busy: true, load: 12.4, cores: 16, busiest: ["qemu-kvm"] }), ["Running a job, seen since 15:00: load 12.4 on 16 cores, mostly qemu-kvm", "Running a job, seen since 15:00"]);
+  assert.deepEqual(both({ state: "idle", people: [{ ...dana, idle_minutes: 300, running: [] }] }), ["Idle SSH session of Dana Levi, last active 5 h ago", "Idle SSH session, seen since 15:00"], "the last key was pressed before that");
+  assert.deepEqual([both({})[1], both({ state: "in_use", since: null, people: [dana] })[1]], ["Free, no SSH session", "In use over SSH"]);
+});
+
 test("the details: each person and each job on a line, with the address, and who has no name yet", () => {
   const facts = factsOf(one({ state: "in_use", since: ago(120), people: [dana, noam], jobs: [stress], jobs_total: 1 }), at);
   assert.deepEqual([facts.head, facts.notes, facts.read], ["In use over SSH since 13:45", [], "Read at 15:43"]);
@@ -153,13 +161,25 @@ test("the table's cell, the file's names and what the search reads", () => {
 });
 
 test("what a check came out with, and what a text found in the use of a server", () => {
-  assert.deepEqual([entry(), entry({ state: "in_use" }), none("unreachable"), none("host_key_changed"), none("not_allowed"), null].map(checkedText), ["Checked just now: free", "Checked just now: in use", "Checked just now: it did not answer",
+  assert.deepEqual([entry(), entry({ state: "in_use" }), none("unreachable"), none("host_key_changed"), none("not_allowed"), null].map(server => checkedText({ server, again_at: null }, at)), ["Checked just now: free", "Checked just now: in use", "Checked just now: it did not answer",
     "Checked just now: its host key changed", "Checked just now: SSH is not allowed for it", "Checked just now: it could not be read"]);
+  // Refused two minutes ago, so it was not asked: whoever has just put its key right reads that, and from which full minute it is.
+  const again = checkedText({ server: { ...none("auth_failed"), checked_at: "2026-12-28T13:43:20Z" }, again_at: "2026-12-28T13:45:50Z" }, at);
+  assert.equal(again, "Tried at 15:43. It can be checked again from 15:46.");
   const found = (change, q) => foundUse(one(change), value => !!value && String(value).toLowerCase().includes(q));
   const both = { state: "in_use", people: [dana, noam] }, job = { state: "running", jobs: [stress] };
   assert.deepEqual([found(both, "levi"), found(both, "10.7.12.33"), found(both, "bringup"), found(both, "noam-vm.lab"), found({ ...both, state: "idle" }, "noam")],
     ["Used by Dana Levi", "Used by Dana Levi (10.7.12.33)", "Dana Levi runs bringup.py", "Used by noam-vm (noam-vm.lab.example)", "Idle session of noam-vm"]);
   assert.deepEqual([found(job, "stress"), found(job, "12.40"), found({ state: "running", jobs: [{ ...stress, from: "" }] }, "stress"), found(job, "dana"), found({}, "levi")], ["Runs stress.sh, left by noam-vm", "Runs stress.sh, left by noam-vm (10.7.12.40)", "Runs stress.sh", "", ""]);
+});
+
+test("a server's window says how it is known, in one sentence; the band has no room for it", () => {
+  assert.equal(howKnown(5), "Lab Manager signs in to the server every 5 minutes and asks which SSH sessions are open. It knows a person by the address (IP) of the computer or VM they come from.");
+  assert.match(howKnown(), /every few minutes/);
+  const block = read("../server/sections/UseBlock.jsx"), own = block.slice(block.indexOf("export function UseBlock"), block.indexOf("export function UseOff"));
+  assert.match(own, /use\.state !== "unknown" && !use\.why && <p [^>]*>\{howKnown\(data\.use\?\.interval_minutes\)\}/, "not for a server that is not read");
+  assert.equal(block.match(/howKnown\(/g).length, 1);
+  assert.match(block, /const answer = await serverUseApi\.check\(use\.key\);[^}]*said: checkedText\(answer, time\)/, "the whole answer: it tells when the server was not asked");
 });
 
 // ── the Lab page: map, filters, search and table ──

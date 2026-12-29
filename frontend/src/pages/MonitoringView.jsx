@@ -20,6 +20,7 @@ import { useRemovedServers } from "../removedServers.jsx";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, Mark, MenuBtn, Page, Seg, Toggle, cx } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
+import { unreadText } from "../window/unreadText.js";
 import { otherModalOpen } from "../window/useWindowFocus.js";
 import DeviceProblems from "../monitor/DeviceProblems.jsx";
 import FailureTable from "../monitor/FailureTable.jsx";
@@ -34,10 +35,11 @@ const PHONE = "(max-width: 1000px)", WIDE = "(min-width: 1700px)";
 const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]");
 const rowEl = id => document.querySelector(`[data-row="${CSS.escape(id)}"]`);
 
-export default function MonitoringView() {
+// visit: App counts every way to this page (the bar, a server's window), also while it is open already.
+export default function MonitoringView({ visit = 0 }) {
   const { preferences } = useAccounts();
   const { hidden } = useRemovedServers();
-  const { data: lab, errors: labErrors, can, act } = useLabData("all");
+  const { data: lab, errors: labErrors, can, act, reload: readLab } = useLabData("all");
   const confirm = useConfirm();
   const phone = useMediaQuery(PHONE), wide = useMediaQuery(WIDE);
 
@@ -106,6 +108,10 @@ export default function MonitoringView() {
     if (push) window.history.pushState({ ...window.history.state, monitorPanel: true }, "", next);
     else if (next !== window.location.search) window.history.replaceState(window.history.state, "", next);
   };
+  // Asked for again: the page is what the address says now, as after a Back. Before the next effect, which would write
+  // what was open into the new address.
+  const asked = useRef(visit);
+  useEffect(() => { if (asked.current === visit) return; asked.current = visit; popped.current(); }, [visit]);
   useEffect(() => { write({ ...state, q }); }, [state, q]);
 
   // ── the open server: one step in the history, so Back closes it ──
@@ -218,7 +224,8 @@ export default function MonitoringView() {
     {f.mark && <Mark kind={f.mark} size={13}/>}<span><b>{overview ? n : "–"}</b> {f.word(n)}</span></Toggle>; };
   const inLine = f => (phone ? f.small : f.main);
   const more = () => MONITOR_FILTERS.filter(f => !inLine(f)).map(f => { const n = counts(f.key); return { id: f.key, label: f.label, icon: "filter", checked: state.show === f.key || undefined, hint: n, disabled: !n && state.show !== f.key, onSelect: () => show(f.key) }; });
-  const notOver = failures.filter(i => !i.ended_at).length;
+  const notOver = failures.filter(i => !i.ended_at).length, counted = !!overview && incidents != null;      // not read: a dash, not 0
+  const missed = unreadText(labErrors, ["locations", "owners"]);                 // what this page shows beside the monitors
 
   const details = open && <ServerPanel row={open} can={can} act={act} headRef={headRef} onClose={closePanel} phone={phone}>
     {open.target ? <MonitorDetails key={open.target.id} target={open.target} timezone={overview.timezone} failures={<ServerFailures key={open.target.id} targetId={open.target.id} time={time}/>}
@@ -235,7 +242,7 @@ export default function MonitoringView() {
       {problem && <div className="k-note" data-tone="warn" role="alert"><p>{problem}</p></div>}
       {missing && <div className="k-note" role="status"><p>{wasOpen ? <><bdi>{wasOpen.name}</bdi> is no longer in this list.</> : <>There is no server named <bdi>{state.focus}</bdi> in this list.</>}</p><Btn size="sm" onClick={closePanel}>Close</Btn></div>}
       {mail?.broken && <div className="k-note" data-tone="warn" role="alert"><p>Email alerts do not go out. {mail.why.join(". ")}.</p><Btn size="sm" onClick={() => { const el = document.getElementById("pm-email"); el?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" }); el?.focus({ preventScroll: true }); }}>Email settings</Btn></div>}
-      {labErrors?.locations && <div className="k-note" data-tone="warn" role="alert"><p>The places, the owners and the power of the servers could not be read: {bare(labErrors.locations)}.</p></div>}
+      {missed && <div className="k-note" data-tone="warn" role="alert"><p>{missed}</p><Btn size="sm" onClick={() => readLab()}>Try again</Btn></div>}
       {failing.length > 0 && <DeviceProblems devices={failing} time={time} filtered={state.show === "device"} onFilter={() => { if (!listView) setView("servers"); show("device"); }} onOpen={id => act.open({ kind: "dev", id })}/>}
     </div>
     <div className="pm">
@@ -243,8 +250,8 @@ export default function MonitoringView() {
         <div className="pm-line">
           <div className="pm-filters" role="group" aria-label="Show only">
             {listView ? <>{MONITOR_FILTERS.filter(f => inLine(f) || f.key === state.show).map(chip)}<MenuBtn kind="quiet" items={more} menuLabel="More filters">More</MenuBtn></>
-              : <><Toggle aria-current={state.show === "all" ? "true" : undefined} onClick={() => setState(s => ({ ...s, show: "all" }))}><span><b>{failures.length}</b> {failures.length === 1 ? "failure" : "failures"}</span></Toggle>
-                <Toggle on={state.show === "down"} tone={notOver ? "bad" : null} disabled={!notOver && state.show !== "down"} onClick={() => show("down")}><Mark kind="down" size={13}/><span><b>{notOver}</b> with no reply yet</span></Toggle></>}
+              : <><Toggle aria-current={state.show === "all" ? "true" : undefined} onClick={() => setState(s => ({ ...s, show: "all" }))}><span><b>{counted ? failures.length : "–"}</b> {counted && failures.length === 1 ? "failure" : "failures"}</span></Toggle>
+                <Toggle on={state.show === "down"} tone={notOver ? "bad" : null} disabled={!notOver && state.show !== "down"} onClick={() => show("down")}><Mark kind="down" size={13}/><span><b>{counted ? notOver : "–"}</b> with no reply yet</span></Toggle></>}
           </div>
           <Seg label="Show" value={state.view} onChange={setView} options={[["servers", "Servers"], ["failures", "Failures"]]}/>
         </div>

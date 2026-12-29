@@ -62,8 +62,9 @@ test("nobody connected to it is told without the word free", () => {
 });
 
 test("the table and its file have a column for it only while a server is assigned", () => {
-  const keys = given => columnsFor(true, false, given).map(c => c.key);
+  const keys = (given, tight = false) => columnsFor(true, false, given, tight).map(c => c.key);
   assert.ok(!keys(false).includes("assigned") && keys(true).includes("assigned"));
+  assert.deepEqual([keys(true).includes("switch"), keys(true, true).includes("switch"), keys(false, true).includes("switch")], [true, false, true], "a narrow window gives it the room of the switch port");
   const rows = lab({ opt12: eden }).servers, file = csvTable(rows, true);
   assert.match(file, /"?Assigned to"?/); assert.match(file, /"Eden Levi, since 20 Dec/);
   assert.doesNotMatch(csvTable(lab({}).servers, true), /Assigned/);

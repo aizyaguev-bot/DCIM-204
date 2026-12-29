@@ -13,6 +13,7 @@ const HOW = [
   ["Open its console", null, <>Click the server, then <b>Console</b>. <b>SSH</b> is beside it.</>],
   ["Switch an outlet", { tab: "power" }, <>Click the outlet under the racks, then <b>On</b>, <b>Off</b> or <b>Cycle</b>. <b>Power</b> on a server switches all its outlets together. The site always asks first.</>],
   ["Move a server", null, <>Click it, then <b>Move</b>, then its new floor, or drag it there. A floor with a server swaps the two. You see every change before it is saved. On a phone, Move is in its menu with three dots.</>],
+  ["Remember who has a server", null, <>Click it, then <b>Assign</b> and the engineer you gave it to. It stands out in violet on the map with the name, and it is not counted as free. When it is back, click the violet mark, then <b>Returned</b>.</>],
   ["Add a server", { tab: "lab", params: { add: "server" } }, <><b>Add server</b>, over the map at the right: its name, its outlet and its console port. A click on a free floor starts the same form.</>],
   ["Scan a unit", { tab: "scan" }, <><b>Equipment</b>, <b>Scan & Track</b>: scan the place, then every unit that lies there, then save the list.</>],
   ["Name an outlet", null, <>Click the outlet under the racks, then <b>Name</b> or <b>Rename</b>. An outlet or a console port with the name of a server belongs to that server.</>],
@@ -45,6 +46,12 @@ export default function HelpPage({ version = "", refreshSeconds = 15, onOpenChan
             <div><dt>Ping monitor</dt><dd>The server checks every 5 minutes from 07:00 to 20:00 and every 30 minutes at night, Israel time, also while nobody has the site open.</dd></div>
             <div><dt>SSH use</dt><dd>While an Admin has it on, the server reads every few minutes who uses the lab servers, also while nobody has the site open.</dd></div>
             <div><dt>Load in percent</dt><dd>An estimate that takes 16 A for each PDU. The email alerts use the measured values and their own limits.</dd></div>
+          </dl></section>
+        <section className="k-card"><h2>How it knows who uses a server</h2>
+          <dl className="ac-facts">
+            <div><dt>What it asks</dt><dd>While <b>SSH use</b> is on, Lab Manager signs in every few minutes to the servers that SSH is allowed for, and asks which SSH sessions are open and what was left running.</dd></div>
+            <div><dt>Who it is</dt><dd>People share one account on the servers, so a person is known by the address (IP) of the computer or VM they come from. Who uses the SSH terminal of this site is known by their account here.</dd></div>
+            <div><dt>The names</dt><dd>An Operator or an Admin gives an address a name under <b>Admin</b>, <b>SSH</b>, <b>SSH use</b>. Without one it is shown as it is, or by the name the network (DNS) has for it; a Viewer reads <b>Somebody</b>.</dd></div>
           </dl></section>
         <section className="k-card"><h2>Where the old pages went</h2>
           <dl className="k-dl ac-facts">{OLD_PAGES.flatMap(([old, tab, now]) => [<dt key={old}>{old}</dt>, <dd key={now}>{link(tab, {}, now)}</dd>])}</dl></section>

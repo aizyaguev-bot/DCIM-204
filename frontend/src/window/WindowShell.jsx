@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { isValidElement, useEffect, useId, useRef, useState } from "react";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { cx, Icon, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
 import { useLabWindow } from "./labWindowContext.js";
@@ -15,7 +15,7 @@ import { draftText, WindowDraftContext } from "./windowDraft.js";
 // name        the title (dir="auto")
 // state       { word, tone }   tone: "ok" | "warn" | "bad" | "off" | "unknown": the mark before the name, the first fact
 // mark        a mark of its own (ui/Icon.jsx: up | down | error | noaddr | off | none) instead of the tone's
-// badges      [string | { text, tone, title }]   at most 2 are shown, in the order given
+// badges      [string | { text, tone, title } | an element with a key]   at most 2 are shown, in the order given
 // tools       header tools (Native UI and the like), before Close
 // facts       [node]   the line under the name, after the state's word
 // bar         the main actions (shown to roles with can.operate; Viewers see readOnlyText)
@@ -87,7 +87,7 @@ export default function WindowShell({ kind, name, state = null, mark = null, bad
     ...(deleteTarget && can.operate && !maybeGone ? [items.length > 0 && "-", { id: "delete", label: "Delete", icon: icons ? "trash" : null, tone: "danger", onSelect: openDelete,
       disabled: !mayDelete, note: mayDelete ? undefined : "Needs the Admin role" }] : []),
   ];
-  const shownBadges = (badges || []).filter(Boolean).slice(0, 2).map(b => (typeof b === "string" ? { text: b } : b));
+  const shownBadges = (badges || []).filter(Boolean).slice(0, 2).map(b => (typeof b === "string" ? { text: b } : b));      // an element stays as it is
   const shownFacts = (facts || []).filter(f => f != null && f !== false && f !== "");
   const hasMenu = items.length > 0 || (!!deleteTarget && can.operate && !maybeGone);
 
@@ -98,7 +98,7 @@ export default function WindowShell({ kind, name, state = null, mark = null, bad
         <div className="lab-window-top">
           <Mark kind={mark || MARKS[state?.tone] || "none"} size={18}/>
           <h2 id={titleId} dir="auto" className="lab-window-name">{name}</h2>
-          {shownBadges.map(b => <span key={b.text} className="lab-window-badge" data-tone={b.tone || undefined} title={b.title || undefined}>{b.text}</span>)}
+          {shownBadges.map(b => isValidElement(b) ? b : <span key={b.text} className="lab-window-badge" data-tone={b.tone || undefined} title={b.title || undefined}>{b.text}</span>)}
           <div className="lab-window-tools">
             {tools}
             <IconBtn ref={closeRef} icon="close" label="Close" kind="quiet" className="lab-window-close" onClick={tryClose}/>

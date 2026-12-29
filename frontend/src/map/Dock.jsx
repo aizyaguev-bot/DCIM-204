@@ -8,7 +8,7 @@ import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, IconBtn } from "../ui/kit.jsx";
 import { Who } from "./dockParts.jsx";
-import { freeText, portsText } from "./mapModel.js";
+import { freeText, portsText, unitFirst } from "./mapModel.js";
 import DockList from "./DockList.jsx";
 import DockServer from "./DockServer.jsx";
 import { DockKvm, DockPdu } from "./DockDevice.jsx";
@@ -64,7 +64,7 @@ export default function Dock(props) {
       case "pdu": return folded ? strip(device.name, freeText(device)) : <DockPdu key={key} {...shared} device={device} n={thing.n}/>;
       case "kvm": return folded ? strip(device.name, portsText(device)) : <DockKvm key={key} {...shared} device={device} n={thing.n}/>;
       case "free": return folded ? strip(floorName(thing.floor.rack, thing.floor.n), "Free") : <DockFree key={key} {...shared} floor={thing.floor}/>;
-      case "shelf": return folded ? strip(floorName(thing.floor.rack, thing.floor.n), thing.floor.slot[0]?.name || (map.known.units ? "Free" : "The units are not read yet")) : <DockShelf key={key} {...shared} floor={thing.floor}/>;
+      case "shelf": return folded ? strip(floorName(thing.floor.rack, thing.floor.n), unitFirst(thing.floor.slot, thing.unit)[0]?.name || (map.known.units ? "Free" : "The units are not read yet")) : <DockShelf key={key} {...shared} floor={thing.floor}/>;
       case "rack": return folded ? strip(rackLabel(thing.rack.name)) : <DockRack key={key} {...shared} rack={thing.rack}/>;
       case "missing": return folded ? strip(thing.name, "Not found") : <DockMissing key={key} {...shared}/>;
       default: return <DockList {...shared}/>;

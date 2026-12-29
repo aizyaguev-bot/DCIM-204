@@ -47,7 +47,6 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
 
   // ── how the page is looked at: kept in the address ──
   const [state, setState] = useState(() => parseLabState(window.location.search));
-  const [sort, setSort] = useState({ key: "", dir: 1 });      // the table's order; "": the lab's own
   const [folded, setFolded] = useStoredState("lab.dock.folded", false);
   const [listed, setListed] = useState(false);      // the table's own band (what needs a look) was opened
   const [at, setAt] = useState(0);                  // the result the keyboard is on
@@ -179,7 +178,9 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     if (moving) { moveTo(floor); return; }
     // Of two servers on one floor the search found the second: a click there means that one.
     const second = !extra && found ? floor.more.find(s => found.servers.includes(s) && !found.servers.includes(floor.server)) : null;
-    choose(extra || (second ? { kind: "server", id: second.key } : targetOf(floor)));
+    // … and of several units there the one that was found.
+    const row = !extra && !second && found ? results.find(r => (r.server ? r.server === floor.server : r.floor === floor)) : null;
+    choose(extra || (second ? { kind: "server", id: second.key } : row?.target.unit ? { ...targetOf(floor), unit: row.target.unit } : targetOf(floor)));
   }
   const stopMove = useCallback(() => { setMoving(null); setFilling(null); }, []);
   useEffect(() => { if (filling && thing.floor?.key !== filling.key) setFilling(null); }, [thing.id]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -263,10 +264,10 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     <h1 className="k-sr">Lab 204</h1>
     <StatusLine map={map} state={state} patch={setLook} mover={mover} filling={filling} onCancelMove={stopMove}
       lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}
-      onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate, map.known.use))}/>
+      onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, state.sort), can.operate, map.known.use))}/>
     {missed && <div role="alert" className="k-note lab-note" data-tone="warn"><p>{missed}</p>
       <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
-    {table ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>
+    {table ? <TableView {...shared} rows={rows} sort={state.sort} onSort={sort => patch({ sort })} filtered={!!found} onSelect={choose}/>
       : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? drag : null}/>}
     <Dock {...shared} found={found} results={results} q={text} show={state.show} at={at} folded={strip} view={state.view} remoteInstall={remoteInstall} focusForm={thing.kind === "free" && addAt.key === thing.floor.key ? addAt.n : 0} onFold={fold} onClose={() => leave()} onSelect={choose} onAddServer={addHere}
       onMove={startMove} onCancelMove={stopMove} onFill={floor => { whole(); setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} onInside={inside => { inBand.current = inside; }} draft={draft} onShow={show => setLook({ show })} isStorage={isStorageRack}/>

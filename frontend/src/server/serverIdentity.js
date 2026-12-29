@@ -128,7 +128,9 @@ export function scanTarget(record) {
     return { why: `${name} is not drawn on a rack, so it has no floor for units.` };
   }
   if (!validFloor(drawn.u, drawn.rack)) {
-    const where = drawn.u == null ? "has no floor number" : drawn.u === 0 ? "is on the rack level" : `is at U ${drawn.u}, above the ${placeWord(drawn.rack) === "shelf" ? "shelves" : "floors"}`;
+    // No number, or one above the floors that is only counted on (auto): nobody saved it.
+    if (drawn.u == null || drawn.auto && drawn.u !== 0) return { why: `${name} has no ${placeWord(drawn.rack)} in ${rackLabel(drawn.rack)}, so there is no place for its units.` };
+    const where = drawn.u === 0 ? "is on the rack level" : `is at U ${drawn.u}, above the ${placeWord(drawn.rack) === "shelf" ? "shelves" : "floors"}`;
     return { why: `${name} ${where} in ${rackLabel(drawn.rack)}, so it has no floor for units.` };
   }
   return { target: { rack: drawn.rack, u: drawn.u, position: "", label: placeWord(drawn.rack) === "floor" ? record.name : "" } };

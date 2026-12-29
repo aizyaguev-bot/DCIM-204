@@ -5,9 +5,12 @@
 ## v4.0.0 — 2026-12-29 — A new layout: the whole lab on one screen
 
 ### Changed
+- **It also brings v2.47.2 and v2.48.0, below.** "Keep me signed in" starts unticked, and without it a session
+  ends after 12 hours: tick it on the wall TV when it signs in again. **Turn on all outlets** asks for the PDU's
+  name. What the Ping monitor called "Needs attention" is **Need a look** now and counts only real problems.
 - **One bar with four places: Lab, Equipment, Power and Admin.** The Dashboard, Racks and Manage pages
   are gone; what they did is on these pages, and old links and bookmarks open the right one.
-  `docs/layout.md` lists where each thing is now.
+  **Admin, Help & About** says where the old pages went.
 - **Lab** shows every rack, server, unit, PDU and KVM on one screen. A click on a server, a floor, a PDU,
   a KVM or a rack opens its details in a band under the map, with everything you can do there: Console,
   SSH, Power, Move, owner, address, switch port, units and history. The map stays in view, and a selected
@@ -28,19 +31,23 @@
 - **Power** shows every outlet of every PDU on one screen: what it feeds, what it draws, and what is left
   on each PDU. Below stand where a new unit can be connected, the outlets that draw power without a name,
   and the maintenance of a PDU.
+- **Every switch of an outlet asks first,** On too. The settings "Ask before Power off and Power cycle" and
+  "Compact rack cards" are gone.
 - **Scan & Track** has one large field that says what to scan next, a map to choose the place on, and one
-  Save for the whole list.
+  Save for the units that the lab knows. A new barcode is still registered at once while **Register new
+  barcodes automatically** is ticked.
 - **Scanning units into a floor shows a list first.** **+** on a floor or a shelf opens it. Every code is looked
   up and the list says what will happen to the unit: added, moved from where, or here already. **Save**, or
   Enter in the empty field, writes the list, and each unit can still be undone. Before, every scan was saved
   at once.
 - **Ping monitor** lists every server with what needs a look first; its checks, failures and settings open
   beside the list.
-- **Remote install** is the list of computers with one job beside it. A failed job says why it stopped and
-  what to do now.
+- **Remote install** is the list of computers. Beside it stand the chosen one, with how to restart it, and
+  the earlier jobs. An open job has the whole page; a failed one says why it stopped and what to do now.
 - **The assistant** is a panel beside the page. The servers, PDUs, KVMs and racks in its answers are links.
-- **Search** is in the bar of every page; press **/** to go to it. On Lab and Power it finds servers,
-  devices, units, owners, part numbers, serial numbers and barcodes, on the lists it filters the list.
+- **Search** is in the bar of every page; press **/** to go to it. On Lab it finds servers, devices, units,
+  owners, part numbers, serial numbers and barcodes, on Power outlets by number, PDU, server or owner. On the
+  lists it filters the list.
 - **On a phone** the lab is a grid of racks, a touch opens the details in a sheet, and one menu has every
   page.
 
@@ -48,9 +55,10 @@
 - **Who uses a server over SSH, and which servers are free.** An option that an Admin turns on in Admin, SSH,
   **SSH use**. Every few minutes Lab Manager signs in to each server that SSH is allowed for and only reads. The
   map, the table and the server's details then say **In use**, **Running a job**, **Idle session**, **Free** or
-  **Not known**, with who is connected and what runs. People sign in with the same account, so they are told apart
-  by the address of the VM they come from; an address can be given a name. The question before a server loses
-  power says who is connected, the filters show only the free servers, and the assistant answers it too.
+  **Not known** (on the map in short: **Job**, **Idle**, **?**), with who is connected and what runs. People sign in
+  with the same account, so they are told apart by the address of the VM they come from; an address can be given a
+  name. The question before a server loses power says who is connected, the filters show only the free servers, and
+  the assistant answers it too.
 - **The lab as a table,** sorted by any column, that can be saved as a CSV file.
 - **Connections on the map:** the console port, the outlet and the switch port under each server.
 - **Add a server on a free floor:** the form offers the outlets and console ports that are free there.
@@ -66,17 +74,16 @@
 ### Fixed
 - The assistant tells the floor of a server as the map shows it, and answers about the equipment that the
   question names.
-- A server that is only busy is no longer reported as "SSH is not installed".
+- When Lab Manager itself is busy for a moment, SSH no longer says that it is not installed.
 - Clearing the marks "in use" of a KVM says so when it fails.
 - An answer that arrives late no longer replaces a newer one.
 - A PDU that is disabled can no longer be shut down for maintenance. Restore power works always.
-- A water leak, heat and a high load are red in the lists, with the reason, also when the PDU could not be read since.
+- A water leak, heat and a high load are red in the lists, with the reason, while the PDU answers.
 - A list that could not be read says so instead of "0", and it is asked for again by itself.
 - An error message stays until it is closed.
 
 ### Unchanged
-- The lab display for the TV, roles and sign-in, every question before power is switched, and the data
-  itself: nothing is converted.
+- The lab display for the TV, roles, and the data itself: nothing is converted.
 
 ---
 

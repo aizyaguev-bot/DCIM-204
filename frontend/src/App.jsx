@@ -13,7 +13,7 @@ import { assistantDetail, PAGE_DROP_PARAMS, twinOpenRequest, WINDOW_DROP_PARAMS,
 import { windowKey } from "./server/serverKey.js";
 import { useConfirm } from "./components/ConfirmDialog";
 import { outletQuestion } from "./outletConfirm.js";
-import { useAccounts, AccountSettings, UsersView } from "./accounts";
+import { useAccounts, AccountSettings, beforeSignOut, UsersView } from "./accounts";
 import { EngineersView } from "./engineers";
 import { maintenanceStateFor } from "./components/MaintenanceColumn";
 import MaintenanceDialog from "./components/MaintenanceDialog";
@@ -144,7 +144,7 @@ function LabManagerApp() {
     // The twin loading again (a reload or a new src): a "Show in 3D" meanwhile goes into its address instead.
     try { event.currentTarget.contentWindow.addEventListener("pagehide", () => { twinLoadedRef.current = false; }); } catch { /* not readable */ }
   }
-  // How often a page was asked for: the Lab page that is open already then reads its address again (LabPage visit).
+  // How often a page was asked for: one that is open already then reads its address again (LabPage visit).
   const [visit, setVisit] = useState(0);
   // One history step to a page. params: the page's own parameters (type, show, section…); target: what it opens with
   // (a server, a rack, a floor: window/windowUrl.js); select: the 3D twin's ref. Asked for where it is already: no step.
@@ -405,16 +405,19 @@ function LabManagerApp() {
     return () => { active = false; };
   }, [canOperate]);
 
-  // fromHistory: Back already left the console's history entry. keepalive: the page is going away.
+  // fromHistory: Back already left the console's history entry. keepalive: the page is going away. Gives the wait for the port.
   function closeInlineConsole({ fromHistory = false, keepalive = false } = {}) {
     const current = inlineConsoleRef.current;
-    if (!current) return;
+    if (!current) return undefined;
     showInlineConsole(null);
-    releasePort(current.deviceId, current.port, current.leaseP, { keepalive });
-    if (!fromHistory && !keepalive && history.state?.kvmConsole) history.back();
+    const freed = releasePort(current.deviceId, current.port, current.leaseP, { keepalive });
+    if (!fromHistory && history.state?.kvmConsole) history.back();
+    return freed;
   }
   const closeConsoleRef = useRef(closeInlineConsole);
   closeConsoleRef.current = closeInlineConsole;
+  // Signing out frees the port first: afterwards the server refuses it, and the port would say "In use" for hours.
+  useEffect(() => beforeSignOut(() => closeConsoleRef.current({ keepalive: true })), []);
 
   // History listeners kept apart from onPop: Back closes the inline console;
   // leaving the page frees the inline console's port (fetch keepalive carries the CSRF header, sendBeacon cannot).
@@ -675,12 +678,12 @@ function LabManagerApp() {
       {loading && <div className="sh-wait" role="status">Connecting to Lab Manager…<small>Reading the PDUs, the KVMs and the servers</small></div>}
       {page("lab") && <LabPage visit={visit} lastUpdated={lastUpdated} remoteInstall={pxeConfig?.enabled === true} onRefresh={async () => { await loadDevices(); await refreshAllStatuses(); }} />}
       {page("inventory") && <EquipmentPage />}
-      {page("power") && <PowerPage lastUpdated={lastUpdated} maintenanceError={maintenanceError} />}
+      {page("power") && <PowerPage visit={visit} lastUpdated={lastUpdated} maintenanceError={maintenanceError} />}
       {page("consoles") && <ConsolesPage lastUpdated={lastUpdated} />}
-      {page("scan") && <ScanView />}
-      {page("monitoring") && <MonitoringView />}
+      {page("scan") && <ScanView visit={visit} />}
+      {page("monitoring") && <MonitoringView visit={visit} />}
       {page("pxe") && (canOperate && pxeConfig?.enabled === true
-        ? <RemoteInstallView config={pxeConfig} onOpenConsole={openKvmConsole} kvmNames={Object.fromEntries(kvms.map(k => [k.id, k.name]))} />
+        ? <RemoteInstallView visit={visit} config={pxeConfig} onOpenConsole={openKvmConsole} kvmNames={Object.fromEntries(kvms.map(k => [k.id, k.name]))} />
         : <main className="k-page"><header className="k-page-head"><h1>Remote install</h1></header>
             <p role={pxeConfig === undefined ? "status" : "alert"} className="k-note">
               {!canOperate ? "Remote install needs the Operator or Admin role."

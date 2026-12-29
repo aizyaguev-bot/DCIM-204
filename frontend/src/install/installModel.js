@@ -224,10 +224,12 @@ export const kvmKey = k => `${k.device_id}:${k.port}`;
 
 // One row per computer the server offers, with what the lab knows about it (nothing is claimed while the lab is not read
 // yet: map.ready). A removed server is not offered.
+// whose: its owner in a sentence; "owner not known" while the lab or its owners are not read, "" for no server of the lab.
 export function computerRows(computers, map, { isRemoved = () => false, now = Date.now() } = {}) {
   return asArray(computers).filter(c => c?.key && !isRemoved(c.name)).map(c => {
     const server = map?.byKey?.get(c.key) || null;
     const row = { key: c.key, name: text(c.name) || c.key, computer: c, server, place: server ? placeText(server) || text(c.rack) : map?.ready ? text(c.rack) : "", owner: text(server?.owner),
+      whose: server?.owner ? `owner ${text(server.owner)}` : server?.noOwner ? "no owner" : server || !map?.ready ? "owner not known" : "",
       address: text(server?.address), seen: map?.ready ? lastSeen(server, now) : "", mark: server?.status?.mark || "none",
       ports: asArray(c.kvm).map(portText), outlets: asArray(c.pdu).map(outletText), state: computerState(c), blocked: asArray(c.blockers).map(blockerText).filter(Boolean).join(", ") };
     row.text = [row.name, row.key, row.place, row.owner, row.address, ...row.ports, ...row.outlets, row.state.word, row.blocked].join(" ").toLowerCase();
@@ -255,6 +257,8 @@ export function startRefusal({ computer, kvm, method, passwordMode }) {
 
 // ── the jobs ── the running ones (drafts are not running) and the others, newest first as the server sends them.
 export const isRunning = job => !!job && job.state !== "draft" && !isTerminal(job.state);
+// The open job is read again by itself until it ends, also when its first read failed; one that does not exist is not.
+export const asksAgain = (job, error = null) => (job ? !isTerminal(job.state) : !!error && error.status !== 404);
 export function jobRows(jobs, now = Date.now()) {
   return asArray(jobs).map(job => {
     const held = job.needs_acknowledge === true;

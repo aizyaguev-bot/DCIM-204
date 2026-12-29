@@ -127,7 +127,7 @@ function Unit({ unit, state, session, operate, act, phone }) {
       {operate && !waits && !justSaved && (place && !samePlace(at, place) ? <Btn icon="move" disabled={busy} onClick={() => session.putHere(unit.id)}>Put it in {placeName(place)}</Btn>
         : <Btn icon="check" disabled={busy} onClick={() => session.confirm(unit.id)}>Confirm it is in {placeName(at)}</Btn>)}
       <Btn kind={operate && !waits && !justSaved ? "quiet" : ""} icon="edit" onClick={() => act.open({ kind: "unit", id: unit.id })}>{operate ? "Open and edit" : "Open"}</Btn>
-      <Btn kind="quiet" icon="map" onClick={() => act.showOnRacks(unit.rack, at.u ? { kind: "floor", id: `${unit.rack}.${at.u}` } : null)}>Show on the map</Btn>
+      <Btn kind="quiet" icon="map" onClick={() => act.showOnRacks(unit.rack, at.u ? { kind: "floor", id: `${unit.rack}.${at.u}`, unit: String(unit.id) } : null)}>Show on the map</Btn>
       {phone && <Btn kind="quiet" icon={more ? "up" : "down"} aria-expanded={more} onClick={() => setMore(m => !m)}>Details and history</Btn>}
     </div>
     {(!phone || more) && <><dl className="sc-facts">

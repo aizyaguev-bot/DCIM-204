@@ -59,6 +59,8 @@ test("what is new since the last visit, and what is open at first", () => {
   assert.deepEqual(labels(newRows(rows, "v2.48.0")), ["Unreleased"]);
   assert.deepEqual(labels(newRows(rows, null)), ["Unreleased", "v2.48.0"], "a first visit: the newest version only");
   assert.deepEqual(labels(newRows(rows, "v9.9.9")), ["Unreleased", "v2.48.0"], "an unknown version counts as a first visit");
+  const day = versionRows("## v4.1.0 — 2026-12-29 — Assign\n- a\n\n---\n\n## v4.0.0 — 2026-12-29 — A new layout\n- b\n\n---\n\n## v2.48.0 — 2026-12-21 — Older\n- c\n");
+  assert.deepEqual([labels(newRows(day, "f279ca4")), labels(newRows(day, "v4.0.0"))], [["v4.1.0", "v4.0.0"], ["v4.1.0"]], "two versions of one day are both new to whoever saw neither");
   assert.deepEqual(openAtFirst(rows, "v2.0.0"), [rows[0].id, rows[1].id, rows[2].id]);
   assert.deepEqual(openAtFirst(rows, "v1.0.0"), [rows[0].id, rows[1].id], "after a long time only the newest is open");
 });

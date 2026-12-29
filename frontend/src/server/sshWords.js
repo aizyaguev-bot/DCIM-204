@@ -1,9 +1,12 @@
-// What a question that cuts a server off (Power, PDU maintenance, Remote install) says about SSH: who is connected to the
-// server now, or what was left running on it (api/serverUse.js). An option: while it is off, nothing is said. Pure, so
-// node --test imports it (__tests__/ssh-words.test.js); server/SshNotice.jsx shows it. Times are the lab's: use.timeZone.
+// What a question that cuts a server off (Power, PDU maintenance, Remote install) says about who has it. SSH: who is
+// connected to the server now, or what was left running on it (api/serverUse.js). An option: while it is off, nothing is
+// said. Assigned: who it was given to (api/assignments.js), with that option on or off. Pure, so node --test imports it
+// (__tests__/ssh-words.test.js); server/SshNotice.jsx shows it. Times are the lab's: use.timeZone.
 import { serverDisplayName } from "../components/racks/serverPower.js";
+import { assignedOf } from "../api/assignments.js";
 import { cellOf, factsOf, sentenceOf, useOf } from "../api/serverUse.js";
 import { toMillis } from "../api/ssh.js";
+import { windowKey } from "./serverKey.js";
 
 const USED = ["in_use", "running", "idle"];
 
@@ -43,6 +46,28 @@ export function sshUnread(use, names) {
 export function notAskedOf(keys, use, names) {
   const own = names.filter(name => { const found = name && useOf(use, name); return found && found.state !== "unknown" && keys.includes(found.key); });
   return own.length ? `Not checked again just now, so this may be old: ${[...new Set(own.map(serverDisplayName))].join(", ")}.` : "";
+}
+
+// Who one server was given to: "It is assigned to Eden Levi until 5 Jan.", or "".
+export function givenLine(assigned, name, now) {
+  const own = assignedOf(assigned, windowKey(name), now);
+  return own ? `It is a${own.brief.slice(1)}.` : "";
+}
+
+// … and several, each once: ["OPT11 to Eden Levi until 5 Jan"].
+export function givenLines(assigned, names, now) {
+  return [...new Map(names.map(name => [windowKey(name), name]))].flatMap(([key, name]) => {
+    const own = assignedOf(assigned, key, now);
+    return own ? [own.brief.replace(/^Assigned/, () => serverDisplayName(name))] : [];
+  });
+}
+
+// What is not known because the list itself was not read (null in the lab's data): with no word about it the question would
+// say that nobody is there. lab: { data, errors } of useLabWindow().
+export function notRead(lab, several = false) {
+  const { data, errors } = lab || {}, end = list => (errors?.[list] ? "could not be read." : "was not read yet.");
+  return [data?.use === null && `Who uses ${several ? "these servers" : "it"} over SSH ${end("use")}`,
+    data?.assigned === null && `${several ? "Which of these servers are assigned" : "Whether it is assigned to somebody"} ${end("assigned")}`].filter(Boolean).join(" ");
 }
 
 // The lab data with a newer reading of one server in it: entry is the answer of a check of that server alone.
