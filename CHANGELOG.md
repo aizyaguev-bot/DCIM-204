@@ -2,6 +2,46 @@
 
 ---
 
+## v4.1.0 — 2026-12-29 — Mark a server that was given to an engineer
+
+### Added
+- **Assign** marks a server that you gave to somebody. It stands beside **Move** in the server's details: choose the
+  engineer, or type a name with a return date and a note. The server then stands out in violet on the map with the name
+  on it, is not counted as free, and says **late** after the day it was due back. The violet mark beside its name is the
+  button from then on: **Returned** ends it.
+- While any server is assigned, the line above the map has the filter **assigned**, and the table and its CSV file have
+  the column **Assigned to**. The search finds the name and the note.
+- The questions before a server, an outlet or a whole PDU loses power, before Remote install and before a server is
+  deleted say who it is assigned to.
+- **SSH use** says how it knows who uses a server, in the server's window and here under Help & About.
+
+### Fixed
+- **The search on Lab opens the unit that was found.** With several units on one shelf it opened the first of them, so
+  that Move and Delete could take the wrong one. The search also lists every unit that matches, and Move, Delete and
+  "Show on the map" name and keep the one that was chosen, with its S/N.
+- **A unit that was chosen and then moved or deleted** is not replaced by another one of the same shelf: the details say
+  where it is now.
+- **A second outlet of a server,** named for example "OPTN15 (PSU2)", no longer moves the server to another floor, also
+  when it is on the PDU of another rack.
+- **A server with two outlets** is shown as off only when both are off.
+- **Undo of a server's move** takes back only the units that went along, and is offered only when everything can be as it
+  was before.
+- **Undo and Restore of a deleted server** say what does not come back: its place, switch port, owner and assignment.
+- **Move** proposes a floor without other units first, and a free floor of a rack that shares its PDU with another one can
+  take a new server.
+- **Select all in Equipment,** and a range chosen with Shift, take only the lines that are shown.
+- **The switch port** in a server's details no longer replaces a newer value from somebody else without saying so.
+- **Choose ports** shows what will change again when a save was refused, before it can be saved.
+- **Sign out** closes the console that is open and frees its port.
+- **In use since** and **Running a job since** tell the time the server gives, not the time of the first check.
+- **Check now** says when a server that refused the sign-in can be checked again.
+- What could not be read is said: the owners, the engineers, the assignments, who uses a server, a job of Remote install
+  and the failures of the Ping monitor. It is asked for again by itself, and a preview that failed has **Try again**.
+- Outlets without a power reading are no longer counted as drawing power.
+- The words of the pages and of these notes were compared with what the site does and corrected.
+
+---
+
 ## v4.0.0 — 2026-12-29 — A new layout: the whole lab on one screen
 
 ### Changed
