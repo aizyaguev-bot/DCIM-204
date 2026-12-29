@@ -135,7 +135,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
         : <ActBtn icon="console" kind="go" data-action="console" why={ports.length ? "" : "No KVM port carries this server's name. Choose one in More, Choose ports."}
           title={ports.length ? `${ports[0].device_name}, port ${ports[0].port}` : undefined} onClick={() => act.openConsole(ports[0])}>Console</ActBtn>}
       <SshButton name={server.name} look="k"/>
-      <MenuBtn ref={powerRef} icon="power" caret={false} items={power} data-action="power" disabled={!items.length || !!pending} title={items.length ? undefined : "No PDU outlet carries this server's name"}
+      <MenuBtn ref={powerRef} icon="power" caret={false} items={power} data-action="power" disabled={!items.length || !!pending} title={items.length ? undefined : lab.data.devicesRead === false ? "The PDUs are not read yet" : "No PDU outlet carries this server's name"}
         menuLabel={`Power of ${server.name}`}>{pending ? (brief && pending !== "cycle" ? "Switching" : PENDING[pending] || "Switching") : "Power"}</MenuBtn>
       <Btn icon="move" className="d-move" data-action="move" onClick={() => onMove(server.key)}>Move</Btn>
       <AssignBtn server={server} act={act}/>

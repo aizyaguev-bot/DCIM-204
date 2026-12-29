@@ -1957,7 +1957,8 @@ async def confirm_data(c, proposal_id, body=None):
 
 # After the swap: OPT12 and OPT13 exchange their saved U; sweep B01 (contract C6) also pins the automatic U numbers the
 # DCIM view showed in the rack the swap touched (OPT11 PSU1/PSU2, OPT31, SW-CORE at U1-U4), so nothing there renumbers.
-R1_AFTER_SWAP = {"opt13": 10, "opt12": 12, "opt11 (psu1)": 1, "opt11 (psu2)": 2, "opt31": 3, "sw-core": 4}
+# OPT11 has two feeds and one floor: both labels get the same U.
+R1_AFTER_SWAP = {"opt13": 10, "opt12": 12, "opt11 (psu1)": 1, "opt11 (psu2)": 1, "opt31": 2, "sw-core": 3}
 SWAP_CHANGES = sorted([("kvm1", "2", "OPT12", "OPT13"), ("kvm2", "3", "OPT12", "OPT13"),
                        ("pdu1", "2", "OPT12", "OPT13"), ("pdu1", "3", "OPT13", "OPT12")])
 
