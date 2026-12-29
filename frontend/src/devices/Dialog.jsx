@@ -1,7 +1,6 @@
 // The frame of the dialogs about devices, racks and units: a head, a body that scrolls, a foot that stays in sight
 // (index.css .dlg). The focus starts on initialRef and stays inside. Escape, Close and a click beside it close it, but not
-// while something is being saved, and over something typed it asks first. The second press of a double click on the button
-// that opened it does not count.
+// while something is being saved, and over something typed it asks first.
 //   title, sub    the heading, and a sentence under it
 //   name          data-dialog, for the tests
 //   typed         what would be lost, as a sentence ("The new unit is not added yet."), "" while nothing was typed
@@ -44,7 +43,7 @@ export default function Dialog({ title, sub = null, name, wide = false, busyRef 
     <div className="dlg-body">{children}</div>
     <footer className="dlg-foot">{typeof foot === "function" ? foot(leave) : foot}</footer>
   </>;
-  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget && e.detail < 2) leave(); }}>
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget) leave(); }}>
     <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} className={cx("racks-dialog dlg dv-dlg", wide && "racks-dialog-wide", className)} data-dialog={name} onFocus={e => { held.current = e.target; }} {...rest}>
       {onSubmit ? <form noValidate autoComplete="off" onSubmit={e => { e.preventDefault(); onSubmit(); }}>{inside}</form> : inside}
     </section>

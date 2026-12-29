@@ -68,7 +68,7 @@ export function restoredResult(plan) {
   const said = name => asArray(plan?.consequences?.[name]).map(x => sentence(tidy(x?.text))).filter(Boolean);
   const servers = asArray(plan?.consequences?.servers_restored).length;
   return { text: sentence(restoredText(plan)), lost: [...said("ports_not_restored").map(t => `Not written back: ${t}`), ...said("units_to_storage"), ...said("notes"),
-    ...(servers ? [servers === 1 ? "Its rack place, switch port, owner and assignment did not come back." : "The servers' rack places, switch ports, owners and assignments did not come back."] : [])] };
+    ...(servers ? [servers === 1 ? "Its rack place, switch port and owner did not come back." : "The servers' rack places, switch ports and owners did not come back."] : [])] };
 }
 
 // useConfirm's options for "Delete for good" (Admin).

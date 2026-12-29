@@ -78,7 +78,7 @@ export default function CoolingWindow({ target, onClose }) {
       } catch (e) { act.toast(/was changed in another session/.test(e.message) ? `Not undone: ${change.name} was changed again meanwhile.` : `Not undone: ${e.message || e}`, { tone: "error" }); }
     } });
   }
-  const showOnMap = () => act.showOnRacks(unit.rack, mapTarget(unit.rack, unit.u, `cooling:${unit.id}`));
+  const showOnMap = () => act.showOnRacks(unit.rack, mapTarget(unit.rack, unit.u));
   const move = to => save({ rack: to.rack || null, u: to.rack && to.u ? to.u : null }, to.rack ? `Moved ${name} to ${placeWords(to.rack, to.u)}.` : `${name} is in no rack now.`);
   const takeOff = () => save({ u: null }, `${name} is in ${rackLabel(unit.rack)} now, on no ${word}.`).catch(e => act.toast(`Not saved: ${e.message || e}`, { tone: "error" }));
   async function rename({ name: typed }) {

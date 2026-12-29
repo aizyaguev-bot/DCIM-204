@@ -18,10 +18,6 @@
 //       the floor), and Equipment, Add, where the place is asked for.
 //  UW-9 A Viewer reads both windows and can change nothing. No sideways scroll at 1440, 1280, 1024, 390 and 375 px, with
 //       every field open and in the Move dialog too. Buttons and links are called by the words that are seen on them first.
-//  UW-10 Three units of one name on one shelf: the search tells them apart by S/N and opens the one that was found, in the
-//       band, in Move, in Delete, in its window and on "Show on the map".
-//  UW-11 The one that was chosen stays the one: Undo of its delete shows it again, and when it leaves the shelf the band
-//       says where it is now instead of showing another one of that name.
 // Fixture: tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1 DCIM_FIXTURE_ONE_PLACE=1. Every change is undone and
 // checked. Only fixture data; no hardware.
 const { chromium } = require('playwright');
@@ -173,17 +169,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await uw.locator('[data-action="move-unit"]').click();
     const move = dialog(op, 'unit-move'), go = move.locator('[data-action="confirm-move"]');
     await titled(move, 'Move Old NIC').waitFor();
-    assert.match(await words(move), /S\/N OLD-NIC-001, now in Rack-04, floor 3/);
+    assert.match(await words(move), /Now in Rack-04, floor 3/);
     assert.equal(await go.isDisabled(), true, 'no place is chosen yet');
     await move.locator('[data-place="Storage-Main.0"]').click();
     assert.match(await words(go), /^Move to (Main storage|Storage-Main)$/);
     await go.click();
     await move.waitFor({ state: 'detached' });
-    await toast(op, /^Moved Old NIC \(S\/N OLD-NIC-001\) to (Main storage|Storage-Main)\./).waitFor();
+    await toast(op, /^Moved Old NIC to (Main storage|Storage-Main)\./).waitFor();
     assert.match(await words(place), /^(Main storage|Storage-Main)$/);
     let at = await saved('u-old-nic');
     assert.deepEqual([at.rack, at.item.u], ['Storage-Main', 0]);
-    await undo(op, 'Moved Old NIC (S/N OLD-NIC-001) to').click();
+    await undo(op, 'Moved Old NIC to').click();
     await toast(op, 'Old NIC is in Rack-04, floor 3 again.').waitFor();
     at = await saved('u-old-nic');
     assert.deepEqual([at.rack, at.item.u, await words(place)], ['Rack-04', 3, 'Rack-04, floor 3']);
@@ -363,66 +359,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await uw.locator('[data-action="edit-unit"]').click(); await position.waitFor(); await fits('every field open');
     }
     checks.push('UW-9 a Viewer has only "Show on the map", the link to the server, "Copy link" and Close in both windows; no sideways scroll at 1440, 1280, 1024, 390 and 375 px in the window, with every field open and in the Move dialog; every button and link there is called by the words on it first');
-
-    // ── UW-10 units of one name on one shelf ──
-    await op.setViewportSize({ width: 1440, height: 1000 });
-    await putItems(d => { for (const n of [1, 2, 3]) d['Storage shelf'].push({ id: `twin-${n}`, name: 'Spare NIC', type: 'switch', u: 7, serial_number: `QA-TWIN-${n}` }); });
-    await op.goto(origin + '/?tab=lab'); await settled();
-    const search = op.getByLabel('Search the lab', { exact: true }), band = op.locator('section.dock');
-    const numbers = async scope => (await words(scope)).match(/QA-TWIN-\d/g) || [];
-    await search.fill('QA-TWIN-');
-    await op.waitForFunction(() => document.querySelectorAll('.dock .d-row').length === 3);
-    assert.deepEqual((await numbers(band)).sort(), ['QA-TWIN-1', 'QA-TWIN-2', 'QA-TWIN-3'], 'each line says which one it is');
-    await search.fill('QA-TWIN-3');
-    await op.waitForFunction(() => document.querySelectorAll('.dock .d-row').length === 1);
-    await op.keyboard.press('Enter');
-    await band.locator('[data-action="open-unit"]').waitFor();
-    assert.deepEqual([param(op, 'open'), param(op, 'unit')], ['floor:Storage shelf.7', 'twin-3']);
-    const all3 = await numbers(band);
-    assert.deepEqual([all3[0], all3.slice(1).sort()], ['QA-TWIN-3', ['QA-TWIN-1', 'QA-TWIN-2']], 'the one that was searched for stands first');
-    assert.match(await words(band), /2 more units here/i);
-    await band.getByRole('button', { name: 'More', exact: true }).click();
-    await op.getByRole('menu').getByRole('menuitem', { name: 'Delete', exact: true }).click();
-    await op.waitForFunction(() => document.querySelector('[data-dialog="delete"]')?.getAttribute('aria-busy') === 'false');
-    assert.deepEqual(await numbers(del), ['QA-TWIN-3'], 'Delete says which one it takes');
-    await leave(del);
-    await band.locator('[data-action="move-unit"]').click();
-    await titled(move, 'Move Spare NIC').waitFor();
-    assert.deepEqual(await numbers(move), ['QA-TWIN-3'], 'and so does Move');
-    await leave(move);
-    await titled(uw, 'Spare NIC').waitFor();
-    assert.deepEqual([param(op, 'open'), await numbers(uw)], ['unit:twin-3', ['QA-TWIN-3']], 'its window is the one of that unit');
-    await uw.locator('[data-action="show-on-map"]').click();
-    await uw.waitFor({ state: 'detached' });
-    await band.locator('[data-action="open-unit"]').waitFor();
-    assert.deepEqual([param(op, 'open'), param(op, 'unit'), (await numbers(band))[0]], ['floor:Storage shelf.7', 'twin-3', 'QA-TWIN-3']);
-    assert.equal(Object.values((await items()).data).flat().filter(i => /^twin-/.test(i.id)).length, 3, 'nothing was moved or deleted');
-    checks.push('UW-10 three "Spare NIC" on shelf 7: the search lists each with its S/N, Enter on QA-TWIN-3 opens the shelf with that one first ("2 more units here"), Delete and Move say S/N QA-TWIN-3, Open unit opens it, and "Show on the map" comes back to it');
-
-    // ── UW-11 the chosen one is deleted and brought back, moved elsewhere, deleted elsewhere ──
-    await band.getByRole('button', { name: 'More', exact: true }).click();
-    await op.getByRole('menu').getByRole('menuitem', { name: 'Delete', exact: true }).click();
-    await confirmDelete(op, 'Spare NIC');
-    await toast(op, 'Deleted Spare NIC').waitFor();
-    assert.equal(await saved('twin-3'), null);
-    await undo(op, 'Deleted Spare NIC').click();
-    await toast(op, 'Restored Spare NIC').waitFor();
-    await band.locator('[data-action="open-unit"]').waitFor();
-    assert.deepEqual([param(op, 'open'), param(op, 'unit'), (await numbers(band))[0]], ['floor:Storage shelf.7', 'twin-3', 'QA-TWIN-3'], 'the one that came back, not the first of that name');
-    await change('twin-3', { u: 9 });
-    const away = band.getByRole('status').filter({ hasText: /^The unit you chose/ });
-    await away.waitFor();
-    assert.match(await words(away), /^The unit you chose is on .+, shelf 9 now$/);
-    assert.deepEqual([(await numbers(band)).sort(), await band.locator('[data-action="open-unit"], [data-action="move-unit"]').count()], [['QA-TWIN-1', 'QA-TWIN-2'], 0], 'the others are listed; nothing acts on one of them unseen');
-    await band.getByRole('button', { name: 'More', exact: true }).click();
-    assert.equal(await op.getByRole('menu').getByRole('menuitem', { name: 'Delete', exact: true }).count(), 0);
-    await op.keyboard.press('Escape');
-    await away.getByRole('button').click();
-    await band.locator('[data-action="open-unit"]').waitFor();
-    assert.deepEqual([param(op, 'open'), param(op, 'unit'), await numbers(band)], ['floor:Storage shelf.9', 'twin-3', ['QA-TWIN-3']]);
-    await putItems(d => { d['Storage shelf'] = d['Storage shelf'].filter(i => i.id !== 'twin-3'); });
-    await away.filter({ hasText: 'The unit you chose is not on this shelf any more' }).waitFor();
-    checks.push('UW-11 QA-TWIN-3 deleted from the band and brought back with Undo: the band shows it, not QA-TWIN-1; moved to shelf 9 elsewhere: "The unit you chose is on ... shelf 9 now", the others by their S/N, no Open, Move or Delete, and the link goes there; deleted elsewhere: "not on this shelf any more"');
 
     assert.deepEqual(errors, [], 'No browser JavaScript errors');
   } catch (e) {

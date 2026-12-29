@@ -3,10 +3,9 @@
 // part of the address (map/mapState.js) and the table view (map/tableModel.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { bandCells, buildMap, devicesNeedLook, deviceTrouble, feedWords, FILTERS, findInMap, floorKey, foundRows, foundTitle, freeText, kw, needLookText, parseFloorKey, pduAlarm, pduFigures, portsText, racksText, searchWords, serversNeedLook, serverStatus, foundBy, wattsText, whyFound, unitAway, unitFirst, unitName, unitTip } from "../map/mapModel.js";
+import { bandCells, buildMap, devicesNeedLook, deviceTrouble, feedWords, FILTERS, findInMap, floorKey, foundRows, foundTitle, freeText, kw, needLookText, parseFloorKey, pduAlarm, pduFigures, portsText, racksText, searchWords, serversNeedLook, serverStatus, foundBy, wattsText, whyFound, unitTip } from "../map/mapModel.js";
 import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, targetOf } from "../map/selection.js";
-import { labSearch, parseLabState, sortOf, sortText } from "../map/mapState.js";
+import { labSearch, parseLabState } from "../map/mapState.js";
 import { columnsFor, csvTable, groupRows, placeLong, placeText, sortRows } from "../map/tableModel.js";
 import { mergeServerFeeds } from "../labDisplay.js";
 import { LISTS, unreadText } from "../window/unreadText.js";
@@ -50,7 +49,7 @@ function lab(change = {}) {
       [STORE]: [{ id: "s5", name: "Spare CX7", type: "nic", u: 5, part_number: "MCX755", barcode: "BC-77" }],
     },
     chillers: { units: [{ id: "c1", name: "Water pump", rack: "Rack-02", u: 2 }, { id: "c2", name: "Loose pump", rack: null }] },
-    owners: { opt11: "Dana Levi" }, assigned: {}, switches: { opt11: { switch: "SW-1", port: "7" } }, engineers: [], removed: { servers: [] }, hidden: new Set(["opt74"]),
+    owners: { opt11: "Dana Levi" }, switches: { opt11: { switch: "SW-1", port: "7" } }, engineers: [], removed: { servers: [] }, hidden: new Set(["opt74"]),
     monitoring: { targets: [monitor("opt11", "up", { rtt_ms: 0.4 }), monitor("opt12", "down", { pdu: [{ device_id: "p1", device_name: "PDU-Rack-01", port: "2", status: "off" }] }),
       monitor("opt21", "down", { pdu: [{ device_id: "p2", device_name: "PDU-Rack-02/10", port: "1", status: "error", detail: "Timed out" }] }), monitor("opt101", "unconfigured", { host: "" }), monitor("opt55", "paused")] },
     ...change,
@@ -170,29 +169,8 @@ test("a server with two feeds reads the same here and on the TV page", () => {
     d.pduStatuses = { p1: { reachable: true, outlets: [outlet(1, "OPT11", a, wa)] }, p2: { reachable: true, outlets: [outlet(1, "OPT11", b, wb)] } };
     const tv = mergeServerFeeds([{ pduId: "p1", pduName: "PDU-Rack-01", outlet: 1, state: a, watts: wa }, { pduId: "p2", pduName: "PDU-Rack-02/10", outlet: 1, state: b, watts: wb }]);
     const power = buildMap(d).byKey.get("opt11").power;
-    // One feed off and no reading of the other: the TV page says off, the map that nobody knows whether the server is.
-    if ([a, b].includes("off") && [a, b].includes("unknown")) assert.deepEqual([power.state, power.watts, power.off], ["unknown", tv.watts, 1], `${a} and ${b}`);
-    else assert.deepEqual([power.state, power.watts, power.where], [tv.state, tv.watts, `${tv.pduName} outlet ${tv.outlet}`], `${a} ${wa} and ${b} ${wb}`);
+    assert.deepEqual([power.state, power.watts, power.where], [tv.state, tv.watts, `${tv.pduName} outlet ${tv.outlet}`], `${a} ${wa} and ${b} ${wb}`);
   }
-});
-
-test("a server that answers is never called off because one of its two feeds is: the other gives no reading", () => {
-  const d = lab();
-  d.locations.servers = [row("OPT11", "Rack-01", 1, [port("p1", "PDU-Rack-01", 1, "OPT11"), port("p1", "PDU-Rack-01", 2, "OPT11")])];
-  d.pduStatuses.p1 = { reachable: true, outlets: [outlet(1, "OPT11", "off", 0), outlet(2, "OPT11", "unknown", null)] };
-  const m = buildMap(d), s = m.byKey.get("opt11");
-  assert.deepEqual([s.status.key, wattsText(s)], ["up", "1 of 2 feeds off"]);
-  assert.deepEqual(["noreading", "off"].map(key => findInMap(m, { show: key }).servers.map(x => x.key)), [["opt11"], ["opt11"]]);
-  d.pduStatuses.p1.outlets[1].state = "off";
-  assert.equal(buildMap(d).byKey.get("opt11").status.key, "off", "off only when every feed is");
-});
-
-test("when a server answered is said by the lab's clock, whatever the computer's is", () => {
-  const says = (monitor, now) => serverStatus({ power: null, monitor, timeZone: "Asia/Jerusalem", now: Date.parse(now) });
-  const up = { status: "up", checked_at: "2026-12-21T11:11:00Z", rtt_ms: 3 };
-  assert.deepEqual([says(up, "2026-12-21T12:00:00Z").detail, says(up, "2026-12-21T12:00:00Z").brief], ["Answered ping at 13:11 in 3 ms", "Answered at 13:11"]);
-  assert.equal(says({ status: "stale", checked_at: "2026-12-21T11:11:00Z" }, "2026-12-22T12:00:00Z").detail, "Last ping check at 21 Dec 13:11; the next one is overdue");
-  assert.equal(says({ status: "up" }, "2026-12-21T12:00:00Z").detail, "Answered ping", "no time, no word about it");
 });
 
 test("a removed server is nowhere: not on its floor, not as an outlet's name, not in a search", () => {
@@ -202,7 +180,7 @@ test("a removed server is nowhere: not on its floor, not as an outlet's name, no
   d.pduStatuses.p1.outlets.push(outlet(7, "OPT74", "on", 30));
   const o = buildMap(d).pduById.get("p1").outlets.find(x => x.n === 7);
   assert.deepEqual([o.label, o.serverKey, o.kind], ["", null, "anon"], "its outlet draws power without a name");
-  assert.deepEqual(findInMap(map, { q: "opt74" }), { servers: [], floors: [], others: [], units: new Map() });
+  assert.deepEqual(findInMap(map, { q: "opt74" }), { servers: [], floors: [], others: [] });
 });
 
 test("the addresses are for Operators: a Viewer's map neither holds nor finds one", () => {
@@ -319,48 +297,7 @@ test("the search finds everything a person may type, every word of it, and units
   assert.deepEqual(alone("bc-77"), [[`${STORE}.5`, "Spare CX7"]], "a scanned barcode");
   assert.deepEqual(alone("MT9999"), [["Rack-01.4", "CX8 on a free floor"]]);
   assert.deepEqual(alone("pump"), [["Rack-02.2", "Water pump"]]);
-  assert.deepEqual(findInMap(map, { q: "nothing like it" }), { servers: [], floors: [], others: [], units: new Map() });
-});
-
-test("of several units in one place the search names the one it found: a row each, and the selection shows that one first", () => {
-  const d = lab(), spare = n => ({ id: `s${n}`, name: "Switch", type: "switch", u: 6, serial_number: `MT2700A00${n}` });
-  d.rackItems[STORE] = [...d.rackItems[STORE], spare(1), spare(2), spare(3)];
-  d.rackItems["Rack-01"] = [...d.rackItems["Rack-01"], { id: "u9", name: "Switch", type: "switch", u: 1, serial_number: "MT2700B001" }];
-  const m = buildMap(d, { operate: true }), rows = q => foundRows(findInMap(m, { q })), shelf = floorAt(m, `${STORE}.6`);
-  assert.deepEqual(rows("MT2700A003").map(r => r.target), [{ kind: "floor", id: `${STORE}.6`, unit: "s3" }]);
-  assert.deepEqual(rows("MT2700A").map(r => r.entry.sn), ["MT2700A001", "MT2700A002", "MT2700A003"], "each unit has a row of its own");
-  assert.equal(new Set(rows("MT2700A").map(r => r.id)).size, 3);
-  assert.equal(foundTitle(rows("MT2700A"), "MT2700A"), "3 units for “MT2700A”");
-  assert.deepEqual(rows("spare cx7").map(r => [r.id, r.target]), [[`floor:${STORE}.5`, { kind: "floor", id: `${STORE}.5` }]], "one unit alone needs no name of its own");
-  const thing = selectedThing(m, rows("MT2700A003")[0].target);
-  assert.deepEqual([thing.kind, thing.floor, thing.unit], ["shelf", shelf, "s3"]);
-  assert.deepEqual(unitFirst(shelf.slot, thing.unit).map(u => u.id), ["s3", "s1", "s2"]);
-  assert.deepEqual(unitFirst(shelf.slot, undefined).map(u => u.id), ["s1", "s2", "s3"]);
-  // On a server's floor the server is what is found, and its band shows the unit that was meant.
-  assert.deepEqual(rows("MT2700B001").map(r => r.target), [{ kind: "server", id: "opt11", unit: "u9" }]);
-  assert.equal(selectedThing(m, { kind: "server", id: "opt11", unit: "u9" }).unit, "u9");
-  for (const q of ["opt11", "MT2430", "dana", "rack-01 floor 1"]) assert.equal(rows(q)[0].target.unit, undefined, q);
-  assert.deepEqual(shelf.slot.map(u => unitName(u, shelf.slot)), ["Switch, S/N MT2700A001", "Switch, S/N MT2700A002", "Switch, S/N MT2700A003"]);
-  const own = floorAt(m, "Rack-01.1").slot;
-  assert.deepEqual(own.map(u => unitName(u, own)), ["BF3", "Cable", "Switch"], "a name that stands alone stays short");
-});
-
-test("a chosen unit that left its floor is said, with its new place; no other unit of that name takes its place", () => {
-  const spare = (n, u) => ({ id: `s${n}`, name: "Switch", type: "switch", u, serial_number: `MT2700A00${n}` });
-  const now = list => { const d = lab(); d.rackItems[STORE] = [...d.rackItems[STORE], ...list]; const m = buildMap(d, { operate: true }); return { m, slot: floorAt(m, `${STORE}.6`).slot }; };
-  const here = now([spare(1, 6), spare(2, 6)]), moved = now([spare(1, 6), spare(2, 7)]), gone = now([spare(1, 6)]);
-  assert.equal(unitAway(here.m, here.slot, "s2"), null);
-  assert.equal(unitAway(here.m, here.slot, undefined), null, "none was chosen");
-  assert.equal(unitAway(moved.m, moved.slot, "s2").floor.key, `${STORE}.7`);
-  assert.deepEqual(unitAway(gone.m, gone.slot, "s2"), {}, "deleted, or on no floor");
-  assert.deepEqual(unitAway(here.m, here.slot, "cooling:s2"), {}, "a cooling unit is not the unit with that id");
-  const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  for (const file of ["DockPlace", "DockServer"]) assert.match(read(`../map/${file}.jsx`), /const \[first, \.\.\.rest\] = away \? \[undefined, \.\.\.(all|entries)\] : \1/, `${file}: Open, Move and Delete never mean another one`);
-  // The table: a line shows the unit that was found, and a click on it keeps it.
-  assert.match(read("../map/LabPage.jsx"), /units=\{found\?\.units\} onSelect=\{next => choose\(results\.find\(r => r\.server\?\.key === next\.id\)\?\.target \|\| next\)\}/);
-  assert.match(read("../map/TableView.jsx"), /unit=\{units\?\.get\(s\.key\) \|\| s\.units\[0\]\}/);
-  // The address is the truth: another unit of the same floor is another selection.
-  assert.match(read("../window/LabWindowProvider.jsx"), /prev\.unit === next\.unit && prev\.outlet === next\.outlet\) return;/);
+  assert.deepEqual(findInMap(map, { q: "nothing like it" }), { servers: [], floors: [], others: [] });
 });
 
 test("a server is found by the name on its outlet or port, and a device never by an id that nobody sees", () => {
@@ -410,9 +347,9 @@ test("what needs a look: servers with a problem of their own, and each PDU or KV
 
 test("what was not read is not an answer: no \"0 no reply\", no \"Every server is fine\", no \"No owner\", no \"0 free\"", () => {
   const n = (m, key) => m.filters.find(f => f.key === key).n;
-  assert.deepEqual(map.known, { devices: true, monitoring: true, owners: true, assigned: true, units: true, power: true, use: null });
+  assert.deepEqual(map.known, { devices: true, monitoring: true, owners: true, units: true, power: true, use: null });
   const early = buildMap({ ...lab(), monitoring: null, owners: null });
-  assert.deepEqual(early.known, { devices: true, monitoring: false, owners: false, assigned: true, units: true, power: true, use: null });
+  assert.deepEqual(early.known, { devices: true, monitoring: false, owners: false, units: true, power: true, use: null });
   const unread = buildMap({ ...lab(), pduStatuses: {} });
   assert.deepEqual([n(unread, "noreading"), n(unread, "off")], [null, null], "no PDU has answered yet");
   assert.deepEqual(["down", "error", "noaddr", "unmonitored", "noowner"].map(key => n(early, key)), [null, null, null, null, null]);
@@ -521,8 +458,8 @@ test("a free floor keeps its form while somebody else puts a server on it", () =
   assert.equal(selectedThing(map, at, "Rack-01.3").kind, "server", "only the floor that is held");
 });
 
-test("the floors a new server can get: of racks with a PDU of their own, then of those that share one, the asked rack first", () => {
-  assert.deepEqual(freeFloors(map).map(f => f.key), ["Rack-01.3", "Rack-01.4", "Rack-02.2", "Rack-02.3", "Rack-02.4", "Rack-10.1", "Rack-10.2", "Rack-10.3"], "Rack-10 only shares the PDU of Rack-02, so it comes last");
+test("the floors a new server can get: of racks with a PDU of their own, the asked rack first", () => {
+  assert.deepEqual(freeFloors(map).map(f => f.key), ["Rack-01.3", "Rack-01.4", "Rack-02.2", "Rack-02.3", "Rack-02.4"], "Rack-10 only shares the PDU of Rack-02: a server there is added on Rack-02 and moved");
   assert.deepEqual(freeFloors(map, "Rack-02").map(f => f.rack).slice(0, 3), ["Rack-02", "Rack-02", "Rack-02"]);
 });
 
@@ -543,23 +480,12 @@ test("the arrows walk the floors, stop at the edges and pass into the storage be
 // ── how the page is looked at ──
 
 test("the page's address: the view, what is under the servers, a filter and the text; every other parameter stays", () => {
-  const own = { key: "", dir: 1 };
-  assert.deepEqual(parseLabState("?tab=lab&view=table&under=connections&show=down&q=opt"), { view: "table", under: "connections", show: "down", sort: own, q: "opt" });
-  assert.deepEqual(parseLabState("?tab=lab&view=x&under=x&show=bogus&sort=bogus"), { view: "map", under: "units", show: "", sort: own, q: "" });
+  assert.deepEqual(parseLabState("?tab=lab&view=table&under=connections&show=down&q=opt"), { view: "table", under: "connections", show: "down", q: "opt" });
+  assert.deepEqual(parseLabState("?tab=lab&view=x&under=x&show=bogus"), { view: "map", under: "units", show: "", q: "" });
   assert.equal(parseLabState(`?q=${"x".repeat(900)}`).q.length, 200);
   assert.equal(labSearch("?tab=lab&srv=opt11&view=table&show=off", { view: "map", under: "units", show: "", q: "" }), "?tab=lab&srv=opt11", "the ordinary look needs no parameter");
   assert.equal(labSearch("?tab=lab&open=floor:Rack-05.4", { view: "table", under: "connections", show: "noaddr", q: " bf3 " }), "?tab=lab&open=floor:Rack-05.4&view=table&under=connections&show=noaddr&q=bf3");
   for (const f of FILTERS) assert.equal(parseLabState(labSearch("?tab=lab", { view: "map", under: "units", show: f.key, q: "" })).show, f.key);
-});
-
-test("the order of the table is in the address, from either end, and only when it is not the lab's own", () => {
-  const look = { view: "table", under: "units", show: "", q: "" };
-  assert.deepEqual([parseLabState("?sort=-power").sort, parseLabState("?sort=owner").sort], [{ key: "power", dir: -1 }, { key: "owner", dir: 1 }]);
-  assert.equal(labSearch("?tab=lab&srv=opt11&sort=owner", { ...look, sort: { key: "power", dir: -1 } }), "?tab=lab&srv=opt11&view=table&sort=-power");
-  assert.equal(labSearch("?tab=lab&view=table&sort=-power", { ...look, sort: { key: "", dir: 1 } }), "?tab=lab&view=table");
-  assert.equal(parseLabState("?sort=usedby").sort.key, "", "a column that is only in the file has no order");
-  for (const bad of [null, "", "-", "--"]) assert.equal(sortText(parseLabState(bad == null ? "" : `?sort=${bad}`).sort), "");
-  for (const said of ["name", "-name"]) assert.equal(sortText(sortOf(said)), said);
 });
 
 // ── the table ──

@@ -10,7 +10,7 @@ import { Btn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DialogFrame from "./DialogFrame.jsx";
 import { pinWords, renameRows } from "./moveText.js";
-import { NowAfter, ReadAgain, useLastPlan } from "./placeParts.jsx";
+import { NowAfter, useLastPlan } from "./placeParts.jsx";
 import { checkRename, existingServer, renameFrom, renameResult } from "./serverIdentity.js";
 import { windowKey } from "./serverKey.js";
 
@@ -19,7 +19,7 @@ function RenameDialog({ record, act, close }) {
   const from = renameFrom(record);
   const [name, setName] = useState(from);
   const [answer, setAnswer] = useState({ name: "", plan: null });   // the preview, and the name it is of
-  const [refusal, setRefusal] = useState({ text: "", exists: null });   // why it was refused; exists: { key, name } of the server that has the name; unread: what it changes could not be read
+  const [refusal, setRefusal] = useState({ text: "", exists: null });   // why it was refused; exists: { key, name } of the server that has the name
   const [again, setAgain] = useState(0);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -39,7 +39,7 @@ function RenameDialog({ record, act, close }) {
           if (!alive) return;
           const exists = existingServer(err, checked.name);
           setAnswer({ name: "", plan: null });
-          setRefusal({ exists, unread: !exists, text: exists ? `${exists.name} already exists. Swap the two servers instead, or choose another name.` : errorMessage(err) });
+          setRefusal({ exists, text: exists ? `${exists.name} already exists. Swap the two servers instead, or choose another name.` : errorMessage(err) });
         });
     }, 300);
     return () => { alive = false; clearTimeout(timer); };
@@ -78,7 +78,7 @@ function RenameDialog({ record, act, close }) {
   const pins = pinWords(pinned.map(e => lab.servers.find(s => s.key === e.key)?.name || e.id));
   return <DialogFrame data-dialog="rename" title={<>Rename <bdi>{from}</bdi></>} busyRef={busyRef} initialRef={inputRef} onClose={close} onSubmit={apply}
     sub="Its outlets, its console port, its place, its ping monitor and its owner follow the new name."
-    error={refusal.unread ? <ReadAgain onAgain={() => { inputRef.current?.focus(); setRefusal({ text: "", exists: null }); setAgain(n => n + 1); }}>{refusal.text}</ReadAgain> : refusal.text ? <>{refusal.text}{refusal.exists && <p><Btn size="sm" icon="swap" data-action="swap-with" onClick={() => act.openMove({ mode: "swap", swapWith: refusal.exists.key })}>Swap with {refusal.exists.name}</Btn></p>}</> : null}
+    error={refusal.text ? <>{refusal.text}{refusal.exists && <p><Btn size="sm" icon="swap" data-action="swap-with" onClick={() => act.openMove({ mode: "swap", swapWith: refusal.exists.key })}>Swap with {refusal.exists.name}</Btn></p>}</> : null}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn type="submit" kind="go" data-action="apply-rename" disabled={busy || !plan}>{busy ? "Renaming" : "Rename"}</Btn></>}>
     <div className="k-field"><label htmlFor={nameId}>New name</label>
       <input id={nameId} ref={inputRef} className="k-in" dir="auto" value={name} maxLength={200} autoComplete="off" spellCheck={false} disabled={busy}

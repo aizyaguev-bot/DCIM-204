@@ -1,7 +1,7 @@
 // The in-app question before any power switch (never window.confirm), opened by server/useServerPower.js: which server,
 // which outlets of which PDU, what each is now and what happens to it. Cancel has the focus. A server with several feeds
 // can be switched whole or by one feed; feeds that disagree (action null) get both buttons. When the server loses its
-// power, it says whom that cuts off: somebody on its console, its owner, who it was given to, who is connected over SSH. The PDUs are read again right before the switch: an
+// power, it says whom that cuts off: somebody on its console, its owner, who is connected over SSH. The PDUs are read again right before the switch: an
 // outlet that was renamed or switched elsewhere in the last moment switches nothing. When an outlet fails, the dialog
 // stays and says what happened to each. Words: powerText.js; which outlets and why not: serverPower.js.
 import { useRef, useState } from "react";
@@ -31,9 +31,9 @@ const Feed = ({ feed, server, what, ...rest }) => <li className="power-feed" {..
 
 // onConfirm({ action, scope, feedId, plan }) resolves to one result per feed ({ ok, error?, notAttempted? }) or throws
 // when the outlet mapping changed meanwhile. onClose(done, results, action, scope): done is true after an all-ok switch.
-// inUse, owners: somebody has its console open; whose server it is. lab: useLabWindow()'s value, for who else has it (SshNotice).
+// inUse, owners: somebody has its console open; whose server it is. use: who uses the servers over SSH (the lab data).
 export default function PowerConfirmDialog({ serverName, group, action, scope: initialScope = "server", feedId = null,
-  allowScopeChoice = false, inUse = false, owners = [], lab = null, onConfirm, onClose }) {
+  allowScopeChoice = false, inUse = false, owners = [], use = null, onConfirm, onClose }) {
   const [scope, setScope] = useState(action === "cycle" ? "feed" : initialScope);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);   // { results: [], error: "" }
@@ -117,6 +117,6 @@ export default function PowerConfirmDialog({ serverName, group, action, scope: i
     })}
     {loses && <p className="power-consequence" dir="auto">{CONSEQUENCE[loses](server)}</p>}
     {notice && <p className="power-note" dir="auto" data-power-notice="">{notice}</p>}
-    {loses && <SshNotice lab={lab} name={serverName}/>}
+    {loses && <SshNotice use={use} name={serverName}/>}
   </DialogFrame>;
 }

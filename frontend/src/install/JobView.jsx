@@ -75,8 +75,8 @@ function Events({ events }) {
   </section>;
 }
 
-export default function JobView({ job, error, now, busy, actionError, notice, consoleTarget, installSent, kvmNames, canAdmin, onChoose, onInstall, onRefreshShot, onOpenConsole, onComplete, onAcknowledge, onTakeover, onStart, onAgain, onLab, onReload }) {
-  if (!job) return error ? <p role="alert" dir="auto" className="k-note" data-tone="bad">{error} {onReload && <Btn size="sm" onClick={onReload}>Try again</Btn>}</p> : <p role="status">Reading the job</p>;
+export default function JobView({ job, error, now, busy, actionError, notice, consoleTarget, installSent, kvmNames, canAdmin, onChoose, onInstall, onRefreshShot, onOpenConsole, onComplete, onAcknowledge, onTakeover, onStart, onAgain, onLab }) {
+  if (!job) return error ? <p role="alert" dir="auto" className="k-note" data-tone="bad">{error}</p> : <p role="status">Reading the job</p>;
   const can = canFlags(job), kind = choiceKind(job.state), simulated = isSimulated(job), ended = isTerminal(job.state);
   const countdown = ended ? null : formatCountdown(job.deadline_at, now), expired = isExpired(job.deadline_at, now);
   const target = simulated ? null : consoleTarget || (job.state === "manual_takeover" ? takeoverConsole(job).open || null : null);

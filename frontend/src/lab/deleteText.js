@@ -66,12 +66,12 @@ export function deleteTitle(all, chosen, name) {
 }
 
 // Under the question: until when it can come back, and what a restored server does not get back (lab_trash.py gives it its
-// name on the ports and its monitor again, not its place, switch port, owner and assignment; a rack brings its places along).
+// name on the ports and its monitor again, not its place, switch port and owner; a rack brings its places along).
 export function restoreWords(targets, plan) {
   const list = targets || [], many = list.length > 1, back = `You can restore ${many ? "them" : "it"} for 90 days in Equipment, Deleted.`;
-  if (list.length && list.every(t => t.kind === "server")) return `${back} ${many ? "Their places, switch ports, owners and assignments" : "Its place, switch port, owner and assignment"} do not come back.`;
+  if (list.length && list.every(t => t.kind === "server")) return `${back} ${many ? "Their places, switch ports and owners" : "Its place, switch port and owner"} do not come back.`;
   const servers = list.some(t => t.kind === "server") || (plan?.consequences?.servers_deleted || []).length > 0;
-  return servers ? `${back} A server comes back without its switch port, owner and assignment.` : back;
+  return servers ? `${back} A server comes back without its switch port and owner.` : back;
 }
 
 // After a delete that was refused because the lab changed since its preview (deletePlan.js applyOrRepreview has read a new

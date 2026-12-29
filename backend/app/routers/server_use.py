@@ -129,7 +129,7 @@ async def check_one(key: str, request: Request, db: AsyncSession = Depends(get_d
     known, servers = await server_use.lab_servers(db)
     server, networks = ssh.server_in(servers, key), await ssh.lab_networks(db)
     row = await db.get(ServerUse, key)
-    refused, again_at = row is not None and row.retry_at > 0, None
+    refused = row is not None and row.retry_at > 0
     if row is None or not 0 <= time.time() - (row.checked_at or 0) < (REFUSED_SECONDS if refused else FRESH_SECONDS):
         one_more_check(current["user"]["id"])
         await db.rollback()         # the sign-in below must not hold the read transaction
@@ -138,9 +138,7 @@ async def check_one(key: str, request: Request, db: AsyncSession = Depends(get_d
         with suppress(asyncio.TimeoutError):
             await asyncio.wait_for(server_use.name_addresses(), 10)
         row = await db.get(ServerUse, key, populate_existing=True)
-    elif refused:                   # not asked: whoever has just put it right must not read that it was refused again
-        again_at = iso(row.checked_at + REFUSED_SECONDS)
-    return {"server": {"name": server["name"], **server_use.public(row, await server_use.address_book(db), operates(current))}, "again_at": again_at}
+    return {"server": {"name": server["name"], **server_use.public(row, await server_use.address_book(db), operates(current))}}
 
 
 async def address_rows(db, only=None):

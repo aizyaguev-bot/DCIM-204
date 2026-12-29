@@ -4,8 +4,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { floorName, rackLabel } from "../components/racks/floors.js";
 import { Btn, cx, Icon, Mark, Name, Toggle } from "../ui/kit.jsx";
-import { unnamedText } from "../pages/powerModel.js";
-import { devicesNeedLook, FILTERS, foundRows, foundTitle, many, needLookText, serversNeedLook, shortPdu, whyFound } from "./mapModel.js";
+import { devicesNeedLook, FILTERS, foundRows, foundTitle, kw, many, needLookText, serversNeedLook, shortPdu, whyFound } from "./mapModel.js";
 
 const ICONS = { rack: "racks", pdu: "bolt", outlet: "bolt", kvm: "console", port: "console", unit: "box", cooling: "snow" };
 const SPLIT = 6;                                    // more rows than this stand in two columns
@@ -30,16 +29,14 @@ export default function DockList({ map, lab, found, results, moving, filling, q,
 
   const row = (r, i) => {
     const s = r.server, port = s?.ports[0], here = r.floor?.server, why = s ? whyFound(s, text, show) : null;
-    const at0 = s || (r.floor && { rack: r.floor.rack, floor: r.floor.n }), place = at0 ? (at0.floor ? floorName(at0.rack, at0.floor) : rackLabel(at0.rack) || "Not on a rack") : r.other.place;
-    // One storage: "Shelf 4" says it, and stays whole in two columns.
-    const brief = half && at0?.floor && map.storages.length === 1 && at0.rack === map.storages[0].name ? `Shelf ${at0.floor}` : place;
+    const place = s ? (s.floor ? floorName(s.rack, s.floor) : rackLabel(s.rack) || "Not on a rack") : r.floor ? floorName(r.floor.rack, r.floor.n) : r.other.place;
     return <li key={r.id} data-kind={r.kind} className={cx("d-row", text && i === at && "is-at")} onClick={e => { if (!e.target.closest("[data-own]")) onSelect(r.target); }}>
       {s ? <Mark kind={s.status.mark} size={13}/> : <Icon name={iconOf(r)} size={14}/>}
       <button type="button" className="d-nm k-cut" dir="auto" title={nameOf(r)}>{nameOf(r)}</button>
       {s ? <span className={cx("d-why k-cut", { bad: "k-bad", warn: "k-warn" }[why.tone])} title={why.text}>{why.text}</span>
         : <Name className="d-why">{r.floor ? [here ? `With ${here.name}` : "Without a server", r.entry.sn ? `S/N ${r.entry.sn}` : r.entry.pn && `P/N ${r.entry.pn}`].filter(Boolean).join(", ") : [r.other.note, r.other.detail].filter(Boolean).join(", ")}</Name>}
       <span className="d-own k-cut" dir="auto">{s || here ? (s || here).owner || ((s || here).noOwner && <span className="k-dim">No owner</span>) : r.entry?.owner}</span>
-      <span className="d-pl k-cut" title={place}>{brief}</span>
+      <span className="d-pl k-cut">{place}</span>
       {can.operate && port ? <Btn size="xs" icon="console" data-own="" aria-label={`Console of ${s.name}`} title={`${port.kvmName}, port ${port.n}${port.inUse ? ", in use now" : ""}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}><span>Console</span></Btn> : <span/>}
     </li>;
   };
@@ -52,7 +49,7 @@ export default function DockList({ map, lab, found, results, moving, filling, q,
         {rows.map(row)}
         {!found && !total && (none || map.known.monitoring) && <li className="d-all">{none ? "Add the first one on a free floor." : "Every server that is monitored answers, and every PDU and KVM can be reached."}</li>}
       </ul></section>
-    {!found && map.loads.length > 0 && <section className="d-c d-list d-three d-loads-c"><h3><span className="k-cut" title={unnamedText(map.loads)}>{unnamedText(map.loads)}</span></h3>
+    {!found && map.loads.length > 0 && <section className="d-c d-list d-three d-loads-c"><h3>{many(map.loads.length, "outlet")} {map.loads.length === 1 ? "draws" : "draw"} {kw(map.totals.loadsWatts)} without a name</h3>
       <div className="d-loads">{map.loads.slice(0, 18).map(l => <button key={`${l.pduId}:${l.n}`} type="button" className="d-load" title={`${l.pduName}, outlet ${l.n}`} onClick={() => onSelect({ kind: "dev", id: l.pduId, port: l.n })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{l.watts == null ? "–" : `${Math.round(l.watts)} W`}</b></button>)}</div></section>}
   </>;
 }

@@ -10,7 +10,6 @@ import { floorOf } from "../map/selection.js";
 import { Btn, IconBtn } from "../ui/kit.jsx";
 import WindowShell from "../window/WindowShell.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
-import { AssignBtn, Given } from "./AssignAction.jsx";
 import HeaderTools, { portName } from "./HeaderTools.jsx";
 import PlaceActions from "./PlaceActions.jsx";
 import PowerAction from "./PowerAction.jsx";
@@ -106,7 +105,7 @@ export default function ServerWindow({ target, onClose }) {
   const more = [
     can.operate && { id: "rename", label: "Rename", icon: "edit", onSelect: () => act.openDialog("rename", { key }) },
     can.operate && { id: "swap-with", label: "Swap with a server", icon: "swap", onSelect: () => act.openMove({ mode: "swap" }) },
-    ...items.filter(i => !SETTINGS.includes(i.id) && i.id !== "assign"),
+    ...items.filter(i => !SETTINGS.includes(i.id)),
     ...(can.operate ? items.filter(i => SETTINGS.includes(i.id)).map((i, at) => ({ ...i, separator: !at })) : []),
     ...(can.operate ? record.kvm.map(p => ({ id: `console-tab:${p.device_id}:${p.port}`, label: "Console in a new tab", icon: "external", note: record.kvm.length > 1 ? portName(p) : undefined,
       onSelect: () => act.app.openConsole(p.device_id, Number(p.port), { newTab: true }) })) : []),
@@ -116,9 +115,9 @@ export default function ServerWindow({ target, onClose }) {
   const last = lab.lastChange(key);
   return <WindowShell kind="server" name={record.name} onClose={onClose} can={can} busyRef={busyRef}
     mark={status.mark} state={{ word: status.key === "off" ? offWords(server?.feeds, status.detail) : status.detail, tone: { ok: "ok", bad: "bad", warn: "warn" }[status.tone] || "off" }}
-    badges={[server?.assigned && <Given key="assigned" server={server} act={act} can={can}/>, inUse && { text: "Console in use", tone: "warn", title: "Its console port is in use: someone may be working on it" }, maintenance && { text: "Maintenance", tone: "warn", title: "One of its PDUs is in maintenance" }]}
+    badges={[inUse && { text: "Console in use", tone: "warn", title: "Its console port is in use: someone may be working on it" }, maintenance && { text: "Maintenance", tone: "warn", title: "One of its PDUs is in maintenance" }]}
     readOnlyText={removedActive ? "It cannot be changed until it is restored." : undefined}
-    bar={<><HeaderTools {...ctx}/><PowerAction.Bar {...ctx}/><PlaceActions.Bar {...ctx}/>{server && <AssignBtn server={server} act={act}/>}</>}
+    bar={<><HeaderTools {...ctx}/><PowerAction.Bar {...ctx}/><PlaceActions.Bar {...ctx}/></>}
     more={more} deleteTarget={{ kind: "server", id: key }} deleteRole="admin"
     maybeGone={!record.pdu.length && !record.kvm.length}
     banner={<RemoveAction.Banner {...ctx}/>}>

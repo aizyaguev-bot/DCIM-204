@@ -107,7 +107,7 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
       <div className="pl-col" data-ask="place">
         {loading ? <p className={errors?.locations ? "k-warn" : "k-dim"} role="status">{errors?.locations ? <>The free places could not be read. <button type="button" className="k-lk" onClick={() => reload()}>Try again</button></> : "Reading the free places"}</p>
           : <>{!read && <p className="k-dim" role="status" data-add-reading="">Not every PDU was read yet, so more places may follow.</p>}
-            {blocked && read && <p className="k-warn" role="status" data-add-blocked="asked">{blocked}{places.length > 0 && " Choose a free place on another rack."}</p>}
+            {blocked && read && <p className="k-warn" role="status" data-add-blocked="asked">{blocked}{places.length > 0 && !/ then move it here\.$/.test(blocked) && " Choose a free place on another rack."}</p>}
             {places.length ? <PlaceChoice label="Free place" className="is-long" value={at?.id || ""} disabled={busy} onPick={choose} rows={places.map(p => ({ value: p.id, says: p.words }))}/>
               : read && <p className="k-warn" role="status">There is no free place for a server now.</p>}</>}
         {!loading && places.length > 0 && !at && (touched || gone) && <p className="k-bad" role="alert">{gone ? "That place is not free any more. Choose another one." : "Choose where it stands."}</p>}

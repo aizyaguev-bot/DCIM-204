@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildMap, shortPdu, wattsText } from "../map/mapModel.js";
 import { ampsText, climate, connectList, consumers, countOutlets, FILTERS, findOutlets, floorsFor, focusSearch, loadsText, loadTone, logEntry, nameField, nameWidth, nearlyFull, outletReading, outletSays, outletWord,
-  ownName, parsePower, pduState, pickOf, powerSearch, ranges, restText, spareWatts, stepOutlet, totalText, unnamedText, whole } from "../pages/powerModel.js";
+  ownName, parsePower, pduState, pickOf, powerSearch, ranges, spareWatts, stepOutlet, totalText, whole } from "../pages/powerModel.js";
 
 const outlets = (n, given = {}) => Array.from({ length: n }, (_, i) => ({ number: i + 1, label: `Outlet ${i + 1}`, state: "on", watts: 0, current: 0, voltage: 230, ...given[i + 1] }));
 const pdu = (id, name, rack, rest = {}) => ({ id, kind: "pdu", name, rack, notes: "", ip: `10.0.0.${id.slice(-1)}`, model: "PX", port_count: 0, labels: {}, enabled: true, ...rest });
@@ -66,22 +66,6 @@ test("what no PDU has said yet is not known, and never counted as 0 or called co
   const named = { loads: [], totals: { loadsWatts: null }, pdus: [{ outlets: [{ state: "on", kind: "named" }, { state: "unknown", kind: "unknown" }] }] };
   assert.equal(loadsText(named), "No outlet with a reading draws power without a name");
   assert.equal(loadsText({ ...named, pdus: [{ outlets: [{ state: "on", kind: "named" }] }] }), "Every outlet that draws power has a name");
-});
-
-test("an outlet whose power is not known is not counted as drawing power, and its watts are never added as 0", () => {
-  const plain = value => value.replace(/\u00a0/g, " "), loads = (...watts) => watts.map((w, i) => ({ pduId: "p1", pduName: "PDU-Rack-01", n: i + 1, watts: w }));
-  assert.equal(plain(unnamedText(loads(1200, 350))), "2 outlets draw 1.55 kW without a name");
-  assert.equal(plain(unnamedText(loads(350))), "1 outlet draws 350 W without a name");
-  assert.equal(plain(unnamedText(loads(1200, 350, null, null))), "2 outlets draw 1.55 kW without a name, 2 more without a power reading");
-  assert.equal(unnamedText(loads(null, null, null)), "3 outlets are on without a name, their power is not known");
-  assert.equal(unnamedText(loads(null)), "1 outlet is on without a name, its power is not known");
-  assert.deepEqual([loads(30, 7), loads(37, null), loads(null, null)].map(l => plain(restText(l))), ["37 W", "at least 37 W", ""], "what the ones that are not listed draw");
-  // PDU-Rack-01 without a value for any outlet: the lab has an outlet with 485 W without a name, and the ones that are on.
-  const dark = lab(), quiet = buildMap({ ...dark, pduStatuses: { ...dark.pduStatuses, p1: reading(dark.pduStatuses.p1.outlets.map(o => ({ ...o, watts: null }))) } }, { operate: true });
-  assert.match(plain(loadsText(quiet)), /^1 outlet draws 485 W without a name, \d+ more without a power reading$/);
-  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
-  for (const file of ["../map/RackMap.jsx", "../map/DockList.jsx"]) assert.match(read(file), /unnamedText\(map\.loads\)/, `${file} says the same sentence`);
-  assert.match(read("../pages/PowerBand.jsx"), /<b>\{restText\(loads\.slice\(shown\.length\)\)\}<\/b>/);
 });
 
 test("an outlet says on, off or no reading, and never 0 for a value that is missing", () => {

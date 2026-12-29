@@ -493,29 +493,14 @@ def lasting(reading, ignored):
     return [(c, item) for c in reading["connections"] if is_tool(c, ignored) for item in c["running"] if item["age"] >= 120]
 
 
-def sessions_of(reading, ignored=()):
-    return [c for c in reading["connections"] if not is_tool(c, ignored)] + reading["console"]
-
-
 def state_of(reading, ignored=()):
     """in_use, running, idle or free. ignored: addresses whose connections are a tool's."""
-    sessions = sessions_of(reading, ignored)
+    sessions = [c for c in reading["connections"] if not is_tool(c, ignored)] + reading["console"]
     if any(map(active, sessions)):
         return "in_use"
     if reading["jobs"] or busy(reading) or lasting(reading, ignored):
         return "running"
     return "idle" if sessions else "free"
-
-
-def began(state, reading, at, ignored=()):
-    """Since when somebody uses it or a job runs, as the server itself tells: the oldest session somebody works in, the oldest
-    program. None where it tells no time (the check is not root, only the processor is busy), and for an idle or free one:
-    then only the check that saw it first is known (ServerUse.since)."""
-    if state == "in_use":
-        ages = [c["age"] for c in sessions_of(reading, ignored) if active(c) and c["age"] is not None]
-    else:
-        ages = [item["age"] for item in [*reading["jobs"], *(item for _, item in lasting(reading, ignored))]] if state == "running" else []
-    return at - max(ages) if ages else None
 
 
 def iso(value):
@@ -602,10 +587,8 @@ def shown(row, book, operator, oldest, newest):
     late = read and not oldest <= (row.checked_at or 0) <= newest
     reading = loads(row.reading_json) if read and not late else None
     last = loads(row.last_used_json) if row is not None else None
-    told = began(row.state, reading, row.checked_at, ignored) if reading else None
     entry = {"state": row.state if reading else "unknown", "reason": "" if reading else "late" if late else row and row.reason or "waiting",
-             "checked_at": iso(row.checked_at) if row is not None else None, "since": iso(told or row.since) if row is not None and not late else None,
-             "since_seen": reading is not None and told is None,        # not since then: a check saw it then for the first time
+             "checked_at": iso(row.checked_at) if row is not None else None, "since": iso(row.since) if row is not None and not late else None,
              "people": people_of(reading, row.checked_at, book, ignored) if reading else [], "jobs_total": 0, "last_used": None}
     jobs = jobs_of(reading, row.checked_at, book, ignored) if reading else []
     entry["jobs_total"] = sum(job["count"] for job in jobs)

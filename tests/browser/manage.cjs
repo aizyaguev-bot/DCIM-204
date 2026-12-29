@@ -198,27 +198,10 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     assert.match(await text(bulk), /^3 selected/, 'Shift takes the rows between two ticks');
     await search(page).fill('optn85');
     await page.waitForFunction(() => document.querySelectorAll('tr[data-uid]').length === 1);
-    assert.match(await text(bulk), /^3 selected, 3 not shown/, 'what a search hides stays chosen, and the bar says so');
+    assert.match(await text(bulk), /^3 selected, 3 not in this list/, 'what a search hides stays chosen, and the bar says so');
     await bulk.getByRole('button', { name: 'Cancel' }).click();
     await bulk.waitFor({ state: 'detached' });
-    // the lines of a folded group are not on the screen: neither the heading's box nor a range chooses them
-    page = await equipment(admin);
-    const fold = name => page.locator('.eq-g button').filter({ hasText: new RegExp(`^${name}\\d`) }).click();
-    await page.locator('input[data-select="unit:u-tray53"]').check();
-    await fold('Servers'); await fold('Units');
-    assert.match(await text(bulk), /^1 selected, 1 not shown/, 'chosen before its group was folded');
-    await all.click();
-    const open = await lines(page);
-    assert.equal(await ticked(), open);
-    assert.match(await text(bulk), new RegExp(`^${open + 1} selected, 1 not shown`));
-    await bulk.getByRole('button', { name: 'Cancel' }).click();
-    await fold('Servers');
-    await page.locator('input[data-select^="server:"]').last().check();
-    await page.locator('input[data-select^="dev:"]').first().click({ modifiers: ['Shift'] });
-    assert.match(await text(bulk), /^2 selected Delete/, 'the units between them are folded');
-    await bulk.getByRole('button', { name: 'Cancel' }).click();
-    await bulk.waitFor({ state: 'detached' });
-    passed.push(`M-3 the box in the heading chooses every row that is shown (${n} of "Maybe gone"), at most 50 (of ${want.all}); a second click and Cancel empty it; Shift takes a range; chosen rows a search or a folded group hides are counted, and the lines of a folded group are never chosen`);
+    passed.push(`M-3 the box in the heading chooses every row that is shown (${n} of "Maybe gone"), at most 50 (of ${want.all}); a second click and Cancel empty it; Shift takes a range; chosen rows a search hides are counted`);
 
     // ── M-4 every row opens its window ──
     page = await equipment(admin);

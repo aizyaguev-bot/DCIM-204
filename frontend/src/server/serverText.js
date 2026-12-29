@@ -81,16 +81,6 @@ export function switchWords(value) {
 // What each feed's name has: "OPT53 (PSU1): Alice, OPT53 (PSU2): Bob".
 export const perKeyWords = (record, perKey, show) => perKeyText(record, perKey, show).replaceAll(" → ", ": ");
 
-// The switch port that somebody else saved while its form was open, as a sentence; "" when there is none, or when it is
-// what is typed. from, now: record.switch (ownerKey.js switchOf) as the form knew it and as it is read now; a feed whose
-// port differs counts too, because saving sets them all.
-export function newerSwitch(from, now, typed) {
-  const ports = of => [...new Set(Object.values(of?.perKey || {}).map(switchWords).filter(Boolean))].sort();
-  const is = ports(now), said = is.join("\n");
-  if (said === ports(from).join("\n") || said === switchWords(typed)) return "";
-  return `${!is.length ? "It has no switch port now" : is.length > 1 ? `Its feeds have ${is.join(" and ")} now` : `Its switch port is ${is[0]} now`}: somebody else changed it meanwhile.`;
-}
-
 // ── Activity ──
 
 // A time beside an event: "14:05" today, "21 Dec 14:05" this year, else "21 Dec 2025 14:05".
@@ -109,12 +99,6 @@ export function momentWords(value, now = Date.now()) {
   const ms = value == null || value === "" ? NaN : typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
   const said = eventTime(ms, now), day = said.slice(0, -6);
   return !said ? "" : day ? `on ${day} at ${said.slice(-5)}` : `today at ${said}`;
-}
-// A server that was removed, and whose name is on new ports since: it is shown again (record.removed, not active); else "".
-export function shownAgain(removed) {
-  if (!removed || removed.active) return "";
-  const when = momentWords(removed.record?.removed_at);
-  return `Removed${when && ` ${when}`}, but its name is on new ports now, so it shows again.`;
 }
 export const fullTime = ms => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 

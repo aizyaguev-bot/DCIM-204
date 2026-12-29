@@ -2,55 +2,12 @@
 
 ---
 
-## v4.1.0 — 2026-12-29 — Mark a server that was given to an engineer
-
-### Added
-- **Assign** marks a server that you gave to somebody. It stands beside **Move** in the server's details: choose the
-  engineer, or type a name with a return date and a note. The server then stands out in violet on the map with the name
-  on it, is not counted as free, and says **late** after the day it was due back. The violet mark beside its name is the
-  button from then on: **Returned** ends it.
-- While any server is assigned, the line above the map has the filter **assigned**, and the table and its CSV file have
-  the column **Assigned to**. The search finds the name and the note.
-- The questions before a server, an outlet or a whole PDU loses power, before Remote install and before a server is
-  deleted say who it is assigned to.
-- **SSH use** says how it knows who uses a server, in the server's window and here under Help & About.
-
-### Fixed
-- **The search on Lab opens the unit that was found.** With several units on one shelf it opened the first of them, so
-  that Move and Delete could take the wrong one. The search also lists every unit that matches, and Move, Delete and
-  "Show on the map" name and keep the one that was chosen, with its S/N.
-- **A unit that was chosen and then moved or deleted** is not replaced by another one of the same shelf: the details say
-  where it is now.
-- **A second outlet of a server,** named for example "OPTN15 (PSU2)", no longer moves the server to another floor, also
-  when it is on the PDU of another rack.
-- **A server with two outlets** is shown as off only when both are off.
-- **Undo of a server's move** takes back only the units that went along, and is offered only when everything can be as it
-  was before.
-- **Undo and Restore of a deleted server** say what does not come back: its place, switch port, owner and assignment.
-- **Move** proposes a floor without other units first, and a free floor of a rack that shares its PDU with another one can
-  take a new server.
-- **Select all in Equipment,** and a range chosen with Shift, take only the lines that are shown.
-- **The switch port** in a server's details no longer replaces a newer value from somebody else without saying so.
-- **Choose ports** shows what will change again when a save was refused, before it can be saved.
-- **Sign out** closes the console that is open and frees its port.
-- **In use since** and **Running a job since** tell the time the server gives, not the time of the first check.
-- **Check now** says when a server that refused the sign-in can be checked again.
-- What could not be read is said: the owners, the engineers, the assignments, who uses a server, a job of Remote install
-  and the failures of the Ping monitor. It is asked for again by itself, and a preview that failed has **Try again**.
-- Outlets without a power reading are no longer counted as drawing power.
-- The words of the pages and of these notes were compared with what the site does and corrected.
-
----
-
 ## v4.0.0 — 2026-12-29 — A new layout: the whole lab on one screen
 
 ### Changed
-- **It also brings v2.47.2 and v2.48.0, below.** "Keep me signed in" starts unticked, and without it a session
-  ends after 12 hours: tick it on the wall TV when it signs in again. **Turn on all outlets** asks for the PDU's
-  name. What the Ping monitor called "Needs attention" is **Need a look** now and counts only real problems.
 - **One bar with four places: Lab, Equipment, Power and Admin.** The Dashboard, Racks and Manage pages
   are gone; what they did is on these pages, and old links and bookmarks open the right one.
-  **Admin, Help & About** says where the old pages went.
+  `docs/layout.md` lists where each thing is now.
 - **Lab** shows every rack, server, unit, PDU and KVM on one screen. A click on a server, a floor, a PDU,
   a KVM or a rack opens its details in a band under the map, with everything you can do there: Console,
   SSH, Power, Move, owner, address, switch port, units and history. The map stays in view, and a selected
@@ -71,23 +28,19 @@
 - **Power** shows every outlet of every PDU on one screen: what it feeds, what it draws, and what is left
   on each PDU. Below stand where a new unit can be connected, the outlets that draw power without a name,
   and the maintenance of a PDU.
-- **Every switch of an outlet asks first,** On too. The settings "Ask before Power off and Power cycle" and
-  "Compact rack cards" are gone.
 - **Scan & Track** has one large field that says what to scan next, a map to choose the place on, and one
-  Save for the units that the lab knows. A new barcode is still registered at once while **Register new
-  barcodes automatically** is ticked.
+  Save for the whole list.
 - **Scanning units into a floor shows a list first.** **+** on a floor or a shelf opens it. Every code is looked
   up and the list says what will happen to the unit: added, moved from where, or here already. **Save**, or
   Enter in the empty field, writes the list, and each unit can still be undone. Before, every scan was saved
   at once.
 - **Ping monitor** lists every server with what needs a look first; its checks, failures and settings open
   beside the list.
-- **Remote install** is the list of computers. Beside it stand the chosen one, with how to restart it, and
-  the earlier jobs. An open job has the whole page; a failed one says why it stopped and what to do now.
+- **Remote install** is the list of computers with one job beside it. A failed job says why it stopped and
+  what to do now.
 - **The assistant** is a panel beside the page. The servers, PDUs, KVMs and racks in its answers are links.
-- **Search** is in the bar of every page; press **/** to go to it. On Lab it finds servers, devices, units,
-  owners, part numbers, serial numbers and barcodes, on Power outlets by number, PDU, server or owner. On the
-  lists it filters the list.
+- **Search** is in the bar of every page; press **/** to go to it. On Lab and Power it finds servers,
+  devices, units, owners, part numbers, serial numbers and barcodes, on the lists it filters the list.
 - **On a phone** the lab is a grid of racks, a touch opens the details in a sheet, and one menu has every
   page.
 
@@ -95,10 +48,9 @@
 - **Who uses a server over SSH, and which servers are free.** An option that an Admin turns on in Admin, SSH,
   **SSH use**. Every few minutes Lab Manager signs in to each server that SSH is allowed for and only reads. The
   map, the table and the server's details then say **In use**, **Running a job**, **Idle session**, **Free** or
-  **Not known** (on the map in short: **Job**, **Idle**, **?**), with who is connected and what runs. People sign in
-  with the same account, so they are told apart by the address of the VM they come from; an address can be given a
-  name. The question before a server loses power says who is connected, the filters show only the free servers, and
-  the assistant answers it too.
+  **Not known**, with who is connected and what runs. People sign in with the same account, so they are told apart
+  by the address of the VM they come from; an address can be given a name. The question before a server loses
+  power says who is connected, the filters show only the free servers, and the assistant answers it too.
 - **The lab as a table,** sorted by any column, that can be saved as a CSV file.
 - **Connections on the map:** the console port, the outlet and the switch port under each server.
 - **Add a server on a free floor:** the form offers the outlets and console ports that are free there.
@@ -114,16 +66,17 @@
 ### Fixed
 - The assistant tells the floor of a server as the map shows it, and answers about the equipment that the
   question names.
-- When Lab Manager itself is busy for a moment, SSH no longer says that it is not installed.
+- A server that is only busy is no longer reported as "SSH is not installed".
 - Clearing the marks "in use" of a KVM says so when it fails.
 - An answer that arrives late no longer replaces a newer one.
 - A PDU that is disabled can no longer be shut down for maintenance. Restore power works always.
-- A water leak, heat and a high load are red in the lists, with the reason, while the PDU answers.
+- A water leak, heat and a high load are red in the lists, with the reason, also when the PDU could not be read since.
 - A list that could not be read says so instead of "0", and it is asked for again by itself.
 - An error message stays until it is closed.
 
 ### Unchanged
-- The lab display for the TV, roles, and the data itself: nothing is converted.
+- The lab display for the TV, roles and sign-in, every question before power is switched, and the data
+  itself: nothing is converted.
 
 ---
 

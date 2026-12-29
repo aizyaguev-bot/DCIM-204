@@ -161,11 +161,11 @@ async def test_swap_with_dual_feeds_keeps_port_suffixes_and_swaps_every_layout_f
     assert body["positions"] == [
         {"server": "OPTN45", "before": {"rack": "Rack-01", "slot": 7}, "after": {"rack": "Rack-01", "slot": 3}},
         {"server": "OPTN44", "before": {"rack": "Rack-01", "slot": 3}, "after": {"rack": "Rack-01", "slot": 7}}]
-    # The U numbers the DCIM view gave by itself in the racks involved are pinned first (web-1 at U1 in Rack-01), so
-    # every outlet keeps its U and only the names swap. OPTN45's PSU2 outlet in Rack-02 stands with its server.
+    # The U numbers the DCIM view gave by itself in the racks involved are pinned first (web-1 at U1 in Rack-01, the
+    # PSU2 outlet of OPTN45 at U1 in Rack-02), so every outlet keeps its U and only the names swap.
     assert read_layout(lab.folder) == {
         "rack_slots.json": {"Rack-01": {"optn45": 3, "optn44 (psu1)": 7, "web-1": 1},
-                            "Rack-02": {"optn45 (psu2)": 3}},
+                            "Rack-02": {"optn45 (psu2)": 3, "optn44 (psu2)": 1}},
         "rack_positions.json": {"Rack-01": ["optn44 (psu1)", "optn45", "web-1"]},
         "rack_overrides.json": {"optn44 (psu1)": "Rack-01", "other": "Rack-09"},
         "switch_assignments.json": {"optn45": {"switch": "SW1", "port": "12"}, "optn44 (psu1)": {"switch": "SW2", "port": "3"}},
@@ -192,7 +192,7 @@ async def test_swap_is_reversible(lab):
     }
     # Back where they were; the automatic U numbers the first swap pinned stay pinned.
     assert read_layout(lab.folder) == {**files, "rack_slots.json": {
-        "Rack-01": {"optn44": 3, "optn45 (psu1)": 7, "web-1": 1}, "Rack-02": {"optn44 (psu2)": 3}}}
+        "Rack-01": {"optn44": 3, "optn45 (psu1)": 7, "web-1": 1}, "Rack-02": {"optn44 (psu2)": 3, "optn45 (psu2)": 1}}}
 
 
 async def test_move_without_swap_takes_over_the_target_location_and_unplaces_the_target(lab):
@@ -242,12 +242,12 @@ async def test_target_ports_empty_moves_ports_and_sets_rack_and_slot(lab):
     assert labels["kvm-a"] == {**LABELS["kvm-a"], "3": "web-1"}
     assert [(c["device_id"], c["port"], c["before"], c["after"]) for c in body["changes"]] == [
         ("pdu-a", "3", "web-1", "Outlet 3"), ("pdu-b", "5", "Outlet 5", "web-1"), ("kvm-a", "3", None, "web-1")]
-    # The preview carries the U the DCIM view shows for web-1 (automatic U1). OPTN45's second feed takes no U in Rack-02.
+    # The preview carries the U the DCIM view shows for web-1 (automatic U1); Rack-02's automatic U1 is pinned.
     assert body["positions"] == [
         {"server": "web-1", "before": {"rack": "Rack-01", "slot": 1}, "after": {"rack": "Rack-02", "slot": 9}}]
     layout = read_layout(lab.folder)
     assert layout["rack_slots.json"] == {**LAYOUT["rack_slots.json"],
-                                         "Rack-02": {"optn44 (psu2)": 3, "web-1": 9}}
+                                         "Rack-02": {"optn44 (psu2)": 3, "optn45 (psu2)": 1, "web-1": 9}}
     assert layout["rack_positions.json"] == {"Rack-01": ["optn45 (psu1)", "optn44"]}
     assert layout["rack_overrides.json"] == {**LAYOUT["rack_overrides.json"], "web-1": "Rack-02"}
     assert layout["switch_assignments.json"] == LAYOUT["switch_assignments.json"]
@@ -1019,29 +1019,6 @@ def test_a_pdu_without_a_rack_takes_no_server_off_its_rack():
     assert dcim_u(rows, {"rack_slots.json": {"Rack-01": {"opt11": 2}}}) == {"Rack-01": {"opt11": 2, "opt12": 1}}
 
 
-def test_the_feeds_of_one_server_stand_on_one_floor():
-    """"Save as its second outlet" on the map names a free outlet "X (PSU2)": it takes no floor of its own."""
-    saved = {"rack_slots.json": {"Rack-05": {"opt53": 3}}}
-    # On an outlet before its first one, with a floor free and in a full rack.
-    assert dcim_u([pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53 (PSU2)", "OPT53"])], saved) == {
-        "Rack-05": {"opt51": 1, "opt53": 3, "opt53 (psu2)": 3}}
-    assert dcim_u([pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53 (PSU2)", "OPT52", "OPT53", "OPT54"])], saved) == {
-        "Rack-05": {"opt51": 1, "opt52": 2, "opt53": 3, "opt53 (psu2)": 3, "opt54": 4}}
-    # On another rack's PDU, unless the label itself was put in a rack.
-    rows = [pdu_row("pdu-4", "Rack-04", ["OPT53 (PSU2)", "OPT41"]), pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53"])]
-    assert dcim_u(rows, saved) == {"Rack-04": {"opt41": 1}, "Rack-05": {"opt51": 1, "opt53": 3, "opt53 (psu2)": 3}}
-    assert dcim_u(rows, {**saved, "rack_overrides.json": {"opt53 (psu2)": "Rack-04"}}) == {
-        "Rack-04": {"opt41": 1, "opt53 (psu2)": 2}, "Rack-05": {"opt51": 1, "opt53": 3}}
-    # The same when the second outlet carries the plain name and its rack comes first.
-    rows = [pdu_row("pdu-4", "Rack-04", ["OPT53", "OPT41"]), pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53"])]
-    assert dcim_u(rows, saved) == {"Rack-04": {"opt41": 1}, "Rack-05": {"opt51": 1, "opt53": 3}}
-    assert dcim_u(rows, {**saved, "rack_overrides.json": {"opt53": "Rack-04"}}) == {
-        "Rack-04": {"opt41": 1, "opt53": 2}, "Rack-05": {"opt51": 1}}
-    # Without a saved floor both feeds share the one the server is numbered with.
-    assert dcim_u([pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53 (PSU1)", "OPT53 (PSU2)", "OPT54"])], {}) == {
-        "Rack-05": {"opt51": 1, "opt53 (psu1)": 2, "opt53 (psu2)": 2, "opt54": 3}}
-
-
 @pytest.mark.parametrize("path", ["frontend/src/server/serverKey.js", "lab-twin/app.js"])
 def test_the_non_server_label_rule_is_the_sites_and_the_3d_twins_byte_for_byte(path):
     import pathlib
@@ -1090,48 +1067,6 @@ async def dcim_view(lab):
     layouts, _ = devices._read_layouts(strict=True)
     return {rack: {i: u for i, (u, _) in entries.items()}
             for rack, entries in devices._dcim_units(rows, {d.id: d.labels for d in rows}, layouts).items()}
-
-
-@pytest.mark.parametrize("name", ["OPT53 (PSU2)", "OPT53"])
-@pytest.mark.parametrize("pdu, outlet, others", [("pdu-5", "1", {"2": "OPT52", "3": "OPT53"}),
-                                                 ("pdu-4", "8", {"1": "OPT41", "2": "OPT42", "3": "OPT43", "4": "OPT44"})])
-async def test_a_second_outlet_never_moves_its_server(auto_lab, pdu, outlet, others, name):
-    """Named on a lower outlet of the rack's own PDU, or on another rack's PDU that comes before it, with "(PSU2)" or by
-    its plain name: the server stays on its saved floor, also after another server of these racks moved."""
-    write_layout(auto_lab.folder, {"rack_slots.json": {"Rack-05": {"opt53": 3}}})
-    r = await auto_lab.client.patch(f"/api/devices/{pdu}/labels", json={**others, outlet: name})
-    assert r.status_code == 200, r.text
-    stands = {"rack": "Rack-05", "slot": 3, "drawn": {"rack": "Rack-05", "u": 3, "auto": False}}
-    row = (await location_rows(auto_lab))["opt53"]
-    assert {k: row[k] for k in stands} == stands and len(row["pdu"]) == 2
-    r = await move(auto_lab, server="opt52", target_server="opt41")
-    assert r.status_code == 200, r.text
-    row = (await location_rows(auto_lab))["opt53"]
-    assert {k: row[k] for k in stands} == stands
-    assert {i for entries in read_layout(auto_lab.folder)["rack_slots.json"].values() for i in entries if "psu2" in i} == set()
-
-
-async def test_choosing_an_outlet_of_an_earlier_rack_leaves_the_server_on_its_floor(auto_lab):
-    """Choose ports: what the preview says of the place is what the map shows after it, with a saved floor and without."""
-    write_layout(auto_lab.folder, {"rack_slots.json": {"Rack-05": {"opt53": 3}}})
-    for server, u, auto, free in (("OPT53", 3, False, "7"), ("OPT54", 4, True, "8")):
-        place = {"rack": "Rack-05", "slot": None if auto else u}
-        ports = [{"device_id": "pdu-5", "port": str(u)}, {"device_id": "pdu-4", "port": free}]
-        r = await move(auto_lab, server=server, target_ports=ports)
-        assert r.status_code == 200, r.text
-        assert [p["after"]["rack"] for p in r.json()["positions"]] in ([], ["Rack-05"])
-        rows = await location_rows(auto_lab)
-        row = rows[server.lower()]
-        assert (row["rack"], row["drawn"]["rack"], row["drawn"]["u"], len(row["pdu"])) == ("Rack-05", "Rack-05", u, 2), row
-        assert not place["slot"] or row["slot"] == place["slot"]
-        assert {k: (rows[k]["drawn"]["rack"], rows[k]["drawn"]["u"]) for k in ("opt41", "opt44", "opt51", "opt52")} == {
-            "opt41": ("Rack-04", 1), "opt44": ("Rack-04", 4), "opt51": ("Rack-05", 1), "opt52": ("Rack-05", 2)}
-    r = await move(auto_lab, server="opt52", target_server="opt41")     # a move of others saves the floors of these racks
-    assert r.status_code == 200, r.text
-    rows = await location_rows(auto_lab)
-    assert [(rows[k]["rack"], rows[k]["drawn"]["rack"], rows[k]["drawn"]["u"]) for k in ("opt53", "opt54")] == [
-        ("Rack-05", "Rack-05", 3), ("Rack-05", "Rack-05", 4)]
-    assert not {"opt53", "opt54"} & set(read_layout(auto_lab.folder)["rack_slots.json"]["Rack-04"])
 
 
 async def test_a_swap_keeps_every_automatic_u_in_both_racks(auto_lab):
@@ -1464,68 +1399,6 @@ async def test_units_follow_keeps_the_units_of_a_shared_floor_and_moves_none_wit
                        units_follow=True, dry_run=True)
     assert ports.status_code == 200, ports.text
     assert "units" not in ports.json()
-
-
-def unit_places(lab):
-    saved = json.loads((lab.folder / "rack_items.json").read_text(encoding="utf-8"))
-    return {item["id"]: (rack, item["u"]) for rack, items in saved.items() for item in items}
-
-
-async def test_unit_ids_an_undo_takes_back_only_the_units_that_went_along(lab):
-    # optn44 goes with its unit u1 to floor 5, where u3 lies already.
-    write_units(lab)
-    before, rows = unit_places(lab), await location_rows(lab)
-    there = {"server": "optn44", "target_ports": [{"device_id": "pdu-a", "port": "5"}], "target_rack": "Rack-01",
-             "target_slot": 5, "swap": False, "units_follow": True}
-    back = {"server": "OPTN44", "target_ports": [{"device_id": p["device_id"], "port": p["port"]}
-                                                 for p in rows["optn44"]["pdu"] + rows["optn44"]["kvm"]],
-            "target_rack": "Rack-01", "target_slot": 3, "swap": False, "units_follow": True}
-    moved = await move(lab, **there)
-    assert moved.status_code == 200, moved.text
-    ids = [unit["id"] for entry in moved.json()["units"] for unit in entry["units"]]
-    assert ids == ["u1"] and unit_places(lab) == {**before, "u1": ("Rack-01", 5)}
-    # Without the names the floor's own unit is taken along, as every move does.
-    every = (await move(lab, **back, dry_run=True)).json()
-    assert sorted(unit["id"] for unit in every["units"][0]["units"]) == ["u1", "u3"]
-    dry = await move(lab, **back, unit_ids=ids, dry_run=True)
-    assert [unit["id"] for unit in dry.json()["units"][0]["units"]] == ["u1"]
-    undone = await move(lab, **back, unit_ids=ids, plan_revision=dry.json()["plan_revision"])
-    assert undone.status_code == 200, undone.text
-    assert unit_places(lab) == before
-    after = (await location_rows(lab))["optn44"]
-    assert {k: after[k] for k in ("rack", "slot", "drawn")} == {k: rows["optn44"][k] for k in ("rack", "slot", "drawn")}
-
-
-async def test_unit_ids_go_back_off_a_floor_that_another_server_shares(lab):
-    # web-1 shares floor 3 with optn44: the units of floor 7 come there with optn45, and those of floor 3 stay.
-    write_units(lab)
-    layout = {**LAYOUT, "rack_slots.json": {**LAYOUT["rack_slots.json"],
-                                            "Rack-01": {**LAYOUT["rack_slots.json"]["Rack-01"], "web-1": 3}}}
-    write_layout(lab.folder, layout)
-    before, swap = unit_places(lab), {"server": "optn45", "target_server": "OPTN44", "swap": True, "units_follow": True}
-    moved = await move(lab, **swap)
-    ids = [unit["id"] for entry in moved.json()["units"] for unit in entry["units"]]
-    assert ids == ["u2"] and unit_places(lab) == {**before, "u2": ("Rack-01", 3)}
-    undone = await move(lab, **swap, unit_ids=ids)
-    assert undone.status_code == 200, undone.text
-    assert unit_places(lab) == before
-
-
-async def test_unit_ids_are_checked_and_a_unit_that_is_gone_moves_nothing(lab):
-    write_units(lab)
-    swap = {"server": "optn45", "target_server": "OPTN44", "swap": True}
-    files, labels = snapshot(lab.folder), await saved_labels(lab.db)
-    for ids in ("u1", [], [1], [""], ["x" * 201], {"u1": 1}, ["u1"] * 501):
-        r = await move(lab, **swap, units_follow=True, unit_ids=ids)
-        assert r.status_code == 400, (str(ids)[:40], r.text)
-    r = await move(lab, **swap, unit_ids=["u1"])
-    assert r.status_code == 400 and "units_follow" in r.text
-    # u3 lies on floor 5, where neither server stands, and u9 was deleted.
-    for ids, name in ((["u1", "u3"], "Spare is"), (["u9"], "A unit is")):
-        for dry_run in (True, False):
-            r = await move(lab, **swap, units_follow=True, unit_ids=ids, dry_run=dry_run)
-            assert r.status_code == 409 and r.json()["detail"].startswith(f"{name} not on the floor"), r.text
-    assert snapshot(lab.folder) == files and await saved_labels(lab.db) == labels
 
 
 # ── One server window (WP-B): /locations floors and flags, removed servers, the switch in a move plan, clear-server

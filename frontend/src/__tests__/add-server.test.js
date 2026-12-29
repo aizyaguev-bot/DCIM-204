@@ -3,8 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { floorOutlet } from "../components/racks/serverMove.js";
-import { addFloors, addOutlets, addRacks, dcimId, defaultKvm, labelsWith, nameProblem, withPin, withRack, withoutPin, withoutRack } from "../server/addServerModel.js";
+import { addFloors, addOutlets, addRacks, dcimId, defaultKvm, labelsWith, nameProblem, withPin, withoutPin } from "../server/addServerModel.js";
 import { consoleChoices } from "../server/moveText.js";
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -39,51 +38,6 @@ test("addOutlets: free outlets only (never a server, KVM Power or PDU), blank / 
   // No outlet count and no reading: nothing to offer.
   assert.deepEqual(addOutlets(devices, {}, "Rack-08", []), []);
   assert.deepEqual(addOutlets(devices, {}, "Rack-09"), []);
-});
-
-test("a rack without a PDU of its own gets the free outlets of the one shared with it, and none of them by its number", () => {
-  const shared = { ...pdu6, notes: "top, shared:Rack-07", labels: { ...pdu6.labels, 4: "spare" } }, all = [pdu5, shared, kvm5, rackRow];
-  const seven = addOutlets(all, {}, "Rack-07", locations.empty_ports.pdu);
-  assert.deepEqual(seven.map(o => [o.value, o.shared]), [["pdu6:4", true], ["pdu6:5", true], ["pdu6:6", true], ["pdu6:3", true]]);
-  assert.deepEqual(addOutlets([...all, { ...pdu8, rack: "Rack-07", port_count: 1 }], {}, "Rack-07").map(o => o.value), ["pdu8:1"], "its own PDU comes first");
-  const six = addOutlets(all, {}, "Rack-06");
-  assert.ok(six.every(o => !("shared" in o)));
-  assert.equal(floorOutlet(six, 4)?.value, "pdu6:4", "on its own rack the number names the floor");
-  assert.equal(floorOutlet(seven, 4), null, "for the other rack it may mean a floor of either, so the person chooses");
-});
-
-test("the rack of a new server on a shared PDU's outlet: written beside the others, and taken back only when it is still the one written", () => {
-  const doc = { opt61: "Rack-07" };
-  assert.deepEqual(withRack(doc, "opt99", "Rack-07"), { opt61: "Rack-07", opt99: "Rack-07" });
-  assert.deepEqual(doc, { opt61: "Rack-07" }, "the document that was read stays as it is");
-  assert.deepEqual(withoutRack({ opt61: "Rack-07", opt99: "Rack-07" }, "opt99", "Rack-07"), { opt61: "Rack-07" });
-  assert.deepEqual(withoutRack({ opt99: "Rack-03" }, "opt99", "Rack-07"), { opt99: "Rack-03" }, "somebody else moved it meanwhile");
-  assert.deepEqual([withRack(null, "a", "b"), withoutRack([], "a", "b")], [{ a: "b" }, {}]);
-});
-
-// addServerSave.js imports the site's requests, so its text is run with made-up layout files and PDUs.
-const saveText = readFileSync(new URL("../server/addServerSave.js", import.meta.url), "utf8").replace(/^import .*$/gm, "").replace("export async function", "async function");
-function labFiles({ refuse = null } = {}) {
-  const files = { "/api/rack-slots": { "Rack-06": { opt61: 1 } }, "/api/rack-overrides": {} }, calls = [];
-  const saveLayout = async (path, edit) => { files[path] = edit(files[path]); calls.push(path); };
-  const act = { during: run => run(), reload: async () => {}, app: { saveLabels: async (id, labels) => { calls.push(id); if (refuse) throw refuse; files[id] = labels; } } };
-  const put = async (key, id) => { calls.push(`owner:${key}:${id}`); };
-  const run = new Function("saveLayout", "putOwner", "saveMonitorAddress", "windowKey", "dcimId", "labelsWith", "withPin", "withRack", "withoutPin", "withoutRack", `${saveText}\nreturn saveNewServer;`)(
-    saveLayout, put, async () => {}, name => name.toLowerCase(), dcimId, labelsWith, withPin, withRack, withoutPin, withoutRack);
-  return { files, calls, add: (rack, outlet) => run({ act, devices: [pdu5, pdu6], rack, floor: 3, outlet: { pduId: "pdu6", outlet }, name: "OPT99" }) };
-}
-
-test("a new server on a shared PDU's outlet: its floor and its rack are saved before its name, and both go back when that is refused", async () => {
-  const good = labFiles();
-  assert.deepEqual(await good.add("Rack-07", 4), { key: "opt99", name: "OPT99", notSaved: [] });
-  assert.deepEqual(good.calls, ["/api/rack-slots", "/api/rack-overrides", "pdu6"], "nobody sees it on the other rack in between");
-  assert.deepEqual([good.files["/api/rack-slots"], good.files["/api/rack-overrides"], good.files.pdu6["4"]], [{ "Rack-06": { opt61: 1 }, "Rack-07": { opt99: 3 } }, { opt99: "Rack-07" }, "OPT99"]);
-  const refused = labFiles({ refuse: Object.assign(new Error("x"), { status: 409 }) });
-  await assert.rejects(refused.add("Rack-07", 4), /^Error: Nothing was added: The port names of PDU 06 were changed in another session\./);
-  assert.deepEqual([refused.files["/api/rack-slots"], refused.files["/api/rack-overrides"]], [{ "Rack-06": { opt61: 1 }, "Rack-07": {} }, {}], "nothing is left half added");
-  const own = labFiles();
-  await own.add("Rack-06", 4);
-  assert.deepEqual(own.calls, ["/api/rack-slots", "pdu6"], "on the PDU's own rack its rack is not saved: it follows from the outlet");
 });
 
 test("defaultKvm: the spare port with the floor's number, out of the rack's own free ones, is preselected", () => {

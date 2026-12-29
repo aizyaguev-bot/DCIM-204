@@ -43,7 +43,7 @@ export function DockPdu({ device: pdu, n, map, lab, phone, onSelect }) {
   const noMaintenance = maintenanceWhy(data.maintenance, { operate: can.operate, pdu });
   const why = action => outletWhy(action, { pdu, outlet: o, operate: can.operate, busy: !!busy, protection: data.maintenance?.protection });
   async function power(action) {
-    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: n, action, ssh: sshNote(lab), reread: () => api.getPduStatus(pdu.id) }));
+    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: n, action, ssh: sshNote(data.use), reread: () => api.getPduStatus(pdu.id) }));
     if (!accepted) return;
     setBusy(action);
     try {

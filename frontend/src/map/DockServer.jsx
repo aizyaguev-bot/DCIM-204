@@ -6,27 +6,25 @@ import { useAccounts } from "../accounts.jsx";
 import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
-import { AssignBtn, Given } from "../server/AssignAction.jsx";
 import { powerItems } from "../server/PowerAction.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
 import { UseFacts, UseOff } from "../server/sections/UseBlock.jsx";
 import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
 import { scanTarget, switchValue } from "../server/serverIdentity.js";
 import { PACKAGES, ServerDialogs, useServerAct } from "../server/serverParts.jsx";
-import { blockWords, eventDetail, newerSwitch, offWords, perKeyWords, shownAgain, switchWords } from "../server/serverText.js";
+import { blockWords, eventDetail, perKeyWords } from "../server/serverText.js";
 import { saveMonitorAddress } from "../server/monitorAddress.js";
 import { useIncidents } from "../server/useIncidents.js";
 import { useOwnerSave } from "../server/useOwnerSave.js";
-import { SWITCH_CHANGED, useSwitchSave } from "../server/useSwitchSave.js";
+import { useSwitchSave } from "../server/useSwitchSave.js";
 import { useSearch } from "../shell/searchContext.js";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { windowHref } from "../window/windowUrl.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ActBtn, Column, Links, Lk, NoEngineers, seenMonitors, shortTime, UnitAway, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
-import { unitAway, unitFirst, unitName } from "./mapModel.js";
+import { ActBtn, Column, Links, Lk, shortTime, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
 import { floorOf } from "./selection.js";
 
-const ICONS = { assign: "user", pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
+const ICONS = { pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
 const plain = label => label.replace(/…$/, "");
 const PENDING = { on: "Switching on", off: "Switching off", cycle: "Cycling" };
 
@@ -38,7 +36,7 @@ function useSettled(value, ms = 300) {
   return settled;
 }
 
-export default function DockServer({ server, thing, map, lab, phone, folded, remoteInstall, onSelect, onMove, onLabels }) {
+export default function DockServer({ server, map, lab, phone, folded, remoteInstall, onSelect, onMove, onLabels }) {
   const { record, key } = server;
   const { can, data } = lab;
   const act = useServerAct(record, key);
@@ -46,8 +44,6 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
   const floor = floorOf(map, server);
   const settled = useSettled(key);
   useEffect(() => { if (can.operate && mode === "accounts" && settled === key) sshStatusStore.refresh()?.catch?.(() => {}); }, [settled, can.operate, mode]);   // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => { if (server.monitor) seenMonitors.set(key, server.monitor.id); }, [key, server.monitor?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // An address with sec=move or sec=delete (the 3D twin, an old link) opens its dialog once, prefilled; it applies nothing.
   const target = lab.current, opened = useRef("");
@@ -59,11 +55,11 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
   }, [target, key]);                                // eslint-disable-line react-hooks/exhaustive-deps
 
   const place = !server.rack ? "Not on a rack" : server.floor ? floorName(server.rack, server.floor) : `${rackLabel(server.rack)}, no ${placeWord(server.rack)}`;
-  const ctx = { server, record, map, lab, act, can, data, phone, onSelect, floor, unit: thing?.unit };
+  const ctx = { server, record, map, lab, act, can, data, phone, onSelect, floor };
   const rail = <Rail {...ctx} onMove={onMove} onLabels={onLabels} remoteInstall={remoteInstall} brief={!folded && !phone}/>;
   const dialogs = <ServerDialogs id={key} record={record} can={can} act={act}/>;
   if (folded) return <>
-    <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span>{server.assigned && <Given {...ctx}/>}</h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
+    <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span></h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
       <div className="d-rail">{rail}</div></div>
     {dialogs}
   </>;
@@ -71,16 +67,14 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
   const label = [...server.feeds, ...server.ports].map(p => p.label).find(l => l && /\([^)]*\)\s*$/.test(l) && l !== server.name);
   const others = floor ? [floor.server, ...floor.more].filter(s => s && s.key !== key) : [], word = placeWord(server.rack);
   // What needs a look beyond the ping answer that the first line says already (a console port with no target).
-  const extra = server.reasons.filter(r => /^KVM port/.test(r)), again = shownAgain(record.removed);
+  const extra = server.reasons.filter(r => /^KVM port/.test(r));
   return <>
     <Who mark={<Mark kind={server.status.mark} size={18}/>} name={server.name} rail={rail}
-      flag={<>{server.assigned && <Given {...ctx}/>}{server.ports.some(p => p.inUse) && <span className="d-flag" title="Its console port is in use: someone may be working on it">Console in use</span>}</>}>
+      flag={server.ports.some(p => p.inUse) ? <span className="d-flag" title="Its console port is in use: someone may be working on it">Console in use</span> : null}>
       <Status server={server}/>
-      <p title={server.auto && server.floor ? `It is there only because that is the next free ${word}; pin it in More` : undefined}>{place}{server.auto && server.floor && <span className="k-dim"> (automatic)</span>}</p>
-      {again && <p className="k-warn">{again}</p>}
+      <p title={server.auto ? `It is there only because that is the next free ${word}; pin it in More` : undefined}>{place}{server.auto && <span className="k-dim"> (automatic)</span>}</p>
       {extra.map(text => <p key={text} className="k-warn">{text}</p>)}
       {server.maintenance && <p className="k-warn">Its PDU is in maintenance</p>}
-      {server.assigned?.note && <p className="k-cut use-note" dir="auto" title={server.assigned.note}>{server.assigned.note}</p>}
       {server.use ? <UseFacts server={server} full={phone} most={phone ? undefined : 3} onMore={() => lab.open({ kind: "server", id: key, sec: "full" })}/> : <UseOff/>}
       {label && <p className="k-dim">On its outlet it is <span dir="auto">{label}</span></p>}
       {others.length > 0 && <p>Shares the {word} with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })}/></p>}
@@ -94,7 +88,7 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
   </>;
 }
 
-const Status = ({ server: { status, feeds } }) => <p className={{ bad: "k-bad", warn: "k-warn" }[status.tone]}>{status.key === "off" ? offWords(feeds, status.detail) : status.detail}</p>;
+const Status = ({ server }) => <p className={{ bad: "k-bad", warn: "k-warn" }[server.status.tone]}>{server.status.detail}</p>;
 
 // ── the main actions ── (brief: the columns beside it show their own buttons, so More leaves those out)
 function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMove, onLabels }) {
@@ -107,7 +101,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
   const power = () => items.flatMap(i => [i.separator && "-", { id: i.id, label: plain(i.label), icon: i.action === "cycle" ? "cycle" : "power", note: i.note || undefined, disabled: !!i.note,
     onSelect: () => act.power.request(i.action, powerRef.current, { scope: i.scope, feedId: i.feedId }) }]);
   const more = () => {
-    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).filter(i => !(brief && i.id === "monitor-settings") && (phone || i.id !== "assign")).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
+    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).filter(i => !brief || !["choose-ports", "monitor-settings"].includes(i.id)).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
       onSelect: i.id === "monitor-settings" ? () => open("activity") : i.onSelect }));
     const place = own.filter(i => !["monitor-settings", "ssh-settings"].includes(i.id)), settings = own.filter(i => ["monitor-settings", "ssh-settings"].includes(i.id));
     return [
@@ -135,10 +129,9 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
         : <ActBtn icon="console" kind="go" data-action="console" why={ports.length ? "" : "No KVM port carries this server's name. Choose one in More, Choose ports."}
           title={ports.length ? `${ports[0].device_name}, port ${ports[0].port}` : undefined} onClick={() => act.openConsole(ports[0])}>Console</ActBtn>}
       <SshButton name={server.name} look="k"/>
-      <MenuBtn ref={powerRef} icon="power" caret={false} items={power} data-action="power" disabled={!items.length || !!pending} title={items.length ? undefined : lab.data.devicesRead === false ? "The PDUs are not read yet" : "No PDU outlet carries this server's name"}
-        menuLabel={`Power of ${server.name}`}>{pending ? (brief && pending !== "cycle" ? "Switching" : PENDING[pending] || "Switching") : "Power"}</MenuBtn>
+      <MenuBtn ref={powerRef} icon="power" caret={false} items={power} data-action="power" disabled={!items.length || !!pending} title={items.length ? undefined : "No PDU outlet carries this server's name"}
+        menuLabel={`Power of ${server.name}`}>{pending ? PENDING[pending] || "Switching" : "Power"}</MenuBtn>
       <Btn icon="move" className="d-move" data-action="move" onClick={() => onMove(server.key)}>Move</Btn>
-      <AssignBtn server={server} act={act}/>
     </> : <p className="k-dim">Read only</p>}
     <MenuBtn icon="more" square className="d-more" label={`More for ${server.name}`} items={more}/>
   </>;
@@ -162,7 +155,6 @@ function Owner({ server, record, map, act, can, data, onSelect }) {
     "-", { id: "none", label: "No owner", icon: "close", disabled: !server.owner, onSelect: () => choose(null) }];
   return <Column title="Owner" className="d-line" rail={can.operate && <MenuBtn items={items} data-action="owner" disabled={state.busy || data.owners == null || data.engineers == null} menuLabel={`Owner of ${server.name}`}>{state.busy ? "Saving" : server.owner ? "Change" : "Set owner"}</MenuBtn>}>
     <p className="d-f1" dir="auto">{server.owner || <span className="k-dim">{server.noOwner ? "No owner" : "The owners are not read yet"}</span>}</p>
-    {can.operate && <NoEngineers/>}
     {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
     {record.owner.disagree && <p className="k-warn" dir="auto">Its feeds disagree: {perKeyWords(record, record.owner.perKey)}</p>}
     {also.length > 0 && <p>Also <Links items={also.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })} onMore={() => setQ(server.owner)}/></p>}
@@ -172,7 +164,7 @@ function Owner({ server, record, map, act, can, data, onSelect }) {
 // ── power ──
 // The column is narrow: the PDU's name stands above the note, and the refused buttons say what maintenance refuses.
 const brief = (note, pdu) => blockWords(note, pdu).replace(`${pdu} is in maintenance`, "In maintenance").replace(/ Power on and cycle are refused.*$/, "");
-function Power({ server, map, act, can, data, phone, onSelect }) {
+function Power({ server, act, can, data, phone, onSelect }) {
   const group = act.power.group, feeds = group?.feeds || [], pending = act.power.pending, items = powerItems(group);
   const unread = f => data.pduStatuses?.[f.pduId] == null;      // its first reading is under way: not a fault
   const say = f => (f.state === "on" ? `on${f.watts != null ? `, ${f.watts} W` : ""}` : ["off", "cycling"].includes(f.state) ? f.state : unread(f) ? "reading it now" : "no reading");
@@ -192,36 +184,29 @@ function Power({ server, map, act, can, data, phone, onSelect }) {
       return <div key={`${f.pduId}:${f.n}`}>
         <p className={i ? undefined : "d-f1"}><Lk onClick={() => onSelect({ kind: "dev", id: f.pduId, port: f.n })}>{f.pduName}</Lk></p>
         <p>Outlet {f.n}, {say(f)}</p>
-        {f.away && map.known.devices !== false && <p className="k-warn" title={`${f.pduName} does not serve ${rackLabel(server.rack)}`}>PDU of another rack</p>}
+        {f.away && <p className="k-warn" title={`${f.pduName} does not serve ${rackLabel(server.rack)}`}>PDU of another rack</p>}
         {notes.map(n => <p key={n.text} className={n.tone === "bad" ? "k-bad" : "k-warn"} dir="auto">{brief(n.text, f.pduName)}</p>)}
       </div>;
     })}
-    {can.operate && server.feeds.length > 0 && map.known.devices === false && <p className="k-dim">The PDUs are not read yet, so nothing can be switched</p>}
   </Column>;
 }
 
 // ── console and network ──
-function Network({ server, record, map, act, can, data, lab, onSelect }) {
+function Network({ server, record, act, can, data, lab, onSelect }) {
   const [edit, setEdit] = useState("");           // "address" | "switch"
   const [draft, setDraft] = useState({});
   const [state, setState] = useState({ busy: false, error: "" });
   const saveSwitch = useSwitchSave(record, act);
   const first = useRef(null), change = useRef(null), was = useRef("");
-  const base = useRef(null);                      // the monitor, or the switch port, the form started from: a newer one is told, not replaced
-  const latest = useRef(null); latest.current = record.switch;      // as it is drawn now, for a save that was refused
+  const base = useRef(null);                      // the monitor the form started from: a newer address is told, not replaced
   // The form takes the focus; when it closes, the button that opened it has it again.
   useEffect(() => { if (edit) { first.current?.focus(); first.current?.select(); } else if (was.current) change.current?.focus({ preventScroll: true }); was.current = edit; }, [edit]);
   const sw = record.switch?.value;
-  const start = what => { setState({ busy: false, error: "" }); base.current = what === "switch" ? record.switch : server.monitor ? { id: server.monitor.id, revision: server.monitor.revision } : null;
+  const start = what => { setState({ busy: false, error: "" }); base.current = server.monitor ? { id: server.monitor.id, revision: server.monitor.revision } : null;
     setDraft(what === "address" ? { host: server.address || defaultMonitorHost(record) } : { switch: sw?.switch || "", port: sw?.port || "" }); setEdit(what); };
   const stop = () => { if (!state.busy) setEdit(""); };
-  // Somebody else saved another switch port while this form is open: said at once. A Save then only names it once more, and
-  // the next one replaces it.
-  const newer = edit === "switch" ? newerSwitch(base.current, record.switch, draft) : "";
-  const askAgain = said => { base.current = latest.current; return `${said} Save again to replace that.`; };
   async function save() {
     if (state.busy) return;
-    if (newer) { setState({ busy: false, error: askAgain(newer) }); first.current?.focus({ preventScroll: true }); return; }
     setState({ busy: true, error: "" });
     try {
       if (edit === "address") {
@@ -232,14 +217,7 @@ function Network({ server, record, map, act, can, data, lab, onSelect }) {
       setState({ busy: false, error: "" }); setEdit("");
     } catch (e) {
       if (e.now) { base.current = { id: e.now.id, revision: e.now.revision }; act.reload(["monitoring"]); }
-      let said = e.status === 422 ? "Enter one IP address or DNS name, without http:// or a port." : e.message || String(e);
-      if (said === SWITCH_CHANGED) {
-        // This page had not seen the change. The list was read again; once it is drawn, what this server has now is named.
-        await new Promise(done => { setTimeout(done, 0); });
-        const found = newerSwitch(base.current, latest.current, draft);
-        if (found) said = askAgain(found);
-      }
-      setState({ busy: false, error: said });
+      setState({ busy: false, error: e.status === 422 ? "Enter one IP address or DNS name, without http:// or a port." : e.message || String(e) });
       first.current?.focus({ preventScroll: true });
     }
   }
@@ -247,15 +225,12 @@ function Network({ server, record, map, act, can, data, lab, onSelect }) {
     onChange={e => { setDraft(d => ({ ...d, [name]: e.target.value })); if (state.error) setState({ busy: false, error: "" }); }} {...rest}/>;
   if (edit) return <Column title={edit === "address" ? "Address to ping" : "Switch and port"} className="d-two" onSubmit={save} onCancel={stop}
     rail={<><Btn type="submit" kind="go" disabled={state.busy}>{state.busy ? "Saving" : "Save"}</Btn><Btn disabled={state.busy} onClick={stop}>Cancel</Btn></>}>
-    <div className="d-form" style={edit === "switch" ? { gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)" } : undefined}>{/* side by side: what stands under them stays in sight */}
+    <div className="d-form">
       {edit === "address" ? field("host", "IP or DNS name", { ref: first, maxLength: 253 }) : <>{field("switch", "Switch", { ref: first, maxLength: 120 })}{field("port", "Port", { maxLength: 40 })}</>}
-      {state.error ? <p role="alert" className="k-bad" dir="auto" style={{ gridColumn: "1 / -1" }}>{state.error}</p> : newer ? <p role="status" className="k-warn" dir="auto" style={{ gridColumn: "1 / -1" }}>{newer}</p>
-        : edit === "switch" && record.switch?.disagree && <p className="k-dim" style={{ gridColumn: "1 / -1" }}>Its feeds have different ports now. Saving sets them all.</p>}
+      {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
     </div>
   </Column>;
   const ready = data.monitoring != null;
-  // A KVM that was not read yet says nothing; one that does not answer hides whether somebody works on the port.
-  const silent = server.ports.some(p => { const kvm = map.kvmById.get(p.kvmId); return !!kvm?.status && kvm.reach !== "online"; });
   return <Column title="Console and network" className="d-line" rail={can.operate && <>
     {ready && !server.address && <Btn data-action="address" onClick={() => start("address")}>Set address</Btn>}
     <MenuBtn ref={change} data-action="network" menuLabel="Change the network of this server" items={[
@@ -266,20 +241,16 @@ function Network({ server, record, map, act, can, data, lab, onSelect }) {
   </>}>
     {server.ports.length ? server.ports.map((p, i) => <p key={`${p.kvmId}:${p.n}`} className={i ? undefined : "d-f1"}><Lk onClick={() => onSelect({ kind: "dev", id: p.kvmId, port: p.n })}>{p.kvmName}</Lk> port {p.n}</p>)
       : <p className="k-dim">No console port</p>}
-    {silent && <p className="k-warn">The KVM gives no reading, so nobody can tell whether it is in use</p>}
     {can.operate && (server.address ? <p>Address <span className="k-mono">{server.address}</span></p> : ready && <p className={server.monitor ? "k-warn" : "k-dim"}>No address</p>)}
-    {record.switch?.disagree ? <p className="k-warn" dir="auto">Its feeds have different switch ports: {perKeyWords(record, record.switch.perKey, v => switchWords(v) || "none")}</p>
-      : <p dir="auto">{switchWords(sw) || <span className="k-dim">{data.switches != null ? "No switch port" : lab.errors?.switches ? "The switch ports could not load" : "The switch ports are not read yet"}</span>}</p>}
+    <p dir="auto">{sw ? `${sw.switch || "Switch"}${sw.port ? `, port ${sw.port}` : ""}` : <span className="k-dim">No switch port</span>}</p>
+    {record.switch?.disagree && <p className="k-warn">Its feeds have different switch ports</p>}
   </Column>;
 }
 
 // ── the unit under it ──
-function Units({ server, record, floor, unit, map, act, can, data, lab, onSelect }) {
-  const entries = unitFirst(floor ? floor.slot : server.units, unit), away = map.known.units ? unitAway(map, entries, unit) : null;      // unit: the one that was searched for
-  const [first, ...rest] = away ? [undefined, ...entries] : entries;
-  // The units and the cooling units are two lists: what stands here is all of it only when both were read.
-  const missing = data.rackItems == null ? "rackItems" : data.chillers == null ? "chillers" : "";
-  const unread = missing && `${!first ? "The units" : missing === "chillers" ? "The cooling units" : "The other units"} ${lab.errors?.[missing] ? "could not load" : "are not read yet"}`;
+function Units({ server, record, floor, act, can, data }) {
+  const entries = floor ? floor.slot : server.units, [first, ...rest] = entries;
+  const none = data.rackItems == null || data.chillers == null ? "The units are not read yet" : "No unit";
   const place = scanTarget(record), word = placeWord(server.rack);
   const open = entry => act.open({ kind: entry.kind, id: entry.id });
   return <Column title={entries.length > 1 ? `Units on this ${word}, ${entries.length}` : `Unit on this ${word}`} className="d-two d-units" rail={<>
@@ -289,13 +260,11 @@ function Units({ server, record, floor, unit, map, act, can, data, lab, onSelect
       <Btn icon="plus" data-action="add-unit" onClick={() => act.openDialog("add-unit", { rack: place.target.rack, u: place.target.u })}>Add unit</Btn>
     </>}
   </>}>
-    {away && <UnitAway away={away} unit={unit} word={word} onSelect={onSelect}/>}
     {first ? <>
       <p className="d-f1 k-cut" dir="auto" title={first.name}>{first.name}</p>
       {first.kind === "cooling" ? <p>Cooling unit</p> : <><p>P/N <span className="k-mono">{first.pn || "–"}</span></p><p>S/N <span className="k-mono">{first.sn || "–"}</span></p></>}
-      {rest.length > 0 && <p>And <Links items={rest.map(e => ({ ...e, name: unitName(e, entries) }))} most={3} onPick={open}/></p>}
-      {unread && <p className="k-dim">{unread}</p>}
-    </> : rest.length > 0 ? <p>Here: <Links items={rest.map(e => ({ ...e, name: unitName(e, entries) }))} most={3} onPick={open}/></p> : <p className="k-dim">{place.target ? unread || "No unit" : place.why}</p>}
+      {rest.length > 0 && <p>And <Links items={rest} most={3} onPick={open}/></p>}
+    </> : <p className="k-dim">{place.target ? none : place.why}</p>}
   </Column>;
 }
 
@@ -304,14 +273,10 @@ function Activity({ server, record, lab, can, data, settled }) {
   const incidents = useIncidents(settled ? server.monitor?.id || null : null, 3);
   const last = lab.lastChange(server.key);
   const entries = buildTimeline({ key: server.key, incidents: incidents.rows, removedLog: data.removed?.log, admin: can.admin, units: record.units, lastChange: last, format: shortTime }).slice(0, 3);
-  // An empty list says what it would hold: right after a power cycle "Nothing recorded" would read as if it had not happened.
-  const none = !settled || !incidents.loaded ? "Reading" : incidents.error ? "The history could not load"
-    : data.monitoring == null || record.drawn && data.rackItems == null ? "Not all of it is read yet"
-    : `${server.monitor ? "No outage and no change recorded." : "No change recorded."} Power switching is not listed here.`;
   return <Column title="Recent activity" className="d-hush" rail={<><Btn data-action="history" onClick={() => lab.open({ kind: "server", id: server.key, sec: "activity" })}>History</Btn>
     {last && <IconBtn icon="close" label="Dismiss the last change" onClick={() => lab.dismissLastChange(server.key)}/>}</>}>
     {entries.map(e => <p key={e.id} title={eventDetail(e) || undefined} dir="auto">{e.at != null && <span className="k-dim">{shortTime(e.at)} </span>}<span className={e.tone === "bad" ? "k-bad" : undefined}>{e.title}</span></p>)}
-    {!entries.length && <p className="k-dim">{none}</p>}
+    {!entries.length && <p className="k-dim">{settled && incidents.loaded ? incidents.error ? "The history could not load" : "Nothing recorded" : "Reading"}</p>}
   </Column>;
 }
 

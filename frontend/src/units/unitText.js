@@ -16,9 +16,8 @@ export const TYPE_CHOICES = UNIT_TYPES.map(([type]) => [type, typeWords(type)]);
 export const placeWords = (rack, u = 0, position = "") => placeName({ rack, u, position }, { whole: true });
 export const unitWhere = (item, rack) => placeWords(rack, unitU(item), item?.shelf_position);
 
-// What "Show on the map" selects: the exact floor or shelf, else the rack. unit: which of the units there is shown first
-// (its id, "cooling:<id>" for a cooling unit: mapModel.js unitRef).
-export const mapTarget = (rack, u, unit = "") => (validFloor(u, rack) ? { kind: "floor", id: `${rack}.${u}`, ...(unit && { unit: String(unit) }) } : { kind: "rack", id: rack });
+// What "Show on the map" selects: the exact floor or shelf, else the rack.
+export const mapTarget = (rack, u) => (validFloor(u, rack) ? { kind: "floor", id: `${rack}.${u}` } : { kind: "rack", id: rack });
 
 const timeOf = value => (value == null || value === "" ? NaN : typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value));
 export const whenWords = (value, now = Date.now()) => eventTime(timeOf(value), now);

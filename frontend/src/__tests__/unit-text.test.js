@@ -22,8 +22,6 @@ test("a place in words: a floor, a shelf, a position, the whole rack and main st
 test("Show on the map goes to the exact floor or shelf, else to the rack", () => {
   assert.deepEqual(mapTarget("Rack-04", 3), { kind: "floor", id: "Rack-04.3" });
   assert.deepEqual(mapTarget("Shelf A", 12), { kind: "floor", id: "Shelf A.12" });
-  assert.deepEqual(mapTarget("Shelf A", 12, 7), { kind: "floor", id: "Shelf A.12", unit: "7" }, "which of the units on that shelf");
-  assert.deepEqual(mapTarget("Rack-04", 0, "u7"), { kind: "rack", id: "Rack-04" });
   assert.deepEqual(mapTarget("Rack-04", 0), { kind: "rack", id: "Rack-04" });
   assert.deepEqual(mapTarget("Rack-04", 12), { kind: "rack", id: "Rack-04" }, "a rack has no floor 12");
 });

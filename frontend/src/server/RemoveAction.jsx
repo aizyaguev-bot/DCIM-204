@@ -110,7 +110,7 @@ function RestoreDialog({ record, act, close }) {
       : "It shows again from its outlet and console port names, and its ping monitor starts again if it was running."}
     error={error || null}
     actions={<><Btn ref={cancelRef} disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="confirm-restore" disabled={busy || !ready} onClick={confirm}>{busy ? "Restoring" : "Restore"}</Btn></>}>
-    <p>Its place on the map, its switch port, its owner and its assignment do not come back.</p>
+    <p>Its place on the map, its switch port and its owner do not come back.</p>
     {deleted && !plan && !error && <p className="k-dim" role="status">Checking what comes back</p>}
     {blockers.length > 0 && <div className="dlg-note" data-tone="bad" data-list="blockers">{blockers.map((b, i) => <p key={i} dir="auto">{plain(b?.text || b)}</p>)}</div>}
     {notes.length > 0 && <><h3 className="dlg-h">Does not come back</h3><ul data-list="not-restored">{notes.map((t, i) => <li key={i} dir="auto">{plain(t)}</li>)}</ul></>}

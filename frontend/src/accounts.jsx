@@ -39,13 +39,6 @@ export function announceSessionChange(type = "change") {
   try { sessionChannel?.postMessage({ type }); } catch { /* channel unavailable: focus and 403 rechecks still apply */ }
 }
 
-// What the page still has to do with its session before a sign-out ends it (App.jsx frees the open console's port): done
-// first wherever Sign out is pressed. A step that fails, or gets no answer in time, holds nobody back.
-const LEAVE_MS = 1500;
-const leaving = new Set();
-export function beforeSignOut(step) { leaving.add(step); return () => { leaving.delete(step); }; }
-const leavePage = () => Promise.race([Promise.allSettled([...leaving].map(async step => step())), new Promise(done => setTimeout(done, LEAVE_MS))]);
-
 const UNREACHABLE = "The server could not be reached. Check the connection and try again.";
 
 export async function accountRequest(path, method = "GET", body) {
@@ -154,7 +147,6 @@ export function AccountsProvider({ children }) {
     return promise;
   }
   async function logout() {
-    await leavePage();
     try { await accountRequest("/auth/logout", "POST"); }
     catch (e) { if (e.status !== 401) throw e; }   // the session had already ended on the server: signed out all the same
     local({ type: "signed-out" }, "logout");

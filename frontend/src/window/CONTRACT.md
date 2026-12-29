@@ -137,7 +137,7 @@ App reaches the provider only through `apiRef.current = { open, openServer, clos
   can,              // { operate, admin } of the signed-in account (legacy mode: both true)
   want(level),      // used by useLabData
   lastChange(key), dismissLastChange(key),
-  dialog, closeDialog,   // the open window's own dialog: { type, ...props } (act.openDialog); it goes with the window it was opened in
+  dialog, closeDialog,   // the window's own open dialog: { type, ...props } (act.openDialog)
 }
 ```
 
@@ -196,8 +196,7 @@ open(target, opts), openServer(key, opts), close(),
 openDelete(targets, { options, onDone }),   // the one DeleteDialog (lab/DeleteDialog.jsx), z-[60]
 openDialog(type, props), closeDialog(),     // a window's own dialog; the window renders it (see 5.3)
 openAddServer({ rack, shelf, seat, name }, { onAdded }),   // v3: the add-server dialog (section 11.3)
-toast(text, { undo, tone: "ok" | "info" | "error", timeout, about }),  // provider toasts: 7 s, 15 s with an Undo (its button), an error until it is dismissed
-dismissToast(id | about),                   // about: what the message is about ("delete:<batch>"), when its Undo has nothing left to do
+toast(text, { undo, tone: "ok" | "info" | "error", timeout }),  // provider toasts: 7 s, 15 s with an Undo (its button), an error until it is dismissed
 showResult(key, result),                    // the "Last change" panel: result = { title, lines: [text] }
 showOnRacks(rack), goTo(tab, target), showIn3d(ref),
 during(fn), reload(domains?),

@@ -397,7 +397,7 @@ const TWIN = /export const TWIN_ENABLED = true;/.test(readFileSync(path.join(__d
     await ad.keyboard.press('Escape');
     await aw.getByRole('button', { name: 'Restore', exact: true }).click();
     const restore = ad.locator('[data-dialog="restore-server"]');
-    await restore.getByText('Its place on the map, its switch port, its owner and its assignment do not come back.', { exact: true }).waitFor();
+    await restore.getByText('Its place on the map, its switch port and its owner do not come back.', { exact: true }).waitFor();
     await restore.getByRole('button', { name: 'Restore', exact: true }).click();
     await restore.waitFor({ state: 'detached' });
     await toast(ad, 'Restored OPT12').waitFor();

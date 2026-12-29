@@ -278,32 +278,6 @@ test("closing the inline console frees its port and leaves its history entry", (
   assert.equal(calls.back, 1);
 });
 
-test("a page that is open already follows the address when it is asked for again", () => {
-  const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  for (const page of ["LabPage", "PowerPage", "ScanView", "MonitoringView", "RemoteInstallView"]) assert.match(app, new RegExp(`<${page} visit=\\{visit\\}`), page);
-  assert.match(read("../pages/PowerPage.jsx"), /if \(seen !== visit\) \{ const here = parsePower\(window\.location\.search\); setSeen\(visit\); setFocus\(here\.focus\); setFilter\(here\.show\); \}/);
-  assert.match(read("../pages/ScanView.jsx"), /if \(seen !== visit\) \{ setSeen\(visit\); setView\(fromAddress\(\)\); \}/);
-  // As after a Back: the Ping monitor asks about unsaved settings, and only then takes the address; Remote install opens the list.
-  const monitor = read("../pages/MonitoringView.jsx"), again = monitor.indexOf("asked.current = visit; popped.current(); }, [visit]);");
-  assert.ok(again > 0 && again < monitor.indexOf("useEffect(() => { write({ ...state, q }); }, [state, q]);"), "before the effect that writes the address");
-  assert.match(read("../pages/RemoteInstallView.jsx"), /asked\.current = visit; followAddress\(\); \}, \[visit\]\);/);
-});
-
-test("signing out closes the console first and waits until its port is free", async () => {
-  let free, back = 0;
-  const inlineConsoleRef = { current: { deviceId: "kvm1", port: 4, leaseP: Promise.resolve("d") } }, sent = [];
-  const close = fn(["inlineConsoleRef", "showInlineConsole", "releasePort", "history"], slice("  function closeInlineConsole(", "  const closeConsoleRef"), "closeInlineConsole")(
-    inlineConsoleRef, value => { inlineConsoleRef.current = value; }, (...args) => { sent.push(args[3]); return new Promise(done => { free = done; }); }, { state: { kvmConsole: true }, back() { back++; } });
-  let done = false;
-  const wait = close({ keepalive: true }).then(() => { done = true; });
-  await Promise.resolve();
-  assert.deepEqual([inlineConsoleRef.current, sent, back, done], [null, [{ keepalive: true }], 1, false], "closed, its step in the history left, the port still asked for");
-  free();
-  await wait;
-  assert.equal(close({ keepalive: true }), undefined, "no console open: nothing to wait for");
-  assert.match(app, /useEffect\(\(\) => beforeSignOut\(\(\) => closeConsoleRef\.current\(\{ keepalive: true \}\)\), \[\]\);/);
-});
-
 test("a console's history step without its console is an ordinary step of its page", () => {
   const left = state => {
     const seen = [], window = { history: { state, replaceState: next => seen.push(next) } };

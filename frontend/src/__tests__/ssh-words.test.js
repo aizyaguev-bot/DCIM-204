@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { outletQuestion } from "../outletConfirm.js";
-import { givenLine, givenLines, notAsked, notAskedOf, notRead, sshLine, sshLines, sshUnread, withReading } from "../server/sshWords.js";
+import { notAsked, notAskedOf, sshLine, sshLines, sshUnread, withReading } from "../server/sshWords.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const at = "2026-12-28T13:40:00+00:00", later = "2026-12-28T13:44:00+00:00", options = { timeZone: "Asia/Jerusalem", now: Date.parse("2026-12-28T13:45:00Z") };
@@ -50,22 +50,6 @@ test("a server that could not be asked again: the line says how old it is", () =
   assert.equal(notAskedOf([], lab, names), "");
 });
 
-test("who a server was given to, for one and for several, whatever is known over SSH", () => {
-  const now = new Date(2026, 11, 29, 14, 0).getTime(), given = { opt11: { name: "Eden Levi", since: "2026-12-20", until: "2026-12-31" }, opt12: { name: "Noam Bar", since: "2026-12-20", until: "2026-12-28" }, "dell r760 lab": { name: "$& Lab", since: "", until: "" } };
-  assert.deepEqual(["OPT11 (PSU1)", "opt12", "Dell R760 LAB", "OPT13", "Outlet 7", ""].map(name => givenLine(given, name, now)),
-    ["It is assigned to Eden Levi until 31 Dec.", "It is assigned to Noam Bar, due back 28 Dec.", "It is assigned to $& Lab.", "", "", ""]);
-  assert.deepEqual(givenLines(given, ["OPT11 (PSU1)", "OPT13", "OPT12", "OPT11 (PSU2)", "Dell R760 LAB"], now), ["OPT11 to Eden Levi until 31 Dec", "OPT12 to Noam Bar, due back 28 Dec", "Dell R760 LAB to $& Lab"], "each once");
-  assert.deepEqual([givenLine(null, "OPT11"), givenLines(null, ["OPT11"]), givenLines({}, ["OPT11"])], ["", [], []]);
-});
-
-test("a list that was not read is said in the question: no word about it would say that nobody is there", () => {
-  const data = change => ({ use: lab, assigned: {}, ...change });
-  assert.deepEqual([undefined, { data: {} }, { data: data(), errors: { use: "an old error" } }, { data: data({ use: { enabled: false } }), errors: {} }].map(l => notRead(l)), ["", "", "", ""], "read, or an option that is off");
-  assert.equal(notRead({ data: data({ use: null }), errors: { use: "The request failed (503)." } }), "Who uses it over SSH could not be read.");
-  assert.equal(notRead({ data: data({ use: null, assigned: null }), errors: {} }), "Who uses it over SSH was not read yet. Whether it is assigned to somebody was not read yet.");
-  assert.equal(notRead({ data: data({ use: null, assigned: null }), errors: { use: "x", assigned: "x" } }, true), "Who uses these servers over SSH could not be read. Which of these servers are assigned could not be read.");
-});
-
 test("the question for one outlet says it for a server that loses its power, and only then", () => {
   const device = { id: "p1", name: "PDU 01" }, outlets = [["OPT11", 1], ["OPT13", 2], ["Outlet 3", 3], ["switch", 4]].map(([label, number]) => ({ number, label, state: "on", watts: 40 }));
   const ask = (number, action, ssh = name => `the line of ${name}`) => outletQuestion({ device, shown: { reachable: true, outlets }, number, action, ssh }).note;
@@ -86,16 +70,13 @@ test("a fresh reading of one server takes the place of its old one, never of a n
 test("the lines stand in every question that cuts servers off, and ask the servers again", () => {
   const line = read("../server/SshNotice.jsx");
   assert.match(line, /const key = left\.shift\(\), answer = await serverUseApi\.check\(key\)\.catch\(\(\) => null\);/);
-  assert.equal(line.match(/ now = useAskAgain\(use, /g).length, 2, "one server, and the servers of a whole PDU");
+  assert.equal(line.match(/const now = useAskAgain\(use, /g).length, 2, "one server, and the servers of a whole PDU");
   assert.equal(line.match(/role="status"/g).length, 2);
   assert.match(line, /now\.waiting\.length > 0 \? " Checking again now\." : now\.failed\.length > 0 && ` \$\{notAsked\(use, name\)\}`/);
   assert.match(read("../components/ConfirmDialog.jsx"), /^ +\{note\}$/m, "the question for one outlet");
   const pdu = read("../components/MaintenanceDialog.jsx");
   assert.match(pdu, /const cut = shutdown \? named\.map\(o => o\.label\)\.filter\(isServerLabel\) : \[\];/);
-  assert.match(pdu, /!late && !unreachable && cut\.length > 0 && <SshNotices lab=\{lab\} names=\{cut\}\/>/);
-  assert.equal(read("../pages/RemoteInstallView.jsx").match(/<SshNotice lab=\{\{ data, errors \}\} name=\{/g).length, 2, "the reboot and the install");
-  for (const path of ["../pages/PowerPage.jsx", "../devices/PduWindow.jsx", "../map/DockDevice.jsx"]) assert.match(read(path), /outletQuestion\(\{[^}]*ssh: sshNote\(lab\),/, path);
-  // With the lab's data goes what could not be read, and both kinds of question say it, and who a server was given to.
-  for (const part of [/\{given && <p /, /given\.length > 0 && list\("Assigned now:", given/]) assert.match(line, part);
-  assert.equal(line.match(/\{missed && <p /g).length, 2);
+  assert.match(pdu, /!late && !unreachable && cut\.length > 0 && <SshNotices use=\{data\?\.use\} names=\{cut\}\/>/);
+  assert.equal(read("../pages/RemoteInstallView.jsx").match(/<SshNotice use=\{data\.use\} name=\{/g).length, 2, "the reboot and the install");
+  for (const path of ["../pages/PowerPage.jsx", "../devices/PduWindow.jsx", "../map/DockDevice.jsx"]) assert.match(read(path), /outletQuestion\(\{[^}]*ssh: sshNote\(data\.use\),/, path);
 });

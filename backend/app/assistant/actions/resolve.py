@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from ... import inventory_store, monitor_links, power_protection
-from ...assignments import assignment_map
 from ...models import Device, MonitorDeviceSnapshot, PduMaintenance, PingTarget, PingTargetName, PxeJob
 from ...ping_monitor import server_identity
 from ...routers import kvms, pdus
@@ -234,16 +233,10 @@ USE_LINES = 6
 
 
 async def _use_warnings(db, impact, settings, now):
-    """Who loses something when the power goes: whoever a server was given to (assignments.py), and a server that somebody
-    uses over SSH now, or where a program was left running (the option "SSH use"; nothing while it is off)."""
-    from ..demo import given_text, use_warning      # the words of the answers; imported late, for it imports the engine
-    names = {i[0]: name for name in impact.servers if (i := server_identity(name))}
-    keys, given = set(names), await assignment_map(db)
-    held = [f"{name} {given_text(given[key]['name'], given[key]['until'])}." for key, name in names.items() if key in given]
-    impact.warnings_he.extend(held[:USE_LINES])
-    if len(held) > USE_LINES:
-        more = len(held) - USE_LINES
-        impact.warnings_he.append("עוד שרת אחד הוקצה למישהו." if more == 1 else f"עוד {more} שרתים הוקצו למישהו.")
+    """Who loses something when the power goes: a server that somebody uses over SSH now, or where a program was left
+    running (the option "SSH use"; nothing while it is off)."""
+    from ..demo import use_warning                  # the words of the answers; imported late, for it imports the engine
+    keys = {i[0] for name in impact.servers if (i := server_identity(name))}
     _, entries = await read_use(db, settings, True, now)
     used = sorted((e for e in entries if e["id"] in keys and e["state"] in ("in_use", "running")), key=lambda e: (e["state"], e["label"].casefold()))
     impact.warnings_he.extend(use_warning(entry) for entry in used[:USE_LINES])

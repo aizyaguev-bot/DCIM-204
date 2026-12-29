@@ -139,20 +139,20 @@ export default function UnitWindow({ target, onClose }) {
   const { owner, server } = unitOwner(item, rack, data);
   // true, or what could not be read ("servers", "owners"), or "" while it is read.
   const known = data.locations && data.owners ? true : errors?.locations && !data.locations ? "servers" : errors?.owners && !data.owners ? "owners" : "";
-  const last = seenWords(item), type = typeWords(item.type), at = { rack, u, position: item.shelf_position || "" }, tag = item.serial_number ? `S/N ${item.serial_number}` : "";
+  const last = seenWords(item), type = typeWords(item.type), at = { rack, u, position: item.shelf_position || "" };
   // More units are scanned onto its floor or shelf; from a place without one, onto floor 1 or into the whole storage.
   const scanU = validFloor(u, rack) ? u : storage ? 0 : 1;
 
   async function move(place) {
     await save(moveTask(item, at, place));
-    act.toast(`Moved ${name}${tag && ` (${tag})`} to ${placeWords(place.rack, place.u, place.position)}.`, { undo: async () => {
+    act.toast(`Moved ${name} to ${placeWords(place.rack, place.u, place.position)}.`, { undo: async () => {
       try { await save(undoMoveTask(item, at, place), false); act.toast(`${name} is in ${where} again.`); }
       catch (e) { act.toast(e.refused ? e.message : `Not undone: ${e.message || e}`, { tone: "error" }); }
     } });
   }
   async function showOnMap() {
     if (dirtyRef.current && !(await confirm({ title: `Discard your unsaved changes to ${name}?`, action: "Discard and show the map", impact: `Your unsaved changes to ${name} are lost.` }))) return;
-    act.showOnRacks(rack, mapTarget(rack, u, item.id));
+    act.showOnRacks(rack, mapTarget(rack, u));
   }
 
   return <WindowShell kind="unit" name={name} can={can} busyRef={busyRef} onClose={onClose}
@@ -180,7 +180,7 @@ export default function UnitWindow({ target, onClose }) {
       <UnitForm item={item} edit={edit} can={can}/>
       <History events={unitEvents(item)} noun="unit"/>
     </div>
-    {dialog === "move" && can.operate && <MoveDialog name={name} tag={tag} at={at} data={data} onMove={move} onClose={() => setDialog("")}/>}
+    {dialog === "move" && can.operate && <MoveDialog name={name} at={at} data={data} onMove={move} onClose={() => setDialog("")}/>}
     {dialog === "scan" && can.operate && <ScanUnitDialog target={{ rack, u: scanU, position: "", label: "" }} floorChoices={[0, ...Array.from({ length: floorsFor(rack) }, (_, i) => i + 1)]}
       onClose={() => setDialog("")} onItemsChanged={() => { act.reload(["inventory"]); }} onToast={(text, tone, undo) => act.toast(text, { tone: tone === "error" ? "error" : "ok", undo: undo || null })}/>}
   </WindowShell>;

@@ -188,7 +188,7 @@ const DANA = '10.7.12.33', NOAM = '10.7.12.40', TOOL = '10.7.12.99', TIME = '\\d
   await select(ops, 'Rack-01.2', 'OPT12');
   await says(use(ops), RegExp(`^Running a job since ${TIME} Read at ${TIME} Check now stress\\.sh left running by noam-vm since ${TIME}$`));
   await select(ops, 'Rack-02.4', 'OPT24');
-  await says(use(ops), RegExp(`^Running a job, seen since ${TIME} Read at ${TIME} Check now Load 12\\.4 on 16 cores, mostly qemu-kvm$`));
+  await says(use(ops), RegExp(`^Running a job since ${TIME} Read at ${TIME} Check now Load 12\\.4 on 16 cores, mostly qemu-kvm$`));
   await select(ops, 'Rack-01.3', 'OPT13');
   await says(use(ops), RegExp(`^Free, no SSH session Read at ${TIME} Check now Not seen in use yet$`));
   const why = RegExp(`^SSH use not known Tried at ${TIME} Check now It did not accept Lab Manager's sign-in`);
@@ -206,7 +206,7 @@ const DANA = '10.7.12.33', NOAM = '10.7.12.40', TOOL = '10.7.12.99', TIME = '\\d
   await band(ops).getByRole('button', { name: 'More for OPT11' }).click();
   await ops.getByRole('menuitem', { name: 'All details' }).click();
   const block = ops.locator('[data-window="server"] [data-use-block]');
-  await says(block, RegExp(`^SSH use In use over SSH since ${TIME} Read at ${TIME} Check now dana-vm ${DANA} runs bringup\\.py Name it dana-vm\\.lab\\.example, connected since ${TIME}, as root noam-vm ${NOAM} last active \\d+ min ago Name it noam-vm\\.lab\\.example, connected since ${TIME}, as root Load 3\\.2 on 32 cores, mostly bringup\\.py Lab Manager signs in to the server every 5 minutes and asks which SSH sessions are open\\. It knows a person by the address \\(IP\\) of the computer or VM they come from\\.$`));
+  await says(block, RegExp(`^SSH use In use over SSH since ${TIME} Read at ${TIME} Check now dana-vm ${DANA} runs bringup\\.py Name it dana-vm\\.lab\\.example, connected since ${TIME}, as root noam-vm ${NOAM} last active \\d+ min ago Name it noam-vm\\.lab\\.example, connected since ${TIME}, as root Load 3\\.2 on 32 cores, mostly bringup\\.py$`));
   await ops.keyboard.press('Escape');
   await ops.locator('[data-window="server"]').waitFor({ state: 'detached' });
   pass('WINDOW-1 the window says the same, with every address and DNS name');

@@ -6,7 +6,6 @@
 // outlet (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor is pinned in
 // rack_slots first, so it lands on the floor chosen and no other server's floor changes.
 import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
-import { rackPdus } from "../components/racks/serverMove.js";
 import { floorKvmPort, kvmValue, moveServers, occupants } from "./moveModel.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
 
@@ -19,9 +18,8 @@ const INFRASTRUCTURE = /^(kvm[\s_-]*power|pdu)$/i;
 // "Nothing runs here": a default name, blank, or a free placeholder. Offered first.
 const FREE_FIRST = /^((outlet|port)\s*\d+|empty|free|spare|n\/a|-+)?$/i;
 
-// The PDUs of a rack, and those a new server there gets its outlet from: the rack's own, else the ones shared with it.
+// The PDUs of a rack (its own; a PDU shared from another rack would draw the server on that rack).
 export const rackOwnPdus = (devices, rack) => asArray(devices).filter(d => d && d.kind === "pdu" && d.rack === rack);
-const outletPdus = (devices, rack) => { const own = rackOwnPdus(devices, rack); return own.length ? own : rackPdus(asArray(devices).filter(d => d?.kind === "pdu"), rack); };
 
 // The racks a server can be added to: every rack with a PDU, in natural order, plus `also` (the rack the dialog was
 // opened from) when it has none, so the dialog can say why.
@@ -35,12 +33,11 @@ export function addRacks(devices, also = null) {
 // label is what the pages show: the reachable PDU's live name, else its saved label. Free: not a server name and not
 // "KVM Power" / "PDU". empty: GET /api/devices/locations empty_ports.pdu; an outlet within the PDU's outlet count that
 // it does not list names a server the backend knows of (for example a name only the PDU itself reports). Blank, default
-// and "empty" / "spare" outlets come first (rank 0), other placeholders ("OptXXX") after them (rank 1). shared: the PDU
-// stands in another rack, so the number of an outlet says nothing about a floor here (serverMove.js floorOutlet).
+// and "empty" / "spare" outlets come first (rank 0), other placeholders ("OptXXX") after them (rank 1).
 export function addOutlets(devices, pduStatuses, rack, empty = null) {
   const open = Array.isArray(empty) ? new Set(empty.map(p => `${p.device_id}:${Number(p.port)}`)) : null;
   const out = [];
-  for (const pdu of outletPdus(devices, rack)) {
+  for (const pdu of rackOwnPdus(devices, rack)) {
     const status = pduStatuses?.[pdu.id];
     const live = status?.reachable ? asArray(status.outlets) : [];
     const liveBy = new Map(live.map(o => [Number(o.number), o]));
@@ -53,7 +50,7 @@ export function addOutlets(devices, pduStatuses, rack, empty = null) {
       if (isServerLabel(label) || INFRASTRUCTURE.test(label)) continue;
       if (open && n <= portCount && !open.has(`${pdu.id}:${n}`)) continue;
       out.push({ value: `${pdu.id}:${n}`, pduId: pdu.id, pduName: text(pdu.name || pdu.id), outlet: n, label,
-        rank: FREE_FIRST.test(label) ? 0 : 1, ...(pdu.rack !== rack && { shared: true }) });
+        rank: FREE_FIRST.test(label) ? 0 : 1 });
     }
   }
   return out.sort((a, b) => a.rank - b.rank || natural(a.pduName, b.pduName) || a.outlet - b.outlet);
@@ -118,15 +115,6 @@ export function withoutPin(doc, rack, id, floor) {
   delete rest[id];
   slots[rack] = rest;
   return slots;
-}
-
-// rack_overrides with the rack the new server stands on. Without it a server is drawn on the rack of its outlet's PDU, and
-// that is another one when the racks share the PDU. withoutRack takes it back, when it is still the one written.
-export const withRack = (doc, id, rack) => ({ ...(doc && typeof doc === "object" && !Array.isArray(doc) ? doc : {}), [id]: rack });
-export function withoutRack(doc, id, rack) {
-  const next = doc && typeof doc === "object" && !Array.isArray(doc) ? { ...doc } : {};
-  if (next[id] === rack) delete next[id];
-  return next;
 }
 
 // The labels to save on a device: its saved labels with the new name on that port.

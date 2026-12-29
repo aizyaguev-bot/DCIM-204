@@ -7,7 +7,6 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import server_use
-from app.assignments import ServerAssignment
 from app.assistant import demo, registry, tools_use
 from app.assistant.contracts import Principal, ToolContext, ToolError
 from app.models import PingTarget
@@ -115,25 +114,6 @@ async def test_which_servers_are_free(lab):
 async def test_one_server_in_a_sentence(lab, question, said):
     summary = (await ask(lab, question))["summary"]
     assert all(part.casefold() in summary.casefold() for part in said), summary
-
-
-async def test_a_server_that_was_given_to_somebody_is_not_called_free(lab):
-    lab.db.add_all([ServerAssignment(server_key=key, name=name, since="2026-12-20", until=until, note="", given_by="")
-                    for key, name, until in (("opt14", "Eden Levi", "2027-01-05"), ("opt11", "Noa", ""), ("opt16", "Roy", ""))])
-    await lab.db.commit()
-    said = {key: (await ask(lab, f"האם {key} פנוי?"))["summary"] for key in ("opt14", "opt11", "opt16", "opt15")}
-    assert "OPT14 הוקצה ל-Eden Levi עד 2027-01-05, ולכן הוא לא פנוי. אף אחד לא מחובר אליו" in said["opt14"]
-    assert "בשימוש" in said["opt11"] and said["opt11"].endswith("השרת הוקצה ל-Noa.")
-    assert "OPT16 הוקצה ל-Roy, ולכן הוא לא פנוי. לא ידוע אם מישהו מחובר אליו" in said["opt16"] and "OPT15 Dana Levi פנוי:" in said["opt15"]
-    answer = await ask(lab, "אילו שרתים פנויים עכשיו?")
-    assert "שרת אחד פנוי" in answer["summary"] and "אחד הוקצה ואינו בשימוש" in answer["summary"]
-    facts = [fact["text"] for fact in answer["facts"]]
-    assert facts[0] == "פנויים: OPT15 Dana Levi." and facts[1] == "הוקצו למישהו, ולכן לא פנויים: OPT11 (Noa), OPT14 (Eden Levi עד 2027-01-05), OPT16 (Roy)."
-    assert [ref["label"] for ref in answer["entity_refs"]] == ["OPT15 Dana Levi"]
-    (await lab.db.get(ServerUseState, 1)).enabled = False
-    await lab.db.commit()
-    off = await ask(lab, "האם opt14 פנוי?")
-    assert "כבויה" in off["summary"] and "opt14 (Eden Levi עד 2027-01-05)" in off["facts"][0]["text"], "who has it is known without the check"
 
 
 async def test_the_server_that_is_open_and_who_uses_the_lab(lab):

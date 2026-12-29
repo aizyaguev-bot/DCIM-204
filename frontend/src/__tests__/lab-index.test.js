@@ -138,25 +138,6 @@ test("problems behind the chips and the More filters", () => {
   assert.ok(has("server:opt74", "deleted"), "a removed server is a deleted row");
 });
 
-test("a server that nothing has checked yet is not said to be gone", () => {
-  const on2 = { device_id: "pdu1", device_name: "PDU 01", port: "2", label: "OPT777" };
-  const gone = (server, monitor) => {
-    const row = { key: "opt777", name: "OPT777", rack: "Rack-01", slot: 2, kept_position: null, pdu: [on2], kvm: [], drawn: { rack: "Rack-01", u: 2, auto: false }, ...server };
-    const targets = monitor ? [{ id: "t777", server_key: "opt777", host: "opt777.lab", enabled: true, last_up_at: null, ...monitor }] : [];
-    const { rows } = buildLabIndex({ ...data, locations: { ...data.locations, servers: [row] }, monitoring: { targets } }, "admin", { now: NOW });
-    return byUid(rows).get("server:opt777").problems.has("maybe-gone");
-  };
-  const bare = { rack: null, slot: null, pdu: [], drawn: null };
-  assert.equal(gone({}, null), false, "added a minute ago: its monitor comes with the next round");
-  assert.equal(gone({}, { status: "pending" }), false, "its monitor has not asked yet");
-  assert.equal(gone(bare, { status: "pending" }), false, "nor has one that somebody made by hand");
-  assert.equal(gone({}, { status: "down" }), true, "asked, and it never answered");
-  assert.equal(gone({}, { status: "down", last_up_at: daysAgo(8) }), true);
-  assert.equal(gone({}, { status: "down", last_up_at: daysAgo(6) }), false);
-  assert.equal(gone(bare, { status: "up", last_up_at: daysAgo(0) }), true, "only a ping monitor knows it");
-  assert.equal(gone({ ...bare, rack: "Rack-01", slot: 2 }, null), true, "a place without an outlet, a port or a monitor is what a server leaves behind");
-});
-
 test("counts: every problem and every type has the number of its rows; deleted rows count only under Deleted", () => {
   const { rows, counts } = index(), shown = rows.filter(r => !r.problems.has("deleted"));
   assert.deepEqual([counts.total, counts.problems.deleted], [shown.length, 1]);

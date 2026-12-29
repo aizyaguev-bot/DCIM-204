@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { STATE_LABELS, jobActionChange, stateWord } from "../api/pxe.js";
-import { STEPS, asksAgain, computerRows, computerState, eventRows, filterRows, heldText, installAddress, installSearch, isRunning, jobRows, lastSeen,
+import { STEPS, computerRows, computerState, eventRows, filterRows, heldText, installAddress, installSearch, isRunning, jobRows, lastSeen,
   lengthText, nowOf, profileOf, screenAt, startRefusal, stepAt, stepsOf, stopOf, takeoverWord, whenText } from "../install/installModel.js";
 
 const HEBREW = /[\u0590-\u05ff]/;
@@ -139,27 +139,6 @@ test("the rows of the computers: what the lab knows is joined, a removed server 
   assert.deepEqual(computerRows(null, map), []);
   const early = computerRows([c("opt94", "Opt94")], { ready: false, byKey: new Map() })[0];
   assert.deepEqual([early.seen, early.place], ["", ""], "before the lab was read nothing is claimed, not even the rack of its KVM");
-});
-
-test("whose a computer is: nobody's only when the owners were read, and no server of the lab says nothing", () => {
-  const c = { key: "opt94", name: "Opt94", kvm: [], pdu: [] }, whose = (server, ready = true) => computerRows([c], { ready, byKey: new Map(server ? [["opt94", server]] : []) }, { now: NOW })[0].whose;
-  assert.equal(whose({ owner: "Limor Romano", noOwner: false }), "owner Limor Romano");
-  assert.equal(whose({ owner: "", noOwner: true }), "no owner");
-  assert.equal(whose({ owner: "", noOwner: false }), "owner not known", "the owners could not be read");
-  assert.deepEqual([whose(null), whose(null, false)], ["", "owner not known"], "not on the map, and a map that was not read");
-  const list = readFileSync(new URL("../install/InstallList.jsx", import.meta.url), "utf8"), page = readFileSync(new URL("../pages/RemoteInstallView.jsx", import.meta.url), "utf8");
-  assert.match(list, /\[row\.place, row\.whose\]/);
-  assert.match(page, /const whereabouts = row => \[row\?\.place, row\?\.whose\]/, "the question before a restart says it too");
-  assert.match(page, /note=\{unreadText\(errors, \["locations", "monitoring", "owners"\]\)\}/);
-});
-
-test("the open job is read again until it ends, also when its first read failed; one that is gone is not", () => {
-  assert.deepEqual([asksAgain({ state: "waiting_for_choice" }), asksAgain({ state: "draft" }), asksAgain({ state: "completed" }), asksAgain({ state: "failed" }, { status: 502 })], [true, true, false, false]);
-  assert.equal(asksAgain(null), false, "its first read is still under way: a second one would only get in its way");
-  assert.deepEqual([asksAgain(null, { status: 502 }), asksAgain(null, new TypeError("Failed to fetch")), asksAgain(null, { status: 404 })], [true, true, false]);
-  const page = readFileSync(new URL("../pages/RemoteInstallView.jsx", import.meta.url), "utf8"), view = readFileSync(new URL("../install/JobView.jsx", import.meta.url), "utf8");
-  assert.match(page, /const active = selectedId != null && asksAgain\(current, jobError\);/);
-  assert.match(view, /if \(!job\) return error \? <p role="alert"[^\n]*\{onReload && <Btn size="sm" onClick=\{onReload\}>Try again<\/Btn>\}/);
 });
 
 test("when a computer was last seen; unknown is never a claim", () => {

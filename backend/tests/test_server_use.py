@@ -2,7 +2,6 @@
 import asyncio
 from collections import defaultdict, deque
 from contextlib import contextmanager, suppress
-from datetime import datetime
 import json
 import re
 import shutil
@@ -483,8 +482,8 @@ async def test_a_round_reads_every_server_and_says_why_one_could_not_be_read(use
         (DANA, "address", DANA, "", 0, ["bringup.py"]), ("noam-vm", "host", NOAM, "noam-vm.lab.example", 20, [])]
     assert entry["load"] == 3.2 and entry["cores"] == 32 and entry["busy"] is True and entry["busiest"] == ["bringup.py"]
     assert entry["last_used"]["by"] == DANA and answer_["servers"]["opt12"]["last_used"] is None
-    assert answer_["servers"]["opt12"] | {"checked_at": "", "since": ""} == {"name": "OPT12", "state": "free", "reason": "", "checked_at": "", "since": "", "since_seen": True, "people": [], "jobs": [],
-        "jobs_total": 0, "last_used": None, "load": 0.2, "cores": 16, "busy": False, "busiest": []}
+    assert answer_["servers"]["opt12"] | {"checked_at": "", "since": ""} == {"name": "OPT12", "state": "free", "reason": "", "checked_at": "", "since": "", "people": [], "jobs": [], "jobs_total": 0,
+        "last_used": None, "load": 0.2, "cores": 16, "busy": False, "busiest": []}
 
 
 async def test_a_server_whose_name_has_a_space_is_found_by_its_name(use):
@@ -527,7 +526,7 @@ async def test_a_viewer_learns_the_state_and_given_names_only(use):
     servers = json.loads(text)["servers"]
     assert [set(p) for p in servers["local"]["people"]] == [{"name", "kind", "since", "idle_minutes"}] * 2
     assert [(p["name"], p["kind"]) for p in servers["local"]["people"]] == [("Dana Levi", "named"), ("", "other")]
-    assert set(servers["local"]) == {"name", "state", "reason", "checked_at", "since", "since_seen", "people", "jobs_total", "last_used"}
+    assert set(servers["local"]) == {"name", "state", "reason", "checked_at", "since", "people", "jobs_total", "last_used"}
     assert servers["opt12"]["state"] == "running" and servers["opt12"]["jobs_total"] == 1 and servers["opt12"]["last_used"]["by"] == ""
     assert servers["local"]["last_used"]["by"] == "Dana Levi"
 
@@ -584,7 +583,7 @@ async def test_a_server_that_refused_the_sign_in_is_left_alone_for_an_hour_unles
         assert client.post("/api/ssh/use/opt13/check").json()["server"]["state"] == "free"
         use.answers["opt13"] = "host_key_changed"
         assert client.post("/api/ssh/use/opt13/check").json()["server"] | {"checked_at": "", "since": ""} == {"name": "OPT13", "state": "unknown", "reason": "host_key_changed", "checked_at": "", "since": "",
-            "since_seen": False, "people": [], "jobs": [], "jobs_total": 0, "last_used": None, "load": None, "cores": None, "busy": False, "busiest": []}
+            "people": [], "jobs": [], "jobs_total": 0, "last_used": None, "load": None, "cores": None, "busy": False, "busiest": []}
         use.asked.clear()
         await server_use.run_round()
         assert "opt13" not in use.asked
@@ -608,12 +607,8 @@ async def test_who_asks_again_and_again_gets_the_last_answer(use, monkeypatch):
         for seconds, wanted in ((0, []), (20, ["local"]), (160, ["local", "opt13"])):        # the one that refused is left alone for longer
             await ago(seconds)
             use.asked.clear()
-            used, denied = ask("local").json(), ask("opt13").json()
-            assert used["server"]["state"] == "in_use" and denied["server"]["reason"] == "auth_failed"
+            assert ask("local").json()["server"]["state"] == "in_use" and ask("opt13").json()["server"]["reason"] == "auth_failed"
             assert use.asked == wanted
-            # Not asked again: when it was tried, and from when it can be, so that nobody takes it for a new answer.
-            tried, again = (datetime.fromisoformat(value) if value else None for value in (denied["server"]["checked_at"], denied["again_at"]))
-            assert used["again_at"] is None and (again is None if "opt13" in wanted else (again - tried).total_seconds() == 150)
         await ago(20)
         refused = ask("opt12")
         assert refused.status_code == 429 and refused.json()["detail"] == "Too many checks in one minute. Try again shortly."
@@ -845,33 +840,6 @@ async def test_two_who_ask_at_once_share_one_sign_in(use):
     assert use.asked == ["local"]
     await server_use.check(server, {}, known, [])
     assert use.asked == ["local", "local"]
-
-
-async def test_since_is_the_servers_own_time_and_not_that_of_the_first_check(use):
-    """Everything below runs for hours when the option is turned on. Who reads it learns that, also a Viewer, who gets no program."""
-    day = [scope(p, 5) for p in (2088, 2101, 2102)]
-    use.answers.update(
-        opt12=dict(processes=[ps(3000, 1, "05:00:00", "stress"), ps(3001, 1, "02:00:00", "fio")], group=[scope(3000, 7), scope(3001, 7)], sessions=[login(7, NOAM)]),
-        opt13=dict(load="5.0 5.0 5.0 9/900 9010"),                                          # only the processor is busy
-        opt14=dict(net=[socket(DANA, 51514, 2101, 2088), socket(NOAM, 50022, 2301, 2288)], tty=[f"/dev/pts/0 {NOW - 7300}", f"/dev/pts/1 {NOW - 5}"],
-                   processes=[ps(2088, 1200, "1-00:00:00", "sshd"), ps(2101, 2088, "1-00:00:00", "sshd"), ps(2102, 2101, "1-00:00:00", "bash", "pts/0"),
-                              ps(2288, 1200, "00:40:00", "sshd"), ps(2301, 2288, "00:40:00", "sshd"), ps(2302, 2301, "00:40:00", "bash", "pts/1")], group=day))
-
-    def told(role):
-        with browser(use, role) as client:
-            servers = get(client)["servers"]
-        return {key: ((datetime.fromisoformat(s["checked_at"]) - datetime.fromisoformat(s["since"])).total_seconds(), s["since_seen"]) for key, s in servers.items()}
-    await server_use.run_round()
-    # The oldest session somebody works in (the idle one of a day is none), the oldest program; else the check itself.
-    wanted = {"local": (7500, False), "opt12": (18000, False), "opt13": (0, True), "opt14": (2400, False)}
-    assert told("operator") == wanted and told("viewer") == wanted
-    use.answers["local"] = dict(net=[socket(DANA, 51514)], pids=False)                      # the check is not root: it sees the address only
-    use.answers["opt14"] = dict(net=[socket(DANA, 51514, 2101, 2088)], tty=[f"/dev/pts/0 {NOW - 7300}"], group=day,
-                                processes=[ps(2088, 1200, "1-00:00:00", "sshd"), ps(2101, 2088, "1-00:00:00", "sshd"), ps(2102, 2101, "1-00:00:00", "bash", "pts/0")])
-    await server_use.run_round()
-    with browser(use, "operator") as client:
-        assert {key: (s["state"], s["since_seen"]) for key, s in get(client)["servers"].items()} == {
-            "local": ("in_use", True), "opt12": ("running", False), "opt13": ("running", True), "opt14": ("idle", True)}
 
 
 async def test_since_holds_while_the_state_does(use):

@@ -1,7 +1,7 @@
 // What the pages read beside the devices, as a person calls it: for their note when some of it could not be read.
 export const LISTS = { locations: "servers and their places", monitoring: "ping monitors", owners: "owners", rackItems: "units", switches: "switch ports", chillers: "cooling units",
   shelves: "storage shelves", rackOrder: "the order of servers that share a floor",
-  assigned: "which servers are assigned", use: "who uses the servers over SSH" };
+  use: "who uses the servers over SSH" };
 const COMMON = Object.keys(LISTS).filter(name => name !== "use");      // the Lab page alone shows who uses a server
 
 // "Could not be read: owners, units (Failed to fetch). What is shown of them may be old or missing."; "" when all was read.

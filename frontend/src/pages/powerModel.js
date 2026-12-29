@@ -84,22 +84,10 @@ export function countOutlets(map) {
   return { all: all.length, ...Object.fromEntries(FILTERS.map(f => [f.key, read || f.key === "noreading" ? all.filter(f.test).length : null])) };
 }
 
-// "18 outlets draw 1.56 kW without a name, 4 more without a power reading". One that is on without a value is not counted
-// as drawing, and its watts are nowhere added as 0. loads: map.loads, also said on the Lab page.
-export function unnamedText(loads) {
-  const n = loads.filter(l => known(l.watts)).length, quiet = loads.length - n;
-  if (!n) return `${many(quiet, "outlet")} ${quiet === 1 ? "is" : "are"} on without a name, ${quiet === 1 ? "its" : "their"} power is not known`;
-  return `${many(n, "outlet")} ${n === 1 ? "draws" : "draw"} ${whole(kw(sum(loads.map(l => l.watts))))} without a name${quiet ? `, ${quiet} more without a power reading` : ""}`;
-}
-// What the ones that are not listed draw together: "at least 37 W" when a part of them has no value, "" when none has.
-export function restText(loads) {
-  const watts = sum(loads.map(l => l.watts));
-  return watts == null ? "" : `${loads.every(l => known(l.watts)) ? "" : "at least "}${whole(kw(watts))}`;
-}
-// None is said only of what was read.
+// "18 outlets draw 1.56 kW without a name". None is said only of what was read.
 export function loadsText(map) {
-  const { noreading, all } = countOutlets(map);
-  if (map.loads.length) return unnamedText(map.loads);
+  const n = map.loads.length, { noreading, all } = countOutlets(map);
+  if (n) return `${many(n, "outlet")} ${n === 1 ? "draws" : "draw"} ${whole(kw(map.totals.loadsWatts))} without a name`;
   return noreading === all ? "Outlets without a name" : noreading ? "No outlet with a reading draws power without a name" : "Every outlet that draws power has a name";
 }
 

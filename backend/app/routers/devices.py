@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 import asyncio, uuid, json, logging, math, pathlib, re, unicodedata
 
-from .. import assignments, changes as change_feed, inventory_store, name_sync, server_use
+from .. import changes as change_feed, inventory_store, name_sync, server_use
 from ..database import get_db
 from ..models import Device, PduMaintenance
 from ..pdu_locks import maintenance_lock
@@ -49,7 +49,6 @@ async def _rename_monitor_and_owner(db, old_name, new_name, apply=True):
             owner = {"name": owners[old[0]], "before": old[1], "after": new[1]}
         if apply:
             await server_use.renamed(db, old[0], new[0])
-            await assignments.renamed(db, old[0], new[0])
         assignment = await db.get(AssetOwner, old[0])
         if apply and (assignment or old[0] in owners):
             destination = await db.get(AssetOwner, new[0])
@@ -670,7 +669,6 @@ _PORT_KINDS = ("pdu", "kvm")
 _MAX_LISTED_PORTS = 512
 _MAX_TARGET_PORTS = 64
 _MAX_NAME = 200
-_MAX_UNIT_IDS = 500
 _MOVE_FAILED = "The move could not be saved. No changes were made; please retry."
 _MOVE_HALF_SAVED = ("The move was only partly saved: the port labels changed but the rack positions did not. "
                     "Open the server and use Move to place it again.")
@@ -879,16 +877,14 @@ def _slot_value(value):
 
 
 def _position(server, ids, layouts):
-    """Where the DCIM view shows a server: its rack override, else the rack of the first of its PDUs in which it has a
-    saved U, else its first PDU's rack (as DCIM does), else the rack that lists it in rack_slots / rack_positions, else
-    its KVM's rack; the slot is its U in that rack."""
+    """Where the DCIM view shows a server: its rack override, else its first PDU's rack (as DCIM does), else the
+    rack that lists it in rack_slots / rack_positions, else its KVM's rack; the slot is its U in that rack."""
     preferred = [i for i in _dcim_ids(server) if i in ids]
     ranked = preferred + sorted(set(ids) - set(preferred))
     overrides, slots, order = (layouts[f] for f in ("rack_overrides.json", "rack_slots.json", "rack_positions.json"))
     rack = next((overrides[i] for i in ranked if isinstance(overrides.get(i), str) and overrides[i].strip()), None)
     if rack is None:
-        fed = [dev.rack for dev, _, _ in server["ports"] if dev.kind == "pdu" and dev.rack]
-        rack = next((r for r in fed if isinstance(slots.get(r), dict) and any(i in slots[r] for i in ranked)), next(iter(fed), None))
+        rack = next((dev.rack for dev, _, _ in server["ports"] if dev.kind == "pdu" and dev.rack), None)
     if rack is None:
         rack = next((r for r in sorted(slots) if isinstance(slots[r], dict) and any(i in slots[r] for i in ranked)), None)
     if rack is None:
@@ -905,8 +901,7 @@ def _position(server, ids, layouts):
 # ── The U numbers the DCIM rack view shows (`drawn` of GET /locations: the site draws each server there) ──────────
 # DCIM draws each PDU outlet label (trimmed, lower-cased: its "DCIM id") in the label's rack override, else in the
 # PDU's rack. Per rack it sorts them by rack_positions, then by name, takes the U from rack_slots and gives every one
-# without a U the next free U from 1; the feeds of one server ("X", "X (PSU2)") stand on one floor, so a label without
-# a U takes its server's. Custom rack items do not block a server's U. A move pins those automatic U
+# without a U the next free U from 1. Custom rack items do not block a server's U. A move pins those automatic U
 # numbers first (as the 3D twin's dcimMoveMany does), so taking or freeing a U, or a renamed id, cannot renumber them.
 _NON_SERVER_LABEL = re.compile(r"^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$", re.I)  # = the site's serverKey.js
 _DEFAULT_OUTLET_LABEL = re.compile(r"outlet\s*[0-9]+|port\s*[0-9]+|\s*", re.I)  # DEFAULT_PORT_LABEL there
@@ -957,12 +952,7 @@ def _dcim_units(devices, labels, layouts):
     # A server an Admin removed from the lab (routers/removed_servers.py) is not drawn by the pages, so it takes no U.
     from .removed_servers import hidden_for_labels
     hidden = hidden_for_labels({d.id: labels.get(d.id) or {} for d in devices})
-    saved = layouts["rack_slots.json"]
-    with_u = {rack: {_key_of(i) for i, u in entries.items() if u is not None}
-              for rack, entries in saved.items() if isinstance(entries, dict)}
     shown = {}  # DCIM id -> (name, rack); the first PDU (in device-list order) that carries a label wins
-    home = {}   # server -> its rack, as _position says: the first of its PDUs' racks in which it has a U. A feed from
-    #             another rack's PDU stands there too, also when that PDU comes first and carries the same label.
     for dev in sorted((d for d in devices if d.kind == "pdu"), key=lambda d: (not d.rack, d.rack or "", d.name or "")):
         for label in (labels.get(dev.id) or {}).values():
             if not isinstance(label, str) or _DEFAULT_OUTLET_LABEL.fullmatch(label.strip()):
@@ -971,14 +961,6 @@ def _dcim_units(devices, labels, layouts):
             if key not in shown:
                 override = overrides.get(key)
                 shown[key] = (label.strip(), override if isinstance(override, str) and override else dev.rack or None)
-            if dev.rack and _key_of(label) in with_u.get(dev.rack, ()):
-                home.setdefault(_key_of(label), dev.rack)
-    for key, (name, rack) in shown.items():   # an override of one of its labels comes before that
-        if key in overrides and rack is not None and _key_of(name) in with_u.get(rack, ()):
-            home[_key_of(name)] = rack
-    for key, (name, rack) in shown.items():
-        if key not in overrides and not (isinstance(saved.get(rack), dict) and saved[rack].get(key) is not None):
-            shown[key] = (name, home.get(_key_of(name), rack))
     by_rack = {}
     for key, (name, rack) in sorted(shown.items(), key=lambda item: _locale_key(item[1][0])):
         if rack is not None and not _NON_SERVER_LABEL.fullmatch(name) and _key_of(name) not in hidden:
@@ -994,20 +976,14 @@ def _dcim_units(devices, labels, layouts):
         entries.sort(key=lambda e: (0, first[e[0]]) if e[0] in first else (1, _locale_key(e[1])))
         u_map = {key: _js_number(slots[key]) for key, _ in entries if slots.get(key) is not None}
         used, automatic, next_u = set(u_map.values()), set(), 1
-        floors = {}   # server -> (U, automatic), the same for all its feeds
-        for key, name in entries:
-            if key in u_map:
-                floors.setdefault(_key_of(name), (u_map[key], False))
-        for key, name in entries:
+        for key, _ in entries:
             if key not in u_map:
-                if _key_of(name) not in floors:
-                    while next_u in used:
-                        next_u += 1
-                    floors[_key_of(name)] = (next_u, True)
-                    used.add(next_u)
-                u_map[key], numbered = floors[_key_of(name)]
-                if numbered:
-                    automatic.add(key)
+                while next_u in used:
+                    next_u += 1
+                u_map[key] = next_u
+                used.add(next_u)
+                automatic.add(key)
+                next_u += 1
         units[rack] = {key: (u_map[key], key in automatic) for key, _ in entries}
     return units
 
@@ -1453,8 +1429,7 @@ def _plan_move(body, devices, labels, unreadable, layouts, names, items=None, la
                        "after": _switch_of(after_server, after_index.get(k, set()),
                                            new_layouts["switch_assignments.json"])})
     plan = {"changes": changes, "positions": positions, "unplaced": unplaced, "switch": switch}
-    units, items_after = ([], None) if items is None else \
-        _units_following(servers, index, layouts, positions, items, body.get("unit_ids"))
+    units, items_after = _units_following(servers, index, layouts, positions, items) if items is not None else ([], None)
     if units:
         plan["units"] = units
     # The preview's token: Apply sends it back and is refused if a fresh plan differs from what was previewed.
@@ -1479,26 +1454,12 @@ def _unit_floor(item) -> int:
     return value if 0 <= value <= 42 else 0
 
 
-def _unit_ids(body):
-    """400 unless move-server's "unit_ids" is left out or a list of unit ids beside units_follow."""
-    ids = body.get("unit_ids")
-    if ids is None:
-        return
-    if body.get("units_follow") is not True:
-        raise HTTPException(400, "unit_ids needs units_follow.")
-    if not isinstance(ids, list) or not 0 < len(ids) <= _MAX_UNIT_IDS or \
-            not all(isinstance(i, str) and 0 < len(i) <= _MAX_NAME for i in ids):
-        raise HTTPException(400, f"unit_ids must be a list of 1 to {_MAX_UNIT_IDS} unit ids.")
-
-
-def _units_following(servers, index, layouts, positions, items, only=None):
+def _units_following(servers, index, layouts, positions, items):
     """The units (rack items) that move with the servers of a move (owner, 2026-11-10: everything on the floor moves
     with its server), worked out as the Racks page does (serverMove.unitsMovingWith): every unit on the floor a moving
     server leaves goes to the floor it lands on, unless another server is on that floor too (then the units belong to
     that one as well). Worked out on the floors as they are now, so a swap swaps both floors' units. Returns (plan
-    entries [{server, from, to, units: [{id, name}]}], the equipment list after the move, or None when no unit moves).
-    only: the ids of the units that move ("unit_ids", an Undo), none beside them and all of them (409 when one is not on
-    these floors any more): they came along with the server, so it takes them off a floor it shares as well."""
+    entries [{server, from, to, units: [{id, name}]}], the equipment list after the move, or None when no unit moves)."""
     def floor(place):
         return isinstance(place, dict) and isinstance(place.get("rack"), str) and type(place.get("slot")) is int \
             and place["slot"] in _UNIT_FLOORS
@@ -1509,18 +1470,11 @@ def _units_following(servers, index, layouts, positions, items, only=None):
         src, dst, key = entry["before"], entry["after"], _key_of(entry["server"])
         if src == dst or not floor(src) or not floor(dst):
             continue
-        if only is None and any(other != key and place == src for other, place in before.items()):
+        if any(other != key and place == src for other, place in before.items()):
             continue
-        units = [item for item in items.get(src["rack"]) or [] if _unit_floor(item) == src["slot"]
-                 and (only is None or item.get("id") in only)]
+        units = [item for item in items.get(src["rack"]) or [] if _unit_floor(item) == src["slot"]]
         if units:
             moves.append((entry["server"], src, dst, units))
-    gone = set(only or ()) - {unit["id"] for *_, units in moves for unit in units}
-    if gone:
-        names = sorted(str(item.get("name") or item["id"]) for entries in items.values() for item in entries
-                       if item.get("id") in gone)
-        raise HTTPException(409, f"{', '.join(names) or 'A unit'} {'are' if len(names) > 1 else 'is'} not on the floor "
-                                 "of its server any more. Nothing was moved.")
     if not moves:
         return [], None
     after = {rack: list(entries) for rack, entries in items.items()}
@@ -1557,8 +1511,6 @@ async def move_server(body: dict, db: AsyncSession = Depends(get_db), _writer: N
     it; a stale revision is 409 _ITEMS_CHANGED and nothing is written). The answer then carries the saved list as
     "rack_items" and its new ETag in "revisions". Placeholder outlet labels ("Empty", "KVM Power", "Outlet 3") are
     never kept as servers in rack_slots / rack_positions / rack_overrides: a move that writes the layout leaves them out.
-    "units_follow": true lets the server work out which units go along (the plan's "units"); "unit_ids" with it names
-    the only ones that do (the Undo of a move: other units may have been on that floor before).
 
     Order, so that a failure never leaves half a move behind: plan everything in memory; commit the port labels;
     then, holding the layout file locks with no await inside, write the changed layout files and put back the ones
@@ -1574,7 +1526,6 @@ async def move_server(body: dict, db: AsyncSession = Depends(get_db), _writer: N
         raise HTTPException(400, "units_follow must be true or false")
     if units_follow and body.get("rack_items") is not None:
         raise HTTPException(400, "Send either rack_items or units_follow, not both.")
-    _unit_ids(body)
     items = None if dry_run else _move_items_part(body.get("rack_items"))
     devices, names = await _port_devices(db), await _monitor_names(db)
     observed = await _observed_labels(db, devices)

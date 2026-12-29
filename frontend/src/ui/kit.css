@@ -17,7 +17,6 @@
   --warn: #f6b730; --on-warn: #2a1d00; --warn-ink: #ffd179; --warn-bg: #2f240a; --warn-line: #725716; --warn-fill: #604a10; --warn-fill-hi: #6a5213;
   /* unit types, only on the edge of a unit */
   --t-switch: #5aa9f0; --t-ups: #76b900; --t-cooling: #63d0dc; --t-other: #737d70;
-  --given: #bda4ff; --on-given: #190a3d;      /* a server that was given to an engineer */
   --focus: #b9f04d;
   --sans: "NVIDIA Sans", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
   --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;

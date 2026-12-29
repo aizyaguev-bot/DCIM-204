@@ -75,22 +75,11 @@ test("the same code twice is one row, and it comes to the top", async () => {
   const s = lab(), d = dialog(s);
   await d.scan("BC-a", "MT2401X00001", "bc-A");
   assert.deepEqual(d.list.get().rows.map(r => r.code), ["BC-a", "MT2401X00001"]);
-  assert.equal(d.list.get().note.text, "Unit a, BC-a, is in the list already.");
+  assert.match(d.list.get().note.text, /^Unit a is in the list already\.$/);
   s.items[0].serial_number = "SN-a";
   await d.scan("SN-a");
   assert.equal(d.list.get().rows.length, 2, "the same unit by its other code is not a second row");
   assert.equal(d.list.get().rows[0].code, "SN-a");
-});
-
-test("a pile of switches: the answer to a second scan says which one it was", async () => {
-  const d = dialog(lab([]));
-  await d.scan("MT2401X00001", "MT2401X00002", "MT2401X00003", "mt2401x00002");
-  assert.deepEqual(new Set(d.rows().map(r => r.name)), new Set(["Switch"]));
-  assert.equal(d.list.get().note.text, "Switch, MT2401X00002, is in the list already.");
-  assert.equal(d.list.get().rows[0].code, "MT2401X00002", "and its row is the first now");
-  const named = dialog(lab([unit("a", "Rack-01", 1, { name: "Switch BC-a" })]));
-  await named.scan("BC-a", "BC-a");
-  assert.equal(named.list.get().note.text, "Switch BC-a is in the list already.", "a name that holds the code says it once");
 });
 
 test("codes that come while one is read or saved wait in order", async () => {

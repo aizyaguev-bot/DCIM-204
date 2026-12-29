@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildMap } from "../map/mapModel.js";
 import { undoPortName } from "../map/portName.js";
-import { clearText, consoleGroups, consoleRows, consolesSearch, feedText, freeText, IN_USE, inUseText, kvmPlace, NO_PORT, openConsole, ownerText, placeOf, portsInUse, portText, rackSpan, rowsOf,
+import { clearText, consoleGroups, consoleRows, consolesSearch, feedText, freeText, IN_USE, inUseText, kvmPlace, NO_PORT, openConsole, placeOf, portsInUse, portText, rackSpan, rowsOf,
   shownOnLab, stepRow, viewerProblem } from "../console/consoleModel.js";
 
 const STORE = "Storage-Main";
@@ -117,15 +117,6 @@ test("where a server stands and what its outlet does, in words; a missing readin
 });
 
 // ── what the viewer answered ──
-
-test("nobody owns a server only when the owners were read, on the console and on the Ping monitor", () => {
-  assert.deepEqual([{ owner: "Dana", noOwner: false }, { owner: "", noOwner: true }, { owner: "", noOwner: false }].map(ownerText), ["Dana", "No owner", "Owner not known"]);
-  for (const file of ["../console/ConsolePane.jsx", "../monitor/MonitorTable.jsx", "../monitor/MonitorSide.jsx"]) {
-    const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.match(source, /ownerText\(/, file);
-    assert.doesNotMatch(source, /No owner/, `${file} does not claim it by itself`);
-  }
-});
 
 test("the viewer's frame says why there is no console, in the server's own words when it has some", () => {
   assert.equal(viewerProblem({ type: "text/html", text: "a console" }), "");

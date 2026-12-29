@@ -54,7 +54,7 @@ export function freeOutlets(pdus, rack, empty = null, statuses = null) {
 // (default: the server keeps its own). A free label on an outlet of another number says nothing about this floor
 // (QA 2026-11-10: "Spare" on outlet 1 was offered for every floor), and two such outlets of that number are a guess.
 export function floorOutlet(free, floor) {
-  const numbered = (free || []).filter(o => !o.shared && PLACEHOLDER_LABEL.test(o.label) && o.outlet === floor);
+  const numbered = (free || []).filter(o => PLACEHOLDER_LABEL.test(o.label) && o.outlet === floor);
   return numbered.length === 1 ? numbered[0] : null;
 }
 

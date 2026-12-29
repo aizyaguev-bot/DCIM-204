@@ -7,13 +7,12 @@ import { addOutlets, defaultKvm, nameProblem } from "../server/addServerModel.js
 import { saveNewServer } from "../server/addServerSave.js";
 import { moveServers } from "../server/moveModel.js";
 import { consoleChoices } from "../server/moveText.js";
-import { renamedTo } from "../server/serverRecord.js";
 import { useSearch } from "../shell/searchContext.js";
 import { rackRef, TWIN_ENABLED } from "../twinLinks.js";
 import { unitTypeText } from "../units/unitModel.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ActBtn, Column, Links, Lk, NoEngineers, seenMonitors, UnitAway, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
-import { kw, many, unitAway, unitFirst, unitName, unitRef, wattsText } from "./mapModel.js";
+import { ActBtn, Column, Links, Lk, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
+import { kw, many, wattsText } from "./mapModel.js";
 import { floorTarget, freeFloors, targetOf } from "./selection.js";
 
 const ReadOnly = () => <p className="k-dim">Read only</p>;
@@ -59,10 +58,11 @@ export function DockFree({ floor, thing, map: mapNow, lab, focusForm, draft, onS
 
   const problem = nameProblem(form.name, data.locations, data.removed), showProblem = problem && (state.touched || form.name.trim());
   const shared = map.pdus.find(p => p.racks.includes(floor.rack) && p.device.rack !== floor.rack);
-  // Why nothing can be added here: a server needs a free outlet of this rack's PDU, or of the one shared with it.
+  // Why nothing can be added here: a server is drawn on the rack of its outlet, so its PDU decides.
   const blocked = map.known.devices === false ? "The PDUs are not read yet, so it is not known which outlets are free."
     : !rack?.pdus.length ? `${floor.rack} has no PDU, so a server here has no outlet. Add a PDU to it in Equipment first.`
-    : outlets.length || lostOutlet ? "" : `${shared ? `${shared.name}, which ${floor.rack} shares with ${shared.device.rack},` : floor.rack} has no free outlet that Lab Manager knows of.`;
+    : outlets.length || lostOutlet ? "" : shared ? `${floor.rack} has no PDU of its own (it shares ${shared.name} with ${shared.device.rack}). Add the server on ${shared.device.rack}, then move it here.`
+    : `${floor.rack} has no free outlet that Lab Manager knows of.`;
   const set = (name, value) => { const now = { ...form, [name]: value }; draft.current = now; setForm(now); setState(s => ({ ...s, error: "" })); };
   async function save() {
     if (state.busy) return;
@@ -89,7 +89,7 @@ export function DockFree({ floor, thing, map: mapNow, lab, focusForm, draft, onS
   ];
   const who = rail => <Who name={floorName(floor.rack, floor.n)} rail={rail}>
     {taken ? <p role="alert" className="k-warn"><span dir="auto">{taken.name}</span> was put on this floor meanwhile. {next ? <><Lk onClick={() => onSelect(floorTarget(next))}>Use {floorName(next.rack, next.n)}</Lk>; what you typed goes along.</> : "No other floor is free."}</p> : <p>Free</p>}
-    {units.length > 0 && <p>Here now: <Links items={units.map(u => ({ ...u, name: unitName(u, units) }))} onPick={u => act.open({ kind: u.kind, id: u.id })}/></p>}
+    {units.length > 0 && <p>Here now: <Links items={units} onPick={u => act.open({ kind: u.kind, id: u.id })}/></p>}
     {state.error && <p role="alert" className="k-bad" dir="auto">{state.error}</p>}
     {blocked && can.operate && <p className="k-warn">{blocked}</p>}
   </Who>;
@@ -124,7 +124,6 @@ export function DockFree({ floor, thing, map: mapNow, lab, focusForm, draft, onS
       <select className="k-in" aria-label="Owner" disabled={off || !data.engineers} value={form.owner} onChange={e => set("owner", e.target.value)}>
         <option value="">No owner</option>{(data.engineers || []).filter(e => e.active).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
       </select>
-      <NoEngineers/>
     </Column>
     <Column title={!outlets.length ? "No free outlet" : outlet ? `Free outlets${pdus === 1 ? ` on ${outlets[0].pduName}` : ""}` : `Which outlet${pdus === 1 ? ` of ${outlets[0].pduName}` : ""} feeds this floor?`} className="d-two d-free d-ask">
       {(lostOutlet || !outlet && state.touched && outlets.length > 0) && <p role="alert" className="k-bad">{lostOutlet || "Choose its outlet first."}</p>}
@@ -137,11 +136,10 @@ export function DockFree({ floor, thing, map: mapNow, lab, focusForm, draft, onS
 }
 
 // ── a storage shelf ──
-export function DockShelf({ floor, thing, map, lab, onSelect, onLabels }) {
+export function DockShelf({ floor, map, lab, onLabels }) {
   const { act, can, data } = lab, unread = map.known.units ? "" : "The units are not read yet";
   const copyLink = useCopyLink();
-  const all = unitFirst(floor.slot, thing?.unit), away = unread ? null : unitAway(map, all, thing?.unit);      // the one that was searched for comes first
-  const [first, ...rest] = away ? [undefined, ...all] : all, cooling = first?.kind === "cooling";
+  const [first, ...rest] = floor.slot, cooling = first?.kind === "cooling";
   const open = (entry, sec) => act.open({ kind: entry.kind, id: entry.id, ...(sec ? { sec } : {}) });
   const owner = first && !cooling ? data.owners?.[`item:${first.id}`] || "" : "";
   const place = { rack: floor.rack, u: floor.n, position: "", label: "" };
@@ -149,10 +147,9 @@ export function DockShelf({ floor, thing, map, lab, onSelect, onLabels }) {
     <ActBtn icon="scan" data-action="scan-unit" kind={first || unread ? "" : "go"} why={unread} onClick={() => act.openDialog("scan-unit", { target: place })}>Scan barcode</ActBtn>
     <ActBtn icon="plus" data-action="add-unit" why={unread} onClick={() => act.openDialog("add-unit", { rack: floor.rack, u: floor.n })}>Add unit</ActBtn>
   </>;
-  const list = rest.map(u => <p key={u.id}><Lk dir="auto" onClick={() => open(u)}>{u.name}</Lk>{(u.sn || u.pn) && <span className="k-dim"> {u.sn ? `S/N ${u.sn}` : u.pn}</span>}</p>);
   const more = () => [
-    first && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: floor.rack, u: floor.n, unit: unitRef(first) }) },
-    { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=floor:${encodeURIComponent(floor.key)}${first && thing?.unit ? `&unit=${encodeURIComponent(unitRef(first))}` : ""}`, floorName(floor.rack, floor.n)) },
+    first && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: floor.rack, u: floor.n }) },
+    { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=floor:${encodeURIComponent(floor.key)}`, floorName(floor.rack, floor.n)) },
     first && { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.operate, note: can.operate ? undefined : "Needs the Operator role", onSelect: () => act.openDelete([{ kind: first.kind, id: first.id }]) },
   ];
   return <>
@@ -163,23 +160,18 @@ export function DockShelf({ floor, thing, map, lab, onSelect, onLabels }) {
       {!can.operate && <ReadOnly/>}
       <MenuBtn icon="more" square className="d-more" label="More" items={more}/>
     </>}>
-      {!(away && rest.length > 0) && <p>{first ? floorName(floor.rack, floor.n) : unread || "Free"}</p>}
-      {away && <UnitAway away={away} unit={thing.unit} word="shelf" onSelect={onSelect}/>}
+      <p>{first ? floorName(floor.rack, floor.n) : unread || "Free"}</p>
       {first && <p className="k-dim">{cooling ? "Cooling unit" : unitTypeText(first.type)}{owner && <>, <span dir="auto">{owner}</span></>}</p>}
     </Who>
     {first && <>
       <Column title="P/N" className="d-two"><p className="d-f1 k-mono">{first.pn || "–"}</p></Column>
       <Column title="S/N" className="d-two" rail={can.operate && add}><p className="d-f1 k-mono">{first.sn || "–"}</p></Column>
-      <Column title={rest.length ? `${many(rest.length, "more unit")} here` : "Notes"} className="d-two">{rest.length ? list : <p dir="auto">{first.item?.notes || <span className="k-dim">None</span>}</p>}</Column>
+      <Column title={rest.length ? `${many(rest.length, "more unit")} here` : "Notes"} className="d-two">{rest.length ? rest.map(u => <p key={u.id}><Lk dir="auto" onClick={() => open(u)}>{u.name}</Lk>{u.pn && <span className="k-dim"> {u.pn}</span>}</p>) : <p dir="auto">{first.item?.notes || <span className="k-dim">None</span>}</p>}</Column>
     </>}
-    {away && rest.length > 0 && <Column title={`${many(rest.length, "unit")} here`} className="d-two">{list}</Column>}
   </>;
 }
 
 // ── a whole rack, or the storage ──
-// The number that was saved for what stands on none of its floors; 0 for none. A server that nobody placed is only counted
-// on above the floors (auto), and that number changes when another name is added, so it is not shown.
-const savedAt = o => (o.server?.auto ? 0 : o.at);
 export function DockRack({ rack, map, lab, isStorage, onSelect, onAddServer, onLabels }) {
   const { act, can } = lab;
   const storage = isStorage(rack.name);
@@ -212,25 +204,23 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onAddServer, onL
       const unit = f.slot[0];
       return <button key={s ? `${f.key}:${s.key}` : f.key} type="button" className="d-row d-place" onClick={() => onSelect(s ? { kind: "server", id: s.key } : targetOf(f))}><span className="k-dim">{f.n}</span><b className="k-cut" dir="auto">{s?.name || unit?.name || "Free"}</b><span className="k-cut" dir="auto">{s ? s.owner || (s.noOwner ? "No owner" : "") : unit?.pn || ""}</span><span>{s ? wattsText(s) : ""}</span></button>;
     })}</div></section>
-    {rack.other.length > 0 && <section className="d-c d-list d-three"><h3>Without a {storage ? "shelf" : "floor"}</h3><div className="d-rows">{rack.other.map(o => <button key={`${o.kind}:${o.id}`} type="button" className="d-row d-place" onClick={() => (o.kind === "server" ? onSelect({ kind: "server", id: o.id }) : act.open({ kind: o.kind, id: o.id }))}>
-      <span className="k-dim">{savedAt(o) || "–"}</span><b className="k-cut" dir="auto">{o.name}</b><span className="k-cut">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : unitTypeText(o.type)}</span><span>{savedAt(o) ? `U ${savedAt(o)}` : o.kind === "server" ? `No ${storage ? "shelf" : "floor"}` : storage ? "Whole storage" : "Whole rack"}</span></button>)}</div></section>}
+    {rack.other.length > 0 && <section className="d-c d-list d-three"><h3>Saved outside its {storage ? "shelves" : "floors"}</h3><div className="d-rows">{rack.other.map(o => <button key={`${o.kind}:${o.id}`} type="button" className="d-row d-place" onClick={() => (o.kind === "server" ? onSelect({ kind: "server", id: o.id }) : act.open({ kind: o.kind, id: o.id }))}>
+      <span className="k-dim">{o.at || "–"}</span><b className="k-cut" dir="auto">{o.name}</b><span className="k-cut">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : unitTypeText(o.type)}</span><span>{o.at ? `U ${o.at}` : storage ? "Whole storage" : "Whole rack"}</span></button>)}</div></section>}
   </>;
 }
 
 // ── an address that names something that is not here ──
-export function DockMissing({ thing, lab, onSelect, onClose }) {
+export function DockMissing({ thing, lab, onClose }) {
   const { data } = lab;
   const { setQ } = useSearch();
   const removed = thing.what === "server" && (data.removed?.servers || []).find(r => r?.key === thing.name && r.active !== false);
-  const renamed = thing.what === "server" && !removed ? renamedTo(seenMonitors.get(thing.name), thing.name, data.monitoring?.targets) : null;
   const reading = thing.what === "device" && !(data.devices || []).length;
   if (reading) return <Who name={thing.name}><p role="status">Reading the devices</p></Who>;
   return <Who mark={<Mark kind="none" size={18}/>} name={removed?.name || thing.name} rail={<>
     {removed && <Btn icon="restore" kind="go" onClick={() => lab.open({ kind: "server", id: thing.name, sec: "full" })}>Open its record</Btn>}
-    {renamed && <Btn icon="server" kind="go" data-action="open-renamed" onClick={() => onSelect({ kind: "server", id: renamed.key })}>Open <bdi>{renamed.name}</bdi></Btn>}
-    {thing.what !== "floor" && !renamed && <Btn icon="search" onClick={() => setQ(thing.name)}>Search for it</Btn>}
+    {thing.what !== "floor" && <Btn icon="search" onClick={() => setQ(thing.name)}>Search for it</Btn>}
     <IconBtn icon="close" label="Close" onClick={() => onClose()}/>
   </>}>
-    <p role="status">{renamed ? <>Renamed to <bdi>{renamed.name}</bdi></> : removed ? "This server was removed from the lab" : { server: "No server has this name now", device: "No PDU or KVM has this id now", rack: "No rack has this name now", floor: "There is no such floor" }[thing.what]}</p>
+    <p role="status">{removed ? "This server was removed from the lab" : { server: "No server has this name now", device: "No PDU or KVM has this id now", rack: "No rack has this name now", floor: "There is no such floor" }[thing.what]}</p>
   </Who>;
 }

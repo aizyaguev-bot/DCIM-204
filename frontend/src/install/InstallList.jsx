@@ -13,7 +13,7 @@ export function ComputerTable({ rows, total, loading, error, note, chosen, onPic
   return <section className="pi-list" aria-labelledby="pi-list-title">
     <h2 id="pi-list-title" className="k-sr">Computers</h2>
     {error && <p role="alert" dir="auto" className="k-note pi-gap" data-tone="bad">Computers could not load: {error} <Btn size="sm" onClick={onReload}>Try again</Btn></p>}
-    {note && <p role="status" dir="auto" className="k-note pi-gap" data-tone="warn">{note} <Btn size="sm" onClick={onReload}>Try again</Btn></p>}
+    {note && <p role="status" dir="auto" className="k-note pi-gap" data-tone="warn">{note}</p>}
     {rows.length > 0 ? <table className="k-table pi-table">
       <thead><tr>{COLUMNS.map(([key, label]) => <th key={key} scope="col" data-c={key}>{label}</th>)}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.key} data-row={row.key} data-on={row.key === chosen ? "true" : undefined} onClick={e => { if (!e.target.closest("[data-own], label")) onPick(row.key); }}>
@@ -57,7 +57,7 @@ export function StartPanel({ row, hidden, running, kvm, kvmChoice, method, refus
       <li><b>Pick</b> the boot entry and the install profile that its screen shows.</li>
       <li><b>Check</b> the new command line, then start the install.</li>
     </ol> : <>
-      <p className="pi-facts">{[row.place, row.whose].filter(Boolean).join(", ")}{row.seen && <br/>}<span className="pi-seen">{row.seen && <Mark kind={row.mark}/>}{row.seen}{row.address && <> <span className="k-mono">{row.address}</span></>}</span></p>
+      <p className="pi-facts">{[row.place, row.owner ? `owner ${row.owner}` : row.server ? "no owner" : ""].filter(Boolean).join(", ")}{row.seen && <br/>}<span className="pi-seen">{row.seen && <Mark kind={row.mark}/>}{row.seen}{row.address && <> <span className="k-mono">{row.address}</span></>}</span></p>
       <div className="pi-part"><span className="k-h3" id="pi-port">Console port</span>
         {ports.length > 1 ? <><select className="k-in" aria-labelledby="pi-port" aria-describedby="pi-port-hint" value={kvmChoice} onChange={e => onKvm(e.target.value)} required>
           <option value="">Choose a console port</option>

@@ -7,7 +7,7 @@ import { csvText, outletCountCandidates } from "../api/serversList.js";
 import { newDeviceProblem } from "../devices/deviceEdit.js";
 import { buildLabIndex } from "../lab/labIndex.js";
 import { buildMap, devicesNeedLook, serversNeedLook } from "../map/mapModel.js";
-import { BULK_MAX, byPower, canSelect, CHECKS, columnsFor, consoleShort, deviceStatus, drawnRows, emptyText, equipmentRows, fileColumns, fileName, filterRows, FREE_FILE, freeDevices, groupRows, knownParts, listHref, listNote, listParams, listRows, listTitle,
+import { BULK_MAX, byPower, canSelect, CHECKS, columnsFor, consoleShort, deviceStatus, emptyText, equipmentRows, fileColumns, fileName, filterRows, FREE_FILE, freeDevices, groupRows, knownParts, listHref, listNote, listParams, listRows, listTitle,
   listType, mapTarget, nextSort, noneText, pastOwner, racksText, railCounts, readView, rowLines, sortRows, toggleAll, toggleRow, unreadIn, withParams } from "../equipment/equipmentModel.js";
 import { coolingVersions, entryNote, entryTarget, filterDeleted, filterLegacy, keptUntil, outletCountsQuestion, outletCountsText, portsText, purgeQuestion, removedNote, restoredResult, timeText, typeWord } from "../equipment/pastModel.js";
 
@@ -79,13 +79,6 @@ test("the rack is part of the address, except while it belongs to the add-server
   assert.deepEqual(listParams({ show: "maybe-gone" }), { show: "maybe-gone" }, "nothing empty in an address");
   assert.equal(withParams("?tab=inventory&open=dev:p1", { rack: "Rack-02", q: "" }), "?tab=inventory&open=dev:p1&rack=Rack-02", "the open window stays");
   assert.equal(withParams("?tab=inventory&type=server&q=x", { q: "" }), "?tab=inventory&type=server");
-});
-
-test("the order of a list is part of its address, and a link of the rail does not take it along to another list", () => {
-  const read = search => readView(search).sort;
-  assert.deepEqual([read("?tab=inventory&type=server&sort=-power"), read("?sort=owner"), read("?tab=inventory")], [{ key: "power", dir: -1 }, { key: "owner", dir: 1 }, { key: "", dir: 1 }]);
-  assert.equal(withParams("?tab=inventory&type=server", { sort: "-power" }), "?tab=inventory&type=server&sort=-power");
-  assert.equal(listHref({ type: "pdu", sort: "-power" }), "/?tab=inventory&type=pdu");
 });
 
 test("a list says what it is in plain words", () => {
@@ -351,15 +344,6 @@ test("a device whose outlets or ports nobody has seen yet does not have 0 of the
   assert.equal(note({ ...at("dev:k1"), free: 0 }), "no free port, 1 in use now", "one that was read and is full says so");
 });
 
-test("a KVM without a reading does not have 0 ports in use, in its file and in the order", () => {
-  const data = lab();
-  data.devices.push({ ...data.devices[2], id: "k2", name: "KVM-Unit-2" }, { ...data.devices[2], id: "k3", name: "KVM-Unit-3" });
-  data.kvmStatuses.k2 = { reachable: false, error: "Timed out" }; data.kvmStatuses.k3 = { reachable: true, ports: [{ number: 1, label: "OPT11" }] };
-  const kvms = listRows(build("admin", data).rows, { types: ["kvm"] }), used = new Map(fileColumns("kvm")).get("In use now");
-  assert.deepEqual(kvms.map(r => [r.name, used(r)]), [["KVM-Unit-1", "1"], ["KVM-Unit-2", "No reading"], ["KVM-Unit-3", "0"]]);
-  for (const dir of [1, -1]) assert.equal(names(sortRows(kvms, { key: "used", dir })).at(-1), "KVM-Unit-2", "what is not known goes last both ways");
-});
-
 test("an outlet that is off and has no name is not free: somebody may have switched it off", () => {
   const real = map.pduById.get("p1"), dark = { ...real, free: 1, dark: 1, outlets: real.outlets.map(o => (o.n === 5 ? { ...o, kind: "dark", state: "off" } : o)) };
   const [device] = freeDevices([{ ...at("dev:p1"), device: dark }], map), cell = device.cells.find(c => c.n === 5);
@@ -425,26 +409,12 @@ test("at most 50 are chosen at once, and the heading's box takes back what it ch
   assert.deepEqual([...toggleAll(new Set(["server:x", "unit:1"]), many)], ["server:x"], "one that a filter hides stays chosen");
 });
 
-test("what a folded group holds is never chosen: the boxes, a range and the heading's box go by the lines that are drawn", () => {
-  const groups = groupRows(rows, { sort: null, types: [], show: null }), uids = list => list.map(r => r.uid), of = (...types) => uids(rows.filter(r => types.includes(r.type)));
-  assert.deepEqual(uids(drawnRows(groups, new Set())), uids(rows), "nothing folded: every line, in the order on the screen");
-  // Servers and Units folded: the heading's box takes the other lines, and gives back only those.
-  const drawn = drawnRows(groups, new Set(["server", "unit"])), all = toggleAll(new Set(), drawn);
-  assert.deepEqual([...all], of("pdu", "kvm", "rack", "cooling"));
-  assert.deepEqual([...toggleAll(new Set(["unit:u1", ...all]), drawn)], ["unit:u1"], "one that was chosen before its group was folded stays chosen");
-  // Units folded: from the last server to the next line on the screen are two lines, not the units between them.
-  const open = drawnRows(groups, new Set(["unit"])), last = of("server").at(-1), next = of("pdu")[0];
-  assert.deepEqual([...toggleRow(new Set([last]), open, next, last)], [last, next]);
-  assert.deepEqual([...toggleRow(new Set(["unit:u1"]), open, next, "unit:u1")], ["unit:u1", next], "a range does not start at a line that is folded now");
-  assert.deepEqual(drawnRows(groups, new Set(groups.map(g => g.key))), []);
-});
-
 // ── to the map, on a phone, as a file ──
 
 test("each record opens at its place on the map", () => {
   assert.deepEqual(mapTarget(at("server:opt11")), { kind: "server", id: "opt11" });
   assert.deepEqual(mapTarget(at("dev:p1")), { kind: "dev", id: "p1" });
-  assert.deepEqual(mapTarget(at("unit:u1")), { kind: "floor", id: "Rack-01.1", unit: "u1" }, "with the unit itself: more may lie there");
+  assert.deepEqual(mapTarget(at("unit:u1")), { kind: "floor", id: "Rack-01.1" });
   assert.deepEqual(mapTarget(at("unit:u4")), { kind: "rack", id: "Rack-01" });
   assert.deepEqual(mapTarget(at("rack:Rack-02")), { kind: "rack", id: "Rack-02" });
   assert.equal(mapTarget(at("cooling:c2")), null);
@@ -504,7 +474,7 @@ test("a restore says what did not come back", () => {
   const { text, lost } = restoredResult(plan);
   assert.doesNotMatch(lost.join(" "), /[·—→]/);
   assert.equal(text, "Restored OPT40.");
-  assert.deepEqual(lost, ["Not written back: PDU-Rack-01 outlet 3 now says OPT41.", "CX7 is in Main storage now, because Rack-09 is gone.", "Its rack place, switch port, owner and assignment did not come back."]);
+  assert.deepEqual(lost, ["Not written back: PDU-Rack-01 outlet 3 now says OPT41.", "CX7 is in Main storage now, because Rack-09 is gone.", "Its rack place, switch port and owner did not come back."]);
   assert.deepEqual(restoredResult({ items: [{ kind: "unit", id: "u", name: "CX7" }], consequences: {} }).lost, []);
 });
 

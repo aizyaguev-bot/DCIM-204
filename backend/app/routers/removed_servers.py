@@ -17,8 +17,7 @@ What a removal cleans (and Restore does not bring back; the UI says so):
   * rack layout files: its rack override, rack U slot, rack order and switch assignment entries (every DCIM id of the
     server: "optn44", "optn44 (psu1)", ...); other servers whose U number was automatic and would move up are pinned
     where they are, so nothing else moves;
-  * its owner assignments (a tombstone, so the legacy owners file cannot bring the owner back);
-  * the mark that it was given to an engineer (assignments.py).
+  * its owner assignments (a tombstone, so the legacy owners file cannot bring the owner back).
 What it pauses (and Restore resumes when it was running): its ping monitor. The monitor and its history are kept;
 while the server is removed no monitor is created for it automatically. Its network alert is closed (alerts.close_deleted:
 when an alert email was sent, one "[DCIM closed]" email says it is closed without a recovery).
@@ -409,8 +408,6 @@ async def apply_core(db, plan, target, existing, by, reason="", now=None, batch=
             assignment = AssetOwner(asset_key=asset)
             db.add(assignment)
         assignment.engineer_id, assignment.legacy_name = None, ""
-    from ..assignments import ended
-    await ended(db, plan["key"])
     # Monitor: paused (history kept); restore resumes it only when it was running.
     if target is not None:
         # Removed again after its name came back on another port: the monitor that removal paused still counts

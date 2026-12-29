@@ -2,7 +2,6 @@
 // form for a new monitor, or, when nothing is open, the latest failures of all servers.
 import { useId, useRef, useState } from "react";
 import { monitorRequest } from "../components/monitoring/MonitorDetails.jsx";
-import { ownerText } from "../console/consoleModel.js";
 import { saveMonitorAddress } from "../server/monitorAddress.js";
 import { defaultMonitorHost } from "../server/serverHistory.js";
 import { useIncidents } from "../server/useIncidents.js";
@@ -18,7 +17,7 @@ export function ServerPanel({ row, can, act, headRef, onClose, phone, children }
   const port = row.server?.ports?.[0] || null, place = placeCell(row), linked = row.reasons.filter(r => r.includes("("));
   return <section className="pm-panel" aria-label={`Details of ${row.name}`}>
     {!phone && <header><div><h2 ref={headRef} tabIndex={-1} data-panel-heading="" dir="auto">{row.name}</h2>
-      <p dir="auto">{[row.server && row.server.name !== row.name && `Server ${row.server.name}`, place || "Not on a rack", row.server ? ownerText(row.server) : "Not a server of the lab"].filter(Boolean).join(", ")}</p></div>
+      <p dir="auto">{[row.server && row.server.name !== row.name && `Server ${row.server.name}`, place || "Not on a rack", row.server ? row.owner || "No owner" : "Not a server of the lab"].filter(Boolean).join(", ")}</p></div>
       <IconBtn icon="close" kind="quiet" label="Close the details" onClick={onClose}/></header>}
     {row.server && <div className="pm-acts">
       {can.operate && port && <Btn size="sm" icon="console" title={`${port.kvmName} port ${port.n}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}>Console</Btn>}

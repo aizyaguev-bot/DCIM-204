@@ -106,7 +106,7 @@ test("Export all servers with every feed: the server's own file is downloaded, a
 
 test("names, owners and labels take their own direction, so a Hebrew one reads right on an English page", () => {
   const own = { "../equipment/EquipmentTable.jsx": [/<b className="k-cut" dir="auto">\{row\.name\}<\/b>/], "../equipment/EditCells.jsx": [/dir="auto">\{list\[0\]\}</],
-    "../ui/kit.jsx": [/<Tag className=\{cx\("k-cut", className\)\} dir="auto" title=\{text\}/], "../map/RackMap.jsx": [/<Tag className=\{cx\("map-mid", className\)\} dir="auto"/, /<Mid as="b"[^>]*>\{s\.name\}<\/Mid>/, /<Name as="b">\{given\.name\}<\/Name>/, /<Name>\{who\}<\/Name>/],
+    "../ui/kit.jsx": [/<Tag className=\{cx\("k-cut", className\)\} dir="auto" title=\{text\}/], "../map/RackMap.jsx": [/<Tag className=\{cx\("map-mid", className\)\} dir="auto"/, /<Mid as="b"[^>]*>\{s\.name\}<\/Mid>/, /<Name>\{s\.owner\}<\/Name>/],
     "../map/TableView.jsx": [/<td dir="auto"[^>]*>\{s\.owner \|\|/], "../map/DockServer.jsx": [/dir="auto">\{server\.owner \|\|/, /<span dir="auto">\{label\}<\/span>/] };
   for (const [file, patterns] of Object.entries(own)) for (const pattern of patterns) assert.match(read(file), pattern, file);
 });

@@ -134,7 +134,7 @@ test("the signed-in app keeps the bar and the windows; each page loads when firs
   assert.match(app, /return display \? <LabDisplay \/> : <LabManagerApp \/>;/, "the display alone for ?tab=display, as before");
   assert.match(app, /const AssistantPanel = [^\n]+look: "quiet" \}\);/, "the floating assistant shows no loading text");
   assert.match(app, /const ConsolePane = [^\n]+look: "dialog" \}\);/, "the console opens over the page: so does its loading status");
-  assert.match(app, /import \{ useAccounts, AccountSettings, beforeSignOut, UsersView \} from "\.\/accounts";/);
+  assert.match(app, /import \{ useAccounts, AccountSettings, UsersView \} from "\.\/accounts";/);
   assert.match(read("../engineers.jsx"), /export const EngineersView = lazyPart\(\(\) => import\("\.\/pages\/EngineersView\.jsx"\), \{\s*label: "Engineers", name: "EngineersView"\s*\}\);/);
   assert.match(app, /import \{ EngineersView \} from "\.\/engineers";/);
 });

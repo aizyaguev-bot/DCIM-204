@@ -3,7 +3,6 @@
 // phone a server has two lines and its details open right under it.
 import { useRef } from "react";
 import { fullStamp } from "./time.js";
-import { ownerText } from "../console/consoleModel.js";
 import { Icon, Mark, Name } from "../ui/kit.jsx";
 import { MONITOR_COLUMNS, checkedText, consoleCell, failureStrip, pingText, placeCell, powerCell, stripText } from "./monitorModel.js";
 
@@ -56,7 +55,7 @@ function Line({ row: r, selected, columns, wide, time, onPick, onConsole }) {
   }
   function address() { return <td key="address" data-c="address" className="k-mono" title={r.host || undefined}>{r.host || <span className={r.status.key === "noaddr" ? "k-warn" : "k-dim"}>{r.target ? "Not set" : "–"}</span>}</td>; }
   function place() { const text = placeCell(r); return <td key="place" data-c="place" title={text || undefined}>{text || <span className="k-dim">Not on a rack</span>}</td>; }
-  function owner() { return <td key="owner" data-c="owner" dir="auto" title={r.owner || (r.server && ownerText(r.server)) || undefined}>{r.owner || (r.server && <span className="k-dim">{ownerText(r.server)}</span>)}</td>; }
+  function owner() { return <td key="owner" data-c="owner" dir="auto" title={r.owner || undefined}>{r.owner || (r.server && <span className="k-dim">No owner</span>)}</td>; }
   function power() { const c = powerCell(r, time); return <td key="power" data-c="power" title={c.tip || undefined}><span className={TONE[c.tone]}>{c.short || "–"}</span></td>; }
   function consoleOf() {
     const c = consoleCell(r, time), tip = [c.inUse && `${c.port.kvmName} port ${c.port.n} is marked in use: someone may be working on it.`, c.tip].filter(Boolean).join("\n");

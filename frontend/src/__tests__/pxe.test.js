@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   isTerminal, stateLabel, stateWord, STATE_LABELS, canFlags, asList, normalizeOptions, choiceKind,
   rebootMethods, formatCountdown, isExpired, parseConsoleUrl, highlightSegments, errorText, screenshotUrl,
@@ -25,12 +24,6 @@ test("a state is said in English, never with the server's Hebrew label; one this
   assert.equal(stateLabel({ state: "new_state", state_label: "חדש" }), "new_state");
   assert.deepEqual([stateWord(undefined), stateLabel(null)], ["", ""]);
   for (const word of [...Object.values(STATE_LABELS), ...Object.values(REBOOT_METHOD_LABELS), ...Object.values(BLOCKER_LABELS)]) assert.match(word, /^[A-Z][A-Za-z+, ]+$/, word);
-});
-
-test("docs/pxe-remote-install.md gives the steps the words of the page", () => {
-  const paper = readFileSync(new URL("../../../docs/pxe-remote-install.md", import.meta.url), "utf8");
-  const steps = [...paper.matchAll(/^\| `(\w+)` \| ([^|]+) \| \d+ (?:min|h) \|/gm)].map(([, state, word]) => [state, word]);
-  assert.deepEqual(Object.fromEntries(steps), Object.fromEntries(Object.entries(STATE_LABELS).filter(([state]) => !isTerminal(state))));
 });
 
 test("can-flags are strict booleans with false defaults", () => {

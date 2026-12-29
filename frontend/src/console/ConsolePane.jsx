@@ -15,7 +15,7 @@ import { useServerAct } from "../server/serverParts.jsx";
 import { useSearch } from "../shell/searchContext.js";
 import { useLabData } from "../window/labWindowContext.js";
 import { Btn, cx, Icon, IconBtn, Mark, Menu, MenuBtn, Name } from "../ui/kit.jsx";
-import { consoleGroups, feedText, IN_USE, openConsole, ownerText, placeOf, portText, rowsOf, shownOnLab, stepRow, viewerProblem } from "./consoleModel.js";
+import { consoleGroups, feedText, IN_USE, openConsole, placeOf, portText, rowsOf, shownOnLab, stepRow, viewerProblem } from "./consoleModel.js";
 import PortName from "./PortName.jsx";
 import useConsoleVisit, { covered, leaveFor } from "./useConsoleVisit.js";
 import "./console.css";
@@ -115,7 +115,7 @@ export default function ConsolePane({ console: open, onClose, onOpen }) {
     const now = sshStatusStore.getSnapshot();     // read by the SSH button of the strip, which a phone does not show
     const ssh = server && sshAvailability({ status: now.data, error: now.error, loading: now.loading, name: server.name, accountMode: mode, protocol: window.location.protocol });
     return [
-      server ? `${ownerText(server)}, ${placeOf(server)}` : `Port ${at.n} has no name`,
+      server ? `${server.owner || "No owner"}, ${placeOf(server)}` : `Port ${at.n} has no name`,
       ...power.map(item => ({ id: item.id, label: plain(item.label), icon: item.action === "cycle" ? "cycle" : "power", disabled: !!reason(item), note: reason(item) || undefined, onSelect: () => press(item, more.current) })),
       server && !power.length && { id: "power", label: "Power", icon: "power", disabled: true, note: NO_OUTLET },
       ssh && { id: "ssh", label: "SSH", icon: "ssh", disabled: !ssh.enabled, note: ssh.enabled ? undefined : ssh.reason, href: ssh.enabled ? terminalPageUrl(ssh.server.key) : undefined, newTab: true },
@@ -154,7 +154,7 @@ export default function ConsolePane({ console: open, onClose, onOpen }) {
     </div>
     <div className="cn-strip" data-naming={naming ? "" : undefined}>
       {naming && at.port ? <PortName kvm={at.kvm} port={at.port} byKey={map.byKey} onDone={named}/> : server ? <>
-        <div className="cn-facts"><p>{server.owner ? <><span className="k-dim">Owner</span> <bdi>{server.owner}</bdi></> : <span className="k-dim">{ownerText(server)}</span>}</p><p>{placeOf(server)}</p></div>
+        <div className="cn-facts"><p>{server.owner ? <><span className="k-dim">Owner</span> <bdi>{server.owner}</bdi></> : <span className="k-dim">No owner</span>}</p><p>{placeOf(server)}</p></div>
         <Power server={server} items={power} pending={pending} reason={reason} onPress={press}/>
         <div className="cn-do"><SshButton name={server.name} look="k"/><Btn data-action="details" title="The Lab page with this server selected; the console closes" onClick={details}>Details</Btn></div>
       </> : <>

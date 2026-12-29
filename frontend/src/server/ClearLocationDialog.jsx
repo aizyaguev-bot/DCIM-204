@@ -9,9 +9,9 @@ import { Btn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DialogFrame from "./DialogFrame.jsx";
 import { undoMove } from "./MoveDialog.jsx";
-import { moveDataKey, moveError, moveServers, moveSummary, resultLines, undoBody } from "./moveModel.js";
-import { pinWords } from "./moveText.js";
-import { ChangeTable, ReadAgain, useLastPlan } from "./placeParts.jsx";
+import { moveDataKey, moveError, moveServers, moveSummary, resultLines } from "./moveModel.js";
+import { pinWords, undoPorts } from "./moveText.js";
+import { ChangeTable, useLastPlan } from "./placeParts.jsx";
 import { windowKey } from "./serverKey.js";
 
 export default function ClearLocationDialog({ record, act, close }) {
@@ -34,7 +34,7 @@ export default function ClearLocationDialog({ record, act, close }) {
   }, [planKey]);
   const current = plan.key === planKey ? plan : { result: null, error: "" };
   const planned = current.result, shown = useLastPlan(planned);
-  const undoOf = plan => undoBody("clear", record, null, plan);
+  const undo = undoPorts(record, [...record.pdu, ...record.kvm], { cleared: true });
 
   async function confirm() {
     if (busyRef.current || !planned?.planRevision) return;
@@ -42,9 +42,9 @@ export default function ClearLocationDialog({ record, act, close }) {
     try {
       const result = await act.during(() => clearServer(record.name, planned.planRevision));
       busyRef.current = false;
-      const title = moveSummary("clear", record), undo = undoOf(result);
+      const title = moveSummary("clear", record);
       act.showResult({ title, lines: resultLines(result) });
-      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name, result, true) } : {});
+      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name) } : {});
       act.reload?.();
       close();
     } catch (e) {
@@ -56,9 +56,9 @@ export default function ClearLocationDialog({ record, act, close }) {
 
   const pins = pinWords((shown?.pins || []).map(p => servers.find(s => s.key === windowKey(p.id))?.name || p.id));
   const nothing = !!planned && !planned.changes.length;
-  return <DialogFrame data-dialog="clear-location" title={<>Clear the location of <bdi>{record.name}</bdi></>} busyRef={busyRef} onClose={close} error={current.error ? <ReadAgain onAgain={() => setAgain(n => n + 1)}>{current.error}</ReadAgain> : error || null}
+  return <DialogFrame data-dialog="clear-location" title={<>Clear the location of <bdi>{record.name}</bdi></>} busyRef={busyRef} onClose={close} error={error || current.error || null}
     sub="Its outlet and its console port get their default names back. It is no longer drawn on the map; its saved rack place is kept for a later move."
-    note={!shown ? null : undoOf(shown.raw) ? "You can undo it right after." : "To put it back later, use Move or Choose ports."}
+    note={undo ? "You can undo it right after." : "To put it back later, use Move or Choose ports."}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="confirm-clear" disabled={busy || !planned?.planRevision || nothing} onClick={confirm}>{busy ? "Clearing" : "Clear location"}</Btn></>}>
     <div data-clear-preview="" aria-live="polite">
       {shown ? <ChangeTable plan={shown.raw} servers={servers} only={record.key} busy={!planned} notDrawn/>

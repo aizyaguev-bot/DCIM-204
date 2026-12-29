@@ -50,13 +50,13 @@ test("whom it cuts off, in one line: somebody on the console, the owner, both; n
 test("the power question knows both from the lab data, only when the server loses its power, and never calls one's own console somebody else's", () => {
   const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
   const hook = read("../server/useServerPower.js"), dialog = read("../components/racks/PowerConfirmDialog.jsx");
-  assert.match(hook, /const \{ kvm, owner \} = useServerRecord\(serverKey\), lab = useLabWindow\(\);/);
+  assert.match(hook, /const \{ kvm, owner \} = useServerRecord\(serverKey\), \{ data \} = useLabWindow\(\);/);
   assert.match(hook, /inUse: !own && kvm\.some\(p => p\.inUse\), owners: \[\.\.\.new Set\(Object\.values\(owner\.perKey\)\)\]/);
   assert.match(hook, /own: !!dialog\.opener\?\.closest\?\.\("\[data-console-pane\]"\)/);
   assert.match(read("../console/ConsolePane.jsx"), /data-console-pane=""/, "the open console is found by this mark");
   assert.match(dialog, /notice = loses && noticeWords\(\{ inUse, owners \}\);/);
-  assert.match(hook, /createElement\(PowerConfirmDialog, \{ \.\.\.question, lab,/);
-  assert.match(dialog, /\{loses && <SshNotice lab=\{lab\} name=\{serverName\}\/>\}/, "and who it was given to, and who is connected to it over SSH");
+  assert.match(hook, /createElement\(PowerConfirmDialog, \{ \.\.\.question, use: data\.use,/);
+  assert.match(dialog, /\{loses && <SshNotice use=\{use\} name=\{serverName\}\/>\}/, "and who is connected to it over SSH");
 });
 
 test("one feed of several: what keeps the server running, or that it is the last one with power", () => {

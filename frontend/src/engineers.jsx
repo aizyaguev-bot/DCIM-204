@@ -8,7 +8,6 @@ import { lazyPart } from "./components/LazyPart.jsx";
 // Admin → Engineers (pages/EngineersView.jsx) loads when first shown; used like the page itself.
 export const EngineersView = lazyPart(() => import("./pages/EngineersView.jsx"), {label: "Engineers", name: "EngineersView"});
 
-const AGAIN_MS = 15000;                   // a list that could not be read is asked for again, like the lab's others (LabWindowProvider.jsx)
 const Directory = createContext(null);
 export const useEngineers = () => useContext(Directory);
 
@@ -21,11 +20,6 @@ export function EngineersProvider({ children }) {
     catch (e) { setError(e.message); throw e; }
   }
   useEffect(() => { refresh().catch(() => {}); }, []);
-  useEffect(() => {
-    if (!error) return undefined;
-    const timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, AGAIN_MS);
-    return () => clearInterval(timer);
-  }, [error]);
   // Live sync: an engineer added, renamed or deactivated anywhere is in every owner list at once (and what reads the
   // owners again does so through `revision`).
   useLiveReload(["owners"], () => refresh().catch(() => {}));

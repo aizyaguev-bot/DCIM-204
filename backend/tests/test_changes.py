@@ -204,7 +204,6 @@ WRITE_DOMAINS = {
     # Owners and engineers.
     "PUT /api/opt-owners": {"owners"}, "PUT /api/opt-owners/{asset_key:path}": {"owners"},
     "POST /api/engineers": {"owners"}, "PUT /api/engineers/{engineer_id}": {"owners"},
-    "PUT /api/assignments/{key:path}": {"owners"}, "DELETE /api/assignments/{key:path}": {"owners"},
     # Devices and port labels (a monitor's name and rack follow the labels); renames and moves carry more.
     "POST /api/devices/": SERVER_FOLLOWS, "PUT /api/devices/{device_id}": SERVER_FOLLOWS,
     "DELETE /api/devices/{device_id}": SERVER_FOLLOWS, "PATCH /api/devices/{device_id}": SERVER_FOLLOWS,

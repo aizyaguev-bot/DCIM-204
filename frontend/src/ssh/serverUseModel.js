@@ -12,7 +12,7 @@ export const tidy = value => text(value).replace(/\s+/g, " ");
 export const MAX_NAME = 60;
 
 export const ABOUT = [
-  "While this is on, Lab Manager signs in to every server that SSH is allowed for, every few minutes, as the SSH terminal does, and reads who is connected and what was left running. The map and the table then show which servers are in use and which are free.",
+  "While this is on, Lab Manager signs in to every lab server every few minutes, as the SSH terminal does, and reads who is connected and what was left running. The map and the table then show which servers are in use and which are free.",
   "It runs one command that only reads and changes nothing on a server. The server writes each check to its own log, like any sign-in.",
 ];
 
@@ -66,10 +66,9 @@ export function unreadRows(data, { now, timeZone } = {}) {
 }
 export const filterUnread = (rows, q) => (text(q) ? rows.filter(r => has(q, r.name, r.why)) : rows);
 export const changedKeys = data => Object.entries(data?.servers || {}).filter(([, s]) => s?.reason === "host_key_changed").map(([key]) => key);
-// These are not tried again before an hour is over (the last two once a command hangs, or it has failed for ten minutes), so
-// that a wrong key never locks the VM out of a server and nothing piles up on a sick one: backend server_use.py save().
-export const triedLater = rows => rows.some(r => ["auth_failed", "host_key_changed", "no_answer", "connection_failed"].includes(r.reason));
-export const TRIED_LATER = "A server that refused the sign-in, whose host key changed, on which a command hangs, or whose connection has failed for ten minutes is tried again an hour later. “Check all now” tries it earlier, but not within two and a half minutes of the last try.";
+// These two are not tried again before an hour is over, so that a wrong key never locks the VM out of a server.
+export const triedLater = rows => rows.some(r => ["auth_failed", "host_key_changed"].includes(r.reason));
+export const TRIED_LATER = "A server that refused the sign-in, or whose host key changed, is tried again after an hour. “Check all now” tries it at once.";
 
 // ── the addresses people connect from ──
 // The names of the servers by key: the addresses tell only the keys, and a name with a space has one that says nothing.
