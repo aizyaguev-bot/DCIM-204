@@ -209,7 +209,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
     await status(page, 'Rack-02, U 25', 'Save to move it here from Rack-02, U 26.').waitFor();
     await moveElsewhere(other, SN_D, 24);
     await importModel(SN_B, 'QM9700');
-    await waits.getByRole('alert').filter({ hasText: 'was moved to Rack-02, U 24 in another session.' }).waitFor();
+    await waits.getByRole('alert').filter({ hasText: 'was moved to Rack-02, U 24 meanwhile.' }).waitFor();
     assert.deepEqual(await waits.locator('li p').allInnerTexts(), ['Rack-02, U 24 to Rack-02, U 25']);
     await waits.getByRole('button', { name: /^Do not save / }).click();
     assert.equal((await unit(s, SN_D)).u, 24, 'nothing was moved by itself');

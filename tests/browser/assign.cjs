@@ -154,7 +154,7 @@ const said = day => { const at = new Date(`${day}T12:00:00`); return at.toLocale
   await one.keyboard.press('Escape'); await form(one).waitFor({ state: 'detached' });
   assert.deepEqual(await saved('opt12'), kept, 'nothing was wiped');
   assert.equal((await call(admin, 'PUT', `/api/engineers/${ido.id}`, { name: ido.name, active: false })).status, 200);
-  await until(async () => { await one.keyboard.press('Escape'); await button(one).click(); return !(await item(one, ido.name).count()); }, `${ido.name} leaves the menu`);
+  await until(async () => { await button(one).click(); const gone = !(await item(one, ido.name).count()); if (!gone) await one.keyboard.press('Escape'); return gone; }, `${ido.name} leaves the menu`);
   await item(one, 'Change the days or the note').click();
   await until(() => focused(field('Assigned to')), 'the form is open');
   await field('Note').fill('two cards'); await one.keyboard.press('Enter');
