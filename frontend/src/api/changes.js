@@ -18,6 +18,7 @@
 //   monitoring ping-monitor targets
 //   twin       twin-data (lab-data.json)
 //   power      outlet power actions, PDU maintenance
+//   use        who uses the servers over SSH
 //   other      anything else
 export const POLL_MS = 2000;
 export const DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "use", "other"];

@@ -52,6 +52,9 @@ async def test_list_devices_ordered_by_rack_then_name(client):
         await _create(client, {"name": name, "kind": "pdu", "ip": ip, "rack": rack})
     names = [d["name"] for d in (await client.get("/api/devices/")).json()]
     assert names == ["Solo", "A-node", "Z-node"]
+    # One without a rack comes last: the 3D twin and the TV page take a server's rack from the first PDU with its name.
+    await _create(client, {"name": "0-node", "kind": "pdu", "ip": "1.1.1.4", "rack": ""})
+    assert [d["name"] for d in (await client.get("/api/devices/")).json()] == ["Solo", "A-node", "Z-node", "0-node"]
 
 
 # ── Create ────────────────────────────────────────────────────────────────────

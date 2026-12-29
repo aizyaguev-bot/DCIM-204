@@ -1,7 +1,7 @@
 from contextlib import ExitStack, asynccontextmanager
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 import asyncio, uuid, json, logging, math, pathlib, re, unicodedata
 
 from .. import changes as change_feed, inventory_store, name_sync
@@ -119,7 +119,7 @@ def _rename_server_ids_in_file(path: pathlib.Path, id_renames: dict[str, str], p
 
 @router.get("/", response_model=list[DeviceOut])
 async def list_devices(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Device).order_by(Device.rack, Device.name))
+    result = await db.execute(select(Device).order_by(func.coalesce(Device.rack, "") == "", Device.rack, Device.name))
     return result.scalars().all()
 
 
@@ -951,7 +951,7 @@ def _dcim_units(devices, labels, layouts):
     from .removed_servers import hidden_for_labels
     hidden = hidden_for_labels({d.id: labels.get(d.id) or {} for d in devices})
     shown = {}  # DCIM id -> (name, rack); the first PDU (in device-list order) that carries a label wins
-    for dev in sorted((d for d in devices if d.kind == "pdu"), key=lambda d: (d.rack or "", d.name or "")):
+    for dev in sorted((d for d in devices if d.kind == "pdu"), key=lambda d: (not d.rack, d.rack or "", d.name or "")):
         for label in (labels.get(dev.id) or {}).values():
             if not isinstance(label, str) or _DEFAULT_OUTLET_LABEL.fullmatch(label.strip()):
                 continue

@@ -1014,6 +1014,11 @@ def test_auto_u_parity_for_placeholders_order_and_slots():
                          "rack_slots.json": {"Rack-02": {"opt3": 1}}}) == {"Rack-01": {"opt4": 1, "opt2": 2, "opt1": 3, "opt3": 4}}
 
 
+def test_a_pdu_without_a_rack_takes_no_server_off_its_rack():
+    rows = [pdu_row("new", "", ["OPT11"]), pdu_row("pdu-1", "Rack-01", ["OPT11", "OPT12"])]
+    assert dcim_u(rows, {"rack_slots.json": {"Rack-01": {"opt11": 2}}}) == {"Rack-01": {"opt11": 2, "opt12": 1}}
+
+
 @pytest.mark.parametrize("path", ["frontend/src/server/serverKey.js", "lab-twin/app.js"])
 def test_the_non_server_label_rule_is_the_sites_and_the_3d_twins_byte_for_byte(path):
     import pathlib
