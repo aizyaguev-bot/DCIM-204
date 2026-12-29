@@ -1,15 +1,15 @@
-# Lab Manager v3.0.0: installation and way back
+# Lab Manager v4.0.0: installation and way back
 
 Status: prepared, not installed. The VM runs v2.47.1 (`f279ca474d2661d679de2a7d24b00a8bb33df542`, plain HTTP on port 8000).
 Nothing in this document was run against the VM, the live site, lab devices or real accounts.
 
-v3.0.0 is one installation that holds three steps, two of which were released in the CHANGELOG but never installed alone:
+v4.0.0 is one installation that holds three steps, two of which were released in the CHANGELOG but never installed alone:
 
 | Step | What it is | Where it is described |
 | --- | --- | --- |
 | v2.47.2 | "Needs attention" means a real problem; a failed PDU or KVM is listed once | CHANGELOG |
 | v2.48.0 | Confirmations in the app, a faster first load, `GET /api/health`, the HTTPS edge prepared but switched off | CHANGELOG, [upgrade-v2.48.0.md](upgrade-v2.48.0.md) |
-| v3.0.0 | The new layout: Lab, Equipment, Power and Admin | CHANGELOG, [layout.md](layout.md) |
+| v4.0.0 | The new layout: Lab, Equipment, Power and Admin | CHANGELOG, [layout.md](layout.md) |
 
 The database gets three new tables (`server_use`, `server_use_addresses`, `server_use_state`, for the option "SSH use"). The
 site makes them itself when it starts. No table of v2.47.1 changes and nothing is converted: v2.47.1 does not look at the
@@ -79,7 +79,7 @@ In a browser, without switching anything:
 ## 5. Way back
 
 The installer only moves forward: the commit to install must contain the VM's commit, so `f279ca4` cannot be installed again.
-The way back is one prepared commit on top of the release, on the branch `rollback/v2.47.1-from-v3`. It restores the v2.47.1
+The way back is one prepared commit on top of the release, on the branch `rollback/v2.47.1-from-v4`. It restores the v2.47.1
 application and keeps the launcher, the installer and the edge files:
 
 ```bash

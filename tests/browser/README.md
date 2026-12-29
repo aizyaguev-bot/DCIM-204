@@ -34,7 +34,7 @@ they change; start a new fixture for every run all the same. The comment at the 
 ## The 3D view
 
 It is switched off in the site, so its checks run only by name (`navigation`, `selection-move`, `twin-*`), and they
-still look for the pages of the layout before v3.0.0.
+still look for the pages of the layout before v4.0.0.
 
 The 3D twin checks: `twin-safety.cjs` (power / console safety, KVM leases, moves, saves; it writes fixture
 data, so use a fresh fixture per run), `twin-overlays.cjs` (read-only; overlays, outlet counts, search keys at

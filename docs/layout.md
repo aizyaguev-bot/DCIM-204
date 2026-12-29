@@ -1,6 +1,6 @@
 # Where everything is
 
-From v3.0.0 the site has one bar and four places: **Lab**, **Equipment**, **Power** and **Admin**. The Dashboard, Racks
+From v4.0.0 the site has one bar and four places: **Lab**, **Equipment**, **Power** and **Admin**. The Dashboard, Racks
 and Manage pages are gone; what they did is on these pages. Old addresses still open the right page.
 
 ## The bar

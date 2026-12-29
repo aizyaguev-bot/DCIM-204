@@ -132,7 +132,7 @@ LCP, performance or accessibility. A smoke test or unchanged transfer is not imp
 
 ## Retired checks
 
-The layout of v3.0.0 took the place of the pages that some checks compared with an earlier build. The comparison is gone,
+The layout of v4.0.0 took the place of the pages that some checks compared with an earlier build. The comparison is gone,
 what it protected is checked on the new pages alone:
 
 - `styles` compared every pixel and every computed style with the frontend from before the style sheets were tidied up
