@@ -79,6 +79,24 @@ async def test_nobody_overwrites_what_somebody_did_a_moment_ago(lab):
         assert (await c.get("/api/assignments")).json() == {}
 
 
+@pytest.mark.parametrize("returns", [False, True])
+async def test_of_two_at_the_same_moment_one_is_told(lab, monkeypatch, returns):
+    """Both have read the same before either writes: the check of rev alone lets both through."""
+    async with person(lab) as c:
+        rev, real, met = (await put(c, engineer_id="eden")).json()["optn45"]["rev"], assignments._current, []
+
+        async def read_then_somebody_else_writes(db, key, said):
+            row = await real(db, key, said)
+            if not met:
+                met.append("meanwhile")
+                met.append((await put(c, name="Dana", rev=rev)).status_code)
+            return row
+        monkeypatch.setattr(assignments, "_current", read_then_somebody_else_writes)
+        r = await (c.delete("/api/assignments/optn45", params={"rev": rev}) if returns else put(c, name="Noam", rev=rev))
+        assert (met, r.status_code) == (["meanwhile", 200], 409) and "changed this meanwhile" in r.json()["detail"]
+        assert (await c.get("/api/assignments")).json()["optn45"]["name"] == "Dana"
+
+
 @pytest.mark.parametrize("key,body,status", [
     ("optn45", {}, 422), ("optn45", {"name": "  "}, 422), ("optn45", {"name": "Dana", "since": "2026-12-29", "until": "2026-12-28"}, 422),
     ("optn45", {"name": "Dana", "until": "tomorrow"}, 422), ("optn45", {"name": "Dana", "more": 1}, 422), ("optn45", {"engineer_id": "nobody"}, 409),
@@ -119,6 +137,7 @@ async def test_it_follows_a_rename_and_ends_with_the_server(lab):
         removed = await remove(c)
         assert removed.status_code == 200, removed.text
         assert list((await c.get("/api/assignments")).json()) == ["optn46"]
+        assert (await put(c, engineer_id="eden")).status_code == 404, "its monitor is still there, the server is not"
     async with lab.factory() as db:
         assert [row.server_key for row in (await db.execute(select(ServerAssignment))).scalars()] == ["optn46"]
 

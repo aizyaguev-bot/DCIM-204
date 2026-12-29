@@ -37,3 +37,5 @@ export function assignedOf(all, key, now = Date.now()) {
 // The body of a change: what stands there now (none: a new one), with what is changed.
 export const entryOf = (assigned, change = {}) => ({ engineer_id: assigned?.engineer_id || null, name: assigned?.engineer_id ? "" : assigned?.name || "", since: assigned?.since || null,
   until: assigned?.until || null, note: assigned?.note || "", rev: assigned?.rev || "", ...change });
+// … and what puts it back: an engineer who left the list meanwhile gets no server as one, so the name goes.
+export const backOf = (assigned, engineers) => entryOf((engineers || []).some(e => e.id === assigned.engineer_id && e.active) ? assigned : { ...assigned, engineer_id: null });

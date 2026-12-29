@@ -16,6 +16,7 @@ import { applyDelete, previewDelete, undoDelete } from "../api/labDelete.js";
 import { assignedOf } from "../api/assignments.js";
 import { restoredResult } from "../equipment/pastModel.js";
 import DialogFrame from "../server/DialogFrame.jsx";
+import { notRead } from "../server/sshWords.js";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { Btn, Icon } from "../ui/kit.jsx";
 import { findUnit } from "../units/unitModel.js";
@@ -118,6 +119,8 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
   const plainOptions = optionList.filter(o => !DETAIL_OPTIONS.includes(o.name)), detailOptions = optionList.filter(o => DETAIL_OPTIONS.includes(o.name));
   const screens = screenWords(shown.screens.filter(s => TWIN_ENABLED || s !== "3D twin"));
   const alive = rows.some(hasEvidence), laterCount = changes.later.reduce((n, g) => n + g.lines.length, 0);
+  // Whether somebody has them is part of the question: when that list was not read, it says so.
+  const unread = rows.some(item => item.kind === "server") ? notRead({ data: { assigned: lab.data?.assigned }, errors: lab.errors }, bulk) : "";
   const deviceOf = item => (lab.data?.devices || []).find(d => d.id === item.id);
 
   async function confirm() {
@@ -179,6 +182,7 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
         {busy ? "Deleting" : rule && rule.label.length <= 36 ? rule.label : "Delete"}</Btn></>}>
     {!first && loading && <p className="k-dim" role="status">Checking what this deletes</p>}
     {first && <>
+      {unread && <p className="k-warn">{unread}</p>}
       {bulk && alive && <p className="k-dim">What still shows signs of life is not ticked.</p>}
       {bulk ? <ul className="dl-items" data-list="items">{rows.map(item => {
         const on = !selected || selected.has(item.key);

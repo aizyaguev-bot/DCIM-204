@@ -192,7 +192,7 @@ function lab(use, change = {}) {
     pduStatuses: { p1: { reachable: true, outlets: [{ number: 1, label: "OPT11", state: "on", watts: 100 }, { number: 2, label: "OPT12", state: "off", watts: 0 }] } },
     locations: { servers: names.map(name => { const rack = `Rack-0${name[3]}`, u = Number(name[4]), n = names.indexOf(name) + 1; return { key: name.toLowerCase(), name, rack, slot: u, kvm: [], pdu: n < 3 ? [{ device_id: "p1", device_name: "PDU-Rack-01", port: String(n), label: name }] : [], drawn: { rack, u, auto: false } }; }), racks: ["Rack-01", "Rack-02"] },
     monitoring: { timezone: "Asia/Jerusalem", targets: names.map(name => ({ id: name, server_key: name.toLowerCase(), name, host: name === "OPT24" ? "" : `${name.toLowerCase()}.lab`, status: name === "OPT24" ? "unconfigured" : "up", enabled: true, pdu: [], kvm: [] })) },
-    owners: {}, rackItems: {}, use, ...change };
+    owners: {}, assigned: {}, rackItems: {}, use, ...change };
 }
 const USE = answer({ opt11: entry({ state: "in_use", people: [dana, noam] }), opt12: entry(), opt13: entry(), opt14: entry({ state: "idle", people: [{ ...noam, name: LONG, host: `${LONG}.lab.example`, address: "10.237.112.140", idle_minutes: 300 }] }),
   opt21: entry({ state: "running", jobs: [stress], jobs_total: 1 }), opt22: entry({ state: "in_use", people: [{ ...dana, name: "At its console", kind: "console", address: "", host: "", running: [] }] }), opt23: none("auth_failed") });

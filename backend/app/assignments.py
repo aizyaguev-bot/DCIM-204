@@ -23,6 +23,7 @@ from sqlalchemy import ForeignKey, String, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm.exc import StaleDataError
 
 from .config import get_settings
 from .database import Base, get_db
@@ -43,6 +44,8 @@ class ServerAssignment(Base):
     note: Mapped[str] = mapped_column(String, default="")
     given_by: Mapped[str] = mapped_column(String, default="")
     rev: Mapped[str] = mapped_column(String)
+    # The writes themselves look at rev, and give the next one: of two at the same moment one is refused.
+    __mapper_args__ = {"version_id_col": rev, "version_id_generator": lambda _: uuid4().hex}
 
 
 def today() -> str:
@@ -97,9 +100,11 @@ async def ended(db, key):
 
 
 async def _server(db, key):
-    """The key of a server the lab knows (an outlet or a console port carries its name, or it is monitored), else 404."""
+    """The key of a server the lab knows (an outlet or a console port carries its name, or it is monitored), else 404. The
+    monitor of a server that was deleted is kept, so that one is asked for by itself."""
+    from .routers.removed_servers import hidden_keys                    # imported late: it imports this module
     found = server_identity(key) if len(key) <= 200 else None
-    if found and (found[0] in await inventory_sources(db) or await db.scalar(select(PingTarget.id).where(PingTarget.source_key == "server:" + found[0]))):
+    if found and found[0] not in await hidden_keys(db) and (found[0] in await inventory_sources(db) or await db.scalar(select(PingTarget.id).where(PingTarget.source_key == "server:" + found[0]))):
         return found[0]
     raise HTTPException(404, "This server is not in the lab")
 
@@ -113,6 +118,14 @@ async def _current(db, key, rev):
         raise HTTPException(409, "This server is not assigned any more. Look at it again.")
     person = await db.get(Engineer, row.engineer_id) if row.engineer_id else None
     raise HTTPException(409, f"Somebody changed this meanwhile: the server is assigned to {person.name if person else row.name} now. Look at it again.")
+
+
+async def _save(db):
+    try:
+        await db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        await db.rollback()
+        raise HTTPException(409, "Somebody changed this meanwhile. Look at it again.") from exc
 
 
 def _by(request) -> str:
@@ -144,12 +157,8 @@ async def assign(key: str, body: AssignmentEdit, request: Request, db: AsyncSess
         db.add(row)
     row.engineer_id, row.name = (person.id, "") if person else (None, body.name)
     row.since, row.until, row.note = since, body.until.isoformat() if body.until else "", body.note
-    row.given_by, row.rev = _by(request), uuid4().hex
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(409, "Somebody changed this meanwhile. Look at it again.") from exc
+    row.given_by = _by(request)
+    await _save(db)
     return await assignment_map(db)
 
 
@@ -159,5 +168,5 @@ async def give_back(key: str, rev: str = "", db: AsyncSession = Depends(get_db))
     row = await _current(db, found[0] if found else key, rev)
     if row is not None:
         await db.delete(row)
-        await db.commit()
+        await _save(db)
     return await assignment_map(db)

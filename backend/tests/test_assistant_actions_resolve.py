@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import delete, update
 
 from app import inventory_store
+from app.assignments import ServerAssignment
 from app.assistant.actions import resolve
 from app.assistant.actions.contracts import ActionError, ProposalRequest
 from app.assistant.actions.models import AssistantActionProposal
@@ -328,6 +329,20 @@ async def test_a_power_card_says_who_uses_the_servers_over_ssh(lab):
     (await lab.db.get(ServerUseState, 1)).enabled = False
     await lab.db.commit()
     assert dana not in (await impact(lab, "server_off", server="OPT11")).warnings_he
+
+
+async def test_a_power_card_names_who_has_the_server(lab):
+    """Given to an engineer (assignments.py): said also while the SSH use is off, and only when the power goes."""
+    lab.db.add_all([ServerAssignment(server_key="opt11", name="Eden Levi", since="2026-12-20", until="2027-01-05", note="", given_by=""),
+                    ServerAssignment(server_key="opt12", name="Noa", since="2026-12-20", until="", note="", given_by="")])
+    await lab.db.commit()
+    eden, noa = "OPT11 הוקצה ל-Eden Levi עד 2027-01-05.", "OPT12 הוקצה ל-Noa."
+    for kind in ("server_off", "server_cycle"):
+        assert [w for w in (await impact(lab, kind, server="OPT11")).warnings_he if "הוקצה" in w] == [eden]
+    whole = (await impact(lab, "pdu_shutdown", pdu="pdu1")).warnings_he
+    assert eden in whole and noa in whole and sum("הוקצה" in line for line in whole) == 2
+    for kind in ("server_on", "open_console"):
+        assert eden not in (await impact(lab, kind, server="OPT11")).warnings_he
 
 
 async def test_expired_in_use_marker_does_not_warn(lab):

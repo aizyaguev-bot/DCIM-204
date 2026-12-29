@@ -1740,19 +1740,35 @@ def use_warning(entry: dict) -> str:
     return f"{label} בשימוש דרך SSH: {_use_people(entry)}." if entry.get("state") == "in_use" else f"ב-{label} רצה עבודה: {_use_left(entry)}."
 
 
+def given_text(to, until="") -> str:
+    """Who a server was given to (app/assignments.py): "הוקצה ל-Eden Levi עד 2027-01-05"."""
+    return f"הוקצה ל-{_text(to, 60)}" + (f" עד {_text(until, 10)}" if until else "")
+
+
+def _given_list(entries: list[dict]) -> str:
+    """The servers that were given to somebody: "OPT14 (Eden Levi עד 2027-01-05), OPT15 (Dana)"."""
+    said = [(entry, _dict(entry.get("assigned")) or entry) for entry in entries]
+    return ", ".join(f"{_text(entry.get('label') or entry.get('id'), 40)} ({_text(given.get('to'), 60)}" + (f" עד {_text(given['until'], 10)}" if given.get("until") else "") + ")"
+                     for entry, given in said[:40])
+
+
 def _use_text(run: _Run, entry: dict) -> str:
-    """What is known of one server in a sentence: who is connected, what was left running, or that it is free."""
-    label, state = _text(entry.get("label"), 60), entry.get("state")
+    """What is known of one server in a sentence: who is connected, what was left running, or that it is free. One that was
+    given to somebody is not free, whoever is connected to it."""
+    label, state, given = _text(entry.get("label"), 60), entry.get("state"), _dict(entry.get("assigned"))
     since = f" מאז {run.when(entry['since'])}" if entry.get("since") else ""
+    held = given_text(given.get("to"), given.get("until")) if given else ""
+    also = f" השרת {held}." if held else ""
     if state == "in_use":
-        return f"{label} בשימוש{since}: {_use_people(entry)}."
+        return f"{label} בשימוש{since}: {_use_people(entry)}.{also}"
     if state == "idle":
-        return f"חיבור לא פעיל ל-{label}{since}: {_use_people(entry)}."
+        return f"חיבור לא פעיל ל-{label}{since}: {_use_people(entry)}.{also}"
     if state == "running":
-        return f"אף אחד לא פעיל ב-{label}, אבל רצה בו עבודה{since}: {_use_left(entry)}."
+        return f"אף אחד לא פעיל ב-{label}, אבל רצה בו עבודה{since}: {_use_left(entry)}.{also}"
     if state == "free":
-        return f"{label} פנוי: אף אחד לא מחובר אליו ב-SSH ולא נשארה בו תוכנית שרצה."
-    return f"לא ידוע אם {label} פנוי: {_use_reason(entry)}."
+        return (f"{label} {held}, ולכן הוא לא פנוי. אף אחד לא מחובר אליו ב-SSH ולא נשארה בו תוכנית שרצה." if held
+                else f"{label} פנוי: אף אחד לא מחובר אליו ב-SSH ולא נשארה בו תוכנית שרצה.")
+    return f"{label} {held}, ולכן הוא לא פנוי. לא ידוע אם מישהו מחובר אליו: {_use_reason(entry)}." if held else f"לא ידוע אם {label} פנוי: {_use_reason(entry)}."
 
 
 def _asked_servers(entries: list[dict], question: str, query: str) -> list[dict]:
@@ -1778,6 +1794,8 @@ async def _use(run: _Run, out: _Answer, question: str, target: dict, context: di
     if not result.data["enabled"]:
         out.summary = "הבדיקה מי משתמש בשרתים דרך SSH כבויה, ולכן לא ידוע מי מחובר ואילו שרתים פנויים."
         out.check("מנהל (Admin) מפעיל את הבדיקה בעמוד Admin, SSH, SSH use.")
+        if _list(result.data.get("assigned")):
+            out.fact(f"הוקצו למישהו, ולכן לא פנויים: {_given_list(result.data['assigned'])}.", _ids(result, "server_use"))
         return
     ids, entries = _ids(result, "server_use"), [e for e in _list(result.data.get("servers")) if isinstance(e, dict)]
     checked = f"הבדיקה האחרונה הסתיימה {run.when(result.data['checked_at'])}." if result.data.get("checked_at") else ""
@@ -1804,13 +1822,18 @@ async def _use(run: _Run, out: _Answer, question: str, target: dict, context: di
         out.fact(checked or out.summary, ids)
         return
     by = {state: [e for e in entries if e.get("state") == state] for state in ("free", "in_use", "running", "idle", "unknown")}
+    given, held = [e for e in entries if e.get("assigned")], [e for e in by["free"] if e.get("assigned")]       # given to somebody: not free
+    by["free"] = [e for e in by["free"] if not e.get("assigned")]
     out.summary = (_counts((len(by["free"]), ("שרת אחד פנוי", "שרתים פנויים")), (len(by["in_use"]), ("שרת אחד בשימוש", "בשימוש")),
                            (len(by["running"]), ("באחד רצה עבודה", "שרצה בהם עבודה")), (len(by["idle"]), ("חיבור לא פעיל אחד", "חיבורים לא פעילים")),
+                           (len(held), ("אחד הוקצה ואינו בשימוש", "הוקצו ואינם בשימוש")),
                            (len(by["unknown"]), ("אחד לא ידוע", "לא ידועים"))) or "אין שרתים שנבדקים") + "."
     if by["free"]:
         out.fact(f"פנויים: {', '.join(_text(e.get('label'), 40) for e in by['free'][:60])}.", ids)
+    if given:
+        out.fact(f"הוקצו למישהו, ולכן לא פנויים: {_given_list(given)}.", ids)
     used = [*by["in_use"], *by["running"], *by["idle"]]
-    for entry in used[:_MAX_FACTS - 3]:
+    for entry in used[:_MAX_FACTS - 4]:
         out.fact(_use_text(run, entry), ids)
     if checked:
         out.fact(checked, ids)

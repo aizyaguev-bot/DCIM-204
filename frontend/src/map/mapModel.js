@@ -184,7 +184,7 @@ const EMPTY = { ready: false, known: { devices: false, monitoring: false, owners
 export const seenUse = s => (s.use && s.power.state !== "off" ? s.use : null);
 
 // The status line's filters, in their order. main: always shown; some: shown as soon as there is one; the others are in
-// its More menu. needs: what must have been read before their number is known (null until then, never 0). one: what a
+// its More menu. needs, also: what must have been read before their number is known (null until then, never 0). one: what a
 // single server of it is called, when its word is a noun; brief: its word where there is little room.
 // The SSH use is an option: while it is off its filters are gone.
 const used = (key, state, more) => ({ key, word: STATES[state].filter, needs: "use", test: s => seenUse(s)?.state === state, ...more });
@@ -197,7 +197,7 @@ export const FILTERS = [
   { key: "assigned", word: "assigned", some: true, needs: "assigned", test: s => !!s.assigned },
   used("inuse", "in_use", { some: true }),
   used("job", "running", { some: true, brief: n => (n === 1 ? "job" : "jobs") }),
-  used("free", "free", { some: true, one: "free server", brief: () => "free", test: s => seenUse(s)?.state === "free" && !s.assigned }),
+  used("free", "free", { some: true, also: "assigned", one: "free server", brief: () => "free", test: s => seenUse(s)?.state === "free" && !s.assigned }),
   { key: "maint", word: "in maintenance", test: s => s.maintenance },
   { key: "noowner", word: "no owner", needs: "owners", test: s => s.noOwner },
   { key: "nokvm", word: "no console port", test: s => !s.ports.length },
@@ -234,7 +234,7 @@ export function buildMap(data, { operate = false } = {}) {
     const feeds = record.pdu.map(p => ({ pduId: p.device_id, pduName: p.device_name, n: Number(p.port), label: p.label, state: p.state, watts: p.watts }));
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
-    const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned);
+    const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned);     // not known whether it was given to somebody: not called free
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
@@ -349,7 +349,7 @@ export function buildMap(data, { operate = false } = {}) {
     unplaced: servers.filter(s => !s.floor), looseCooling, loads,
     deviceProblems: deviceProblems(asArray(data.monitoring?.targets).filter(t => t?.removed !== true)),
     filters: FILTERS.filter(f => f.needs !== "use" || known.use).map(f => {
-      const n = f.needs && !known[f.needs] ? null : servers.filter(f.test).length;
+      const n = [f.needs, f.also].some(list => list && !known[list]) ? null : servers.filter(f.test).length;
       return { key: f.key, word: n === 1 && f.one ? f.one : f.word, brief: f.brief?.(n) || null, tone: f.tone || null, mark: f.mark || null, main: !!f.main, some: !!f.some, n };
     }),
     bands: { pdus: bandCells(pdus, rackOrder), kvms: bandCells(kvms, rackOrder) },

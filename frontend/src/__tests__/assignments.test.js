@@ -3,7 +3,7 @@
 // The browser half: tests/browser/assign.cjs; the server's: backend/tests/test_assignments.py.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assignedOf, assignmentsApi, dayOf, dayText, entryOf } from "../api/assignments.js";
+import { assignedOf, assignmentsApi, backOf, dayOf, dayText, entryOf } from "../api/assignments.js";
 import { factsOf, sentenceOf, useOf } from "../api/serverUse.js";
 import { buildMap, findInMap, serverText } from "../map/mapModel.js";
 import { columnsFor, csvTable, sortRows } from "../map/tableModel.js";
@@ -34,6 +34,9 @@ test("a change is sent with what stands there now; a free name goes as a name, a
   assert.deepEqual(entryOf(null, { engineer_id: "e2" }), { engineer_id: "e2", name: "", since: null, until: null, note: "", rev: "" });
   assert.deepEqual(entryOf(eden), { engineer_id: "e1", name: "", since: "2026-12-20", until: "2027-01-05", note: "bring-up", rev: "r1" });
   assert.deepEqual(entryOf({ ...eden, engineer_id: null, until: "" }, { rev: "r2" }), { engineer_id: null, name: "Eden Levi", since: "2026-12-20", until: null, note: "bring-up", rev: "r2" });
+  // Put back: who left the list of engineers meanwhile goes as a name, which the server takes.
+  assert.deepEqual([[{ id: "e1", active: true }], [{ id: "e1", active: false }], null].map(list => { const { engineer_id: id, name, note } = backOf(eden, list); return [id, name, note]; }),
+    [["e1", "", "bring-up"], [null, "Eden Levi", "bring-up"], [null, "Eden Levi", "bring-up"]]);
 });
 
 const free = { state: "free", reason: "", checked_at: "2026-12-29T11:55:00Z", since: null, people: [], jobs: [], jobs_total: 0, busy: false, busiest: [], last_used: null };
@@ -49,7 +52,9 @@ test("an assigned server is a filter of its own, is found by the person and the 
   assert.equal(map.byKey.get("opt11").use.word, "Not in use");
   assert.doesNotMatch(serverText(map.byKey.get("opt11")), /\bfree\b/);
   assert.equal(map.byKey.get("opt12").assigned, null);
-  assert.deepEqual(lab(null).filters.find(f => f.key === "assigned").n, null, "not read yet is no answer");
+  const unread = lab(null);
+  assert.deepEqual(["assigned", "free"].map(key => unread.filters.find(f => f.key === key).n), [null, null], "not read yet is no answer, also to how many are free");
+  assert.deepEqual([unread.byKey.get("opt11").use.word, map.byKey.get("opt12").use.word], ["Not in use", "Free"], "nor is a server called free then");
   assert.equal(lab({ opt99: eden }).filters.find(f => f.key === "assigned").n, 0, "a server that is gone counts nowhere");
 });
 
