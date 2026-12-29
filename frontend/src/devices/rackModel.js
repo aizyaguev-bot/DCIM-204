@@ -39,7 +39,7 @@ export function rackWords(rack) {
   const wrong = rack.pdus.map(p => ({ p, trouble: deviceTrouble(p) })).find(x => x.trouble?.tone === "bad") || rack.pdus.map(p => ({ p, trouble: deviceTrouble(p) })).find(x => x.trouble?.tone);
   const known = rack.pdus.map(p => p.watts).filter(w => w != null), watts = known.length ? known.reduce((a, b) => a + b, 0) : null;
   const load = watts == null ? "" : `${kw(watts)}${rack.pdus.some(p => p.partial) ? " at least" : ""}`;
-  const outlets = rack.pdus.some(p => p.unknown < p.outlets.length) ? many(rack.pdus.reduce((n, p) => n + p.free, 0), "free outlet") : "";
+  const spare = rack.pdus.reduce((n, p) => n + p.free, 0), outlets = !rack.pdus.some(p => p.unknown < p.outlets.length) ? "" : spare ? many(spare, "free outlet") : "No free outlet";
   if (wrong) return { tone: wrong.trouble.tone, word: { Offline: `${wrong.p.name} does not answer`, Maintenance: `${wrong.p.name} is in maintenance`, Error: `${wrong.p.name} reports an error`, "No reading": `${wrong.p.name}: no reading` }[wrong.trouble.word]
     || `${wrong.p.name}: ${wrong.trouble.word}`, facts: [servers?.word, load, floors, outlets] };   // what the PDU itself reports: water, heat, a load near its limit
   if (servers) return { ...servers, facts: [load, floors, outlets] };

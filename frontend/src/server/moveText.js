@@ -195,10 +195,12 @@ export function undoPorts(record, gone, { cleared = false } = {}) {
 
 // ── choosing a place ──
 
-// The floors of a rack (storage: shelves) for the list in Move: who is on each, and which one is the server's own.
-export function floorRows(servers, record, rack) {
+// The floors of a rack (storage: shelves) for the list in Move: who is on each, how many units lie there, and which one is
+// the server's own. rackItems: the units, once they were read.
+export function floorRows(servers, record, rack, rackItems = null) {
+  const units = asArray(rackItems?.[rack]);
   return Array.from({ length: floorsFor(rack) }, (_, i) => i + 1).map(u => ({
-    u, own: record?.drawn?.rack === rack && record.drawn.u === u, names: occupants(servers, rack, u, record?.key).map(s => s.name),
+    u, own: record?.drawn?.rack === rack && record.drawn.u === u, names: occupants(servers, rack, u, record?.key).map(s => s.name), units: units.filter(item => Number(item?.u) === u).length,
   }));
 }
 // The free floors of the racks a server could move to (never a storage shelf): [{ rack, u, words }].
@@ -208,7 +210,7 @@ export function freeFloors(servers, record, racks) {
 }
 export const floorWord = rack => (placeWord(rack) === "shelf" ? "Shelf" : "Floor");
 // What a row of that list says beside its number.
-export const floorSays = row => (row.own ? "Its place now" : row.names.length ? listWords(row.names) : "Free");
+export const floorSays = row => (row.own ? "Here now" : row.names.length ? listWords(row.names) : row.units ? `Free, ${row.units} ${row.units === 1 ? "unit" : "units"}` : "Free");
 
 // Who stands on the chosen floor is part of the choice. When that changes elsewhere while the dialog is open, a move
 // would become a swap under the person's hand (or a swap a move), so it is said and has to be chosen again.

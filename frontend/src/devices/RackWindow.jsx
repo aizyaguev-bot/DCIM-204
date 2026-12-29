@@ -96,17 +96,17 @@ export default function RackWindow({ target, onClose }) {
         <MenuBtn icon="more" kind="quiet" size="sm" square label={`More for floor ${f.n}`} items={floorMenu(f)}/></div>
       {f.server && <p className="k-dim">{wiresOf(f.server)}</p>}
       {f.more.map(s => <div key={s.key} className="sv-line"><Server of={s} onOpen={act.openServer}/><span dir="auto" className="k-dim">{s.owner || (s.noOwner ? "No owner" : "")}</span><span className="sv-end dv-num">{wattsText(s)}</span></div>)}
-      <Things list={f.slot} onOpen={openThing}/>
+      <Things list={f.slot} owners={!f.server} onOpen={openThing}/>
     </Section>)}
     {storage && <Section title="Shelves" id="shelves">
       {!rack.read ? <p className="k-dim">Its units are not read yet</p> : !rack.floors.length && <p className="k-dim">Nothing is recorded in it</p>}
       <ol className="dv-shelves">{rack.floors.filter(f => f.server || f.slot.length).map(f => <li key={f.key}><span className="dv-n">{f.n}</span>
-        <div>{[f.server, ...f.more].filter(Boolean).map(s => <div key={s.key} className="sv-line"><Server of={s} onOpen={act.openServer}/><span className="k-dim">Server</span></div>)}<Things list={f.slot} onOpen={openThing}/></div>
+        <div>{[f.server, ...f.more].filter(Boolean).map(s => <div key={s.key} className="sv-line"><Server of={s} onOpen={act.openServer}/><span className="k-dim">Server</span></div>)}<Things list={f.slot} owners={!f.server} onOpen={openThing}/></div>
         <MenuBtn icon="more" kind="quiet" size="sm" square label={`More for shelf ${f.n}`} items={floorMenu(f)}/></li>)}</ol>
       {rack.read && empty.length > 0 && <p className="k-dim">{empty.length === rack.floors.length ? `All ${empty.length} are free` : `${empty.length === 1 ? "Shelf" : "Shelves"} ${ranges(empty)} ${empty.length === 1 ? "is" : "are"} free`}</p>}
     </Section>}
     {rack.other.length > 0 && <Section title={`On no ${word}`} id="other">
-      {rack.other.map(o => <div key={`${o.kind}:${o.id}`} className="sv-line"><Lk dir="auto" onClick={() => openThing(o)}>{o.name}</Lk><span className="k-dim">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : typeWords(o.type)}</span><span className="sv-end k-dim">{o.at ? `Saved at U ${o.at}` : storage ? "Whole storage" : "Whole rack"}</span></div>)}
+      {rack.other.map(o => <div key={`${o.kind}:${o.id}`} className="sv-line"><Lk dir="auto" onClick={() => openThing(o)}>{o.name}</Lk><span className="k-dim">{o.kind === "server" ? "Server" : o.kind === "cooling" ? "Cooling unit" : typeWords(o.type)}</span>{o.kind === "unit" && o.owner && <span dir="auto">{o.owner}</span>}<span className="sv-end k-dim">{o.at ? `Saved at U ${o.at}` : storage ? "Whole storage" : "Whole rack"}</span></div>)}
     </Section>}
     {dialog?.type === "edit" && can.admin && <EditRackDialog rack={rack} onClose={() => setDialog(null)} onRenaming={on => { renaming.current = on; }} onRenamed={(from, to) => {
       // Its window follows the name (Undo too), when it is still the one that is open.
@@ -127,8 +127,9 @@ function Server({ of, main = false, onOpen }) {
 }
 const Trouble = ({ of }) => <span className={of.tone === "bad" ? "k-bad" : of.tone === "warn" ? "k-warn" : "k-dim"}>{of.word}</span>;
 
-// The units and cooling units of a floor: name, then what identifies them.
-function Things({ list, onOpen }) {
+// The units and cooling units of a floor: name, then what identifies them. owners: no server stands there, so each unit has
+// an owner of its own.
+function Things({ list, owners = false, onOpen }) {
   return list.length ? <ul className="dv-things">{list.map(t => <li key={`${t.kind}:${t.id}`}><Lk dir="auto" onClick={() => onOpen(t)}>{t.name}</Lk>
-    {t.kind === "cooling" ? <span className="k-dim">Cooling unit</span> : <>{t.pn && <span><small>P/N</small> <code>{t.pn}</code></span>}{t.sn && <span><small>S/N</small> <code>{t.sn}</code></span>}{!t.pn && !t.sn && <span className="k-dim">{typeWords(t.type)}</span>}</>}</li>)}</ul> : null;
+    {t.kind === "cooling" ? <span className="k-dim">Cooling unit</span> : <>{t.pn && <span><small>P/N</small> <code>{t.pn}</code></span>}{t.sn && <span><small>S/N</small> <code>{t.sn}</code></span>}{!t.pn && !t.sn && <span className="k-dim">{typeWords(t.type)}</span>}{owners && t.owner && <span dir="auto">{t.owner}</span>}</>}</li>)}</ul> : null;
 }

@@ -251,8 +251,9 @@ const only=text=>new RegExp(`^${text}$`);
   await waitLine(page,SHELF,BOX_NEW);
   await closeUnit(page);
   await same();
-  // FINDING: the window of the storage (open=rack:Storage shelf) lists the unit without its owner, which the old list of a
-  // rack named (devices/RackWindow.jsx, Things). On a rack's floor the server's line names it (UO-1).
+  // The window of the storage names it too (on a rack's floor the server's line does, UO-1).
+  await page.goto(origin+'/?tab=lab&open=rack:Storage+shelf');
+  await page.locator('[data-window="rack"] .dv-things li',{hasText:BOX_NAME}).filter({hasText:BOX_NEW}).waitFor();
   await vp.goto(origin+`/?tab=lab&open=unit:${BOX}`);
   await own(vw).locator('[data-owner-value]',{hasText:only(BOX_NEW)}).waitFor();
   assert.equal(await vw.locator('[data-action="owner"]').count(),0,'a Viewer has nothing to change it with');

@@ -12,6 +12,7 @@ import { buildMap } from "../map/mapModel.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, cx, IconBtn, Mark, MenuBtn, Name, Page, Toggle, Updated } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
+import { unreadText } from "../window/unreadText.js";
 import "./consoles.css";
 
 const READ_ONLY = "Opening a console and changing a name need the Operator role.";
@@ -71,11 +72,11 @@ export default function ConsolesPage({ lastUpdated = null }) {
     : <p className="k-empty" role="status">Reading the KVMs</p>}</Page>;
   if (!map.kvms.length) return <Page {...frame}><div className="k-empty"><p>No KVM yet. {can.admin ? "Add one in Equipment: Add, PDU or KVM." : "An Admin adds one in Equipment."}</p>
     <Btn onClick={() => act.goTo("inventory", { params: { type: "kvm" } })}>KVMs in Equipment</Btn></div></Page>;
-  const inUse = inUseText(map.kvms), lost = Object.entries(errors || {});
+  const inUse = inUseText(map.kvms), unread = unreadText(errors);
   // On a phone the search box folds away while its text still filters the page: the text stands here, with the way out.
   const tools = <><Updated at={lastUpdated} className="cs-updated"/>{searching && <Toggle on className="cs-only" aria-label={`Only what matches ${q.trim()}. Show every port`} onClick={() => setQ("")}><bdi className="k-cut">{q.trim()}</bdi></Toggle>}</>;
   return <Page {...frame} tools={tools} note={<>{freeText(map.kvms)}{inUse && `, ${inUse}`}{!can.operate && `. ${READ_ONLY}`}</>}>
-    {lost.length > 0 && <div className="k-note cs-note" data-tone="bad" role="alert"><p>Some lab data could not be read ({lost.map(([name, why]) => `${name}: ${why}`).join("; ")}). The ports show what was read.</p><Btn size="sm" onClick={() => reload()}>Try again</Btn></div>}
+    {unread && <div className="k-note cs-note" data-tone="warn" role="alert"><p>{unread}</p><Btn size="sm" onClick={() => reload()}>Try again</Btn></div>}
     {!kvms.length && <div className="k-empty"><p>No console port matches <bdi>{q.trim()}</bdi></p><Btn onClick={() => setQ("")}>Clear the search</Btn></div>}
     <div ref={root} className="cs-kvms" data-read={can.operate ? undefined : ""} onKeyDown={walk}>
       {kvms.map(({ kvm, rows: ports }) => <Kvm key={kvm.id} kvm={kvm} racks={racks} can={can} act={act}>

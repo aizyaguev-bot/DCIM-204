@@ -137,7 +137,9 @@ test("a chosen port that somebody holds meanwhile is named", () => {
 test("the floors of a rack: whose each is, a storage unit has shelves", () => {
   const list = [server("opt94", "Opt94", "Rack-04", 3), server("opt60", "Opt60", "Rack-04", 4)];
   const rows = floorRows(list, list[0], "Rack-04");
-  assert.deepEqual(rows.map(floorSays), ["Free", "Free", "Its place now", "Opt60"]);
+  assert.deepEqual(rows.map(floorSays), ["Free", "Free", "Here now", "Opt60"]);
+  assert.deepEqual(floorRows(list, list[0], "Rack-04", { "Rack-04": [{ id: "a", u: 1 }, { id: "b", u: "2" }, { id: "c", u: 2 }, { id: "d", u: 4 }, { id: "e", u: 0 }] }).map(floorSays),
+    ["Free, 1 unit", "Free, 2 units", "Here now", "Opt60"], "the units where no server stands");
   assert.equal(floorWord("Rack-04"), "Floor");
   setStorageRacks(["Storage shelf"]);
   try { assert.equal(floorWord("Storage shelf"), "Shelf"); assert.equal(floorRows(list, list[0], "Storage shelf").length, 16); } finally { setStorageRacks([]); }

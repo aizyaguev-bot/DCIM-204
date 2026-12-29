@@ -1,5 +1,5 @@
 // Small parts of the assistant's panel: a text whose Latin parts keep their direction inside the Hebrew, the names in it
-// that open something, a problem with its way out, a question asked in its place, and the signs ui/Icon.jsx has not.
+// that open something, a problem with its way out and a question asked in its place.
 import { createContext, forwardRef, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Btn, cx, Icon } from "../../ui/kit.jsx";
 import { isAnswer, textRuns, thingHref } from "./panelModel.js";
@@ -95,14 +95,6 @@ export function Fold({ title, note = null, tone = null, open, onToggle, classNam
     <div>{children}</div>
   </details>;
 }
-
-const SIGNS = {
-  mic: <><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></>,
-  speaker: <><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></>,
-  stop: <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/>,
-};
-export const Sign = ({ name, size = 18 }) => <svg className="k-i" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{SIGNS[name]}</svg>;
 
 // A field that is as high as its text, so all of it can be read. ref: of the textarea.
 export function useGrow(ref, value) {

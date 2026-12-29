@@ -1,7 +1,7 @@
 /* The frame around every page: the bar at the top, the page under it. Prefix sh-. */
 .sh-app { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; background: var(--ground); color: var(--ink-2); font: 400 13px/19px var(--sans); }
-/* The Lab page and the terminal fill the window exactly; every other page scrolls under the bar. */
-@media (min-width: 1181px) { .sh-app[data-page="lab"] { height: 100vh; height: 100dvh; overflow: hidden; } }
+/* The Lab page, the Power page and the terminal fill the window exactly; every other page scrolls under the bar. */
+@media (min-width: 1181px) { .sh-app:is([data-page="lab"], [data-page="power"]) { height: 100vh; height: 100dvh; overflow: hidden; } }
 .sh-app[data-page="ssh"] { height: 100dvh; overflow: hidden; }
 
 /* What the keyboard reaches on a page that scrolls stops below the bar, not under it. */

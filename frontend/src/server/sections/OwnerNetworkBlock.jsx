@@ -4,7 +4,7 @@
 //                  the monitor that is shown: an address somebody saved in the last moment is told, not replaced
 //   switch port    PUT /api/switch-assignments with If-Match, written under every DCIM id (useSwitchSave.js)
 //   owner          a menu of the active engineers, saved at once under every key, with a guarded Undo (useOwnerSave.js)
-// Viewers read the same values. Props: { record, server, map, can, act, busyRef }.
+// Viewers read the same values, but no address. Props: { record, server, map, can, act, busyRef }.
 import { useRef, useState } from "react";
 import { useEngineers } from "../../engineers.jsx";
 import { Links, Lk } from "../../map/dockParts.jsx";
@@ -64,14 +64,14 @@ export function NetworkBlock({ record, map, can, act, busyRef }) {
           </div>;
         })}
     </Row>
-    <Row title="Address" data-address="">
-      {edit === "address" ? <InlineEdit what="the address" saved={address} can={can.operate} busyRef={busyRef} onSave={saveAddress} onClose={stop} data-edit-form="address"
+    {can.operate && <Row title="Address" data-address="">
+      {edit === "address" ? <InlineEdit what="the address" saved={address} can busyRef={busyRef} onSave={saveAddress} onClose={stop} data-edit-form="address"
         hint={address ? null : "The ping monitor checks this address from now on."}
         fields={[{ name: "host", label: "IP address or DNS name", value: address || defaultMonitorHost(record), maxLength: 253, mono: true }]}/>
         : data.monitoring == null ? <p className="k-dim">{errors?.monitoring ? `The addresses could not load: ${errors.monitoring}` : "Reading"}</p>
         : <Value text={address || (monitor ? "No address" : "Not set")} action={address ? "Change its address" : "Set its address"} data-edit="address"
-          className={address ? "k-mono" : monitor ? "k-warn" : "k-dim"} onEdit={can.operate ? start("address") : null}/>}
-    </Row>
+          className={address ? "k-mono" : monitor ? "k-warn" : "k-dim"} onEdit={start("address")}/>}
+    </Row>}
     <Row title="Switch port" data-switch-block="">
       {edit === "switch" ? <InlineEdit what="the switch port" saved={socket} can={can.operate} busyRef={busyRef} onSave={saveSocket} onClose={stop} data-edit-form="switch"
         hint="Both empty: no switch port."

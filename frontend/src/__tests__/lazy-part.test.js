@@ -76,7 +76,10 @@ test("LazyPart: a labelled status while loading, a recoverable error in the part
   const body = code(source);
   assert.equal(body.match(/location\.reload\(\)/g).length, 1);
   assert.match(body, /const reload = \(\) => window\.location\.reload\(\);/);
-  assert.doesNotMatch(body, /setTimeout|setInterval|vite:preloadError|addEventListener/);
+  assert.doesNotMatch(body, /setTimeout|setInterval|vite:preloadError/);
+  // It listens to one thing only: Escape, which closes the dialog that is not there yet.
+  assert.deepEqual(body.match(/addEventListener\("[^"]+"/g), ['addEventListener("keydown"']);
+  assert.equal(body.match(/useEscape\(look === "dialog" \? onClose : null\);/g).length, 2, "while it loads and when it could not load");
 });
 
 test("before sign-in only the session machinery, the sign-in form and the confirmation load", () => {

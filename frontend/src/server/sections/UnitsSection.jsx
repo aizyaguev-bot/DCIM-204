@@ -7,7 +7,6 @@ import ScanUnitDialog from "../../components/racks/ScanUnitDialog.jsx";
 import { Lk } from "../../map/dockParts.jsx";
 import { Btn } from "../../ui/kit.jsx";
 import AddUnitDialog from "../../units/AddUnitDialog.jsx";
-import { useRackOrder } from "../../units/rackOrder.js";
 import { unitOwner, unitTypeText } from "../../units/unitModel.js";
 import { useLabWindow } from "../../window/labWindowContext.js";
 import { scanTarget } from "../serverIdentity.js";
@@ -15,7 +14,6 @@ import { Section, useWanted } from "./parts.jsx";
 
 export default function UnitsSection({ record, floor, can, act, wanted = false }) {
   const { data, errors } = useLabWindow();
-  const rackOrder = useRackOrder();   // a shared floor: the server whose owner its units show, as the map picks it
   const [dialog, setDialog] = useState(null);   // "scan" | "add" | null
   const place = scanTarget(record);
   const listRef = useWanted(wanted);
@@ -28,7 +26,7 @@ export default function UnitsSection({ record, floor, can, act, wanted = false }
       : !entries.length ? <p className="k-dim" data-units-why="">{place.target ? "None" : place.why}</p>
       : <ul className="sv-units" aria-label={`Units on ${record.name}'s floor`}>
         {entries.map(entry => {
-          const { owner, server } = entry.kind === "unit" ? unitOwner(entry.item, record.drawn.rack, { ...data, rackOrder }) : {};
+          const { owner, server } = entry.kind === "unit" ? unitOwner(entry.item, record.drawn.rack, data) : {};
           return <li key={`${entry.kind}:${entry.id}`} data-unit-id={entry.id}>
             <span className="sv-facts"><Lk className="k-lk sv-value" dir="auto" onClick={() => act.open({ kind: entry.kind, id: entry.id })}>{entry.name}</Lk>
               <span className="k-dim">{entry.kind === "cooling" ? "Cooling unit" : unitTypeText(entry.item.type)}{entry.item?.model && <>, <bdi>{entry.item.model}</bdi></>}</span></span>

@@ -273,7 +273,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
           {racks.map(r => <option key={r} value={r}>{rackLabel(r)}</option>)}
         </select>
       </Field>
-      <FloorChoice rack={rack} rows={floorRows(servers, record, rack)} value={floor} disabled={busy} onPick={u => choose(rack, u)}/>
+      <FloorChoice rack={rack} rows={floorRows(servers, record, rack, data.rackItems)} value={floor} disabled={busy} onPick={u => choose(rack, u)}/>
       <div className="pl-col">{ports}{notes}</div>
     </div>}
     {moving && fixed && (empty ? <div className="pl-grid">{ports}</div> : notes)}

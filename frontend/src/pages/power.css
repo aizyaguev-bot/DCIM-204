@@ -80,7 +80,6 @@
 
 /* ── desktop: one window ── */
 @media (min-width: 1181px) {
-  .sh-app[data-page="power"] { height: 100vh; height: 100dvh; overflow: hidden; }
   .k-page.pw { flex: 1; min-height: 0; display: grid; grid-template-rows: var(--pw-line) minmax(0, 1fr) var(--dock); padding: 0; }
   .k-page.pw:has(> .pw-note) { grid-template-rows: var(--pw-line) auto minmax(0, 1fr) var(--dock); } .pw-note { margin: 0 var(--pad) 10px; padding: 5px 6px 5px 12px; }
   .k-page.pw-wait { grid-template-rows: var(--pw-line) minmax(0, 1fr); align-items: center; justify-items: center; } .k-page.pw-wait > header { width: 100%; }

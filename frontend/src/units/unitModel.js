@@ -66,7 +66,7 @@ export function floorServer(locations, rack, u, hidden = null, order = null) {
 
 // A unit's owner by the lab owner's rule: { owner, server }. server: the server on its floor it takes the owner from
 // (then the owner is read-only in the unit's window); null: its own saved owner ("item:<id>"). rackOrder: the Racks
-// order (useRackOrder) that picks the server on a shared floor.
+// order (data.rackOrder) that picks the server on a shared floor.
 export function unitOwner(item, rack, { locations, owners, hidden, rackOrder } = {}) {
   const server = floorServer(locations, rack, unitU(item), hidden, rackOrder);
   if (server) return { owner: ownerOf(server, owners).value, server };

@@ -10,7 +10,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { DICTATION_LANG, DICTATION_PRIVACY_NOTE, dictationErrorText, NO_HEBREW_VOICE, pickHebrewVoice, readAloudErrorText, readRecognitionEvent, recognitionConstructor, speechSupport, splitForSpeech } from "../../api/speech.js";
 import { Btn } from "../../ui/kit.jsx";
-import { Sign } from "./parts.jsx";
 
 const win = typeof window === "undefined" ? undefined : window;
 function detach(rec) { rec.onresult = null; rec.onerror = null; rec.onend = null; }
@@ -144,10 +143,10 @@ export function useVoice({ onTranscript, speakText, disabled = false }) {
 export function VoiceButtons({ voice: v }) {
   const describedBy = [v.canDictate && v.noteId, v.error && v.errorId].filter(Boolean).join(" ") || undefined;
   return <>
-    {v.canDictate && <Btn kind="quiet" size="sm" square aria-pressed={v.listening} aria-label={v.listening ? "עצור הכתבה" : "הכתבה קולית"} title={v.listening ? "עצור הכתבה" : `הכתבה קולית בעברית. ${DICTATION_PRIVACY_NOTE}`} aria-describedby={describedBy}
-      data-live={v.listening ? "" : undefined} disabled={v.disabled && !v.listening} onClick={v.toggleDictation}><Sign name={v.listening ? "stop" : "mic"}/></Btn>}
-    {v.canRead && <Btn kind="quiet" size="sm" square aria-pressed={v.speaking} aria-label={v.speaking ? "עצור הקראה" : "הקרא את התשובה"} title={v.speaking ? "עצור הקראה" : "הקרא את התשובה בקול"}
-      onClick={v.toggleReading}><Sign name={v.speaking ? "stop" : "speaker"}/></Btn>}
+    {v.canDictate && <Btn kind="quiet" size="sm" square icon={v.listening ? "stop" : "mic"} aria-pressed={v.listening} aria-label={v.listening ? "עצור הכתבה" : "הכתבה קולית"} title={v.listening ? "עצור הכתבה" : `הכתבה קולית בעברית. ${DICTATION_PRIVACY_NOTE}`} aria-describedby={describedBy}
+      data-live={v.listening ? "" : undefined} disabled={v.disabled && !v.listening} onClick={v.toggleDictation}/>}
+    {v.canRead && <Btn kind="quiet" size="sm" square icon={v.speaking ? "stop" : "speaker"} aria-pressed={v.speaking} aria-label={v.speaking ? "עצור הקראה" : "הקרא את התשובה"} title={v.speaking ? "עצור הקראה" : "הקרא את התשובה בקול"}
+      onClick={v.toggleReading}/>}
   </>;
 }
 
