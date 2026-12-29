@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildMap, shortPdu } from "../map/mapModel.js";
+import { buildMap, shortPdu, wattsText } from "../map/mapModel.js";
 import { ampsText, climate, connectList, consumers, countOutlets, FILTERS, findOutlets, floorsFor, focusSearch, loadsText, loadTone, logEntry, nameField, nameWidth, nearlyFull, outletReading, outletSays, outletWord,
   ownName, parsePower, pduState, pickOf, powerSearch, ranges, spareWatts, stepOutlet, totalText, whole } from "../pages/powerModel.js";
 
@@ -94,6 +94,28 @@ test("an outlet that is off and has no name is not free: somebody may have switc
   assert.deepEqual(ids(findOutlets(m, { q: "rack-04 no name" })), ["p3:5"]);
   assert.ok(!ids(findOutlets(m, { q: "free" })).includes("p3:5"));
   assert.deepEqual([outletWord(at(map, "p1", 9)), outletSays(at(map, "p1", 9))], ["Free", "Outlet 9, off, free"], "labelled Spare: somebody wrote that it is free");
+});
+
+test("an outlet that is on and has no name is not free while nobody can say what it draws", () => {
+  const data = lab();
+  data.pduStatuses.p3.outlets[4].watts = null;
+  const m = buildMap(data, { operate: true }), o = at(m, "p3", 5), now = countOutlets(m), before = countOutlets(map);
+  assert.deepEqual([outletWord(o), outletReading(o)], ["No name", "On"]);
+  assert.deepEqual([now.noname, now.free, now.noreading], [before.noname + 1, before.free - 1, before.noreading]);
+  assert.deepEqual(m.loads.at(-1), { pduId: "p3", pduName: "PDU-Rack-03/04", n: 5, watts: null }, "last in the list, without a number");
+  assert.ok(!connectList(m).find(c => c.pdu.id === "p3").free.includes(5), "a new unit is not sent there");
+  data.pduStatuses.p1.outlets[8] = { ...data.pduStatuses.p1.outlets[8], state: "on", watts: null };
+  assert.equal(outletWord(at(buildMap(data, { operate: true }), "p1", 9)), "Free", "labelled Spare: somebody wrote that it is free");
+});
+
+test("an outlet that is being power-cycled is told as that, not as one without a reading", () => {
+  const data = lab();
+  Object.assign(data.pduStatuses.p3.outlets[1], { state: "cycling", watts: 0 });
+  const m = buildMap(data, { operate: true }), o = at(m, "p3", 2), server = m.byKey.get("optn30");
+  assert.deepEqual([o.kind, o.state, outletReading(o), outletSays(o, server)], ["server", "cycling", "Cycling", "Outlet 2, cycling, OPTN30"]);
+  assert.equal(countOutlets(m).noreading, countOutlets(map).noreading);
+  assert.deepEqual([server.power.state, wattsText(server), m.filters.find(f => f.key === "noreading").n], ["cycling", "Cycling", map.filters.find(f => f.key === "noreading").n], "the server's own line says it too");
+  assert.deepEqual(ids(findOutlets(m, { q: "cycling" })), ["p3:2"]);
 });
 
 test("filters and the search find outlets; the text wins over the filter", () => {

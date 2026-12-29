@@ -40,12 +40,6 @@ export function occupants(servers, rack, u, except = null) {
   return pickable(servers, except).filter(s => s.drawn?.rack === rack && s.drawn?.u === u).map(s => ({ key: s.key, name: s.name }));
 }
 
-// The first floor (storage: shelf) of the rack that no other server is on; null when every one is taken.
-export function firstFreeFloor(servers, rack, except = null) {
-  for (let u = 1; u <= floorsFor(rack); u++) if (!occupants(servers, rack, u, except).length) return u;
-  return null;
-}
-
 // The floor Move to… starts on in a rack: the first one no other server is on, never the one the server is on now;
 // when every other floor is taken, the first other floor (a swap with its server, previewed before anything is saved).
 export function defaultFloor(servers, rack, record) {
@@ -62,19 +56,13 @@ export function moveRacks(locations) {
 }
 
 // "Rack-05 · floor 2", "Main storage · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
-// move-server plan ({ rack, slot }) or of a picker row ({ drawn } / { rack }).
+// move-server plan ({ rack, slot }) or a drawn one ({ rack, u }).
 export function whereText(place) {
   const rack = place?.rack || null;
   if (!rack) return "not on a rack";
   const u = place.slot ?? place.u, name = rackLabel(rack);
   if (validFloor(u, rack)) return `${name} · ${placeWord(rack)} ${u}`;
   return Number.isInteger(u) && u > 0 ? `${name} · U ${u}` : name;
-}
-
-// Where a picker row is: its drawn floor, else its rack ("not drawn"), else "not on a rack".
-export function serverPlaceText(server) {
-  if (server?.drawn?.rack) return whereText({ rack: server.drawn.rack, slot: server.drawn.u });
-  return server?.rack ? `${rackLabel(server.rack)} · not drawn` : "not on a rack";
 }
 
 // The picker's hits for what was typed: exact names first, then names that start with it, then the rest that contain

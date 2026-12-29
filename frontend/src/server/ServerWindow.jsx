@@ -3,6 +3,7 @@
 // name with its mark, one sentence about how it is and the main actions; under it one short row per subject, whose value
 // opens its editor. The Lab page's details band (map/DockServer.jsx) shows the same server from the same parts.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { rackLabel } from "../components/racks/floors.js";
 import { buildMap, serverStatus } from "../map/mapModel.js";
 import { Lk, useCopyLink } from "../map/dockParts.jsx";
 import { floorOf } from "../map/selection.js";
@@ -22,6 +23,7 @@ import { NetworkBlock, OwnerBlock } from "./sections/OwnerNetworkBlock.jsx";
 import PlaceBlock from "./sections/PlaceBlock.jsx";
 import PowerBlock from "./sections/PowerBlock.jsx";
 import UnitsSection from "./sections/UnitsSection.jsx";
+import { UseBlock } from "./sections/UseBlock.jsx";
 import "./server-ops.css";
 
 const READ_ONLY = { operate: false, admin: false };
@@ -50,7 +52,7 @@ function NotFound({ id, gone, renamedTo, onOpen }) {
     <label className="k-field"><span>Find a server</span>
       <input ref={find} id="server-window-find" className="k-in" value={q} onChange={e => setQ(e.target.value)} placeholder="Name, for example OPT12" autoComplete="off" spellCheck={false}/></label>
     {words && !hits.length && <p className="k-dim">No server has this name.</p>}
-    {hits.length > 0 && <ul>{hits.map(s => <li key={s.key} className="sv-line"><Lk dir="auto" onClick={() => onOpen(s.key)}>{s.name}</Lk>{s.rack && <span className="k-dim">{s.rack}</span>}</li>)}</ul>}
+    {hits.length > 0 && <ul>{hits.map(s => <li key={s.key} className="sv-line"><Lk dir="auto" onClick={() => onOpen(s.key)}>{s.name}</Lk>{s.rack && <span className="k-dim">{rackLabel(s.rack)}</span>}</li>)}</ul>}
   </div>;
 }
 
@@ -113,7 +115,7 @@ export default function ServerWindow({ target, onClose }) {
   const last = lab.lastChange(key);
   return <WindowShell kind="server" name={record.name} onClose={onClose} can={can} busyRef={busyRef}
     mark={status.mark} state={{ word: status.key === "off" ? offWords(server?.feeds, status.detail) : status.detail, tone: { ok: "ok", bad: "bad", warn: "warn" }[status.tone] || "off" }}
-    badges={[inUse && { text: "In use", tone: "warn", title: "Its console port is in use: someone may be working on it" }, maintenance && { text: "Maintenance", tone: "warn", title: "One of its PDUs is in maintenance" }]}
+    badges={[inUse && { text: "Console in use", tone: "warn", title: "Its console port is in use: someone may be working on it" }, maintenance && { text: "Maintenance", tone: "warn", title: "One of its PDUs is in maintenance" }]}
     readOnlyText={removedActive ? "It cannot be changed until it is restored." : undefined}
     bar={<><HeaderTools {...ctx}/><PowerAction.Bar {...ctx}/><PlaceActions.Bar {...ctx}/></>}
     more={more} deleteTarget={{ kind: "server", id: key }} deleteRole="admin"
@@ -127,6 +129,7 @@ export default function ServerWindow({ target, onClose }) {
     <PowerBlock {...ctx}/>
     <NetworkBlock {...ctx}/>
     <OwnerBlock {...ctx}/>
+    <UseBlock {...ctx}/>
     <UnitsSection {...ctx} wanted={target.sec === "units"}/>
     <ActivitySection {...ctx} wanted={target.sec === "activity"}/>
     <MonitorBlock {...ctx} wanted={target.sec === "activity"}/>

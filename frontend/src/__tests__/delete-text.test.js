@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { GROUPS } from "../lab/deletePlan.js";
-import { changeRows, deleteTitle, deleteWords, kindWord, offered, optionWords, refusedWords, restoreWords, screenWords, subjects } from "../lab/deleteText.js";
+import { changeRows, deleteTitle, deleteWords, kindWord, offered, optionWords, refusedWords, restoreWords, screenWords } from "../lab/deleteText.js";
 
 // The words of the one delete dialog: the server's lines (backend lab_trash.py) as short sentences beside their subject.
 
@@ -94,8 +94,11 @@ test("a delete with nothing but records shows them at once", () => {
 });
 
 test("every group of the plan has a subject, in the words of the site", () => {
-  assert.deepEqual(Object.keys(subjects), GROUPS.map(([key]) => key));
-  for (const what of Object.values(subjects)) assert.match(what, /^[A-Z3][^·→—…]*$/);
+  const { main, later } = changeRows(plan(["Opt94"], Object.fromEntries(GROUPS.map(([key]) => [key, rows("x")])))), all = [...main, ...later], titles = Object.fromEntries(GROUPS);
+  assert.deepEqual(all.map(g => g.key).sort(), GROUPS.map(([key]) => key).sort(), "none is left out");
+  for (const { what } of all) assert.match(what, /^[A-Z3][^·→—…]*$/);
+  assert.deepEqual(all.filter(g => g.what === titles[g.key]).map(g => g.key).sort(), ["alerts_closed", "notes", "servers_kept", "units_deleted"],
+    "every other one has a subject of its own, not the plan's title");
 });
 
 test("a delete that was refused because the lab changed meanwhile: nothing was deleted, and what comes next", () => {

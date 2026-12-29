@@ -25,10 +25,10 @@ export const shortTime = (epoch, dayOnly = false) => {
 // "since 14:05 by admin: Rack rewiring"
 export const maintenanceText = state => `since ${shortTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}${state.reason ? `: ${state.reason}` : ""}`;
 
-// pdus: [{ id, name, count, trouble, state }] (count: "24 of 24 on"; trouble: why there is no count; state: its
-// maintenance or null). log: [{ id, at, by, what, detail, reason, tone }]. why: why nothing can be done here, "" when it
-// can. ready: the maintenance state was read; error: why it could not be.
-export default function MaintenanceColumn({ pdus, log, why = "", ready = true, error = "", onAction, onPick }) {
+// pdus: [{ id, name, count, trouble, state, why }] (count: "24 of 24 on"; trouble: why there is no count; state: its
+// maintenance or null; why: why it cannot be shut down or restored now, "" when it can). log: [{ id, at, by, what, detail,
+// reason, tone }]. ready: the maintenance state was read; error: why it could not be.
+export default function MaintenanceColumn({ pdus, log, ready = true, error = "", onAction, onPick }) {
   return <>
     <Column title="Every PDU" className="d-list pw-mpdus">
       <ul>{pdus.map(p => {
@@ -37,8 +37,8 @@ export default function MaintenanceColumn({ pdus, log, why = "", ready = true, e
           <Lk onClick={() => onPick(p.id)}>{p.name}</Lk>
           {p.state ? <p className="k-warn k-cut" title={`In maintenance ${maintenanceText(p.state)}. ${back} to restore`}><Mark kind="error" size={11}/>In maintenance{failed.length > 0 ? <span className="k-bad">, {failed.length} failed</span> : ` since ${shortTime(p.state.started_at)}`}</p>
             : <p><span className={p.trouble ? "k-bad" : undefined}>{p.trouble || p.count}</span>{!ready && <span className="k-dim">, maintenance {error ? "not known" : "not read yet"}</span>}</p>}
-          {p.state ? <ActBtn size="xs" why={why} aria-label={`Restore power on ${p.name}`} onClick={() => onAction("restore", p.id)}>Restore power</ActBtn>
-            : <ActBtn size="xs" why={why} aria-label={`Shut down all outlets on ${p.name}`} onClick={() => onAction("shutdown", p.id)}>Shut down</ActBtn>}
+          {p.state ? <ActBtn size="xs" why={p.why} aria-label={`Restore power on ${p.name}`} onClick={() => onAction("restore", p.id)}>Restore power</ActBtn>
+            : <ActBtn size="xs" why={p.why} aria-label={`Shut down all outlets on ${p.name}`} onClick={() => onAction("shutdown", p.id)}>Shut down</ActBtn>}
         </li>;
       })}</ul>
     </Column>

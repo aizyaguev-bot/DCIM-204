@@ -495,6 +495,8 @@ test("audit rows get readable labels", () => {
   assert.equal(eventLabel(undefined), "Terminal");
   assert.equal(eventLabel("something_new"), "something_new");
   assert.equal(eventLabel("connect_failed"), "Could not connect");
+  assert.deepEqual(["use_check_on", "use_check_off", "use_check_changed", "use_address_named", "use_address_changed"].map(eventLabel),
+    ["SSH use turned on", "SSH use turned off", "SSH use interval changed", "Address named", "Counts as use changed"]);
   assert.equal(endReasonLabel("idle_timeout"), "Idle timeout");
   assert.equal(endReasonLabel(null), "");
   assert.equal(endReasonLabel("admin_action"), "", "an Admin's change did not end anything");
@@ -949,7 +951,7 @@ test("the SSH page sources keep their safety rules", async () => {
   const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   // The terminal and the settings are each made of several files: what must never be there is looked for in every one.
   const terminalFiles = ["pages/SshTerminal.jsx", "ssh/KeyInstallPanel.jsx", "ssh/terminalModel.js", "ssh/parts.jsx"];
-  const adminFiles = ["pages/SshAdmin.jsx", "ssh/ServersPart.jsx", "ssh/KeysPart.jsx", "ssh/NetworksPart.jsx", "ssh/HostKeysPart.jsx", "ssh/LogPart.jsx", "ssh/PasswordDialog.jsx", "ssh/settingsParts.jsx", "ssh/settingsModel.js", "ssh/useSshSettings.js"];
+  const adminFiles = ["pages/SshAdmin.jsx", "ssh/ServersPart.jsx", "ssh/KeysPart.jsx", "ssh/NetworksPart.jsx", "ssh/HostKeysPart.jsx", "ssh/LogPart.jsx", "ssh/PasswordDialog.jsx", "ssh/settingsParts.jsx", "ssh/settingsModel.js", "ssh/useSshSettings.js", "ssh/UsePart.jsx", "ssh/serverUseModel.js", "ssh/useServerUse.js"];
   const page = read("pages/SshTerminal.jsx"), terminal = terminalFiles.map(read).join("\n"), admin = adminFiles.map(read).join("\n");
   for (const name of [...terminalFiles, ...adminFiles]) {
     const source = read(name);

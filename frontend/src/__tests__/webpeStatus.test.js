@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clockText, FILL_NOTE, LAUNCHER, webpeStatusText, willFill } from "../api/webpeStatus.js";
+import { readFileSync } from "node:fs";
+import { clockText, LAUNCHER, webpeStatusText, willFill } from "../api/webpeStatus.js";
 
 const now = new Date(2026, 10, 9, 10, 6);
 const clock = iso => clockText(iso, now);
@@ -41,5 +42,8 @@ test("the scan dialog promises a fill only for a serial without a P/N while the 
   assert.equal(willFill({ serial_number: "MT1" }, { active: false }), false);
   assert.equal(willFill({ serial_number: "MT1" }, { active: true, last_error: "webpe sign-in needed" }), false);
   assert.equal(willFill({ serial_number: "MT1" }, null), false);
-  assert.equal(FILL_NOTE, "P/N and name will be filled from webpe within a minute");
+  // Both forms say it in those cases only: the list of scanned units and the form of one unit.
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.match(read("../components/racks/ScanUnitDialog.jsx"), /willFill\(row\.result\.item, lookup\) && "\. Its part number and name follow within a minute"/);
+  assert.match(read("../units/UnitForm.jsx"), /return willFill\(item, status\) \? <p [^>]*data-webpe-fill="">It is looked up from the serial number within a minute<\/p> : null;/);
 });

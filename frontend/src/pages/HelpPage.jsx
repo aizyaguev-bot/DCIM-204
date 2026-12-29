@@ -1,4 +1,4 @@
-// Admin, Help & About (?tab=admin&section=help): the ten daily things in one line each, who may do what, how current
+// Admin, Help & About (?tab=admin&section=help): the daily things in one line each, who may do what, how current
 // the data is, where the old pages went, and the version. Every word in bold is a word on a button or a page of the
 // site (__tests__/help-page.test.js finds each one there).
 import { useAccounts } from "../accounts.jsx";
@@ -18,6 +18,7 @@ const HOW = [
   ["Name an outlet", null, <>Click the outlet under the racks, then <b>Name</b> or <b>Rename</b>. An outlet or a console port with the name of a server belongs to that server.</>],
   ["Print shelf labels", null, <><b>Lab</b>, the menu with three dots at the right over the map, <b>Print shelf labels</b>.</>],
   ["See what is down", { tab: "lab", params: { show: "down" } }, <>The counts over the map: <b>no reply</b>, <b>check failed</b> and the rest show only those servers. <b>Equipment</b>, <b>Ping monitor</b> has the times and the history.</>],
+  ["See which servers are free", null, <>While <b>SSH use</b> is on, every server on the map says <b>In use</b>, <b>Job</b>, <b>Idle</b> or <b>Free</b>, and a click on it shows who uses it. An Admin turns it on: <b>Admin</b>, <b>SSH</b>, <b>SSH use</b>.</>],
   ["Use the keyboard", null, <><Key>/</Key> goes to the search. On the map the arrow keys walk over the floors, <Key>Enter</Key> opens the console of the chosen server, <Key>Esc</Key> goes back one step.</>],
 ];
 const OLD_PAGES = [["Dashboard, Racks", "lab", "Lab"], ["Manage, Inventory", "inventory", "Equipment"], ["Changelog", "changelog", "What’s new"]];
@@ -42,6 +43,7 @@ export default function HelpPage({ version = "", refreshSeconds = 15, onOpenChan
           <dl className="ac-facts">
             <div><dt>PDUs and KVMs</dt><dd>Read every {refreshSeconds} seconds while a page is open. What anyone changes shows on every open page within seconds.</dd></div>
             <div><dt>Ping monitor</dt><dd>The server checks every 5 minutes from 07:00 to 20:00 and every 30 minutes at night, Israel time, also while nobody has the site open.</dd></div>
+            <div><dt>SSH use</dt><dd>While an Admin has it on, the server reads every few minutes who uses the lab servers, also while nobody has the site open.</dd></div>
             <div><dt>Load in percent</dt><dd>An estimate that takes 16 A for each PDU. The email alerts use the measured values and their own limits.</dd></div>
           </dl></section>
         <section className="k-card"><h2>Where the old pages went</h2>

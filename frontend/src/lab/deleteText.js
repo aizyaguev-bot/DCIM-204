@@ -2,7 +2,7 @@
 // server's dry run; here its lines become short sentences beside the subject they are about. Pure (no React, no DOM),
 // so node --test imports it (__tests__/delete-text.test.js).
 import { eventTime, plain } from "../server/serverText.js";
-import { GROUPS, groupPlan } from "./deletePlan.js";
+import { groupPlan } from "./deletePlan.js";
 
 const upperFirst = text => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -54,7 +54,6 @@ export function changeRows(plan, nameOf = id => id) {
   const main = all.filter(g => !LATER.has(g.key));
   return main.length ? { main, later: all.filter(g => LATER.has(g.key)) } : { main: all, later: [] };
 }
-export const subjects = Object.fromEntries(GROUPS.map(([key]) => [key, WHAT[key]]));
 
 // Where it disappears: "Lab, Equipment and Power".
 export const screenWords = screens => { const list = (screens || []).map(s => deleteWords(s)); return list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}` : list.join(""); };

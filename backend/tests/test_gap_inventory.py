@@ -31,7 +31,7 @@ SEED_ITEMS = {
 SEED_LAYOUT = {"rack_slots": {"Rack-01": {"opt11": 1}}, "rack_positions": {"Rack-01": ["opt11"]},
                "rack_overrides": {"opt11": "Rack-01"}}
 STALE = store.revision({"Rack-01": []})
-CHANGED_ELSEWHERE = "Equipment changed in another session. Refresh, review its location, and try again."
+CHANGED_ELSEWHERE = "Equipment changed in another session. Nothing was saved; check its place and try again."
 DUPLICATE_CODE = "This barcode or serial number already belongs to another item."
 
 

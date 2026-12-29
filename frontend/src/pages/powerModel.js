@@ -61,7 +61,7 @@ export const outletWord = (o, server = null) => outletName(o, server) || (namele
 const EM = [[.28, " .,:;'|!Iijl"], [.36, "()[]"], [.44, "frt-/"], [.56, "Lacesvxyz_"], [.69, "ABCGKPRUVXY"], [.76, "DHNOQ"], [.97, "MWmw@%&"]];
 export const nameWidth = name => +Math.max(1, [...name].reduce((sum, letter) => sum + (EM.find(([, letters]) => letters.includes(letter))?.[0] ?? .61), 0)).toFixed(2);
 // The right end of its cell. An outlet that is on without a value says "On", not 0.
-export const outletReading = o => (o.state === "unknown" ? "No reading" : o.state === "off" ? "Off" : o.watts == null ? "On" : `${Math.round(o.watts)} W`);
+export const outletReading = o => ({ unknown: "No reading", off: "Off", cycling: "Cycling" }[o.state] || (o.watts == null ? "On" : `${Math.round(o.watts)} W`));
 // Read out: what is seen on the cell, in its order, then what is not.
 export function outletSays(o, server = null) {
   const name = outletName(o, server) || kindWord(o), seen = o.kind === "free" && o.state === "on" ? "" : outletReading(o);

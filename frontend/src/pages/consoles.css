@@ -18,7 +18,7 @@ html:has(.cs) { scroll-padding: calc(var(--bar) + 44px) 0 12px; }
 .cs-why { padding: 0 12px 10px; color: var(--ink-3); overflow-wrap: anywhere; } .cs-why.k-bad { color: var(--bad-ink); } .cs-why.k-warn { color: var(--warn-ink); }
 
 /* ── one port ── number, server (and that it is in use), place, owner, its buttons */
-.cs-row { display: grid; grid-template-columns: 20px minmax(0, 1.5fr) minmax(110px, 1.1fr) minmax(0, 1fr) var(--cs-do); align-items: center; column-gap: 12px; min-height: var(--cs-row); padding: 0 8px 0 12px; border-top: 1px solid var(--line); }
+.cs-row { display: grid; grid-template-columns: 20px minmax(0, 1.35fr) minmax(110px, 1.2fr) minmax(0, 1fr) var(--cs-do); align-items: center; column-gap: 12px; min-height: var(--cs-row); padding: 0 8px 0 12px; border-top: 1px solid var(--line); }
 .cs-kvms:not([data-read]) .cs-row:not([data-naming]) { cursor: pointer; }
 .cs-row:last-child { border-radius: 0 0 8px 8px; }
 .cs-row:hover, .cs-row[data-at] { background: var(--hover); }

@@ -10,6 +10,7 @@ export const BLOCK = {
   noStatus: "Outlet states are not available",
   waiting: "Waiting for the first PDU reading",
   unknown: "Outlet state is unknown",
+  cycling: "The outlet is being power-cycled now",
   disabled: "This PDU is disabled; an Admin can enable it in the PDU window (Edit details).",
   maintenance: "PDU is in maintenance mode; restore it first",
   protected: "This outlet is protected (POWER_PROTECTED_OUTLETS); it cannot be switched off here",
@@ -36,7 +37,7 @@ function feedBlocks({ device, status, state, inMaintenance, isProtected, protect
   const reach = deviceState(status);
   if (reach === "offline") return all(BLOCK.offline);
   if (reach === "unavailable") return all(BLOCK.noStatus);
-  if (state !== "on" && state !== "off") return all(BLOCK.unknown);
+  if (state !== "on" && state !== "off") return all(state === "cycling" ? BLOCK.cycling : BLOCK.unknown);
   const offBlock = protection === "invalid" ? BLOCK.protectionInvalid : isProtected ? BLOCK.protected : null;
   return {
     on: inMaintenance ? BLOCK.maintenance : null,
@@ -68,7 +69,7 @@ export function serverPowerGroup(name, { devices, pduStatuses, maintenance }) {
         blocked: feedBlocks({ device, status, state, inMaintenance, isProtected, protection }) });
     };
     Object.entries(device.labels || {}).forEach(([num, label]) => { if (!liveByN.has(num)) add(num, label, "unknown"); });
-    live.forEach(o => add(o.number, o.label, o.state === "on" || o.state === "off" ? o.state : "unknown"));
+    live.forEach(o => add(o.number, o.label, ["on", "off", "cycling"].includes(o.state) ? o.state : "unknown"));
   }
   if (!feeds.length) return null;
   feeds.sort((a, b) => a.label.localeCompare(b.label) || String(a.pduName).localeCompare(String(b.pduName)) || a.outlet - b.outlet);
@@ -112,11 +113,6 @@ export function serverDisplayName(name) {
 export function otherFeeds(group, feedId) {
   const others = (group?.feeds || []).filter(f => f.id !== feedId);
   return { others, powered: others.filter(f => f.state === "on"), unpowered: others.filter(f => f.state !== "on") };
-}
-
-// The control's own reason for a blocked action (null when it may be requested).
-export function actionBlock(group, action) {
-  return planServerPower(group, action, "server").disabledReason;
 }
 
 export function sameTargets(a, b) {

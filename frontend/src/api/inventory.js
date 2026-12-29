@@ -27,23 +27,9 @@ export async function loadRackItems() {
   return data;
 }
 
-// An equipment list another request saved and returned with its revision (PUT /api/rack-layout moving units with a
-// server): the next saveRackItems(…, data) sends that revision. Returns data, or null without a revision.
-export function rememberRackItems(data, revision) {
-  if (!data || typeof data !== "object" || !revision) return null;
-  versions.set(data, revision);
-  return data;
-}
-
 // The server's 409 when a barcode, serial number or MAC address already names another unit (inventory_store.py
 // DUPLICATE_CODE / DUPLICATE_MAC). It is not a stale revision: nothing changed elsewhere, the value is taken.
 const DUPLICATE_IDENTITY = /already belongs to another item\.$/;
-
-// The unit field a duplicate refusal is about: "mac" or "serial_number" (a barcode/serial clash), else "".
-export function duplicateField(error) {
-  if (!error?.duplicate) return "";
-  return /MAC address/.test(error.message) ? "mac" : "serial_number";
-}
 
 // Never shows anything itself: a refused save rejects with the reason in error.message (and error.duplicate or
 // error.reloaded), and the caller shows it next to what was saved.

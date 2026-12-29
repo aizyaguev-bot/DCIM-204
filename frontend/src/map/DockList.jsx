@@ -11,7 +11,7 @@ const SPLIT = 6;                                    // more rows than this stand
 
 export default function DockList({ map, lab, found, results, moving, filling, q, show, at, folded, onSelect, onCancelMove }) {
   const { act, can } = lab, list = useRef(null);
-  const text = q.trim(), filter = FILTERS.find(f => f.key === show), asking = moving || filling;
+  const text = q.trim(), filter = found && FILTERS.find(f => f.key === show), asking = moving || filling;
   const devices = found ? [] : devicesNeedLook(map);
   // The servers the map cannot show (they stand on no floor) come first: nobody sees them anywhere else.
   const look = useMemo(() => { const all = serversNeedLook(map); return foundRows({ servers: [...all.filter(s => !s.floor), ...all.filter(s => s.floor)], floors: [], others: [] }); }, [map]);
@@ -20,7 +20,7 @@ export default function DockList({ map, lab, found, results, moving, filling, q,
 
   if (!map.servers.length && !map.racks.length && !found) return <Empty lab={lab} folded={folded}/>;
   const none = !map.servers.length;                 // racks, but no server yet
-  const title = text ? foundTitle(results, text) : none ? "No servers yet" : filter ? `${many(rows.length, "server")}, ${filter.word}`
+  const title = text ? foundTitle(results, text) : none ? "No servers yet" : filter ? filter.one ? many(rows.length, filter.one) : `${many(rows.length, "server")}, ${filter.word}`
     : [devices.length && `${many(devices.length, "device")} ${devices.length === 1 ? "has" : "have"} a problem`, needLookText(rows.length, map.known.monitoring)].filter(Boolean).join(", ");
   const heading = <>{moving && <>Swap <span dir="auto">{moving.name}</span> with: </>}{filling && <>Move to {floorName(filling.rack, filling.n)}: </>}{title}</>;
   if (folded) return <div className="d-strip"><h2>{heading}</h2>
@@ -28,7 +28,7 @@ export default function DockList({ map, lab, found, results, moving, filling, q,
     {asking && <div className="d-rail"><Btn onClick={onCancelMove}>Cancel</Btn></div>}</div>;
 
   const row = (r, i) => {
-    const s = r.server, port = s?.ports[0], here = r.floor?.server, why = s ? whyFound(s, text) : null;
+    const s = r.server, port = s?.ports[0], here = r.floor?.server, why = s ? whyFound(s, text, show) : null;
     const place = s ? (s.floor ? floorName(s.rack, s.floor) : rackLabel(s.rack) || "Not on a rack") : r.floor ? floorName(r.floor.rack, r.floor.n) : r.other.place;
     return <li key={r.id} data-kind={r.kind} className={cx("d-row", text && i === at && "is-at")} onClick={e => { if (!e.target.closest("[data-own]")) onSelect(r.target); }}>
       {s ? <Mark kind={s.status.mark} size={13}/> : <Icon name={iconOf(r)} size={14}/>}
@@ -50,7 +50,7 @@ export default function DockList({ map, lab, found, results, moving, filling, q,
         {!found && !total && (none || map.known.monitoring) && <li className="d-all">{none ? "Add the first one on a free floor." : "Every server that is monitored answers, and every PDU and KVM can be reached."}</li>}
       </ul></section>
     {!found && map.loads.length > 0 && <section className="d-c d-list d-three d-loads-c"><h3>{many(map.loads.length, "outlet")} {map.loads.length === 1 ? "draws" : "draw"} {kw(map.totals.loadsWatts)} without a name</h3>
-      <div className="d-loads">{map.loads.slice(0, 18).map(l => <button key={`${l.pduId}:${l.n}`} type="button" className="d-load" title={`${l.pduName}, outlet ${l.n}`} onClick={() => onSelect({ kind: "dev", id: l.pduId, port: l.n })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{Math.round(l.watts)} W</b></button>)}</div></section>}
+      <div className="d-loads">{map.loads.slice(0, 18).map(l => <button key={`${l.pduId}:${l.n}`} type="button" className="d-load" title={`${l.pduName}, outlet ${l.n}`} onClick={() => onSelect({ kind: "dev", id: l.pduId, port: l.n })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{l.watts == null ? "–" : `${Math.round(l.watts)} W`}</b></button>)}</div></section>}
   </>;
 }
 

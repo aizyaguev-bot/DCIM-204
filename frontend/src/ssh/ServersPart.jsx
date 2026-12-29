@@ -7,7 +7,7 @@ import { useSearch } from "../shell/searchContext.js";
 import { Btn, cx, Icon, Mark, Toggle } from "../ui/kit.jsx";
 import { autoSaved, count, filterRows, onPage, troublesOf } from "./settingsModel.js";
 import { labKey } from "./terminalModel.js";
-import { PartLink, Said, useListSearch, useShown } from "./settingsParts.jsx";
+import { PartLink, Said, step, Switch, useListSearch, useShown } from "./settingsParts.jsx";
 
 export default function ServersPart({ s, admin, accountMode, go, focus, phone, act }) {
   const { q, setQ } = useSearch();
@@ -99,12 +99,6 @@ function Lines({ s, list, admin, focus, act, user, word, tick, test }) {
     {test(row)}
   </li>)}</ul>;
 }
-// Up and Down go from server to server, from the search box on.
-function step(e) {
-  if (!["ArrowDown", "ArrowUp"].includes(e.key) || !e.target.matches?.("[data-focus]")) return;
-  const all = [...e.currentTarget.querySelectorAll("[data-focus]")], next = all[all.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1)];
-  if (next) { e.preventDefault(); next.focus(); }
-}
 
 // The name opens the server's own window over this page, so nothing that is not saved yet is lost.
 export function ServerName({ row, act }) {
@@ -120,7 +114,7 @@ function Address({ row, s, admin }) {
 // What the tick means for this server. Where a tick changes nothing (its address cannot be used) the words lead to why.
 function AllowedWord({ row, go }) {
   const { word, tone, why, part } = row.access;
-  return part ? <PartLink part={part} focus={row.key} go={go} title={why || undefined} className={tone === "bad" ? "k-bad" : "k-warn"}>{word}</PartLink>
+  return part ? <PartLink part={part} focus={row.key} go={go} aria-label={`${word}, ${row.name}`} title={why || undefined} className={tone === "bad" ? "k-bad" : "k-warn"}>{word}</PartLink>
     : <span className={cx(tone === "warn" && "k-warn", tone === "new" && "ss-new", !tone && "k-dim")} title={why || undefined}>{word}</span>;
 }
 function Last({ last, log }) {
@@ -133,12 +127,6 @@ function TestLink({ row, status, accountMode }) {
   const { enabled, reason } = sshAvailability({ status, name: row.name, accountMode, protocol: window.location.protocol });
   if (!enabled) return <Btn kind="quiet" size="sm" className="ss-test" aria-disabled="true" title={onPage(reason)} aria-label={`Test SSH to ${row.name}, not possible: ${onPage(reason)}`}>Test</Btn>;
   return <a className="k-btn quiet sm ss-test" href={terminalPageUrl(row.key)} target="_blank" rel="noopener noreferrer" title={reason} aria-label={`Test SSH to ${row.name} (opens its terminal in a new tab)`}>Test</a>;
-}
-
-// An on/off setting that saves when it is pressed, so arrow keys never change it.
-function Switch({ checked, label, disabled, busy, describedBy, onChange }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-describedby={describedBy} disabled={disabled} className="ss-switch" onClick={() => onChange(!checked)}>
-    <i aria-hidden="true"/><span>{label}</span><em aria-hidden="true">{busy ? "Saving" : checked ? "On" : "Off"}</em></button>;
 }
 
 // A user name that becomes a field when it is clicked. What is typed is a change that is not saved yet from the first

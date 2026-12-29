@@ -59,7 +59,7 @@ def check_revision(data, expected):
     if not expected:
         raise HTTPException(428, "Reload the equipment inventory before saving.")
     if expected != revision(data):
-        raise HTTPException(409, "Equipment changed in another session. Refresh, review its location, and try again.")
+        raise HTTPException(409, "Equipment changed in another session. Nothing was saved; check its place and try again.")
 
 
 @contextmanager

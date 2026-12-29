@@ -8,11 +8,11 @@ import { useMediaQuery, useStoredState } from "../components/racks/hooks.js";
 import { isStorageRack } from "../components/racks/floors.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn } from "../ui/kit.jsx";
-import { buildMap, findInMap, foundRows } from "./mapModel.js";
+import { buildMap, findInMap, foundRows, leftBy } from "./mapModel.js";
 import { labSearch, parseLabState } from "./mapState.js";
 import { csvTable, sortRows } from "./tableModel.js";
 import { saveText } from "../ui/saveText.js";
-import { unreadText } from "../window/unreadText.js";
+import { LISTS, unreadText } from "../window/unreadText.js";
 import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, targetOf } from "./selection.js";
 import StatusLine from "./StatusLine.jsx";
 import RackMap from "./RackMap.jsx";
@@ -113,7 +113,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     if (docked && !moving && !filling) leave(true);
   }, [text]);                                       // eslint-disable-line react-hooks/exhaustive-deps
   // A filter that has nothing left to show ends by itself (not one that was not read yet: null).
-  const left = map.filters.find(f => f.key === state.show)?.n;
+  const left = leftBy(map, state.show);
   useEffect(() => { if (left === 0) patch({ show: "" }); }, [left, patch]);
 
   // Enter in the search selects and goes on in the band: its first button is the console.
@@ -249,7 +249,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
 
   const rows = found ? found.servers : map.servers;
   const hits = found ? new Set([...found.servers.map(s => s.key), ...found.floors.map(f => f.floor.key), ...found.others.filter(o => o.target.kind === "dev").map(o => (o.target.port ? `${o.target.id}:${o.target.port}` : o.target.id))]) : null;
-  const missed = unreadText(errors);
+  const missed = unreadText(errors, Object.keys(LISTS));
   const table = state.view === "table", asking = !!(mover || filling);
   // The table says itself what is wrong with every server, so its band is one line until something is selected.
   const idle = table && !thing.kind, strip = !phone && (idle ? !listed : folded);
@@ -263,7 +263,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     <h1 className="k-sr">Lab 204</h1>
     <StatusLine map={map} state={state} patch={setLook} mover={mover} filling={filling} onCancelMove={stopMove}
       lastUpdated={lastUpdated} onRefresh={onRefresh} onAddServer={addServer} phone={phone}
-      onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate))}/>
+      onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, sort), can.operate, map.known.use))}/>
     {missed && <div role="alert" className="k-note lab-note" data-tone="warn"><p>{missed}</p>
       <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
     {table ? <TableView {...shared} rows={rows} sort={sort} onSort={setSort} filtered={!!found} onSelect={choose}/>

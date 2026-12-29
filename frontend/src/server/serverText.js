@@ -22,9 +22,10 @@ export const placeWords = record => plain(placeText(record));
 export const conflictWords = conflict => plain(conflict?.text)
   .replace("Whole-server power is off until this is fixed", "The server cannot be switched as a whole until this is fixed");
 
-// One outlet's reading: "On, 46 W", "On", "Off", "No reading" (a missing reading is never 0 or off).
+// One outlet's reading: "On, 46 W", "On", "Off", "Cycling", "No reading" (a missing reading is never 0 or off).
 export function feedWords({ state, watts } = {}) {
   if (state === "off") return "Off";
+  if (state === "cycling") return "Cycling";
   if (state !== "on") return "No reading";
   return watts == null ? "On" : `On, ${watts} W`;
 }
@@ -35,12 +36,13 @@ export function feedsWords(feeds) {
   const list = Array.isArray(feeds) ? feeds : [];
   if (list.length < 2) return "";
   const count = (n, every, one, more) => (n === list.length ? every : n === 1 ? `one ${one}` : `${n} ${more}`);
-  const off = list.filter(f => f.state === "off").length, silent = list.filter(f => f.state !== "on" && f.state !== "off").length;
+  const off = list.filter(f => f.state === "off").length, cycling = list.filter(f => f.state === "cycling").length, silent = list.filter(f => !["on", "off", "cycling"].includes(f.state)).length;
   const known = list.filter(f => f.state === "on" && f.watts != null);
   const parts = [`${list.length} feeds`];
   if (off) parts.push(count(off, list.length === 2 ? "both off" : "all off", "is off", "are off"));
+  if (cycling) parts.push(count(cycling, "all cycling", "is cycling", "are cycling"));
   if (silent) parts.push(count(silent, "no reading", "without a reading", "without a reading"));
-  if (!off && !silent && known.length === list.length) parts.push(`${known.reduce((sum, f) => sum + f.watts, 0)} W in all`);
+  if (!off && !cycling && !silent && known.length === list.length) parts.push(`${known.reduce((sum, f) => sum + f.watts, 0)} W in all`);
   return parts.join(", ");
 }
 
@@ -54,6 +56,7 @@ export function offWords(feeds, sentence) {
 export function blockWords(reason, pdu) {
   return { [BLOCK.offline]: `${pdu} does not answer, so nothing is switched there.`,
     [BLOCK.noStatus]: `Lab Manager could not read ${pdu}, so nothing is switched there.`,
+    [BLOCK.cycling]: "This outlet is being power-cycled now. It can be switched again when that has ended.",
     [BLOCK.unknown]: `${pdu} gave no reading for this outlet, so it is not switched.` }[reason] || text(reason);
 }
 
@@ -61,7 +64,7 @@ export function blockWords(reason, pdu) {
 // "PDU-Rack-04 outlet 2: PDU is in maintenance mode; restore it first" -> "PDU-Rack-04 is in maintenance".
 const REFUSED = {
   offline: pdu => `${pdu} does not answer`, waiting: pdu => `Waiting for the first reading of ${pdu}`, noStatus: pdu => `${pdu} could not be read`, maintenance: pdu => `${pdu} is in maintenance`,
-  disabled: pdu => `${pdu} is disabled. An Admin can enable it in its window`, unknown: (pdu, n) => `Outlet ${n} gave no reading`,
+  disabled: pdu => `${pdu} is disabled. An Admin can enable it in its window`, unknown: (pdu, n) => `Outlet ${n} gave no reading`, cycling: (pdu, n) => `Outlet ${n} is being power-cycled now`,
   protected: (pdu, n) => `Outlet ${n} is protected and is never switched off from here`, protectionInvalid: () => "The list of protected outlets is not valid, so nothing is switched off",
 };
 export function refusalWords(reason) {

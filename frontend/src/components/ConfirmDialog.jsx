@@ -12,6 +12,7 @@ import { ARM_MS, countText, createDecisions, phraseMatches, recheck } from "./co
 //   action      the confirm button ("Power off"); tone "danger" (default) or "primary" colours it
 //   targets     [text]: every named target; noun / plural make the count line ("2 outlets")
 //   impact      what it does; details: [text], further lines
+//   note        a React node under them, for a line that follows while the question is open (server/SshNotice.jsx)
 //   phrase      text to type before the button works (whole-PDU / whole-rack actions: the identifier shown)
 //   revalidate  () => refusal text | null, or a promise of one: re-reads the current state just before accepting. A
 //               refusal ends this decision (the caller dispatches nothing) and the dialog says why.
@@ -37,7 +38,7 @@ export function ConfirmProvider({ children }) {
 }
 
 function ConfirmDialog({ options, onDecide }) {
-  const { title, action = "Confirm", targets = [], noun = "", plural, impact = "", details = [], phrase = "",
+  const { title, action = "Confirm", targets = [], noun = "", plural, impact = "", details = [], note = null, phrase = "",
     tone = "danger", revalidate, onAccept } = options;
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -101,6 +102,7 @@ function ConfirmDialog({ options, onDecide }) {
         {noun && <p className="racks-dialog-note" data-count={targets.length}>{countText(targets.length, noun, plural)}</p>}
         {impact && <p className={danger ? "power-consequence" : "racks-dialog-note"} dir="auto">{impact}</p>}
         {details.map((line, i) => <p key={i} className="racks-dialog-note" dir="auto">{line}</p>)}
+        {note}
       </div>
       {phrase && <div className="racks-field">
         <label htmlFor={phraseId}>Type <bdi className="racks-mono">{phrase}</bdi> to confirm</label>

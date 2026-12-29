@@ -66,6 +66,7 @@ test("a rack that no PDU feeds says so", () => {
   const map = mapOf({ devices: [...devices, { id: "r3", kind: "rack", name: "Rack-03", rack: "Rack-03", model: "Compute", ip: "0.0.0.0" }] });
   const w = rackWords(rackOf(map, "Rack-03"));
   assert.deepEqual([w.word, w.tone, w.facts], ["No PDU", "off", ["4 free floors"]]);
+  assert.equal(rackWords({ ...rackOf(map, "Rack-03"), wired: false }).word, "Its PDU is not read yet", "nobody can say so before the list of PDUs was read");
   const down = mapOf({ devices: [...devices, { id: "r3", kind: "rack", name: "Rack-03", rack: "Rack-03", model: "Compute", ip: "0.0.0.0" }], monitoring: pings({ opt13: "down" }),
     locations: { racks: ["Rack-03"], servers: [{ ...server("opt13", "OPT13", 1, 0), rack: "Rack-03", drawn: { rack: "Rack-03", u: 1 } }] } }), told = rackWords(rackOf(down, "Rack-03"));
   assert.deepEqual([told.word, told.tone, told.facts], ["OPT13 does not reply", "bad", ["No PDU", "3 free floors"]]);

@@ -2,9 +2,13 @@
 
 Usage: python tests/upgrade/fixture/isolated_preview.py <port>
 Refuses to start next to a live .env, so device credentials can never reach the fixture.
+DCIM_PREVIEW_DATABASE=<file>: starts on a copy of the database another preview left, not on a new one with test data.
 """
+from contextlib import closing
 from functools import partial
+import os
 import runpy
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -49,6 +53,16 @@ ping_monitor.run_round = partial(ping_monitor.run_round, probe=fixture_ping)
 ssh.host_addresses = unresolved_addresses
 ssh.resolve_target = unresolved_target
 ssh.local_addresses = lambda: {"127.0.0.1", "::1"}
+
+handed_over = os.environ.get("DCIM_PREVIEW_DATABASE")
+if handed_over:
+    # As the installed site starts after an update: the app's own start-up, on whatever tables are there. The fixture's
+    # would add its rows a second time. Pings and mail are switched off, so these two loops of the app end at once.
+    with (closing(sqlite3.connect(f"{Path(handed_over).resolve().as_uri()}?mode=rw", uri=True)) as left,
+          closing(sqlite3.connect(preview["data"] / "preview.db")) as copy):
+        left.backup(copy)
+    preview["main"].app.router.lifespan_context = preview["main"].lifespan
+    print(f"ISOLATED_PREVIEW_DATA={preview['data']}", flush=True)
 
 uvicorn.run(preview["main"].app, host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8766,
             access_log=False)

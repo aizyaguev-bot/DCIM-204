@@ -27,7 +27,7 @@ _confirm_lock = confirm.confirm_lock
 
 
 class MaintenanceConflict(Exception):
-    """The PDU is already in maintenance, or there is no maintenance state to restore."""
+    """The PDU is already in maintenance or disabled, or there is no maintenance state to restore."""
 
 
 class MaintenanceUnavailable(Exception):
@@ -138,10 +138,18 @@ async def shutdown_pdu(db: AsyncSession, device_id: str, by: str, reason: str, *
         return await _shutdown_locked(db, device_id, dev, by, reason, exclude=exclude, expected_on=expected_on)
 
 
-async def _shutdown_locked(db: AsyncSession, device_id: str, dev, by: str, reason: str, *,
-                           exclude: frozenset[int] = frozenset(), expected_on: frozenset[int] | None = None) -> dict:
+async def _may_shut_down(db: AsyncSession, device_id: str, dev) -> None:
+    """What refuses a shutdown before a password is checked or the PDU is contacted. A restore is never refused for a
+    disabled PDU: one that was disabled during its maintenance would stay dark."""
     if await db.get(PduMaintenance, device_id, populate_existing=True):
         raise MaintenanceConflict("PDU is already in maintenance mode")
+    if not dev.enabled:
+        raise MaintenanceConflict(pdus.PDU_DISABLED)
+
+
+async def _shutdown_locked(db: AsyncSession, device_id: str, dev, by: str, reason: str, *,
+                           exclude: frozenset[int] = frozenset(), expected_on: frozenset[int] | None = None) -> dict:
+    await _may_shut_down(db, device_id, dev)
     status = await pdus._fetch_status(device_id, dev)  # live read, not the status cache
     if not status.reachable: raise MaintenanceUnavailable(status.error or "PDU is unreachable")
     if not any(o.state in ("on", "off") for o in status.outlets):
@@ -220,8 +228,7 @@ async def maintenance_shutdown(device_id: str, request: Request, db: AsyncSessio
     try:
         async with pdus.locked_pdu(device_id, db) as dev:
             # Keep the existing conflict-before-confirm order and hold the same lock through switching.
-            if await db.get(PduMaintenance, device_id, populate_existing=True):
-                raise MaintenanceConflict("PDU is already in maintenance mode")
+            await _may_shut_down(db, device_id, dev)
             by = await _confirm(request, db, device_id, password, "shutdown")
             protection = await power_protection.load(db, get_settings())
             if protection.errors:

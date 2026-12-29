@@ -176,7 +176,7 @@ const pageFetch = (page, method, url, body) => page.evaluate(async ([method, url
   return { status: response.status, body: await response.json().catch(() => null) };
 }, [method, url, body]);
 
-// The page's own fetch (it carries the session's CSRF header): another session's IN USE mark, or its release.
+// The page's own fetch (it carries the session's CSRF header): another session's in-use mark, or its release.
 const kvmMark = (page, port, action, lease) => page.evaluate(async ([port, action, lease]) => {
   const response = await fetch(`/api/kvms/kvm1/ports/${port}/${action}`, lease
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lease }) } : { method: 'POST' });
@@ -249,18 +249,18 @@ export default async function (t) {
     t.measure('entry', { path: build.entry, bytes: entry.bytes, gzip9: entry.gzip9 });
   });
 
-  // ── Consoles: a console on a port marked IN USE, and Mark all free ───────────────────────────────────────────────
+  // ── Consoles: a console on a port marked in use, and Mark all free ───────────────────────────────────────────────
   await page.goto(`${origin}/${PAGES.consoles.search}`);
   const kvm = page.locator('section[data-kvm="kvm1"]');
   const port = n => kvm.locator(`[data-row="kvm1:${n}"]`);
   const openConsole = port(1).locator('[data-action="open-console"]');
   const inPage = page.getByRole('dialog', { name: 'Console of OPT11', exact: true });
-  const inUse = kvm.getByText('In use', { exact: true });
+  const inUse = kvm.getByText(/^in use$/i);
   await port(1).filter({ hasText: 'OPT11' }).waitFor();
   const otherMark = await kvmMark(page, 1, 'mark-in-use');   // another session works on OPT11
   assert.equal(otherMark.status, 200);
   await inUse.first().waitFor({ timeout: 20_000 });
-  assert.equal(await openConsole.getAttribute('aria-label'), 'Open the console of OPT11, in use now');
+  assert.match(await openConsole.getAttribute('aria-label'), /^Open the console of OPT11, in use now$/i);
   const popups = [];
   lab.context.on('page', popup => popups.push(popup));
   const consoleOpened = async from => {
@@ -274,7 +274,7 @@ export default async function (t) {
   };
   const freed = from => waitFor(() => writesSince(lab.requests, from, /ports\/1\/mark-free$/).length === 1, 15_000, 'the console did not free its port');
 
-  await t.check('KVM IN USE: an accessible alertdialog that names the port; Cancel focused, Tab stays inside, Escape cancels', async () => {
+  await t.check('KVM port in use: an accessible alertdialog that names the port; Cancel focused, Tab stays inside, Escape cancels', async () => {
     const from = lab.requests.length;
     await openConsole.click();
     const dialog = page.getByRole('alertdialog', { name: 'Open the console of OPT11 on KVM 01?' });
@@ -282,13 +282,13 @@ export default async function (t) {
     const a11y = await accessible(dialog);
     assert.deepEqual([a11y.role, a11y.modal, a11y.name], ['alertdialog', 'true', 'Open the console of OPT11 on KVM 01?']);
     assert.match(a11y.description, /OPT11 \(P1\) on KVM 01/);
-    assert.match(a11y.description, /is marked IN USE\. Someone else may be working on it now\./);
+    assert.match(a11y.description, /is marked in use\. Someone else may be working on it now\./i);
     await keyboardCancels(page, openConsole);
     assert.deepEqual(writesSince(lab.requests, from), [], 'nothing marked');
     assert.equal(popups.length + await inPage.count(), 0, 'nothing opened');
   });
 
-  await t.check('KVM IN USE: Cancel, Enter on Cancel and the backdrop open and mark nothing, from the button, the line and a new tab', async () => {
+  await t.check('KVM port in use: Cancel, Enter on Cancel and the backdrop open and mark nothing, from the button, the line and a new tab', async () => {
     const from = lab.requests.length;
     for (const how of ['button', 'enter', 'backdrop']) {
       await openConsole.click();
@@ -303,7 +303,7 @@ export default async function (t) {
     assert.equal(popups.length + await inPage.count(), 0);
   });
 
-  await t.check('KVM IN USE: a port relabelled while the question is open is refused; nothing opens or marks', async () => {
+  await t.check('KVM port in use: a port relabelled while the question is open is refused; nothing opens or marks', async () => {
     await openConsole.click();
     await confirmDialog(page).waitFor();
     const changed = await rewriteJson(page, '**/api/kvms/kvm1/status', json => ({
@@ -322,7 +322,7 @@ export default async function (t) {
     await port(1).filter({ hasText: 'OPT11' }).waitFor({ timeout: 20_000 });
   });
 
-  await t.check('KVM IN USE: Open anyway opens one console in the page and marks the port once, even when clicked twice at once', async () => {
+  await t.check('KVM port in use: Open anyway opens one console in the page and marks the port once, even when clicked twice at once', async () => {
     const from = lab.requests.length;
     await openConsole.click();
     await confirmDialog(page).waitFor();
@@ -335,7 +335,7 @@ export default async function (t) {
     await freed(from);
   });
 
-  await t.check('KVM IN USE: Enter twice on Open anyway opens one console', async () => {
+  await t.check('KVM port in use: Enter twice on Open anyway opens one console', async () => {
     const from = lab.requests.length;
     await openConsole.click();
     await confirmDialog(page).waitFor();
@@ -348,7 +348,7 @@ export default async function (t) {
     await freed(from);
   });
 
-  await t.check('KVM IN USE: "Open in a new tab" opens one tab inside the answer; a tab the browser refuses opens in the page', async () => {
+  await t.check('KVM port in use: "Open in a new tab" opens one tab inside the answer; a tab the browser refuses opens in the page', async () => {
     let from = lab.requests.length;
     await choose(page, 'More for OPT11', 'tab');
     await confirmDialog(page).waitFor();
@@ -495,11 +495,9 @@ export default async function (t) {
     try {
       await power('off').click();
       await accept(page);
-      // FINDING: the reason was an alert beside the outlet that stayed until Dismiss. Now it is one of the messages at the
-      // edge: read out politely (role=status) and gone after 15 seconds, so somebody who looks away never sees that the
-      // switch failed (window/LabWindowProvider.jsx toast).
+      // It is read out at once and has no time of its own: somebody who looks away still sees that the switch failed.
       const message = await said(page, 'Action failed: Fixture: the PDU did not answer');
-      assert.equal(await message.getAttribute('data-tone'), 'error');
+      assert.deepEqual([await message.getAttribute('data-tone'), await message.getAttribute('role')], ['error', 'alert']);
       assert.equal(failed, 1, 'one request, answered by the simulated failure');
       await message.getByRole('button', { name: 'Dismiss' }).click();
       await message.waitFor({ state: 'detached' });
@@ -838,6 +836,7 @@ export default async function (t) {
     await entry.waitFor({ timeout: 60_000 });
     await sleep(ARMED_MS);
     await entry.click();
+    await job.getByRole('button', { name: /^Boot from this entry/ }).click();
     const acknowledgeButton = job.getByRole('button', { name: 'Acknowledge (Admin)', exact: true });
     await acknowledgeButton.waitFor({ timeout: 90_000 });
     assert.equal((await jobOf(failed)).needs_acknowledge, true);
@@ -1104,13 +1103,13 @@ export default async function (t) {
   await t.check('Add a unit: a save refused as stale is said in the dialog; the list is read again for every try', async () => {
     await unitField('serial_number').fill('F9A-SERIAL-2');
     const from = lab.requests.length;
-    const saves = await refuseSave('Equipment changed in another session. Refresh, review its location, and try again.', async () => {
+    const saves = await refuseSave('Equipment changed in another session. Nothing was saved; check its place and try again.', async () => {
       await confirmUnit.click();
       const notice = addUnit.getByRole('alert').filter({ hasText: 'The unit was not added' });
       await notice.waitFor();
-      // FINDING: "Refresh, review its location, and try again" are the server's words. A refresh loses what was typed, and
-      // pressing Add again is enough, because the list is read again for every try. v2.48.0 said so (units/AddUnitDialog.jsx).
-      assert.match(await notice.innerText(), /^The unit was not added: Equipment changed in another session\./);
+      // Pressing Add again is enough, because the list is read again for every try: nobody is told to refresh the page,
+      // which would lose what was typed.
+      assert.equal((await notice.innerText()).trim(), 'The unit was not added: Equipment changed in another session. Nothing was saved; check its place and try again.');
     });
     assert.equal(saves, 1);
     assert.ok(lab.requests.slice(from).some(r => r.method === 'GET' && new URL(r.url).pathname === '/api/rack-items'), 'the list was read again');

@@ -21,7 +21,7 @@ const T = min => new Date(Date.UTC(2026, 11, 28, 12, 0) - min * 60000).toISOStri
 const NOW = Date.UTC(2026, 11, 28, 12, 30), UTC = { now: NOW, timeZone: "UTC" };
 
 test("parts: each has its own address, the terminal page's links lead to them, an unknown one is Servers", () => {
-  assert.deepEqual(PARTS.map(p => p.id), ["", "keys", "networks", "host-keys", "log"]);
+  assert.deepEqual(PARTS.map(p => p.id), ["", "use", "keys", "networks", "host-keys", "log"]);
   for (const part of PARTS) assert.equal(partOf(partHref(part.id).slice(1)), part.id);
   assert.equal(partOf("?tab=admin&section=ssh&show=removed"), "");
   assert.deepEqual(partParams("networks", "opt9"), { section: "ssh", show: "networks", focus: "opt9" });

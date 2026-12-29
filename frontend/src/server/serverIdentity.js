@@ -108,8 +108,6 @@ export function ownerChangedSince(keys, written, owners) {
 // ── Switch ──
 
 export const sameSwitch = (a, b) => text(a?.switch) === text(b?.switch) && text(a?.port) === text(b?.port);
-export const switchText = value => (value && (text(value.switch) || text(value.port))
-  ? `${text(value.switch) || "—"}${text(value.port) ? ` · port ${text(value.port)}` : ""}` : "None");
 
 // The switch fields as saved: { switch, port } trimmed, or null when both are empty.
 export function switchValue(draft) {
@@ -134,21 +132,6 @@ export function scanTarget(record) {
     return { why: `${name} ${where} in ${rackLabel(drawn.rack)}, so it has no floor for units.` };
   }
   return { target: { rack: drawn.rack, u: drawn.u, position: "", label: placeWord(drawn.rack) === "floor" ? record.name : "" } };
-}
-
-// The notes under the list: the floor is shared, the rack has cooling units or rack-level units (they never move).
-export function floorNotes(record, { rackItems, chillers } = {}) {
-  const notes = [];
-  const drawn = record?.drawn;
-  if (!drawn) return notes;
-  const word = placeWord(drawn.rack);
-  if (asArray(record.floorShared).length) {
-    notes.push(`Shares ${word} ${drawn.u} with ${record.floorShared.join(", ")}. These units stay when one server moves.`);
-  }
-  const cooling = asArray(chillers?.units).some(u => u && u.rack === drawn.rack);
-  const rackLevel = asArray(rackItems?.[drawn.rack]).some(item => item && !(Number(item.u) >= 1));
-  if (cooling || rackLevel) notes.push("Cooling units and rack-level units never move with a server.");
-  return notes;
 }
 
 // ── Removed servers: Restore ──

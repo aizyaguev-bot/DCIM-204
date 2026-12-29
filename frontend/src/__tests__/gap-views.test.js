@@ -32,7 +32,7 @@ const { isNamedOutlet, passwordLabel } =
   loadHelpers("../components/MaintenanceDialog.jsx", "export const isNamedOutlet", "// The password is read");
 const { plain } = loadHelpers("../components/WhatsNew.jsx", "export function plain(", "export function SectionBody(");
 const { draftPayload } = loadHelpers("../components/assistant/DraftEditor.jsx", "export const LIMITS",
-  "export function PriorityBadge(", { normalizeDraft, PRIORITIES });
+  "const NO_ROLE =", { normalizeDraft, PRIORITIES });
 const { normalizeItems } = loadHelpers("../components/assistant/WorkItemsList.jsx", "const STATUS = {",
   "export default function WorkItemsList(", { normalizeDraft });
 

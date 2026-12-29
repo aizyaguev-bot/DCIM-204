@@ -49,7 +49,7 @@ CONTEXT_TABS = ("lab", "dashboard", "racks", "inventory", "power", "consoles", "
                 "changelog", "account")
 CONTEXT_KINDS = ("pdu", "kvm", "server", "item", "rack")
 CONTEXT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}")
-DEMO_LABEL = "מצב הדגמה — ללא מודל שפה"
+DEMO_LABEL = "מצב הדגמה, ללא מודל שפה"
 UNVERIFIED = "לא אומת: "
 SOURCE_DOWN = "מקור הנתונים חסר או לא זמין: "
 BAD_SOURCE_STATUSES = ("missing", "unavailable", "disabled")

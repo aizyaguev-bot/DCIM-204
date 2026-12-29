@@ -38,11 +38,19 @@ through it are refused as cross-origin; sign in at the preview.
 
 ## Rollback rehearsal
 
-`node tests/upgrade/rehearse-rollback.mjs [--keep-tmp]` (tooling, about 90 s) switches one TLS edge's private upstream
-from v2.47.1 (`lib/release.mjs`: its own backend and committed bundle, extracted byte for byte) to this checkout and
-back, one restart each, and checks the restart windows, trusted TLS at every probe, stale-tab asset retrieval in both
-directions, cookies and CSRF after the rollback, the monitor fallback and the edge's rollback stages. Report:
-`.verify-upgrade/rehearsal-<time>/report.md`; exit 1 on any problem.
+`node tests/upgrade/rehearse-rollback.mjs [--report-dir <dir>] [--keep-tmp]` (tooling, about 90 s) switches one TLS
+edge's private upstream from v2.47.1 (`lib/release.mjs`: its own backend and committed bundle, extracted byte for byte)
+to this checkout and back, one restart each, and checks the restart windows, trusted TLS at every probe, the database,
+stale-tab asset retrieval in both directions, cookies and CSRF after the rollback, the monitor fallback and the edge's
+rollback stages. Report: `.verify-upgrade/rehearsal-<time>/report.md`; exit 1 on any problem. Without Firefox the
+checks of a tab fail and the others still run.
+
+The database goes with the switches, as on the VM: each release starts on a copy of the file the one before it left, with
+the app's own start-up instead of the fixture's. This release adds three tables (`server_use`, `server_use_addresses`,
+`server_use_state`, who uses the servers over SSH) and changes none of v2.47.1's. The rehearsal fails when it changes
+anything else, when v2.47.1 does not run on a database that holds the three with their rows, or touches them, and when
+a session or what was saved is lost on the way, also what v2.47.1 does not offer itself (an event of the SSH log, Scan &
+Track as the start page). A release that adds a table names it in `TABLES_OF_B`.
 
 ## Isolation
 
@@ -54,6 +62,10 @@ directions, cookies and CSRF after the rollback, the monitor fallback and the ed
   reply and makes SSH targets unresolved, including the status read triggered by opening a server window.
   These fakes never use the network or a subprocess. Monitoring stays disabled; mock `/api/monitoring/check`
   in cases testing the queued response. The egress guard remains active for all other attempts.
+  Only a preview that goes on with the database of another one (`startPreview`'s `database`) runs the app's own start-up:
+  its loops for pings and mail are switched off, what else it starts meets the same fakes.
+- The SSH use (who uses a server) is off, as on a new site. `accessibility`, `styles` and the rehearsal turn it on in a
+  preview with `DCIM_TEST_SERVER_USE=1`, where made-up servers answer it; no SSH command runs.
 - Browsers (`lib/browser.mjs`) allow one fixed loopback origin; everything else is aborted, has no DNS and points
   at a dead proxy. Service workers are blocked.
 - A case fails on a failed check, no checks, a skip, a missing fixture, unexpected network traffic, WebSocket or
@@ -128,7 +140,7 @@ what it protected is checked on the new pages alone:
   single rules (`.app-tabs`, `.equipment-serial`, the colour tokens). The look is new on purpose and those rules are gone.
   What it checks now: one style sheet in one order, every page looks the same opened cold and after all the others (on a
   phone and on a wide screen), what has to be on top is on top, and the table of layers in `index.css`. It builds one
-  frontend and needs no `pixelmatch` or `pngjs`.
+  frontend; `pixelmatch` and `pngjs`, which nothing else used, are out of `package.json`.
 - `accessibility` compared the findings of axe with those of the build of 7d145e0. Now a page, a band or a window may have
   no serious or critical finding at all, and what axe leaves open is measured: contrast, the words on a button against
   its name, one name for the buttons of different lines, what does not fit the screen.
@@ -148,6 +160,7 @@ export default async function (t) {
 
 `t.fixture(path)` fails on a missing file; `t.measure()`, `t.note()`, `t.artifact(name)`, `t.defer(cleanup)`,
 `t.tmp` (per case) and `t.shared` (per run) are available. Helpers: `launchIsolated` and `pinned`, a package of
-`package.json` (lib/browser.mjs), `startPreview` (lib/preview.mjs), `buildFrontend` (lib/build.mjs). Where things are on
-the site is in lib/site.mjs, once for all cases: the pages with their address, heading and link in the bar, the bands and
-windows of the lab, the menus, signing in and out. A page that moves is changed there.
+`package.json` (lib/browser.mjs), `startPreview` (lib/preview.mjs), `databaseOf`, `withDb` and `contentsOf`, a preview's
+database (lib/database.mjs), `buildFrontend` (lib/build.mjs). Where things are on the site is in lib/site.mjs, once for
+all cases: the pages with their address, heading and link in the bar, the bands and windows of the lab, the menus, signing
+in and out. A page that moves is changed there.

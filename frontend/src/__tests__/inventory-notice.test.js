@@ -44,7 +44,7 @@ test("putRackItems says why a save was refused: another unit has the value, the 
   for (const message of ["This MAC address already belongs to another item.", "This barcode or serial number already belongs to another item."]) {
     assert.deepEqual(await refused(409, message), { message, status: 409, duplicate: true, stale: false });
   }
-  const elsewhere = "Equipment changed in another session. Refresh, review its location, and try again.";
+  const elsewhere = "Equipment changed in another session. Nothing was saved; check its place and try again.";
   assert.deepEqual(await refused(409, elsewhere), { message: elsewhere, status: 409, duplicate: false, stale: true });
   assert.equal((await refused(428, "If-Match is required.")).stale, true);
   assert.deepEqual(await refused(422, [{ msg: "The name is empty." }, { msg: "The floor is wrong." }]), { message: "The name is empty.; The floor is wrong.", status: 422, duplicate: false, stale: false });

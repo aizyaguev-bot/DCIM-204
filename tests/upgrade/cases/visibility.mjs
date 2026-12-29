@@ -6,7 +6,7 @@ import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { sleep, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
-import { goTo, PAGES, shown } from '../lib/site.mjs';
+import { goTo, PAGES, shown, VIEWS } from '../lib/site.mjs';
 
 // Install over Playwright's clock before any application code. Track active registrations
 // by identity so a mismatched cleanup cannot appear balanced.
@@ -402,10 +402,9 @@ export default async function visibility(t) {
       await alert.waitFor();
       await unit(3).waitFor();                       // the last answer stays
       state.failures.clear();
-      // FINDING: the next poll used to read it again by itself. Now nothing does until somebody presses Try again or the
-      // same list changes once more, so a page that is left open keeps the note and the old list
-      // (window/LabWindowProvider.jsx, loadStore).
-      await alert.getByRole('button', { name: 'Try again', exact: true }).click();
+      // It is read again by itself within 15 seconds; Try again beside the note does it at once.
+      await alert.getByRole('button', { name: 'Try again', exact: true }).waitFor();
+      await page.clock.fastForward(15000);
       await unit(5).waitFor();
       await alert.waitFor({ state: 'detached' });
       state.hold.add('units');
@@ -446,6 +445,37 @@ export default async function visibility(t) {
         assert.deepEqual(sent, [], key);
         await show(page);
         await waitFor(() => sent.includes('GET /api/changes'), 5000, `${key}: the return asks what changed`);
+      }
+    });
+
+  // Off until an Admin turns it on, so its answers are made up here. The change feed tells when a round ended; a reading also
+  // gets old by itself: the lab asks again every five minutes, the settings when the next round is due.
+  await scenario('SSH use: a tab that nobody looks at does not ask who uses the servers; a change and an old reading do while it is looked at', PAGES.lab.search,
+    async ({ page }) => {
+      const asked = [], at = ms => new Date(ms).toISOString();
+      await page.route(url => /^\/api\/ssh\/use(\/addresses)?$/.test(url.pathname), async route => {
+        const { pathname } = new URL(route.request().url()), now = await page.evaluate(() => Date.now());
+        asked.push(pathname);
+        return route.fulfill({ json: pathname.endsWith('/addresses') ? { addresses: [] } : { enabled: true, interval_minutes: 2, intervals: [2, 5], can_check: true, why_not: '',
+          checking: false, checked_at: at(now), next_at: at(now + 120_000), servers: { opt11: { name: 'OPT11', state: 'free', people: [], jobs: [] } } } });
+      });
+      const minutes = async n => { for (let i = 0; i < n; i++) await page.clock.fastForward(60_000); await sleep(200); };
+      for (const [name, { search, ready }] of [['lab', PAGES.lab], ['SSH use', VIEWS['SSH use']]]) {
+        await page.goto(`${origin}/${search}`);
+        await page.locator(ready).first().waitFor();
+        await page.waitForLoadState('networkidle');
+        assert.ok(asked.includes('/api/ssh/use'), `${name} reads it`);
+        await hide(page);
+        asked.length = 0;
+        await minutes(6);
+        assert.deepEqual(asked, [], `${name}: what the hidden tab asked for`);
+        await show(page);
+        await told(page, 'use');
+        await waitFor(() => asked.includes('/api/ssh/use'), 5000, `${name}: a round that ended is read`);
+        await page.waitForLoadState('networkidle');
+        asked.length = 0;
+        await minutes(6);
+        assert.ok(asked.includes('/api/ssh/use'), `${name}: an old reading is read again`);
       }
     });
 

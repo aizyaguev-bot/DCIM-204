@@ -12,7 +12,8 @@
 //   NEWS-1 after an update one line says so until somebody closes it; What's new opens and marks what came since the last
 //     visit; NEWS-2 without a version from the server there is no such line, and About says it
 //   NOTE-1 the notice of another account does not make a page scroll that fills the window
-//   HELP-1 to HELP-10 the ten things of Help & About, each done by an Operator as its sentence says; HELP-11 its links
+//   HELP-1 to HELP-10 the things of Help & About, each done by an Operator as its sentence says (which servers are free:
+//     server-use.cjs); HELP-11 its links
 // Role changes, disabling and a session that ends: accounts.cjs. Every question about power or a move is left unanswered.
 // What it changes in the fixture: OPT11's owner joins the engineers and gets another name; the user and the outlet's name
 // it adds are gone at the end.
@@ -550,6 +551,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123';
     const role = page.locator('main').getByText('Operator, your role');
     await role.waitFor();
     pass('HELP-11 every link of Help opens its page, and Back returns to Help');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await context.close();
   }
 

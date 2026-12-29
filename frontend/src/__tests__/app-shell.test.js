@@ -475,10 +475,10 @@ test("Mark KVM free names the ports it clears, does nothing on Cancel, and clear
   assert.doesNotMatch(JSON.stringify(question), /OPT12/);
   assert.deepEqual([cancelled.marked, cancelled.toast], [[], []]);
   const accepted = await run("check");
-  assert.deepEqual([accepted.read, accepted.refusal, accepted.marked, accepted.status, accepted.said], [["kvm1"], null, ["kvm1"], ["kvm1"], []]);
+  assert.deepEqual([accepted.read, accepted.refusal, accepted.marked, accepted.status, accepted.said], [["kvm1"], null, ["kvm1"], ["kvm1"], [""]], "what an earlier try said goes away");
   assert.deepEqual(accepted.toast, ["KVM 01: every port shows as free now"]);
   const failed = await run("check", shown, "HTTP 502");
-  assert.deepEqual([failed.marked, failed.said, failed.toast], [[], ["The ports of KVM 01 were not marked free: HTTP 502"], []], "a failure is said, not swallowed");
+  assert.deepEqual([failed.marked, failed.said, failed.toast], [[], ["", "The ports of KVM 01 were not marked free: HTTP 502"], []], "a failure is said, not swallowed");
   const changed = await run("check", { ports: [...shown.ports.slice(0, 2), { number: 3, label: "OPT13", in_use: true }, { number: 4, label: "", in_use: true }] });
   assert.match(changed.refusal, /The ports in use on KVM 01 changed\. Now: Port 1, OPT11; Port 3, OPT13; Port 4\. Nothing was marked free\./);
   assert.deepEqual(changed.marked, [], "another set of ports than the one shown clears nothing");

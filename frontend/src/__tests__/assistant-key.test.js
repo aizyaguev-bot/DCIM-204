@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  KEY_PATH, FORMAT_ERROR, MASTER_KEY_ERROR, HELP_TEXT, getKey, saveKey, removeKey, looksLikeKey, safeHint, redactKey,
-  normalizeKeyStatus, reasonText, testText, saveResultText, removedText, keyErrorText, formatWhen, SOURCE_LABELS, MODE_LABELS,
+  KEY_PATH, FORMAT_ERROR, MASTER_KEY_ERROR, HELP_SITE, getKey, saveKey, removeKey, looksLikeKey, safeHint, redactKey,
+  normalizeKeyStatus, reasonText, testText, saveResultText, removedText, keyErrorText, SOURCE_LABELS, MODE_LABELS,
 } from "../api/assistantKey.js";
 import { adminPages, pageOfTab } from "../shell/nav.js";
 import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
@@ -167,8 +167,8 @@ test("demo reasons: known codes in English, other text shown as sent (key-like t
 test("save and remove results describe what changed", () => {
   assert.equal(saveResultText({ ok: true, source: "site", hint: "…AbC9", test: { ok: true, reason: "Key works" } }, true),
     "Saved. The assistant now uses the site key …AbC9. Test: Key works.");
-  assert.equal(saveResultText({ ok: true, hint: "…AbC9", test: "Anthropic API rate limit — the key itself works" }, true),
-    "Saved. The assistant now uses the site key …AbC9. Test: Anthropic API rate limit — the key itself works.");
+  assert.equal(saveResultText({ ok: true, hint: "…AbC9", test: "Anthropic API rate limit; the key itself works" }, true),
+    "Saved. The assistant now uses the site key …AbC9. Test: Anthropic API rate limit; the key itself works.");
   assert.equal(saveResultText({ ok: true, hint: "…AbC9", test: null }, false), "Saved. The assistant now uses the site key …AbC9. The key was not tested.");
   assert.equal(saveResultText({ ok: true }, true), "Saved. The assistant now uses the site key.");
   assert.equal(testText(true), "Key works");
@@ -177,13 +177,12 @@ test("save and remove results describe what changed", () => {
   assert.match(removedText({ source: "env" }), /key from the VM \.env file/);
   assert.match(removedText({ source: "none" }), /Demo mode/);
   assert.equal(removedText(null), "The site key was removed.");
-  assert.equal(formatWhen("not a date"), "");
-  assert.equal(formatWhen(""), "");
-  assert.notEqual(formatWhen("2026-10-21T08:00:00+00:00"), "");
 });
 
-test("help text names where to create a key", () => {
-  assert.equal(HELP_TEXT, "Create a key at console.anthropic.com → Settings → API Keys → Create Key. It starts with sk-ant- and is shown only once.");
+test("the page names where to create a key", () => {
+  const page = readFileSync(new URL("../pages/AssistantKeyView.jsx", import.meta.url), "utf8");
+  assert.equal(HELP_SITE, "console.anthropic.com");
+  assert.match(page, /Create a key at <a [^>]*href=\{`https:\/\/\$\{HELP_SITE\}\/settings\/keys`\}[^>]*>\{HELP_SITE\}<\/a>, under Settings, API Keys, Create Key\. It starts with sk-ant- and is shown only once\./);
 });
 
 // ---- App.jsx: the Admin "AI assistant" section and its shareable ?tab=assistant link ----

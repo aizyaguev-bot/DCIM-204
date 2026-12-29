@@ -51,7 +51,7 @@ def ledger_result(question, now=None, mode="demo"):
     now = now or time.time()
     return {
         "mode": mode,
-        "answer": {"summary": f"מצב הדגמה — ללא מודל שפה. תשובה ל: {question}",
+        "answer": {"summary": f"מצב הדגמה, ללא מודל שפה. תשובה ל: {question}",
                    "facts": [{"text": "opt207 לא מגיב לפינג", "source_ids": ["ping_targets:opt207"]}],
                    "hypotheses": [], "recommendations": [], "checks": ["לבדוק את שקע ה-PDU"], "missing_data": [],
                    "entity_refs": [{"kind": "server", "id": "opt207", "label": "OPT207"}], "work_item_drafts": []},
@@ -662,7 +662,7 @@ async def test_demo_answers_are_always_labelled(env):
         await sign_in(c, "viewer")
         data = (await ask(c)).json()
         assert data["mode"] == "demo"
-        assert data["answer"]["summary"].startswith("מצב הדגמה — ללא מודל שפה")
+        assert data["answer"]["summary"].startswith("מצב הדגמה, ללא מודל שפה")
         assert "ASSISTANT_ANTHROPIC_API_KEY" in data["demo_reason"]
 
 

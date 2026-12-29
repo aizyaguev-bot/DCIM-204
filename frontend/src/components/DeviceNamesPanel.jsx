@@ -177,7 +177,7 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
             <td>{writableSet.has(p.port) && <input type="checkbox" checked={selected.has(p.port)} disabled={working} onChange={() => toggle(p.port)} aria-label={`Write ${word} ${p.port}: ${nameText(p.write)}`}/>}</td>
             <td className="k-num">{p.port} <NameSyncBadge row={sync.ports[p.port] ?? p.sync} all/></td>
             <td dir="auto">{p.site ? nameText(p.site) : "–"}{p.write === "" && <span className="k-dim"> (default name)</span>}</td>
-            <td dir="auto" className={p.device ? undefined : "k-dim"}>{p.device === "" ? "Default name" : p.device == null ? "Not known" : nameText(p.device)}</td>
+            <td dir="auto" className={p.device ? undefined : "k-dim"}>{p.device === "" ? "Default name" : p.device == null ? "Not read" : nameText(p.device)}</td>
             <td className={p.state === "differs" ? "k-warn" : "k-dim"}>{COMPARE_TEXT[p.state]}</td>
           </tr>)}</tbody>
         </table>}

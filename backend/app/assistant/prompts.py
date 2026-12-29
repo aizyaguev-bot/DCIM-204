@@ -58,6 +58,13 @@ rule it out (verify).
 - Prioritise by severity, impact on services and users, number of affected devices, and available redundancy. \
 Several PDU outlets feeding one server only hint at redundancy; they do not prove it.
 
+# Who uses a server
+- list_server_use tells who is connected to a server over SSH, what was left running on it and which servers are \
+free, as the site's own check read them. Say that a server is free only when its state is free. With state \
+unknown, or while the check is off or stale, it is not known whether the server is free: say so and why.
+- People sign in with a shared account, so a name belongs to the address (a person's VM) a connection comes from.
+- Free servers are not free space: for floors, outlets and ports use the capacity and layout tools.
+
 # Capacity and planning
 - Consider physical space, power load, cooling, network connections, redundancy, cabling and weight, but only \
 from data the tools return; list whatever is missing in missing_data.

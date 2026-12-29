@@ -145,7 +145,7 @@ function Panel({ frame, chat, actions, work, context, navigate, openDetail, devi
     </div>
     <ThingsContext.Provider value={thingsValue}><LabContext.Provider value={labValue}><ActionsContext.Provider value={actionsValue}>
       <div role="tabpanel" id={`${base}-view`} aria-labelledby={`${base}-tab-${at}`} className="as-view">
-        {at === "chat" && !past ? <Chat chat={chat} chip={chip} place={place.current} inputRef={inputRef} onDraft={openDraft} said={said}/>
+        {at === "chat" && !past ? <Chat use={data?.use?.enabled === true} chat={chat} chip={chip} place={place.current} inputRef={inputRef} onDraft={openDraft} said={said}/>
           : <><div className="as-scroll">
             {at === "chat" ? <ConversationList chat={chat} onOpen={openConversation}/>
               : at === "drafts" ? <DraftList drafts={drafts} canOperate={canOperate} onOpen={openDraft}/>
@@ -157,7 +157,7 @@ function Panel({ frame, chat, actions, work, context, navigate, openDetail, devi
 }
 
 // ── the conversation ──
-function Chat({ chat, chip, place, inputRef, onDraft, said }) {
+function Chat({ chat, chip, use, place, inputRef, onDraft, said }) {
   const { messages, pending, failure, loading, loadError, wait } = chat;
   const logRef = useRef(null);
   const last = messages[messages.length - 1], failed = !!failure;
@@ -178,7 +178,7 @@ function Chat({ chat, chip, place, inputRef, onDraft, said }) {
     <div ref={logRef} role="log" aria-live="polite" aria-relevant="additions" aria-label="השיחה עם העוזר" aria-busy={!!pending || loading} className="as-scroll" onScroll={onScroll}>
       {loading && <Loading>טוען את השיחה</Loading>}
       {loadError && <Problem onAction={chat.reload}>{`השיחה לא נטענה: ${errorText(loadError)}`}</Problem>}
-      {chat.empty && !chat.blocked && <Hello chat={chat} chip={chip}/>}
+      {chat.empty && !chat.blocked && <Hello chat={chat} chip={chip} use={use}/>}
       {messages.map(m => (m.role === "user"
         ? <div key={m.id} data-message="" data-role="user" className="as-q" dir={textDir(m.text)}><span className="k-sr">השאלה שלך: </span><Say links={false}>{m.text}</Say></div>
         : <article key={m.id} data-message="" data-role="assistant" aria-label="תשובת העוזר"><AnswerView message={m} savedKeys={chat.savedKeys} onDraft={onDraft}/></article>))}
@@ -190,12 +190,12 @@ function Chat({ chat, chip, place, inputRef, onDraft, said }) {
   </>;
 }
 
-function Hello({ chat, chip }) {
+function Hello({ chat, chip, use }) {
   const sources = Array.isArray(chat.status?.sources) ? chat.status.sources : [];
   return <div className="as-hello">
     <p>שאל בעברית על מצב המעבדה: תקלות, ציוד מושפע, קיבולת ותחזוקה. כל תשובה מבוססת על נתוני המערכת ומציינת מקורות וזמני עדכון.</p>
     <p>העוזר קורא נתונים בלבד. הוא אינו מפעיל ציוד ואינו שומר משימות בלי אישורך.</p>
-    <div className="as-tries" role="group" aria-label="שאלות לדוגמה">{suggestions(chip).map(q => <button key={q} type="button" disabled={chat.wait > 0} onClick={() => chat.send(q)}><Say links={false}>{q}</Say></button>)}</div>
+    <div className="as-tries" role="group" aria-label="שאלות לדוגמה">{suggestions(chip, use).map(q => <button key={q} type="button" disabled={chat.wait > 0} onClick={() => chat.send(q)}><Say links={false}>{q}</Say></button>)}</div>
     {sources.length > 0 && <Fold title={`מקורות הנתונים של העוזר (${sources.length})`}><ul className="as-sources">{sources.map((s, i) => <li key={i}><Mark kind={s?.status === "ok" ? "up" : "error"}/><div><b><bdi dir="auto">{String(s?.name ?? "")}</bdi></b> <span data-tone={s?.status === "ok" ? undefined : "warn"}>{sourceStatusLabel(s?.status)}</span>
       {s?.note && <small><bdi dir="auto">{String(s.note)}</bdi></small>}</div></li>)}</ul></Fold>}
   </div>;

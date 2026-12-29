@@ -22,7 +22,7 @@ function fakeServer(t, initial) {
     const body = options.body ? JSON.parse(options.body) : null;
     state.requests.push(`${method} ${path}${query.get("code") ? `?${query.get("code")}` : ""}`);
     await state.before?.(method, path);
-    if (method !== "GET" && options.headers?.["If-Match"] !== etag()) return reply({ detail: "Equipment changed in another session. Refresh, review its location, and try again." }, 409);
+    if (method !== "GET" && options.headers?.["If-Match"] !== etag()) return reply({ detail: "Equipment changed in another session. Nothing was saved; check its place and try again." }, 409);
     if (path === "/api/inventory" && method === "GET") {
       const key = (query.get("code") || "").toLowerCase();
       return reply({ items: all(), matches: key ? all().filter(i => ids(i).includes(key)) : [], racks: [...Object.keys(state.data), "Storage-Main"] });
@@ -98,6 +98,17 @@ test("a unit that already has the code (as barcode or serial) is moved to the fl
   assert.equal(await undoScannedUnit(result), null);
   assert.equal(state.data["Rack-05"][0].u, 3);
   assert.equal(state.data["Rack-05"][0].shelf_position, "L");
+});
+
+test("Undo of a move says when the unit was confirmed before it: nobody saw it where it goes back to", async t => {
+  for (const seen of ["2026-12-20T08:00:00+00:00", undefined]) {
+    const state = fakeServer(t, { "Rack-01": [], "Rack-05": [{ id: "ci-5", name: "Switch 05", serial_number: "TEST-005", u: 3, shelf_position: "", ...(seen && { last_seen_at: seen }) }] });
+    const result = await placeScannedUnit(parseUnitBarcode("TEST-005"), shelf2), bodies = [], real = globalThis.fetch;
+    globalThis.fetch = (url, options = {}) => { if (options.method === "POST") bodies.push(JSON.parse(options.body)); return real(url, options); };
+    await undoScannedUnit(result);
+    assert.deepEqual(bodies, [{ rack: "Rack-05", u: 3, position: "", seen: seen || "" }]);
+    assert.equal(state.data["Rack-05"][0].u, 3);
+  }
 });
 
 test("Undo removes a unit the scan added, unless it changed since", async t => {

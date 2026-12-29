@@ -72,12 +72,27 @@
 /* A phone on its side: the head scrolls away with the rest. */
 @media (max-height: 500px) { .lab-window { overflow-y: auto; } .lab-window-body { flex: none; overflow: visible; } }
 
-/* What was just done, with its Undo (window/LabWindowProvider.jsx): it outlives its window and never covers the window's
-   own buttons. The Lab page puts it above its details band (map/dock.css). */
-.lab-toasts { position: fixed; z-index: 70; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; width: min(480px, calc(100vw - 24px)); pointer-events: none; }
+/* What was just done, with its Undo (window/LabWindowProvider.jsx). It outlives the window it came from and stands at one
+   place, set in this list only: the last line that fits wins. That is the top, over the bar (on a wide screen over its
+   search field): nothing there is being worked with at that moment. A window and a console have their own buttons at the
+   top, so on a small screen it goes to the bottom for them, and beside the window where there is room; it also makes way
+   for the search field while that is in use. */
+:where(:root) { --note: calc(8px + env(safe-area-inset-top)) 12px auto 12px; --note-w: 480px; }
+@media (max-width: 1000px) {
+  :where(:root:has(.lab-window-layer, [data-console-pane])) { --note: auto 12px calc(16px + env(safe-area-inset-bottom)) 12px; }
+  :where(:root:has(#assistant-panel:not([data-under]))) { --note: 106px 12px auto 12px; }
+  :where(:root:has([aria-modal="true"]:not(.lab-window, .cn, #assistant-panel))) { --note: 8px 12px auto 12px; }
+}
+@media (max-width: 640px) { :where(:root:has([aria-modal="true"]:not(.lab-window, .cn, #assistant-panel))) { --note: 8px auto auto 12px; --note-w: calc(100vw - 76px); } }      /* beside the × of a question that fills the screen */
+@media (min-width: 1001px) { :where(:root) { --note: 3px auto auto max(484px, 50vw - 260px); --note-w: min(520px, 100vw - 496px); } }
+@media (min-width: 1181px) { :where(:root) { --note-w: min(520px, 100vw - 739px); } }
+@media (min-width: 1361px) { :where(:root) { --note: 3px auto auto max(526px, 50vw - 260px); } }
+@media (min-width: 1001px) and (max-width: 1279px) { :where(:root:has(.lab-window-layer)) { --note: 4px auto auto 12px; --note-w: calc(100vw - 644px); } }
+:where(:root:has(.sh-find :focus)) { --note: auto 12px calc(16px + env(safe-area-inset-bottom)) 12px; --note-w: 480px; }
+.lab-toasts { position: fixed; z-index: 70; inset: var(--note); display: flex; flex-direction: column; gap: 8px; width: min(var(--note-w), calc(100vw - 24px)); margin-inline: auto; pointer-events: none; }
 .lab-toast { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 6px 6px 14px; border: 1px solid var(--rim); border-radius: 8px; background: var(--pop); color: var(--ink); font: 400 13px/19px var(--sans); pointer-events: auto; }
 .lab-toast[data-tone="error"] { border-color: var(--bad-line); background: var(--bad-bg); color: var(--bad-ink); }
 .lab-toast > span { flex: 1; min-width: 0; padding-block: 4px; overflow-wrap: anywhere; }
 .lab-toast .lab-window-btn { flex: none; min-height: 32px; } .lab-toast .lab-window-btn[aria-label="Dismiss"] { width: 32px; padding: 0; background: none; color: inherit; font-size: 18px; } .lab-toast .lab-window-btn[aria-label="Dismiss"]:hover { background: var(--key-hi); }
-@media (min-width: 1280px) { body:has(.lab-window-layer:not([data-size="wide"])) .lab-toasts.lab-toasts.lab-toasts { left: calc((100vw - 620px) / 2); right: auto; bottom: 16px; transform: translateX(-50%); } }
+@media (min-width: 1001px) { .lab-toast { padding-block: 2px; line-height: 18px; } .lab-toast > span { padding-block: 3px; } }      /* two lines fit into the bar */
 @media (max-width: 1000px) { .lab-toast .lab-window-btn { min-height: 44px; } .lab-toast .lab-window-btn[aria-label="Dismiss"] { width: 44px; } }

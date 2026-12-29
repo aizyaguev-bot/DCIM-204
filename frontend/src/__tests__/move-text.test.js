@@ -100,6 +100,8 @@ test("servers that get pinned, units that go along, ports nobody could read", ()
   assert.equal(uncheckedWords([]), "");
   assert.equal(uncheckedWords([{ device_id: "kvm1", device_name: "KVM-Unit-1", kind: "kvm", ports: [2, 3] }]),
     "Not checked: KVM-Unit-1 ports 2 and 3. It does not answer now, so its own port names are unknown and stay as they are. If one of them names a server that moves, correct that name afterwards in the window of the PDU or KVM.");
+  assert.match(uncheckedWords([{ device_id: "pdu5", kind: "pdu", ports: ["7"] }, { device_name: "KVM 02", kind: "kvm", ports: ["1", "2"] }]),
+    /^Not checked: pdu5 outlet 7; KVM 02 ports 1 and 2\. They do not answer now, so their own port names /, "a device without a name by its id");
 });
 
 test("the ports a server can have: its own and every free one, also of a PDU without a port count", () => {
@@ -215,10 +217,11 @@ test("a chosen port that is not free any more is said, never replaced", () => {
   assert.equal(lostWords("Port", "kvm-unit-1:5", { others: false }), "Port 5 is not free any more.", "nothing else to choose");
   const add = readFileSync(new URL("../server/AddServerDialog.jsx", import.meta.url), "utf8");
   assert.match(add, /const outletId = outletChoice \?\? \(at && floorOutlet\(outlets, at\.u\)\?\.value\) \?\? ""/, "the outlet is named by the PDU or chosen by the person, never the next free one");
-  assert.doesNotMatch(add, /defaultOutlet/);
   assert.match(add, /if \(!at \|\| !outlet \|\| lostPort\) \{[^\n]*return; \}/, "nothing is saved while a choice is missing or gone");
   assert.match(add, /if \(start\.current == null && !loading && devices\.length\) start\.current = firstPlace\(places, /, "the place it opened on is decided once");
-  assert.match(add, /if \(found \|\| !busy\) kept\.current = found;/);
+  const band = readFileSync(new URL("../map/DockPlace.jsx", import.meta.url), "utf8"), why = "while it is saved the lab stays as it was: the lists that are read again have the new server on that place already";
+  assert.match(add, /const kept = useRef\(now\); if \(!busy\) kept\.current = now;\s+const data = kept\.current,/, why);
+  assert.match(band, /if \(!state\.busy \|\| !kept\.current\) kept\.current = \{ data: lab\.data, map: mapNow \};/, why);
 });
 
 test("Add a server opens on the place it was asked for, also when its PDU is read a moment later", () => {

@@ -4,7 +4,6 @@
 /* Two columns of outlets or ports need 100 px more than a window has; the message about what was done stays beside it. */
 .lab-window.lab-window:is([data-window="pdu"], [data-window="kvm"]) { width: 720px; }
 @media (min-width: 641px) { .lab-window.lab-window:is([data-window="pdu"], [data-window="kvm"]) { --w-label: 132px; } }   /* "Names on the device" in one line */
-@media (min-width: 1280px) { body:has(.lab-window:is([data-window="pdu"], [data-window="kvm"])) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { left: calc((100vw - 720px) / 2); width: min(480px, calc(100vw - 760px)); } }
 
 .dv-top { margin: 14px 0; } .dv-top b { font-weight: 700; color: inherit; }
 
@@ -31,7 +30,7 @@ button.dv-nm[data-action="open-server"]:hover > .k-cut { text-decoration: underl
 .dv-pen.k-btn { position: absolute; right: 0; background: var(--hover); opacity: 0; pointer-events: none; }
 .dv-row:is(:hover, :focus-within) .dv-pen { opacity: 1; pointer-events: auto; } .dv-row[data-at] .dv-pen.k-btn { background: var(--accent-bg); } .dv-pen.k-btn:hover { background: var(--key-hi); }
 .dv-w { flex: none; min-width: 46px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
-.dv-row :is(.dv-state, .dv-state.k-btn) { flex: none; min-width: 58px; justify-content: space-between; padding: 0 4px 0 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.dv-row :is(.dv-state, .dv-state.k-btn) { flex: none; min-width: 58px; justify-content: flex-end; gap: 10px; padding: 0 4px 0 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
 .dv-row .dv-state[data-state="off"] { color: var(--ink); font-weight: 500; }
 .dv-row .dv-state > .k-i { opacity: .55; } .dv-row:is(:hover, :focus-within) .dv-state.k-btn { background: var(--key); color: var(--ink); } .dv-row .dv-state.k-btn:is(:hover, [aria-expanded="true"]) { background: var(--key-hi); } .dv-row:hover .dv-state > .k-i { opacity: 1; }
 .dv-now { flex: none; color: var(--warn-ink); font-size: 12px; } .dv-now.k-dim { color: var(--ink-3); }
@@ -69,7 +68,7 @@ button.dv-nm[data-action="open-server"]:hover > .k-cut { text-decoration: underl
 
 /* ── the dialogs (Dialog.jsx on index.css .dlg) ── a form of two columns; one on a phone */
 .dv-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; } .dv-form > .dv-wide { grid-column: 1 / -1; }
-.dv-form .k-field { justify-content: flex-start; } .dv-form .k-seg { align-self: flex-start; } .dv-form .k-field > small.k-bad { color: var(--bad-ink); }
+.dv-form .k-field { justify-content: flex-start; } .dv-form .k-seg { align-self: flex-start; }
 .dv-few.k-in { width: 90px; }
 .dv-dlg .k-btn.go:disabled:hover { background: var(--key-lo); }
 .dv-dlg .dlg-foot > p:empty { flex: 1 1 0; }

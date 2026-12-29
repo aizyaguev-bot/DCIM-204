@@ -1,6 +1,7 @@
 // Where things are on the site, once for all cases: the pages, the bar with its menus, the account and the questions.
 // A page or a button that moves or gets another name is changed here.
 import assert from 'node:assert/strict';
+import { waitFor } from './common.mjs';
 import { PREVIEW_PASSWORD } from './preview.mjs';
 
 // search   the page's address
@@ -25,7 +26,7 @@ export const PAGES = {
   account: { search: '?tab=account', h1: 'Account settings', source: 'src/pages/AccountPages.jsx', ready: '[data-page="account"] h2', bar: ['Account', 'account'] },
 };
 
-// Beside the pages: the table, the details bands of the Lab page and every window.
+// Beside the pages: the table, the details bands of the Lab page, every window and the other parts of the SSH settings.
 export const VIEWS = {
   table: { search: '?tab=lab&view=table', ready: '.lab-table [data-row]' },
   'server band': { search: '?tab=lab&srv=opt11', ready: '.dock[data-dock="server"] [data-action="console"]' },
@@ -37,6 +38,11 @@ export const VIEWS = {
   'KVM window': { search: '?tab=inventory&open=dev:kvm1', ready: '[data-window="kvm"] li[data-n]' },
   'rack window': { search: '?tab=inventory&open=rack:Rack-01', ready: '[data-window="rack"] [data-section]' },
   'unit window': { search: '?tab=inventory&open=unit:u-tray53', ready: '[data-window="unit"] [data-unit-form]' },
+  'SSH use': { search: '?tab=admin&section=ssh&show=use', ready: '[data-part="use"] [data-option]' },
+  'sign-in keys': { search: '?tab=admin&section=ssh&show=keys', ready: '[data-part="keys"] .ss-two' },
+  'allowed networks': { search: '?tab=admin&section=ssh&show=networks', ready: '[data-part="networks"] .ss-text' },
+  'host keys': { search: '?tab=admin&section=ssh&show=host-keys', ready: '[data-part="host-keys"] .ss-text' },
+  'SSH log': { search: '?tab=admin&section=ssh&show=log', ready: '[data-part="log"] :is(table, .ss-rows, div.ss-none)' },
 };
 
 const PHONE = 1000;      // shell.css: up to this width the bar is the logo, the search and one menu
@@ -74,3 +80,14 @@ export async function signIn(page, username, password = PREVIEW_PASSWORD) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 export const signOut = page => choose(page, narrow(page) ? 'Menu' : account(page), 'sign-out');
+
+/**
+ * Turns the SSH use on, as an Admin does, and waits for its first round. login: the answer of the sign-in.
+ * The preview needs DCIM_TEST_SERVER_USE=1: made-up servers answer, no SSH command runs.
+ */
+export async function turnOnSshUse(request, origin, login) {
+  const use = `${origin}/api/ssh/use`, { csrf_token: csrf } = await login.json();
+  const answer = await request.put(use, { data: { enabled: true }, headers: { origin, 'x-dcim-csrf': csrf } });
+  assert.equal(answer.status(), 200, await answer.text());
+  await waitFor(async () => { const now = await (await request.get(use)).json(); return now.checked_at && !now.checking; }, 60_000, 'the first round of the SSH use did not end');
+}

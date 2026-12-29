@@ -26,6 +26,7 @@ test("the key in one line: where it came from, who saved it and when", () => {
   assert.equal(keyLine(normalizeKeyStatus(site), NOW), "Ends with AbC9, saved on this page by admin, today 11:05");
   assert.equal(keyLine(normalizeKeyStatus({ ...site, set_at: at(3, 9), set_by: "" }), NOW), "Ends with AbC9, saved on this page, 3 Oct 09:05");
   assert.equal(keyLine(normalizeKeyStatus({ ...site, set_at: null, hint: null }), NOW), "Set, saved on this page by admin");
+  assert.equal(keyLine(normalizeKeyStatus({ ...site, set_at: "not a date" }), NOW), "Ends with AbC9, saved on this page by admin", "a time that cannot be read is no time");
   assert.equal(keyLine(normalizeKeyStatus({ source: "env", hint: "…wxyz" }), NOW), "Ends with wxyz, from the VM's .env file");
   assert.equal(keyLine(normalizeKeyStatus(null), NOW), "None");
 });

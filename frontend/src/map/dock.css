@@ -15,6 +15,13 @@
 .d-who > .d-rail .k-btn, .d-six > .d-rail .k-btn, .d-strip .d-rail .k-btn { background: var(--key); } .d-rail .k-btn:is(:disabled, [aria-disabled="true"]) { background: var(--key-lo); }
 .d-rail .k-btn.go.go { background: var(--accent); } .d-rail .k-btn.go.go:hover { background: var(--accent-hi); } .d-rail .k-btn.go.go:is(:disabled, [aria-disabled="true"]) { background: var(--key-lo); }
 .d-rail p { font-size: 13px; line-height: 18px; min-width: 0; }
+/* SSH use stands under what the server says of itself. Those short lines share one then ("automatic" is on the map too), and
+   each person has one line: the address gives way first, the rest is cut and stands whole in the tooltip. */
+.d-b .use p, .d-b .use li { font-size: 13px; line-height: 16px; }
+@media (min-width: 1181px) { .d-b:has(> .use) { display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: 14px; } .d-b > .use { flex: 1 0 100%; min-width: 0; }
+  .d-b .use li { flex-wrap: nowrap; white-space: nowrap; } .d-b .use li > *, .d-b .use-who > * { overflow: hidden; text-overflow: ellipsis; } .d-b .use li > .k-lk { flex: none; overflow: visible; }
+  .d-b .use-who { display: flex; flex-wrap: wrap; gap: 0 8px; height: 16px; } .d-b .use-who > * { max-width: 100%; line-height: 16px; } }
+@media (min-width: 1181px) and (max-width: 1699px) { .d-b:has(> .use) > p { line-height: 16px; } .d-b:has(> .use) > p > .k-dim { display: none; } }
 .d-flag { padding: 1px 6px; border-radius: 4px; background: var(--warn-fill); color: var(--warn-ink); font-size: 11px; line-height: 16px; font-weight: 700; white-space: nowrap; }
 
 /* Fold and Close sit on the band's top edge, at the right. */
@@ -59,15 +66,14 @@
 .dock .k-in:focus-visible { outline-offset: -2px; }              /* the columns cut what stands out of them */
 
 /* What was just done, with its Undo (window/LabWindowProvider.jsx): at the top right, over no floor and no button of the band. */
-@media (min-width: 1181px) { html:has(.lab) .lab-toasts { inset: 4px var(--pad) auto auto; width: min(420px, calc(100vw - 32px)); transform: none; } }
 
 /* Folded: one line */
 .lab[data-fold] .dock { padding-block: 0; }
 .d-strip { grid-column: 1 / 10; display: flex; align-items: center; gap: 16px; min-width: 0; white-space: nowrap; } .d-strip h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; color: var(--ink); min-width: 0; } .d-strip .d-rail { margin-left: auto; padding: 0; flex: none; }
 .d-strip .d-rail .k-btn { height: 30px; } .d-strip .d-names { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
 
-@media (min-width: 1700px) { .d-b p, .d-row { font-size: 14px; line-height: 21px; } .d-b p.d-f1 { font-size: 15px; } .d-c > h2 { font-size: 28px; } .d-load { font-size: 13px; } }
-@media (max-width: 1360px) and (min-width: 1181px) { .d-rail .k-btn { padding: 0 7px; } .d-who > .d-rail .k-btn:not(.go, .sq) > .k-i:first-child { display: none; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
+@media (min-width: 1700px) { .d-b p, .d-row { font-size: 14px; line-height: 21px; } .d-b .use p, .d-b .use li { font-size: 14px; line-height: 17px; } .d-b .use-who { height: 17px; } .d-b .use-who > * { line-height: 17px; } .d-b p.d-f1 { font-size: 15px; } .d-c > h2 { font-size: 28px; } .d-load { font-size: 13px; } }
+@media (max-width: 1360px) and (min-width: 1181px) { .d-b .use p, .d-b .use li { font-size: 12px; } .d-b .use-head { --sp: 7px; } .d-rail .k-btn { padding: 0 7px; } .d-who > .d-rail .k-btn:not(.go, .sq) > .k-i:first-child { display: none; } .d-load { gap: 4px; font-size: 11px; } .d-row { column-gap: 8px; } }
 @media (max-height: 904px) and (min-width: 1181px) {
   .d-c > h2 { font-size: 22px; line-height: 26px; padding-bottom: 2px; } .d-b p { line-height: 18px; } .d-c > h3 { padding-bottom: 1px; } .d-rail .k-btn, .d-free .d-b .k-in { height: 28px; } .d-rail .k-btn.sq { width: 28px; } .d-cell { padding-block: 3px; } .d-cell strong { line-height: 12px; }
 }

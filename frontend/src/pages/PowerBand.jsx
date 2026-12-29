@@ -10,7 +10,7 @@ import MaintenanceColumn, { maintenanceText, shortTime } from "../components/Mai
 import { useRenameEverywhere } from "../components/RenameEverywhereDialog.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { useMediaQuery } from "../components/racks/hooks.js";
-import { saveNotice } from "../deviceNames.js";
+import { notSent } from "../deviceNames.js";
 import { ActBtn, Column, Links, Lk, Who } from "../map/dockParts.jsx";
 import { freeText, kw, many, racksText, shortPdu } from "../map/mapModel.js";
 import { portNameEffect, undoPortName } from "../map/portName.js";
@@ -24,8 +24,6 @@ const TONE = { bad: "k-bad", warn: "k-warn" };
 const READ_ONLY = "Read only: switching and naming need the Operator role.";
 const nativeUrl = device => (device?.ip ? `https://${device.ip}` : null);
 const capital = word => word[0].toUpperCase() + word.slice(1);
-// A saved name that did not reach the PDU itself is worth a word; that names are not sent at all is not.
-const notSent = answer => { const sent = saveNotice(answer?.device_names, answer?.device_names_reason); return sent?.tone === "warn" ? ` ${sent.text}.` : ""; };
 
 // pick: what is chosen (powerModel.js pickOf); found: what a filter or the search leaves, or null; at: the result the
 // keyboard is on; select(focus, { mouse }): choose an outlet, a PDU or the maintenance view.
@@ -34,8 +32,8 @@ export default function PowerBand(props) {
   const names = new Map(map.pdus.map(p => [String(p.id), p.name]));
   const log = (lab.data.maintenance?.log || []).map((e, i) => ({ id: `${e.at}:${i}`, at: e.at, by: e.by, ...logEntry(e, names.get(String(e.device_id))) }));
   const why = maintenanceWhy(lab.data.maintenance, { operate: lab.can.operate }), ready = !!lab.data.maintenance;
-  // needs: nobody can do it now, because the server knows no password.
-  const maintenance = { log, error: maintenanceError, ready, why, needs: ready && lab.can.operate ? why : "" };
+  // needs: nobody can do it now, because the server knows no password. whyOf: why it cannot be done to one PDU.
+  const maintenance = { log, error: maintenanceError, ready, why, needs: ready && lab.can.operate ? why : "", whyOf: pdu => maintenanceWhy(lab.data.maintenance, { operate: lab.can.operate, pdu }) };
   const shared = { ...props, maintenance };
   const kind = pick?.kind || (found ? "found" : "overview");
   const box = useRef(null), shown = pick ? pick.o ? outletId(pick.pdu.id, pick.o.n) : pick.pdu?.id || kind : "";
@@ -52,7 +50,7 @@ export default function PowerBand(props) {
 }
 
 // The outlets that draw power without a name, the biggest first.
-const Loads = ({ list, select, children }) => list.length > 0 && <div className="pw-two">{list.map(l => <button key={outletId(l.pduId, l.n)} type="button" className="d-load" onClick={() => select(outletId(l.pduId, l.n), { mouse: true })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{kw(l.watts)}</b></button>)}{children}</div>;
+const Loads = ({ list, select, children }) => list.length > 0 && <div className="pw-two">{list.map(l => <button key={outletId(l.pduId, l.n)} type="button" className="d-load" onClick={() => select(outletId(l.pduId, l.n), { mouse: true })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{l.watts == null ? "–" : kw(l.watts)}</b></button>)}{children}</div>;
 
 const failedOn = outlets => `Failed on ${outlets.length > 1 ? "outlets" : "outlet"} ${outlets.join(", ")}`;
 // The PDUs that are in maintenance: since when, by whom, why, and what failed.
@@ -90,7 +88,7 @@ function Overview({ map, lab, select, setShow, maintenance }) {
         : down.length > 1 && (maintenance.why ? <ActBtn why={maintenance.why}>Restore</ActBtn>
           : <MenuBtn menuLabel="Restore power on" items={() => ["Restore power on", ...down.map(p => ({ id: p.id, label: p.name, hint: `since ${shortTime(p.maintenance.started_at)}`, onSelect: () => openMaintenance("restore", p) }))]}>Restore</MenuBtn>)}
       {down.length < map.pdus.length && (maintenance.why ? <ActBtn icon={down.length ? undefined : "tool"} why={maintenance.why}>Shut down</ActBtn>
-        : <MenuBtn icon={down.length ? undefined : "tool"} menuLabel="Shut down all outlets on" items={() => ["Shut down all outlets on", ...map.pdus.map(p => ({ id: p.id, label: p.name, hint: p.maintenance ? "in maintenance" : `${p.on} on`, disabled: !!p.maintenance, onSelect: () => openMaintenance("shutdown", p) }))]}>Shut down</MenuBtn>)}
+        : <MenuBtn icon={down.length ? undefined : "tool"} menuLabel="Shut down all outlets on" items={() => ["Shut down all outlets on", ...map.pdus.map(p => ({ id: p.id, label: p.name, hint: p.maintenance ? "in maintenance" : p.enabled ? `${p.on} on` : "disabled", disabled: !!p.maintenance || !p.enabled, onSelect: () => openMaintenance("shutdown", p) }))]}>Shut down</MenuBtn>)}
       <Btn data-action="history" onClick={() => select(MAINTENANCE)}>History</Btn></>}>
       {maintenance.error && <p role="alert" className="k-bad">Its state could not be read: {maintenance.error}</p>}
       <Down pdus={down} select={select}/>
@@ -141,7 +139,7 @@ function OutletView({ pdu, o, map, lab, running, power, select, maintenance, cop
   const { act, can, data } = lab;
   const id = outletId(pdu.id, o.n), server = map.byKey.get(o.serverKey) || null, busy = running[id], trouble = pduState(pdu);
   const raw = (pdu.status?.outlets || []).find(x => Number(x.number) === o.n), on = o.state === "on", unread = o.state === "unknown";
-  const state = unread ? "No reading" : on ? "On" : "Off";
+  const state = { on: "On", off: "Off", cycling: "Cycling" }[o.state] || "No reading";
   const figures = on ? [o.watts != null && `${Math.round(o.watts)} W`, raw?.current != null && `${raw.current.toFixed(2)} A`].filter(Boolean).join(", ") : "";
   const rules = { pdu, outlet: o, operate: can.operate, busy: !!busy, protection: data.maintenance?.protection };
   const [fill, setFill] = useState(null);          // a suggested name for its field: { text }
@@ -159,8 +157,8 @@ function OutletView({ pdu, o, map, lab, running, power, select, maintenance, cop
       {trouble && <p className={TONE[trouble.tone]}>{trouble.detail}</p>}
       {pdu.maintenance && <p className="k-warn" dir="auto">{pdu.name} is in maintenance {maintenanceText(pdu.maintenance)}</p>}
       {o.protected && <p>Lab Manager never switches it off, not in a shutdown of the PDU either.</p>}
-      {o.kind === "anon" && <p className="k-warn">Something draws power here and nothing says what it is.</p>}
-      {o.kind === "dark" && !pdu.maintenance && <p>Nothing says what is plugged in. It may have been switched off on purpose, so look at it before you switch it on or use it.</p>}
+      {o.kind === "anon" && <p className="k-warn">{on && o.watts == null ? "It is on, its power is not known, and nothing says what is plugged in." : "Something draws power here and nothing says what it is."}</p>}
+      {o.kind === "dark" && o.state === "off" && !pdu.maintenance && <p>Nothing says what is plugged in. It may have been switched off on purpose, so look at it before you switch it on or use it.</p>}
       {o.kind === "free" && o.state === "off" && <p>Switch it on before a unit is connected.</p>}
       {!can.operate && <p className="k-dim">{READ_ONLY}</p>}
     </Who>
@@ -198,7 +196,7 @@ function OutletName({ pdu, o, server, map, lab, select, drafts, typeIn, fill, ph
   const input = useRef(null), saveRef = useRef(null), renameRef = useRef(null), nextRef = useRef(null), seen = useRef(0), rewrite = useRef(false);
   const rename = useRenameEverywhere("outlet");
   const field = nameField({ typed, saved, label, open, operate: can.operate }), { editing } = field, changed = field.changed && !state.busy;      // while it is saved, the new name is this one
-  const effect = typed ? portNameEffect({ byKey: map.byKey, device: { id: pdu.id, kind: "pdu" }, n: o.n, now: label, next: typed.text, removed: data.removed?.servers }) : null;
+  const effect = typed ? portNameEffect({ byKey: map.byKey, device: { id: pdu.id, kind: "pdu" }, n: o.n, now: label, next: typed.text, removed: data.removed?.servers, known: data.locations != null }) : null;
   const loads = map.loads, i = loads.findIndex(l => l.pduId === pdu.id && l.n === o.n);
   const next = loads.length > (i < 0 ? 0 : 1) ? loads[(i + 1) % loads.length] : null;
   useEffect(() => { seen.current = changed ? Date.now() : 0; }, [changed, saved]);
@@ -296,8 +294,9 @@ function Connected({ pdu, o, server, map, lab, select, fillName }) {
       {others.length > 0 && <p>Also on <Links items={others.map(f => ({ id: outletId(f.pduId, f.n), name: `${f.pduName} outlet ${f.n}` }))} onPick={f => select(f.id)}/></p>}
     </Column>;
   }
-  if (o.kind === "named") return <Column title="What it is" className="pw-side"><p>Not a server: Lab Manager only knows its name.</p></Column>;
+  if (o.kind === "named") return <Column title="What it is" className="pw-side"><p>{map.known.servers === false ? "Whether this is a server is not known: the list of servers could not be read." : "Not a server: Lab Manager only knows its name."}</p></Column>;
   if (o.kind === "free") {
+    if (map.known.servers === false) return <Column title="Free floors" className="pw-side"><p>Not known: the list of servers could not be read.</p></Column>;
     const floors = floorsFor(map, pdu), rack = rackLabel(pdu.device.rack);
     return <Column title={can.operate ? "Add a server on it" : "Free floors"} className="pw-side">
       {floors.length ? <><p>{can.operate ? "Choose a free floor:" : ""} <Links most={8} items={floors.map(f => ({ id: f.key, name: `${f.rack} floor ${f.n}`, floor: f }))} onPick={f => act.goTo("lab", { target: floorTarget(f.floor, outletId(pdu.id, o.n)) })}/></p>
@@ -344,10 +343,10 @@ function PduView({ pdu, map, lab, select, busyAll, turnOnAll, maintenance, copyL
       </dl>}
     </Column>
     <Column title="What it feeds" className="pw-side pw-fed">
-      {fed.length ? fed.map(o => { const server = map.byKey.get(o.serverKey); return <button key={o.n} type="button" className="d-load" title={outletSays(o, server)} onClick={() => select(outletId(pdu.id, o.n))}><i>{o.n}</i><b className="k-cut" dir="auto">{outletName(o, server)}</b><span className="k-cut" dir="auto">{server ? server.owner || (server.noOwner && "No owner") : "Not a server"}</span></button>; }) : <p className="k-dim">Nothing with a name</p>}
+      {fed.length ? fed.map(o => { const server = map.byKey.get(o.serverKey); return <button key={o.n} type="button" className="d-load" title={outletSays(o, server)} onClick={() => select(outletId(pdu.id, o.n))}><i>{o.n}</i><b className="k-cut" dir="auto">{outletName(o, server)}</b><span className="k-cut" dir="auto">{server ? server.owner || (server.noOwner && "No owner") : map.known.servers === false ? "" : "Not a server"}</span></button>; }) : <p className="k-dim">Nothing with a name</p>}
     </Column>
-    <Column title="Maintenance" className="pw-side pw-pmaint" rail={state ? <ActBtn icon="tool" why={maintenance.why} aria-label={`Restore power on ${pdu.name}`} onClick={() => act.app.openMaintenance("restore", pdu.id)}>Restore power</ActBtn>
-      : <ActBtn icon="tool" why={maintenance.why} aria-label={`Shut down all outlets on ${pdu.name}`} onClick={() => act.app.openMaintenance("shutdown", pdu.id)}>Shut down</ActBtn>}>
+    <Column title="Maintenance" className="pw-side pw-pmaint" rail={state ? <ActBtn icon="tool" why={maintenance.whyOf(pdu)} aria-label={`Restore power on ${pdu.name}`} onClick={() => act.app.openMaintenance("restore", pdu.id)}>Restore power</ActBtn>
+      : <ActBtn icon="tool" why={maintenance.whyOf(pdu)} aria-label={`Shut down all outlets on ${pdu.name}`} onClick={() => act.app.openMaintenance("shutdown", pdu.id)}>Shut down</ActBtn>}>
       {state ? <><p className="k-warn" dir="auto">In maintenance {maintenanceText(state)}</p><p>{many((state.outlets_off || []).length, "outlet")} to restore</p>{state.failed?.length > 0 && <p className="k-bad">{failedOn(state.failed)}</p>}</>
         : <p>{maintenance.ready ? "Not in maintenance" : maintenance.error ? `Its state could not be read: ${maintenance.error}` : "Reading its state"}</p>}
       {!state && <p className="k-dim">Shut down switches off every outlet that is on.</p>}
@@ -358,7 +357,7 @@ function PduView({ pdu, map, lab, select, busyAll, turnOnAll, maintenance, copyL
 // ── maintenance ──
 function Maintenance({ map, lab, select, maintenance }) {
   const { act, can } = lab, down = map.pdus.filter(p => p.maintenance);
-  const pdus = map.pdus.map(p => ({ id: p.id, name: p.name, state: p.maintenance, trouble: p.reach === "offline" ? "Offline" : "", count: p.on || p.reach === "online" ? `${p.on} of ${p.outlets.length} on` : "No reading" }));
+  const pdus = map.pdus.map(p => ({ id: p.id, name: p.name, state: p.maintenance, why: maintenance.whyOf(p), trouble: p.reach === "offline" ? "Offline" : "", count: [!p.enabled && "Disabled", p.on || p.reach === "online" ? `${p.on} of ${p.outlets.length} on` : p.enabled && "No reading"].filter(Boolean).join(", ") }));
   return <>
     <Who name="Maintenance">
       {maintenance.error && <p role="alert" className="k-bad">What is in maintenance could not be read: {maintenance.error}</p>}
@@ -369,6 +368,6 @@ function Maintenance({ map, lab, select, maintenance }) {
       {maintenance.needs ? <p className="k-warn">{maintenance.needs}.</p>
         : (maintenance.ready || !maintenance.error) && <p className="k-dim">{can.operate ? "Both ask for a password and are written down here." : "Read only: both need the Operator role."}</p>}
     </Who>
-    <MaintenanceColumn pdus={pdus} log={maintenance.log} why={maintenance.why} ready={maintenance.ready} error={maintenance.error} onAction={act.app.openMaintenance} onPick={id => select(id)}/>
+    <MaintenanceColumn pdus={pdus} log={maintenance.log} ready={maintenance.ready} error={maintenance.error} onAction={act.app.openMaintenance} onPick={id => select(id)}/>
   </>;
 }

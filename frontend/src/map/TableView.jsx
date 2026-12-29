@@ -2,18 +2,23 @@
 // selects it (its details are in the band below, as on the map); a click on a heading sorts by it.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import SshButton from "../components/SshButton.jsx";
-import { cx, Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
+import { Icon, IconBtn, Mark, Name } from "../ui/kit.jsx";
 import { placeWord, rackLabel } from "../components/racks/floors.js";
-import { feedWords, kw, many, whyFound, wattsText } from "./mapModel.js";
+import { cellOf } from "../api/serverUse.js";
+import { feedWords, kw, many, seenUse, whyFound, wattsText } from "./mapModel.js";
 import { columnsFor, consoleShort, groupRows, placeLong, placeText } from "./tableModel.js";
 import "./table.css";
+import "./use.css";
+
+const ORDER = { key: "", dir: 1 };                 // the lab's own
 
 // sort { key, dir }, onSort(next): kept by the page, so the CSV file has the order on the screen.
-export default function TableView({ map, lab, thing, rows, sort, onSort, filtered, phone, onSelect }) {
+export default function TableView({ map, lab, thing, rows, sort: asked, onSort, filtered, phone, onSelect }) {
   const { can, act } = lab;
   const [folded, setFolded] = useState(() => new Set());
   const root = useRef(null);
-  const columns = columnsFor(can.operate);
+  const columns = columnsFor(can.operate, map.known.use), sums = columns.findIndex(c => c.key === "power");
+  const sort = columns.some(c => c.key === asked.key) ? asked : ORDER;      // a column that is gone orders nothing
   const groups = useMemo(() => groupRows(rows, sort), [rows, sort]);
   const max = useMemo(() => Math.max(1, ...map.servers.map(s => s.power.watts || 0)), [map]);
   const selected = thing.kind === "server" ? thing.server.key : null;
@@ -34,30 +39,35 @@ export default function TableView({ map, lab, thing, rows, sort, onSort, filtere
       {g.title && <h2 className="tb-gh">{g.title}<span>{many(g.rows.length, "server")}, {kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</span></h2>}
       <ul>{g.rows.map(s => <li key={s.key} data-row={s.key}><button type="button" data-focus="" data-tone={s.problem ? s.status.tone : undefined} aria-pressed={selected === s.key} onClick={() => pick(s)}>
         <span><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name><em>{wattsText(s)}</em></span>
-        <span><span className="k-cut" dir="auto">{[s.owner || (s.noOwner ? "No owner" : ""), sort.key ? placeText(s) : s.floor ? `${placeWord(s.rack)} ${s.floor}` : ""].filter(Boolean).join(", ")}</span><em>{s.status.word}</em></span></button></li>)}</ul>
+        <span><span className="k-cut" dir="auto">{[s.owner || (s.noOwner ? "No owner" : ""), sort.key ? placeText(s) : s.floor ? `${placeWord(s.rack)} ${s.floor}` : ""].filter(Boolean).join(", ")}</span><em>{s.status.word}<Used of={seenUse(s)}/></em></span></button></li>)}</ul>
     </Fragment>)}
   </section>;
   return <section className="lab-table" ref={root} aria-label="Table of the servers" onKeyDown={onKeyDown}>
-    <table className="tb" data-grouped={sort.key ? undefined : ""}>
+    <table className="tb" data-grouped={sort.key ? undefined : ""} data-use={map.known.use ? "" : undefined}>
       <colgroup>{columns.map(c => <col key={c.key} data-c={c.key}/>)}{can.operate && <col data-c="do"/>}</colgroup>
       <thead><tr>{columns.map(c => <th key={c.key} scope="col" data-c={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}>
         <button type="button" onClick={() => flip(c.key)}>{c.label}{sort.key === c.key && <Icon name={sort.dir === 1 ? "up" : "down"} size={13}/>}</button></th>)}
         {can.operate && <th><span className="k-sr">Actions</span></th>}</tr></thead>
       {groups.map(g => <tbody key={g.key}>
-        {g.title && <tr className="tb-g"><th scope="rowgroup" colSpan={4}>
+        {g.title && <tr className="tb-g"><th scope="rowgroup" colSpan={sums}>
           <button type="button" aria-expanded={!folded.has(g.key)} onClick={() => fold(g.key)}><Icon name="down" size={14}/><b>{g.title}</b>{many(g.rows.length, "server")}{g.problems > 0 && <span className="k-bad">{g.problems} to look at</span>}</button></th>
-          <td className="tb-n" title={g.missing ? `At least: ${many(g.missing, "server")} gave no reading, or only a part of it` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - (can.operate ? 4 : 5)}/></tr>}
-        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} onPick={() => pick(s)}/>)}
+          <td className="tb-n" title={g.missing ? `At least: ${many(g.missing, "server")} gave no reading, or only a part of it` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - sums - (can.operate ? 0 : 1)}/></tr>}
+        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} use={map.known.use} onPick={() => pick(s)}/>)}
       </tbody>)}
     </table>
   </section>;
 }
 
-function Line({ server: s, selected, grouped, max, can, act, onPick }) {
+// On a phone, after the status: ", in use". Nothing is said when it is not known.
+const Used = ({ of }) => of && of.state !== "unknown" && <>, <span className="use-word" data-use={of.state}>{of.word.toLowerCase()}</span></>;
+
+function Line({ server: s, selected, grouped, max, can, act, use: uses, onPick }) {
+  const use = seenUse(s);
   const unit = s.units[0], port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone), feeds = feedWords(s), where = placeText(s);
   return <tr data-row={s.key} data-tone={bad ? s.status.tone : undefined} aria-selected={selected} onClick={e => { if (!e.target.closest("[data-own]")) onPick(); }}>
     <th scope="row"><button type="button" data-focus="" onClick={e => { e.stopPropagation(); onPick(); }}><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name></button></th>
     <td title={s.problem ? whyFound(s).text : s.status.detail} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>
+    {uses && <td dir="auto" title={use?.text}>{use ? <><span className="use-word" data-use={use.state}>{["running", "idle"].includes(use.state) ? <><span className="lab-whole">{use.word}</span><span className="lab-brief">{use.short}</span></> : use.word}</span>{cellOf(use).slice(use.word.length)}</> : <span className="k-dim">–</span>}</td>}
     <td dir="auto" title={s.owner || undefined}>{s.owner || (s.noOwner && <span className="k-dim">No owner</span>)}</td>
     <td title={placeLong(s) || undefined}>{grouped && s.floor ? <>{placeWord(s.rack) === "shelf" ? "Shelf" : "Floor"} {s.floor}{s.auto && <span className="k-dim">, auto</span>}</> : grouped ? <span className="k-dim">–</span> : where || <span className="k-dim">Not on a rack</span>}</td>
     <td className="tb-n"><span className="tb-bar">{s.power.watts > 0 && <i style={{ width: `${(s.power.watts / max) * 100}%` }}/>}</span><span title={s.power.off ? wattsText(s) : undefined} className={s.power.off ? "k-warn" : s.power.state === "on" && s.power.watts != null ? undefined : "k-dim"}>{s.power.off ? `${s.power.off} of ${s.feeds.length} off` : wattsText(s)}</span></td>

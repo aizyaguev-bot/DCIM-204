@@ -59,7 +59,7 @@ const PASSWORD = 'test-password-123';
   const toast = (page, text) => page.locator('.lab-toast').filter({ hasText: text });
   // The server in its window over the Power page (or the whole window over the Lab page, with sec), and in the band.
   const win = page => page.locator('[data-window="server"]');
-  // (In the band the mark "In use" stands in the heading as well.)
+  // (In the band the mark "Console in use" stands in the heading as well.)
   const titled = (scope, name) => scope.locator('h2, h2 > span').filter({ hasText: new RegExp(`^${name}$`) }).first();
   async function open(page, tab, key, name = key.toUpperCase(), sec = '') {
     await page.goto(`${origin}/?tab=${tab}&srv=${key}${sec && `&sec=${sec}`}`);
@@ -340,7 +340,7 @@ const PASSWORD = 'test-password-123';
     assert.equal(mark.status(), 200, await mark.text());
     const { lease } = await mark.json();
     await open(o, 'power', 'opt11');
-    await ow.locator('.lab-window-badge').getByText('In use', { exact: true }).waitFor();
+    await ow.locator('.lab-window-badge').getByText('Console in use', { exact: true }).waitFor();
     assert.equal(await ow.locator('[data-tool="console"]').getAttribute('data-in-use'), 'true');
     assert.equal(await ow.locator('[data-tool="console"]').getAttribute('aria-label'), 'Console. Open the console of OPT11 (KVM 01, port 1, in use)');
     assert.equal(await words(ow.locator('[data-place-kvm] .sv-flag')), 'In use');
@@ -350,7 +350,7 @@ const PASSWORD = 'test-password-123';
     assert.equal(await o.evaluate(() => document.activeElement?.textContent), 'Cancel');
     await cancel(o);
     const b11 = await open(o, 'lab', 'opt11');
-    await b11.locator('.d-flag').getByText('In use', { exact: true }).waitFor();
+    await b11.locator('.d-flag').getByText('Console in use', { exact: true }).waitFor();
     await b11.getByRole('button', { name: 'Power cycle, OPT11', exact: true }).click();
     await asks(o, 'Power cycle OPT11?');
     await says(o, 'Its console is in use now, and its owner is Fixture owner.');
@@ -370,7 +370,7 @@ const PASSWORD = 'test-password-123';
     await own.waitFor({ state: 'detached' });
     await until(async () => !(await api(admin.context, '/api/kvms/kvm1/status')).ports.find(p => p.number === 1)?.in_use, 'its port is free again');
     assert.equal(countWrites('/api/pdus/'), switches, 'nothing was switched');
-    checks.push('with KVM 01 port 1 in use the window, its Console button and the band say "In use", and switching OPT11 off or cycling it says "Its console is in use now, and its owner is Fixture owner."; from one\'s own open console only the owner is named');
+    checks.push('with KVM 01 port 1 in use the window and the band say "Console in use", its Console button says so too, and switching OPT11 off or cycling it says "Its console is in use now, and its owner is Fixture owner."; from one\'s own open console only the owner is named');
 
     // 8. PDU 04 is in maintenance: the reason stands at the feed, what is refused is refused in the menu and on the
     //    buttons, and the API refuses just that.

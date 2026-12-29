@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   kindSwitch, progressInfo, executingLine, executingNote, currentPdu, resultRows, rangesText, summarizeResult, abortText,
   parseConsoleTarget, consoleTargets, errorCodeOf, classifyPollError, historyErrorText, historyRetryable,
-  restoreErrorText, nextPollDelay, pollStopReason, acceptUpdate, acceptPolled, sameProposal, proposalSignature, pollNotice, createActionPoller,
+  restoreErrorText, nextPollDelay, acceptUpdate, acceptPolled, sameProposal, proposalSignature, pollNotice, createActionPoller,
   actionPoller, normalizeHistory, mergeHistory, pickNewer, historyRow, POLL_INTERVAL_MS, POLL_HIDDEN_INTERVAL_MS,
   POLL_BACKOFF_MS, POLL_MAX_MS, OFFLINE_ALERT_MS,
 } from "../api/assistantActionProgress.js";
@@ -324,10 +324,6 @@ test("poll delay: 2 s visible, 5 s hidden, backoff on failures, none when not ex
   assert.equal(nextPollDelay({ ...base, now: POLL_MAX_MS - 1 }), 2000);
   assert.equal(nextPollDelay({ ...base, now: POLL_MAX_MS }), null);
   assert.equal(POLL_MAX_MS, 15 * 60 * 1000);
-  assert.equal(pollStopReason({ status: "failed" }), "final");
-  assert.equal(pollStopReason({ status: "pending" }), "idle");
-  assert.equal(pollStopReason({ status: "executing", startedAt: 0, now: POLL_MAX_MS }), "timeout");
-  assert.equal(pollStopReason({ status: "executing", startedAt: 0, now: 5 }), null);
 });
 
 test("stale copies never replace newer state", () => {

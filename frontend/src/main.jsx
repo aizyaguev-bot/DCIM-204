@@ -1,4 +1,3 @@
-import React from "react";
 import ReactDOM from "react-dom/client";
 import { AccountsProvider } from "./accounts.jsx";
 import { ConfirmProvider } from "./components/ConfirmDialog.jsx";

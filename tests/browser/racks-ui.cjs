@@ -157,7 +157,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     const tiles=await m.locator('.map-racks .map-floor').evaluateAll(els=>els.map(e=>{const r=e.getBoundingClientRect();return r.width>=36&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight/2;}));
     assert.deepEqual([tiles.length,tiles.every(Boolean)],[28,true],`28 floors in the upper half of the screen at ${w}`);
     // what needs a look stands under them, with the PDU that does not answer
-    assert.match(await band(m).locator('li',{hasText:'PDU 07'}).innerText(),/Not reachable: Fixture: PDU unavailable\s+4 servers/);
+    assert.match(await band(m).locator('li',{hasText:'PDU 07'}).innerText(),/Does not answer: Fixture: PDU unavailable\s+4 servers/);
     if(w===375)await shot(m,'map-375');
     // the search covers the bar and takes the focus
     await m.getByRole('button',{name:'Search',exact:true}).click();
@@ -244,7 +244,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    assert.match(await l.locator('[data-filter="noreading"]').innerText(),/^–\s*no power reading$/);
    assert.equal(await l.locator('[data-filter="off"]').count(),0);
    assert.match(await band(l).innerText(),/Outlet 2, reading it now/);
-   assert.match(await refused(band(l).locator('[data-power="off"]')),/Waiting for the first PDU reading/);
+   assert.match(await refused(band(l).locator('[data-power="off"]')),/Waiting for the first reading of PDU 01/);
    await shot(l,'loading');
    const seen=new Set(),reading=l.locator('[data-device="pdu3"] .map-trouble',{hasText:'Reading'});
    for(let i=0;i<20&&await reading.count();i++){seen.add((await l.locator('.lab-line, .lab-map, .dock').allInnerTexts()).join(' ').replace(/\s+/g,' '));await sleep(150);}
@@ -751,18 +751,16 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   if(run(9)){
    for(const [w,h] of [[1440,900],[375,812]]){
     const p=await open(operator,{width:w,height:h,url:'/?tab=lab&srv=opt14'});await bandOf(p,'OPT14');
-    const covered=()=>p.evaluate(()=>[...document.querySelectorAll('.map-floor,.map-dev,.map-shelf,.lab-line button,.dock button')].filter(e=>{
+    const covered=()=>p.evaluate(()=>[...document.querySelectorAll('.map-floor,.map-dev,.map-shelf,.lab-line button,.dock button,.sh-bar a,.sh-bar button')].filter(e=>{
      const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
      if(!r.width||x<0||x>innerWidth||y<0||y>innerHeight)return false;
      const top=document.elementFromPoint(x,y);
      return !(e.contains(top)||top?.closest('[data-floor]')===e||(e.matches('.map-floor,.map-dev,.map-shelf')&&innerWidth<1181&&top?.closest('.dock')));      // the phone's sheet lies over what is below the racks
     }).map(e=>e.getAttribute('aria-label')||e.dataset.floor||e.textContent.trim()));
     assert.deepEqual(await covered(),[],`${w}: every floor and button can be pressed`);
-    if(w===1440){                                          // a message is over none of them either
+    if(w===1440){                                          // a message is over none of them either, it lies on the search field at most
      await band(p).locator('[data-power="off"]').click({force:true});await says(p,'Outlet 4 is protected').waitFor();
      assert.deepEqual(await covered(),[],'with a message on the screen');
-     // FINDING: that message lies over the end of the search field and the account menu in the bar (at 1440 px). When the
-     // messages have their one place, add .sh-bar to what is looked at here.
     }
     await p.close();
    }

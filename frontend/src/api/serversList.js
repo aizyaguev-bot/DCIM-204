@@ -6,118 +6,11 @@
 //   outletCountCandidates(devices, pduStatuses)             "Set outlet counts from the PDUs" (Admin)
 //   csvText(columns, rows)                                  the CSV of the rows shown
 //   openEntries(batch), mayRestore(kind, can), legacyRemoved(removed, batches), KIND_TEXT   the Deleted list
-// Of the pages before Equipment; no page uses them now:
-//   connectionRacks, filterConnections, connectionsLoader   the list of connections (GET /api/devices/connections)
-//   serverTableRow(record, { operate })                     one row of the Servers table
-//   filterServerTable(rows, { state }), sortServerTable(rows, key, dir), entryState(entry)
 import { TWIN_ENABLED } from "../twinLinks.js";
-
-// ── the list of connections ──
-
-export function connectionRacks(servers = []) {
-  return [...new Set(servers.flatMap(server => [server.rack, ...(server.pdu || []).map(link => link.rack)]).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-}
-
-export function filterConnections(servers = [], { search = "", rack = "all", connection = "all" } = {}) {
-  const query = search.trim().toLowerCase();
-  return servers.filter(server => {
-    const pdus = server.pdu || [];
-    const kvms = server.kvm || [];
-    if (rack !== "all" && server.rack !== rack && !pdus.some(link => link.rack === rack)) return false;
-    if (connection === "missing-kvm" && kvms.length !== 0) return false;
-    if (connection === "missing-pdu" && pdus.length !== 0) return false;
-    if (connection === "single-feed" && pdus.length !== 1) return false;
-    if (!query) return true;
-    const fields = [server.key, server.name, server.server_ip, server.rack, server.owner, server.ping_status];
-    if (server.slot != null && server.slot !== "") fields.push(server.slot, `U${server.slot}`);
-    for (const link of [...pdus, ...kvms]) {
-      fields.push(link.device_name, link.device_ip, link.rack, link.port, `#${link.port}`, link.label, link.state);
-    }
-    return fields.some(value => value != null && String(value).toLowerCase().includes(query));
-  });
-}
-
-// One load cycle: load(false) is a visible load, load(true) a background refresh skipped while the browser tab is hidden
-// or another load runs. A 403 stops the cycle; after stop() no late response is reported. load(true, { queue: true })
-// that meets a running load runs once more right after it.
-export function connectionsLoader(fetchConnections, { onStart, onData, onError, onDenied, onDone, isHidden = () => false } = {}) {
-  let stopped = false;
-  let denied = false;
-  let pending = false;
-  let queued = false;
-  async function load(background = false, { queue = false } = {}) {
-    if (pending && queue && !stopped && !denied) queued = true;
-    if (stopped || denied || pending || (background && isHidden())) return false;
-    pending = true;
-    if (!background) onStart?.();
-    try {
-      const result = await fetchConnections();
-      if (!stopped) onData?.(result);
-    } catch (e) {
-      if (!stopped && e?.status === 403) { denied = true; onDenied?.(e); }
-      else if (!stopped) onError?.(e, background);
-    } finally {
-      pending = false;
-      if (!stopped && !background) onDone?.();
-      if (queued && !stopped) { queued = false; load(true); }
-    }
-    return true;
-  }
-  return { load, stop() { stopped = true; } };
-}
-
-// ── the Servers table (v1 §3: State, W, U, Outlet, PDU, PDU IP, Switch, Owner, SSH, KVM, Ping, Server IP) ──
 
 const asArray = value => (Array.isArray(value) ? value : []);
 const text = value => (value == null ? "" : String(value).trim());
 const unique = list => [...new Set(list.filter(Boolean))];
-
-// record: server/serverRecord.js buildRecord(key, data). operate: the viewer may see addresses (Operator+).
-export function serverTableRow(record, { operate = false } = {}) {
-  const pdu = asArray(record?.pdu);
-  const kvm = asArray(record?.kvm);
-  const on = pdu.some(p => p.state === "on");
-  const state = on ? "on" : pdu.length && pdu.every(p => p.state === "off") ? "off" : "unknown";
-  const known = pdu.map(p => p.watts).filter(w => Number.isFinite(w));
-  const sw = record?.switch?.value;
-  const monitor = record?.monitor || null;
-  return {
-    key: record?.key, name: text(record?.name) || record?.key,
-    rack: record?.drawn?.rack || record?.rack || null,
-    u: Number.isInteger(record?.drawn?.u) ? record.drawn.u : null,
-    state,
-    watts: known.length ? known.reduce((a, b) => a + b, 0) : null,
-    outlet: pdu.length ? Number(pdu[0].port) || pdu[0].port : null,
-    outlets: pdu.map(p => p.port).join(", "),
-    pduName: unique(pdu.map(p => p.device_name)).join(", "),
-    pduIp: unique(pdu.map(p => p.pduIp)).join(", "),
-    switch: sw ? `${text(sw.switch)}${text(sw.port) ? `·${text(sw.port)}` : ""}` : "",
-    owner: text(record?.owner?.value),
-    kvm: kvm.map(p => `${p.device_name} · ${p.port}`).join(", "),
-    ping: monitor ? (monitor.enabled === false && monitor.status !== "paused" ? "off" : text(monitor.status) || "unknown") : "",
-    serverIp: operate ? text(monitor?.host) : "",
-  };
-}
-
-export const SERVER_STATES = ["on", "off", "unknown"];
-
-export function filterServerTable(rows, { state = "all" } = {}) {
-  return asArray(rows).filter(row => state === "all" || row.state === state);
-}
-
-// Sort by a column: numbers numerically (empty last), text in natural order; dir 1 or -1; the name breaks ties.
-export function sortServerTable(rows, key = "rack", dir = 1) {
-  const blank = v => v == null || v === "";
-  return [...asArray(rows)].sort((a, b) => {
-    const av = a[key], bv = b[key];
-    let c;
-    if (blank(av) || blank(bv)) c = blank(av) && blank(bv) ? 0 : blank(av) ? 1 : -1;
-    else if (typeof av === "number" && typeof bv === "number") c = dir * (av - bv);
-    else c = dir * String(av).localeCompare(String(bv), undefined, { numeric: true });
-    return c || String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
-  });
-}
 
 // ── filters in the URL ──
 
@@ -173,20 +66,6 @@ const ADMIN_KINDS = new Set(["server", "device", "dev", "rack", "cooling"]);
 // 3D records Operator.
 export const entryRole = kind => (ADMIN_KINDS.has(kind) ? "admin" : "operator");
 export const mayRestore = (kind, can) => (entryRole(kind) === "admin" ? !!can?.admin : !!(can?.operate || can?.admin));
-
-const whenText = value => {
-  if (value == null || value === "") return "";
-  const ms = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
-  return Number.isFinite(ms) ? new Date(ms).toLocaleString() : String(value);
-};
-export { whenText };
-
-// "Restorable", "Restored <when>", "Not restorable: <why>".
-export function entryState(entry) {
-  if (entry?.restored_at) return `Restored ${whenText(entry.restored_at)}`;
-  if (entry?.restorable === false) return `Not restorable${entry.why_not ? `: ${entry.why_not}` : ""}`;
-  return "Restorable";
-}
 
 // The entries of a batch Restore batch would bring back (restorable and not restored yet).
 export const openEntries = batch => asArray(batch?.entries).filter(e => !e?.restored_at && e?.restorable !== false);

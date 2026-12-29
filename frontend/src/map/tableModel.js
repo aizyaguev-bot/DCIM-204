@@ -3,7 +3,8 @@
 import { csvText } from "../api/serversList.js";
 import { floorName, rackLabel } from "../components/racks/floors.js";
 import { sumKnown } from "../power.js";
-import { shortKvm, wattsText } from "./mapModel.js";
+import { cellOf, usedBy } from "../api/serverUse.js";
+import { seenUse, shortKvm, wattsText } from "./mapModel.js";
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "unread", "up"];
@@ -18,9 +19,12 @@ const unitOf = s => s.units[0] || null;
 const perUnit = (s, key) => (s.units.some(u => u[key]) ? s.units.map(u => u[key] || "-").join("; ") : "");
 
 // key, label; sort: the value the column is ordered by ("" and null go last in both directions); csv: what the file says.
+// use: only while the SSH use is checked (map.known.use). file: only in the file.
 export const COLUMNS = [
   { key: "name", label: "Server", sort: s => s.name, csv: s => s.name },
   { key: "status", label: "Status", sort: s => STATUS_ORDER.indexOf(s.status.key), csv: s => s.status.word },
+  { key: "use", label: "SSH use", use: true, sort: s => { const use = seenUse(s); return use && use.state !== "unknown" ? `${use.order} ${cellOf(use)}` : null; }, csv: s => seenUse(s)?.word || "" },
+  { key: "usedby", label: "Used by", use: true, file: true, csv: s => (seenUse(s) ? usedBy(s.use) : "") },
   { key: "owner", label: "Owner", sort: s => s.owner, csv: s => s.owner },
   { key: "place", label: "Place", sort: placeText, csv: placeLong },
   { key: "power", label: "Power", num: true, sort: s => s.power.watts, csv: s => (s.power.state === "on" && s.power.watts != null ? String(s.power.watts) : wattsText(s)) },
@@ -32,7 +36,8 @@ export const COLUMNS = [
   { key: "pn", label: "P/N", sort: s => unitOf(s)?.pn || "", csv: s => perUnit(s, "pn") },
   { key: "sn", label: "S/N", sort: s => unitOf(s)?.sn || "", csv: s => perUnit(s, "sn") },
 ];
-export const columnsFor = operate => COLUMNS.filter(c => operate || !c.operate);
+const allowed = (operate, use) => COLUMNS.filter(c => (operate || !c.operate) && (use || !c.use));
+export const columnsFor = (operate, use = false) => allowed(operate, use).filter(c => !c.file);
 
 // sort: { key, dir: 1 | -1 }. Equal values keep the lab's own order (rack, then floor).
 export function sortRows(rows, sort) {
@@ -63,4 +68,4 @@ export function groupRows(rows, sort) {
 
 export const consoleShort = s => (s.ports.length ? `${shortKvm(s.ports[0].kvmName)} port ${s.ports[0].n}` : "");
 // The table as a file: the rows as they are shown, watts as numbers, every unit of a floor.
-export const csvTable = (rows, operate) => csvText(columnsFor(operate).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);
+export const csvTable = (rows, operate, use = false) => csvText(allowed(operate, use).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);

@@ -41,7 +41,7 @@ export default function PduDetail({ device, status, saved, pdu, map, port, maint
   const facts = pduFacts(pdu), notes = plainNotes(device.notes), told = maintenanceText(maintenance, formatMaintenanceTime);
   const toTurnOn = outletsToTurnOn(status);
   const turnOnBlocked = busy ? "A power request is in progress" : turnOnAllWhy({ pdu, status, can });
-  const noMaintenance = maintenanceWhy(maintenances, can);
+  const noMaintenance = maintenanceWhy(maintenances, can, pdu);
 
   async function switchOutlet(o, action) {
     setOutletError("");

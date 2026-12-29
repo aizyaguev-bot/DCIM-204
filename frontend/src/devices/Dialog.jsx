@@ -50,9 +50,9 @@ export default function Dialog({ title, sub = null, name, wide = false, busyRef 
   </div>;
 }
 
-// A labelled field of a form in a dialog. error: what is wrong with it, in place of the hint. as "div": the label of a
-// control that is not one input (a row of choices).
-export function DialogField({ label, error = "", hint = null, wide = false, as: Tag = "label", children, ...rest }) {
+// A labelled field of a form in a dialog. error: what is wrong with it, and warn: what to know before it is saved, both in
+// place of the hint. as "div": the label of a control that is not one input (a row of choices).
+export function DialogField({ label, error = "", warn = "", hint = null, wide = false, as: Tag = "label", children, ...rest }) {
   return <Tag className={cx("k-field", wide && "dv-wide")} {...rest}><span>{label}</span>{children}
-    {error ? <small role="alert" className="k-bad" dir="auto">{error}</small> : hint && <small>{hint}</small>}</Tag>;
+    {error ? <small role="alert" className="k-bad" dir="auto">{error}</small> : warn ? <small role="status" className="k-warn" dir="auto">{warn}</small> : hint && <small>{hint}</small>}</Tag>;
 }

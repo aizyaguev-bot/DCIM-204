@@ -8,6 +8,7 @@ import { clearText, consoleRows, consolesSearch, freeText, IN_USE, inUseText, kv
 import PortName from "../console/PortName.jsx";
 import { consoleStep } from "../console/useConsoleVisit.js";
 import { deviceWords, NEEDS_OPERATOR } from "../devices/deviceModel.js";
+import { deviceMap } from "../devices/deviceModel.js";
 import { buildMap } from "../map/mapModel.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, cx, IconBtn, Mark, MenuBtn, Name, Page, Toggle, Updated } from "../ui/kit.jsx";
@@ -23,7 +24,8 @@ const here = () => ["consoles", null].includes(param("tab")), asked = () => para
 
 export default function ConsolesPage({ lastUpdated = null }) {
   const { data, can, act, errors, reload } = useLabData("all");
-  const map = useMemo(() => buildMap(data, { operate: can.operate }), [data, can.operate]);
+  // Without the list of servers its ports still have their names and their consoles.
+  const map = useMemo(() => (errors.locations ? deviceMap(data, can) : buildMap(data, { operate: can.operate })), [data, can, !errors.locations]);
   const search = useSearch(), { setQ } = search;
   const q = consoleStep() ? asked() : search.q;       // while a console is open, the box finds servers of its list
   const [naming, setNaming] = useState("");           // the port whose name is typed now
@@ -70,6 +72,7 @@ export default function ConsolesPage({ lastUpdated = null }) {
   const frame = { name: "consoles", title: "Consoles", className: "cs" };
   if (!map.ready) return <Page {...frame}>{errors.locations ? <div className="k-note cs-note" data-tone="bad" role="alert"><p>The lab could not be read: {errors.locations}</p><Btn size="sm" onClick={() => reload()}>Try again</Btn></div>
     : <p className="k-empty" role="status">Reading the KVMs</p>}</Page>;
+  if (map.known.devices === false) return <Page {...frame}><p className="k-empty" role="status">Reading the KVMs</p></Page>;
   if (!map.kvms.length) return <Page {...frame}><div className="k-empty"><p>No KVM yet. {can.admin ? "Add one in Equipment: Add, PDU or KVM." : "An Admin adds one in Equipment."}</p>
     <Btn onClick={() => act.goTo("inventory", { params: { type: "kvm" } })}>KVMs in Equipment</Btn></div></Page>;
   const inUse = inUseText(map.kvms), unread = unreadText(errors);
@@ -80,7 +83,7 @@ export default function ConsolesPage({ lastUpdated = null }) {
     {!kvms.length && <div className="k-empty"><p>No console port matches <bdi>{q.trim()}</bdi></p><Btn onClick={() => setQ("")}>Clear the search</Btn></div>}
     <div ref={root} className="cs-kvms" data-read={can.operate ? undefined : ""} onKeyDown={walk}>
       {kvms.map(({ kvm, rows: ports }) => <Kvm key={kvm.id} kvm={kvm} racks={racks} can={can} act={act}>
-        {ports.map(row => <Port key={row.id} row={row} byKey={map.byKey} can={can} act={act} at={at === row} naming={naming === row.id} onPick={pick} onOpen={open} onName={() => setNaming(row.id)} onNamed={() => named(row.id)}/>)}
+        {ports.map(row => <Port key={row.id} row={row} byKey={map.byKey} listed={map.known.servers !== false} can={can} act={act} at={at === row} naming={naming === row.id} onPick={pick} onOpen={open} onName={() => setNaming(row.id)} onNamed={() => named(row.id)}/>)}
       </Kvm>)}
     </div>
   </Page>;
@@ -112,7 +115,7 @@ function Kvm({ kvm, racks, can, act, children }) {
 
 // One port. at: the search's Enter takes this one. The buttons show on hover, on focus and on a touch screen; the row
 // itself is the large target for the first of them.
-function Port({ row, byKey, at, naming, can, act, onPick, onOpen, onName, onNamed }) {
+function Port({ row, byKey, listed, at, naming, can, act, onPick, onOpen, onName, onNamed }) {
   const { kvm, n, server, name, free, inUse } = row, what = name || `port ${n} of ${kvm.name}`;
   if (naming) return <li className="cs-row" data-row={row.id} data-naming=""><i>{n}</i><PortName kvm={kvm} port={row.port} byKey={byKey} onDone={onNamed}/></li>;
   const menu = () => [`${name || "Free"}, port ${n}`,
@@ -124,7 +127,7 @@ function Port({ row, byKey, at, naming, can, act, onPick, onOpen, onName, onName
   return <li className="cs-row" data-row={row.id} data-free={free ? "" : undefined} data-at={at ? "" : undefined} onClick={can.operate ? click : undefined}>
     <i><span className="k-sr">Port </span>{n}</i>
     <span className="cs-name">{server && <Mark kind={server.status.mark}/>}<Name as="b" title={server ? `${name}, ${server.status.word.toLowerCase()}` : name || undefined}>{name || "Free"}</Name>{inUse && <em className="k-warn" title={IN_USE}>In use</em>}</span>
-    {!free && <span className="cs-where"><span className="k-cut" dir="auto" title={server ? [placeOf(server), server.owner].filter(Boolean).join(", ") : NO_SERVER}>{server ? placeOf(server) : "Not in the lab list"}</span>{server?.owner && <Name className="cs-owner">{server.owner}</Name>}</span>}
+    {!free && <span className="cs-where"><span className="k-cut" dir="auto" title={server ? [placeOf(server), server.owner].filter(Boolean).join(", ") : listed ? NO_SERVER : undefined}>{server ? placeOf(server) : listed ? "Not in the lab list" : ""}</span>{server?.owner && <Name className="cs-owner">{server.owner}</Name>}</span>}
     <span className="cs-do">
       {can.operate && <><IconBtn icon="edit" size="xs" kind="quiet" iconSize={14} className="cs-pen" tabIndex={-1} label={`${free ? "Name" : "Rename"} port ${n}`} aria-label={`${free ? "Name" : "Rename"} port ${n} of ${kvm.name}`} data-action="name-port" onClick={onName}/>
         <Btn size="xs" data-action="open-console" data-walk="" title={inUse ? IN_USE : undefined} aria-label={`Open the console of ${what}${inUse ? ", in use now" : ""}`} onClick={e => onOpen(row, e.ctrlKey || e.metaKey || e.shiftKey)}>Open</Btn></>}

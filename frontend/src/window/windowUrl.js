@@ -18,7 +18,7 @@
 export const WINDOW_KINDS = ["server", "dev", "unit", "cooling", "rack", "twin", "floor"];
 export const OPEN_KINDS = WINDOW_KINDS.filter(kind => kind !== "server");
 export const WINDOW_SECTIONS = ["units", "activity", "move", "delete", "full"];
-// Parameters a tab change drops (srv/open/sec/port/outlet: the window; item: a unit of the old Racks page; focus: a highlighted
+// Parameters a tab change drops (srv/open/sec/port/outlet: the window; item: a unit, in old links; focus: a highlighted
 // row; view/under/show/q: how the Lab page is looked at, or a list's filter).
 export const WINDOW_DROP_PARAMS = ["srv", "open", "sec", "port", "outlet", "item", "focus"];
 export const PAGE_DROP_PARAMS = ["view", "under", "show", "q", "type"];

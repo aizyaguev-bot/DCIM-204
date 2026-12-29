@@ -6,6 +6,9 @@ servers the site already knows (from the Ping monitor and from the names on PDU 
 only while SSH is allowed for them (section 4). The browser never chooses a host, a port or a key. Every session is logged
 without its contents.
 
+The site can also tell who uses a server over SSH, what was left running on it, or that it is free: an option that is off
+until an Admin turns it on (section 8a).
+
 All commands below run on the VM as the account that owns `~/DCIM-204`, unless a step says "on the server".
 
 ## 1. Before you start
@@ -30,9 +33,9 @@ All commands below run on the VM as the account that owns `~/DCIM-204`, unless a
 
 | Role | Can |
 |---|---|
-| Viewer | Nothing with SSH: no SSH button and no SSH settings |
-| Operator | Open terminals, read the SSH settings, and copy the command that installs the key on a server that refused the sign-in |
-| Admin | Everything an Operator can, plus change the SSH settings, get the commands that install the key on servers or remove it, end all sessions and read the audit log |
+| Viewer | No SSH button and no SSH settings. While SSH use is on, see which servers are in use and which are free (section 8a) |
+| Operator | Open terminals, read the SSH settings, and copy the command that installs the key on a server that refused the sign-in. Check the SSH use now, and name the addresses people connect from |
+| Admin | Everything an Operator can, plus change the SSH settings, turn SSH use on or off, get the commands that install the key on servers or remove it, end all sessions and read the audit log |
 
 Making or replacing the key, accepting or confirming a host key and ending all sessions each ask for the Admin's password
 again.
@@ -43,22 +46,23 @@ log is the only per-person record.
 ## The SSH settings
 
 They are under **Admin › SSH**. The first line says whether SSH works, how many servers can be opened and how Lab Manager
-signs in. Under it stands one of five parts. Choose the part at the left; on a phone, in the menu above it.
+signs in. Under it stands one of six parts. Choose the part at the left; on a phone, in the menu above it.
 
 | Part | What is there |
 |---|---|
 | **Servers** | Every known server: its address, its SSH user, whether it is allowed and, for an Admin, its last session. **Test** opens its terminal in a new tab. What has to be put right stands above the table |
+| **SSH use** | Who uses the servers over SSH: the option, the last check, the servers that could not be read, and the addresses people connect from (section 8a) |
 | **Sign-in keys** | **Sign in with** (section 3a), the **Lab Manager key** (section 3) and, for an Admin, the commands that install it on servers or remove it (sections 4 and 7) |
 | **Allowed networks** | The servers that are left out because of their address, each with the reason, and the lab networks (section 3b) |
 | **Host keys** | How the site knows that it talks to the right server (sections 5 and 6) |
 | **Audit log** | For an Admin: the newest 200 sessions and changes, and the button that ends every open session (sections 7 and 8) |
 
-An Operator sees the first four parts and changes nothing there. What an Admin changes in the table of servers is saved
-together, with **Save changes** at the bottom of the page. The search field in the bar filters the servers, the host keys
-or the log.
+An Operator sees the first five parts, and changes nothing there but the names of the addresses under **SSH use**. What an
+Admin changes in the table of servers is saved together, with **Save changes** at the bottom of the page. The search field in
+the bar filters the servers, the addresses, the host keys or the log.
 
-Each part has an address: `/?tab=admin&section=ssh` is Servers; add `&show=keys`, `networks`, `host-keys` or `log` for the
-others.
+Each part has an address: `/?tab=admin&section=ssh` is Servers; add `&show=use`, `keys`, `networks`, `host-keys` or `log` for
+the others.
 
 ## The terminal page
 
@@ -67,8 +71,9 @@ tab. The page connects at once when SSH is available for that server. When it is
 connect; **Check again** asks once more, and an Admin gets **Open the SSH settings**. After a session closes,
 **Reconnect** opens a new one. **Close** ends the session and closes the tab.
 
-Lab Manager starts only the remote account's login shell: it never runs a command or writes anything on the server by
-itself.
+A terminal starts only the remote account's login shell. Lab Manager types nothing into it and writes nothing on the server.
+The only command it runs on a server by itself is the check of SSH use: it reads and changes nothing, and it is off until an
+Admin turns it on (section 8a).
 
 ## 3. The Lab Manager key
 
@@ -362,8 +367,109 @@ the Operator role or the login expires.
 Admin actions are logged in the same table: key generated or replaced, settings saved (`config_updated`),
 "allow every server" switched on or off (`auto_allow_on`, `auto_allow_off`), sign-in keys switched (`key_source_changed`),
 host key accepted, sessions ended, denied attempts, and connections that failed before a session started
-(`connect_failed`, for example an unresolvable name). **Keystrokes and terminal output are never stored.** The part
-**Audit log** shows the newest 200 entries without the denied attempts; `GET /api/ssh/sessions?denials=true` gives those.
+(`connect_failed`, for example an unresolvable name). So is what is done under **SSH use**: turned on or off, or another
+interval (`use_check_on`, `use_check_off`, `use_check_changed`), and an address that was named or whose **Counts as use**
+changed (`use_address_named`, `use_address_changed`, with the address). The checks themselves are no sessions and are not in
+this log. **Keystrokes and terminal output are never stored.** The part **Audit log** shows the newest 200 entries without the
+denied attempts; `GET /api/ssh/sessions?denials=true` gives those.
+
+## 8a. Who uses a server (SSH use)
+
+This option answers two questions for every server: does somebody use it over SSH, and does something still run on it? So the
+map and the table show which servers can be taken now and who is on the others.
+
+**Turn it on or off.** An Admin opens **Admin › SSH › SSH use** and presses **Check who uses the servers**. The first check
+starts at once, and its result appears on the page by itself. **Every … minutes** says how often the servers are read: 2, 5, 10,
+15, 30 or 60, and 5 unless an Admin changes it. Under it stand the last check, the next one and the result; a number of the
+result, for example **20 free**, opens those servers on the map. Pressed again, the switch turns the check off: nothing is read
+any more, and nothing of it shows on the map, in the table or in the filters. The names of the addresses stay, and so does who
+used a server last. The check needs user accounts and `SSH_TERMINAL_ENABLED`, but not `SSH_ALLOW_INSECURE_TRANSPORT`. When the
+VM cannot check, the page says why.
+
+| The site says | It means |
+|---|---|
+| **In use** | Somebody is connected and active: a program runs in the session, a key was pressed within the last hour, or data goes through the connection (a file copy, a tunnel somebody works through). Somebody at the server's own console counts too, and so does a key in a terminal that no SSH connection explains, for example of a VNC desktop: the site then says **At its console** |
+| **Running a job** | Nobody is active, but a program that somebody started still runs: in `tmux` or `screen`, after `nohup`, from `at` or `systemd-run`, as a virtual machine, or in a container that needs at least half a processor core. Or the processor has been busy for the last five minutes |
+| **Idle session** | Somebody is connected, but nothing runs and no key was pressed for an hour. A tunnel, an open file window (WinSCP) and the way to another server (`ssh -J`) are idle sessions as well while nothing goes through them |
+| **Free** | Nobody is connected and nothing was left running |
+| **Not known** | The server could not be read, and the site says why. It is never shown as free |
+
+**Who it is.** People sign in with the same account, so the address a connection comes from tells them apart: the person's VM.
+The site shows the name that was given to the address, else its DNS name without the domain, else the address. A terminal of this
+site shows the person who is signed in to the site, and so does what they left running in it. **Where people connect from** lists every address that was seen, with the
+servers it is connected to now or when it was seen last. An Operator presses **Add a name** there; the person who opened a
+terminal of this site from the same address is offered first, then the engineers of the lab.
+
+**A tool is not a person.** A dashboard that connects to many servers would make all of them "in use". An Admin takes away its
+tick **Counts as use**: its connections then count for nothing. A program that it has kept running for more than two minutes is
+still a job.
+
+**What is read.** The VM signs in to every server that SSH is allowed for, six at a time, exactly as the terminal does: the
+same approvals, networks, keys and host keys (sections 3 to 6), but without a terminal. It runs one fixed command (`SCRIPT` in
+`backend/app/server_use.py`, given to `/bin/sh -s` over standard input) that only reads: the open SSH connections and their
+addresses (`ss` or `netstat`), when a key was last pressed in each terminal, the running programs (`ps`), the login sessions
+(`loginctl`), the load and the number of processor cores. Where the SSH user is not `root`, the check sees from which addresses
+people are connected, but not since when nor what each of them does, so every connection counts as **In use**.
+
+**What is not counted:**
+
+- the check itself: its connection, its programs and its login session;
+- a connection that nobody has signed in to yet;
+- a shell, an editor, a viewer such as `less`, `tail` or `top`, `tmux` itself, a browser and the programs of a desktop, and the
+  bar with which MobaXterm watches a server: they are no work of their own, so a session with nothing else is idle after an hour
+  without a key;
+- what the system starts by itself, for example cron. It only shows in the load;
+- a program that runs in the background as a service, a container that needs less than half a processor core, and what `nohup`
+  left on a server without systemd, where nothing tells it from a service. When they keep the processor busy (a five-minute load
+  of at least one core, and at least 5 % of the cores), the server is **Running a job** and the site names the busiest programs.
+
+**What a server notices.** Every check is one more sign-in from the VM in the server's own log, as the SSH user of the settings
+and as often as the check runs. To see fewer of them, choose a longer interval. The start files of the account (`.bashrc` and the
+like) run as at every sign-in; what they print is not read, but what they leave running counts as a job. Choose `root`, or an
+account nobody works with: where systemd has `RemoveIPC=yes`, the shared memory of any other account goes away when its last
+session ends, and that may be the one of the check.
+
+**A server that refuses or does not get well.** After a refused sign-in or a changed host key the next try is an hour later, so
+that nothing locks the VM out. The same goes for a server on which one of the commands hangs, and for one whose SSH connection
+has been failing for ten minutes. **Check all now** and the check of that one server try earlier, but not within two and a half
+minutes of the last try. One user starts at most 20 checks of single servers in a minute, and the VM never signs in to more than
+ten servers at the same moment.
+
+| Reason | The site says | Where it is put right |
+|---|---|---|
+| `auth_failed` | It did not accept Lab Manager's sign-in | **Sign-in keys** (sections 3a and 4) |
+| `no_key` | Lab Manager has no SSH key to sign in with | **Sign-in keys** (section 3) |
+| `host_key_changed` | Its host key changed | **Host keys** (section 6; with this VM's ssh command section 3b) |
+| `outside`, `unresolved` | It is outside the lab networks, or its address could not be found | **Allowed networks** (section 3b) |
+| `not_allowed` | SSH is not allowed for it | **Servers** (section 4) |
+| `unreachable`, `refused`, `connect_timeout`, `connection_failed` | It did not answer, its SSH port is closed, or the connection failed | At the server: is it on, has it a network, does `sshd` run? |
+| `no_answer` | It signed in, but its answer could not be read | At the server: the command needs Linux with `/bin/sh`, `ps` and `ss` or `netstat`, and none of them may hang (a network drive that is gone does that) |
+| `waiting` | It was not checked yet | Nothing to do: the round that runs now reads it |
+| `late` | It was not read lately: the last reading is older than 15 minutes, or than two and a half rounds when that is longer | The page says when the VM cannot check |
+
+**Who sees what.** Everybody who is signed in sees the state of a server, since when, how many programs were left running, and
+the names that were given to addresses or belong to a terminal of this site. Only Operators and Admins see addresses, DNS names,
+remote users, program names and the load. Operators check now and name addresses. Only an Admin turns the check on or off, says
+how often it runs and what counts as use.
+
+**What leaves a server and what is kept.** Of a program only its name leaves the server, and for a script the name of its file
+(`bringup.py`): never an argument, a command that was given as text, a path or a value. Lab Manager keeps the last reading of
+each server and who used it last, no history. An address that has no name and counts as use is forgotten when it was not seen
+for 90 days, and no more than 3,000 are kept.
+
+**For the next developer:**
+
+- `backend/app/server_use.py` has the command, how its answer is read (`parse`), the states (`state_of`) and the rounds;
+  `backend/app/routers/server_use.py` has the requests (section 10). The tables are `server_use` (one row per server),
+  `server_use_addresses` and `server_use_state` (the option, and which process runs the round, so that two never do).
+- A finished round, a check of one server and every change move the domain `use` of the change feed (`/api/changes`), so open
+  pages follow without a reload.
+- The words of the states and reasons are in `frontend/src/api/serverUse.js`. The part of the settings is
+  `frontend/src/ssh/UsePart.jsx`, its rules `serverUseModel.js` and its data `useServerUse.js`.
+- When the command changes, it must still only read, and send no argument of a program: `backend/tests/test_server_use.py`
+  checks both. A server's answer is anybody's text: reading it may never take longer than its length explains, because the whole
+  site waits for it (`test_no_answer_keeps_the_site_waiting`). `DCIM_TEST_SERVER_USE=1` gives the local fixture made-up servers
+  (`tests/browser/server_use_fixture.py`) for `tests/browser/server-use-settings.cjs` and `server-use.cjs`.
 
 ## 9. How the SSH package gets onto the VM
 
@@ -430,5 +536,16 @@ If pip refuses because a pinned package would have to change, stop there: that c
   SSH may reach and is Admin-only. An Operator must name the server (`?server=<key>`, as the terminal page does). The VM's
   source address per host is looked up in parallel with a 15-second total limit and remembered for 2 minutes. A row that
   could not be looked up shows `<VM IP>` with a reason.
-- `GET /api/ssh/sessions` (Admin): the newest 200 log rows, including `key_source`, `key_type` and `key_name`. Denied
-  attempts are left out; `?denials=true` gives only those.
+- `GET /api/ssh/use` (Viewer): `enabled`, `interval_minutes`, `intervals`, `can_check` with `why_not`, `checking`, `checked_at`,
+  `next_at`, and `servers`: per server key `name`, `state`, `reason`, `checked_at`, `since`, `people`, `jobs_total`, `last_used`.
+  Operators also get `jobs`, `load`, `cores`, `busy`, `busiest` and everything about the people. `servers` is empty while the
+  option is off.
+- `PUT /api/ssh/use` (Admin): `enabled` and `interval_minutes`, either one; the answer is that of the `GET`. `409` when the VM
+  cannot check. `POST /api/ssh/use/check` (Operator) starts a round now, `POST /api/ssh/use/<server>/check` (Operator) reads one
+  server and answers with it (with its last reading when that is less than 15 seconds old, 150 for one that refused); `409`
+  while the option is off, `429` after 20 single checks of one user in a minute.
+- `GET /api/ssh/use/addresses` (Operator): `address`, `host`, `name`, `suggested`, `counts`, `first_seen`, `last_seen` and
+  `servers` (where it is connected now). `PUT /api/ssh/use/addresses` takes `address` with `name` (Operator, at most 60
+  characters, empty takes it away) or `counts` (Admin).
+- `GET /api/ssh/sessions` (Admin): the newest 200 log rows, including `key_source`, `key_type` and `key_name`, and the newest 50
+  about names of addresses (`use_address_*`). Denied attempts are left out; `?denials=true` gives only those.

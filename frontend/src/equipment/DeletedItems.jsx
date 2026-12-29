@@ -11,7 +11,7 @@ import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { windowHref } from "../window/windowUrl.js";
 import { Btn, MenuBtn } from "../ui/kit.jsx";
 import { many } from "../map/mapModel.js";
-import { entryNote, entryTarget, filterDeleted, filterLegacy, keptUntil, nameOf, portsText, purgeQuestion, restoredResult, timeText, typeWord } from "./pastModel.js";
+import { entryNote, entryTarget, filterDeleted, filterLegacy, keptUntil, nameOf, purgeQuestion, removedNote, restoredResult, timeText, typeWord } from "./pastModel.js";
 
 const LIVE = ["devices", "power", "layout", "inventory", "owners", "removed", "monitoring", "twin"];
 const ADMIN = "Only an Admin can restore servers, PDUs, KVMs, racks and cooling units";
@@ -114,7 +114,7 @@ export default function DeletedItems({ lab, q, lines, onCount }) {
       {result(batch.id)}
     </li>;
   };
-  const oldNote = s => [s.active === false ? "Shown again: its name is on a new port" : "", portsText(s.ports) && `Its name is still on ${portsText(s.ports)}`, s.reason].filter(Boolean).join(". ");
+  const oldNote = s => removedNote(s, data.devices);
   const oldRestore = s => <Btn size={size} disabled={!!busy || !can.admin} title={can.admin ? undefined : "Needs the Admin role"} aria-label={`Restore ${s.name}`} onClick={() => restoreLegacy(s)}>{busy === `legacy:${s.key}` ? "Restoring" : "Restore"}</Btn>;
 
   return <section className="eq-gone" data-view="deleted" aria-label="Deleted items">

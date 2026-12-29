@@ -24,7 +24,7 @@ export const onPage = value => text(value).replace(/\bin the SSH settings\b/g, "
 
 // ── the parts of the page and their addresses (?tab=admin&section=ssh[&show=][&focus=<server>]) ──
 export const PARTS = [
-  { id: "", label: "Servers" }, { id: "keys", label: "Sign-in keys" }, { id: "networks", label: "Allowed networks" },
+  { id: "", label: "Servers" }, { id: "use", label: "SSH use" }, { id: "keys", label: "Sign-in keys" }, { id: "networks", label: "Allowed networks" },
   { id: "host-keys", label: "Host keys" }, { id: "log", label: "Audit log", admin: true },
 ];
 export function partOf(search) {
@@ -189,7 +189,8 @@ export function serverRows({ servers, saved, view, results = new Map(), errors =
     };
   }).sort((a, b) => byName(a.name, b.name));
 }
-const has = (q, ...fields) => { const all = fields.map(text).join(" ").toLowerCase(); return text(q).toLowerCase().split(/\s+/).every(word => all.includes(word)); };
+// Every word of the filter text is somewhere in these fields.
+export const has = (q, ...fields) => { const all = fields.map(text).join(" ").toLowerCase(); return text(q).toLowerCase().split(/\s+/).every(word => all.includes(word)); };
 export const filterRows = (rows, q) => (text(q) ? rows.filter(r => has(q, r.name, r.address, r.host, r.user, r.access.word, r.last?.word, r.last?.by)) : rows);
 
 // ── does SSH work, and what is missing ──

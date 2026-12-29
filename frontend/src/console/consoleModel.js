@@ -13,7 +13,7 @@ const listed = names => (names.length > 1 ? `${names.slice(0, -1).join(", ")} an
 
 export const placeOf = server => (!server.rack ? "Not on a rack" : server.floor ? floorName(server.rack, server.floor) : `${rackLabel(server.rack)}, no ${placeWord(server.rack)}`);
 export const portText = port => `${port.kvmName} port ${port.n}`;
-export const feedText = feed => `${feed.pduName} outlet ${feed.n}, ${feed.state === "on" ? `on${feed.watts != null ? `, ${Math.round(feed.watts)} W` : ""}` : feed.state === "off" ? "off" : "no reading"}`;
+export const feedText = feed => `${feed.pduName} outlet ${feed.n}, ${feed.state === "on" ? `on${feed.watts != null ? `, ${Math.round(feed.watts)} W` : ""}` : ["off", "cycling"].includes(feed.state) ? feed.state : "no reading"}`;
 
 // ── the console that is open ──
 // open: App's { deviceId, port, name }. A port without a known server is a console like any other: it has the name on the
@@ -109,7 +109,8 @@ export function clearText(kvm) {
   return `Clears the In use mark of ${marked.length === 1 ? "port" : "ports"} ${listed(marked.map(String))}`;
 }
 
-const rowText = row => [row.kvm.name, row.kvm.ip, row.kvm.rack, rackLabel(row.kvm.rack), `port ${row.n}`, row.port.label, row.server && serverText(row.server), row.free && "free"]
+// Without who uses the server over SSH: this page does not show it, and "free" is a free port here.
+const rowText = row => [row.kvm.name, row.kvm.ip, row.kvm.rack, rackLabel(row.kvm.rack), `port ${row.n}`, row.port.label, row.server && serverText({ ...row.server, use: null }), row.free && "free"]
   .filter(Boolean).join(" ").toLowerCase();
 
 // Every KVM with its ports, or what the search leaves of them: a server's own words, its KVM, "port 5", "free", "in use".

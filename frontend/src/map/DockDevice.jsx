@@ -5,6 +5,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api/client.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { outletQuestion } from "../outletConfirm.js";
+import { sshNote } from "../server/SshNotice.jsx";
 import { maintenanceWhy, outletWhy } from "../outletRules.js";
 import { climate, focusSearch, loadTone, outletId } from "../pages/powerModel.js";
 import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
@@ -39,10 +40,10 @@ export function DockPdu({ device: pdu, n, map, lab, phone, onSelect }) {
   const loads = pdu.outlets.filter(x => x.kind === "anon").length, named = new Set(pdu.outlets.map(x => x.serverKey).filter(Boolean)).size;
   const open = () => lab.open({ kind: "dev", id: pdu.id, sec: "full" }), at = o ? outletId(pdu.id, n) : pdu.id;
   const maintenance = mode => act.app.openMaintenance(mode, pdu.id);
-  const noMaintenance = maintenanceWhy(data.maintenance, { operate: can.operate });
+  const noMaintenance = maintenanceWhy(data.maintenance, { operate: can.operate, pdu });
   const why = action => outletWhy(action, { pdu, outlet: o, operate: can.operate, busy: !!busy, protection: data.maintenance?.protection });
   async function power(action) {
-    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: n, action, reread: () => api.getPduStatus(pdu.id) }));
+    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: n, action, ssh: sshNote(data.use), reread: () => api.getPduStatus(pdu.id) }));
     if (!accepted) return;
     setBusy(action);
     try {
@@ -60,7 +61,7 @@ export function DockPdu({ device: pdu, n, map, lab, phone, onSelect }) {
   ];
   const watts = pdu.watts == null ? "" : `${kw(pdu.watts)}${pdu.partial ? " at least" : ""}`, air = climate(pdu), full = !!pduAlarm({ load: pdu.load });
   const amps = pdu.amps == null ? "" : `${pdu.ampsEstimated ? "about " : ""}${pdu.amps.toFixed(1)} of ${pdu.ratedAmps} A${pdu.volts ? ` at ${Math.round(pdu.volts)} V` : ""}${full ? `, ${Math.round(pdu.load * 100)} % load` : ""}`;
-  const say = o && capital([o.state === "unknown" ? "no reading" : o.state, o.state !== "off" && o.watts != null && `${o.watts} W`, o.protected && "protected"].filter(Boolean).join(", "));
+  const say = o && capital([o.state === "unknown" ? "no reading" : o.state, !["off", "cycling"].includes(o.state) && o.watts != null && `${o.watts} W`, o.protected && "protected"].filter(Boolean).join(", "));
   const called = o && (server?.name || o.label || { anon: "no name", dark: "no name", free: "free" }[o.kind]);
   return <>
     <Who name={pdu.name} rail={<>
@@ -77,7 +78,7 @@ export function DockPdu({ device: pdu, n, map, lab, phone, onSelect }) {
       <div className="d-cells">{pdu.outlets.map(x => {
         const s = map.byKey.get(x.serverKey), text = s?.name || x.label || { anon: "No name", dark: "No name", unknown: "No reading" }[x.kind] || "Free";
         return <button key={x.n} type="button" className="d-cell" data-n={x.n} data-kind={x.kind} data-off={x.state === "off" && x.kind !== "free" ? "" : undefined} aria-pressed={x.n === n} title={text}
-          onClick={() => onSelect({ kind: "dev", id: pdu.id, port: x.n })}><i>{x.n}</i><em>{x.state === "off" ? "Off" : x.watts != null && x.kind !== "free" ? `${x.watts} W` : ""}</em><strong dir="auto">{text}</strong></button>;
+          onClick={() => onSelect({ kind: "dev", id: pdu.id, port: x.n })}><i>{x.n}</i><em>{x.state === "off" ? "Off" : x.state === "cycling" ? "Cycling" : x.watts != null && x.kind !== "free" ? `${x.watts} W` : ""}</em><strong dir="auto">{text}</strong></button>;
       })}</div>
       <PortRail key={`${pdu.id}:${n}`} what="outlet" device={pdu} n={o ? n : 0} label={o?.label || ""} map={map} lab={lab}
         idle={`${many(named, "server")}${loads ? `, ${many(loads, "outlet")} with power but no name` : ""}. Choose an outlet to ${can.operate ? "name it or switch it" : "see it"}.`}

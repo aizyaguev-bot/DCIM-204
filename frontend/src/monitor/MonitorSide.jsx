@@ -1,6 +1,6 @@
 // The panel at the right of the Ping monitor's list: the open server (its actions, then what the page puts in it), the
 // form for a new monitor, or, when nothing is open, the latest failures of all servers.
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { monitorRequest } from "../components/monitoring/MonitorDetails.jsx";
 import { saveMonitorAddress } from "../server/monitorAddress.js";
 import { defaultMonitorHost } from "../server/serverHistory.js";
@@ -33,13 +33,14 @@ export function ServerPanel({ row, can, act, headRef, onClose, phone, children }
 // A server without a monitor: one address starts it.
 export function StartMonitoring({ row, can, act, onSaved }) {
   const [host, setHost] = useState(() => defaultMonitorHost(row)), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const from = useRef(null);                        // it had none when the form opened: an address that somebody saves meanwhile is told, not replaced
   async function save(event) {
     event.preventDefault();
     setBusy(true); setError("");
     try {
-      await act.during(async () => { await saveMonitorAddress({ key: row.key, name: row.name, rack: row.rack, host }); await onSaved(); });
+      await act.during(async () => { await saveMonitorAddress({ key: row.key, name: row.name, rack: row.rack, host, from: from.current }); await onSaved(); });
       act.toast(`${row.name} is monitored now, at ${host.trim()}.`);
-    } catch (e) { setError(e.message); setBusy(false); }
+    } catch (e) { if (e.now) from.current = e.now; setError(e.message); setBusy(false); }
   }
   if (!can.operate) return <p>No ping monitor checks this server. An Operator can start one.</p>;
   return <form className="pm-form" onSubmit={save}>

@@ -8,7 +8,7 @@
 // person, never by a guess: it is the one Power switches later. A place, an outlet or a port that somebody else takes
 // while the dialog is open is said, never replaced by the next one.
 // Props: { rack?: string, u?: number, name?: string, onClose(), onAdded?({ key, name, rack, u }) }
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isStorageRack, rackLabel } from "../components/racks/floors.js";
 import { floorOutlet, rackPdus } from "../components/racks/serverMove.js";
@@ -20,12 +20,10 @@ import DialogFrame from "./DialogFrame.jsx";
 import { devicesUnread, moveServers } from "./moveModel.js";
 import { consoleChoices, firstPlace, freePlaces, lostWords, outletHint, outletLoad } from "./moveText.js";
 import { PlaceChoice, PortChips } from "./placeParts.jsx";
-import { plain } from "./serverText.js";
 
 export default function AddServerDialog({ rack: askedRack = null, u: askedU = null, name: askedName = "", onClose, onAdded = null }) {
-  const { data, errors, act, can, reload } = useLabData("servers");
-  const devices = data.devices || [], statuses = data.pduStatuses;
-  const nameRef = useRef(null), partsRef = useRef(null), busyRef = useRef(false);
+  const { data: now, errors, act, can, reload } = useLabData("servers");
+  const nameRef = useRef(null), partsRef = useRef(null), busyRef = useRef(false), nameId = useId();
   const [form, setForm] = useState({ name: askedName || "", owner: "", address: "" });
   const [place, setPlace] = useState("");             // "": the one asked for, or the only one
   const [outletChoice, setOutlet] = useState(null);   // null: what the PDU itself names for this floor, or none
@@ -33,6 +31,10 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // While it is saved the dialog keeps the lab as it was: the lists that are read again have the new server already, and
+  // it would be told that its name exists and its place is taken.
+  const kept = useRef(now); if (!busy) kept.current = now;
+  const data = kept.current, devices = data.devices || [], statuses = data.pduStatuses;
 
   // ── the free places, with the lab as it is now ──
   const empty = data.locations?.empty_ports, loading = data.locations == null || devicesUnread(devices, data.locations);
@@ -46,9 +48,7 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
   const read = !loading && devices.every(d => d.kind !== "pdu" || statuses?.[d.id] != null);
   const start = useRef(null);                         // the place it opened on (null until that is decided)
   if (start.current == null && !loading && devices.length) start.current = firstPlace(places, { rack: askedRack, u: askedU, read });
-  const placeId = place || start.current || "", found = places.find(p => p.id === placeId) || null, kept = useRef(null);
-  if (found || !busy) kept.current = found;           // while it is saved, the new server itself takes the place
-  const at = kept.current, gone = !!placeId && !at;
+  const placeId = place || start.current || "", at = places.find(p => p.id === placeId) || null, gone = !!placeId && !at;
 
   // ── the ports of that place ──
   const outlets = useMemo(() => (at ? outletsOf(at.rack).sort((a, b) => a.pduName.localeCompare(b.pduName, undefined, { numeric: true }) || a.outlet - b.outlet) : []), [at?.rack, devices, statuses, empty]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -56,8 +56,8 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
   const ports = consoles.all, load = o => outletLoad(o.pduId, o.outlet, statuses);
   const outletId = outletChoice ?? (at && floorOutlet(outlets, at.u)?.value) ?? "", kvmId = kvmChoice ?? (at ? defaultKvm(consoles.own, at.u) : "");
   const outlet = outlets.find(o => o.value === outletId) || null, port = ports.find(p => p.value === kvmId) || null;
-  const lostOutlet = !busy && at && outletId && !outlet ? lostWords("Outlet", outletId, { locations: data.locations }) : "";
-  const lostPort = !busy && at && kvmId && !port ? lostWords("Port", kvmId, { locations: data.locations, kind: "kvm", others: ports.length > 0 }) : "";
+  const lostOutlet = at && outletId && !outlet ? lostWords("Outlet", outletId, { locations: data.locations }) : "";
+  const lostPort = at && kvmId && !port ? lostWords("Port", kvmId, { locations: data.locations, kind: "kvm", others: ports.length > 0 }) : "";
   const problem = loading ? null : nameProblem(form.name, data.locations, data.removed), showProblem = problem && (touched || form.name.trim());
 
   const set = (field, value) => { setForm(f => ({ ...f, [field]: value })); setError(""); };
@@ -94,11 +94,11 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
     error={error || null} actions={<><Btn disabled={busy} onClick={onClose}>Cancel</Btn><Btn type="submit" kind="go" data-action="add-server-save" disabled={busy || loading}>{busy ? "Adding" : "Add server"}</Btn></>}>
     <div ref={partsRef} className="pl-grid">
       <div className="pl-col">
-        <label className="k-field"><span>Name</span>
-          <input ref={nameRef} className="k-in" value={form.name} dir="auto" autoComplete="off" spellCheck={false} maxLength={80} placeholder="For example OPT52" disabled={busy}
-            aria-invalid={showProblem ? true : undefined} onChange={e => set("name", e.target.value)}/>
-          {showProblem && <small className="k-bad" role="alert" dir="auto">{plain(problem.text)}{problem.key && <> <button type="button" className="k-lk" data-action="open-existing" onClick={() => openExisting(problem.key)}>Open {problem.name}</button></>}</small>}
-        </label>
+        <div className="k-field"><label htmlFor={nameId}>Name</label>
+          <input id={nameId} ref={nameRef} className="k-in" value={form.name} dir="auto" autoComplete="off" spellCheck={false} maxLength={80} placeholder="For example OPT52" disabled={busy}
+            aria-invalid={showProblem ? true : undefined} aria-describedby={showProblem ? `${nameId}-says` : undefined} onChange={e => set("name", e.target.value)}/>
+          {showProblem && <small id={`${nameId}-says`} className="k-bad" role="alert" dir="auto">{problem.text}{problem.key && <> <button type="button" className="k-lk" data-action="open-existing" onClick={() => openExisting(problem.key)}>Open {problem.name}</button></>}</small>}
+        </div>
         <Field label="Owner"><select className="k-in" value={form.owner} disabled={busy || !data.engineers} onChange={e => set("owner", e.target.value)}>
           <option value="">No owner</option>{(data.engineers || []).filter(p => p.active).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select></Field>

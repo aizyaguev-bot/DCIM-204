@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { floorName, rackLabel } from "../components/racks/floors.js";
 import { floorOutlet } from "../components/racks/serverMove.js";
-import { addKvmPorts, addOutlets, defaultKvm, nameProblem } from "../server/addServerModel.js";
+import { addOutlets, defaultKvm, nameProblem } from "../server/addServerModel.js";
 import { saveNewServer } from "../server/addServerSave.js";
+import { moveServers } from "../server/moveModel.js";
+import { consoleChoices } from "../server/moveText.js";
 import { useSearch } from "../shell/searchContext.js";
 import { rackRef, TWIN_ENABLED } from "../twinLinks.js";
 import { unitTypeText } from "../units/unitModel.js";
@@ -21,14 +23,17 @@ const SAYS = { anon: "draws power without a name", unknown: "no reading", named:
 // change and no reading ever moves the choice, because the outlet saved here is the one Power switches later.
 // draft (a ref): what is typed; it goes along to another free floor. onHold(key): the form holds text, so it stays when
 // somebody else puts a server on this floor meanwhile (thing.taken).
-export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, onSeat, onHold, onFill, onLabels }) {
-  const { data, act, can } = lab;
-  const rack = map.racks.find(r => r.name === floor.rack);
+export function DockFree({ floor, thing, map: mapNow, lab, focusForm, draft, onSelect, onSeat, onHold, onFill, onLabels }) {
+  const { act, can } = lab;
   const [form, setForm] = useState(() => draft.current || { name: "", address: "", owner: "" });
   const [state, setState] = useState({ busy: false, error: "", touched: false });
+  // While it is saved the band keeps the lab as it was: the lists that are read again have the new server already, and it
+  // would be told that its name exists and its outlet is taken.
+  const kept = useRef(null); if (!state.busy || !kept.current) kept.current = { data: lab.data, map: mapNow };
+  const { data, map } = kept.current, rack = map.racks.find(r => r.name === floor.rack);
   const nameRef = useRef(null), hold = useFocusHold(state.busy);
   const outlets = useMemo(() => addOutlets(data.devices, data.pduStatuses, floor.rack, data.locations?.empty_ports?.pdu), [data.devices, data.pduStatuses, data.locations, floor.rack]);
-  const ports = useMemo(() => addKvmPorts(data.devices, floor.rack, data.locations?.empty_ports?.kvm), [data.devices, data.locations, floor.rack]);
+  const { own, all: ports } = useMemo(() => consoleChoices({ devices: data.devices, servers: moveServers(data.locations, data.hidden), rack: floor.rack, empty: data.locations?.empty_ports?.kvm }), [data.devices, data.locations, data.hidden, floor.rack]);
   // undefined: not decided yet; "": none. An outlet that was chosen on the Power page is the one.
   const [outletId, setOutlet] = useState(() => (outlets.some(o => o.value === thing.outlet) ? thing.outlet : undefined)), [portId, setPort] = useState(undefined);
   // What an outlet without a server's name does now, as the map draws it: one that draws power is in use by something.
@@ -36,7 +41,7 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
   const kindOf = o => onMap(o?.value)?.kind || "free";
   const answered = (rack?.pdus || []).every(id => { const p = map.pduById.get(id); return !p?.enabled || p.reach !== "unknown"; });
   useEffect(() => { if (outletId === undefined && answered) setOutlet(floorOutlet(outlets, floor.n)?.value || ""); }, [answered]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (portId === undefined) setPort(defaultKvm(ports, floor.n)); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (portId === undefined) setPort(defaultKvm(own, floor.n)); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const outlet = outlets.find(o => o.value === outletId) || null, port = ports.find(p => p.value === portId) || null;
   const taken = state.busy ? null : thing.taken || null, next = taken && freeFloors(map, floor.rack).find(f => f.key !== floor.key);
   // A choice that is not offered any more is said, never replaced.
@@ -54,7 +59,8 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
   const problem = nameProblem(form.name, data.locations, data.removed), showProblem = problem && (state.touched || form.name.trim());
   const shared = map.pdus.find(p => p.racks.includes(floor.rack) && p.device.rack !== floor.rack);
   // Why nothing can be added here: a server is drawn on the rack of its outlet, so its PDU decides.
-  const blocked = !rack?.pdus.length ? `${floor.rack} has no PDU, so a server here has no outlet. Add a PDU to it in Equipment first.`
+  const blocked = map.known.devices === false ? "The PDUs are not read yet, so it is not known which outlets are free."
+    : !rack?.pdus.length ? `${floor.rack} has no PDU, so a server here has no outlet. Add a PDU to it in Equipment first.`
     : outlets.length || lostOutlet ? "" : shared ? `${floor.rack} has no PDU of its own (it shares ${shared.name} with ${shared.device.rack}). Add the server on ${shared.device.rack}, then move it here.`
     : `${floor.rack} has no free outlet that Lab Manager knows of.`;
   const set = (name, value) => { const now = { ...form, [name]: value }; draft.current = now; setForm(now); setState(s => ({ ...s, error: "" })); };
@@ -97,7 +103,7 @@ export function DockFree({ floor, thing, map, lab, focusForm, draft, onSelect, o
     })}</div></div>);
   };
   const pdus = new Set(outlets.map(o => o.pduId)).size, chosen = outlet && onMap(outlet.value), marked = kind => outlets.some(o => kindOf(o) === kind);
-  const about = chosen?.kind === "anon" ? `Outlet ${outlet.outlet} draws ${chosen.watts} W now: something runs on it` : chosen?.kind === "dark" ? `Outlet ${outlet.outlet} was switched off, and nobody named it`
+  const about = chosen?.kind === "anon" ? (chosen.watts == null ? `Outlet ${outlet.outlet} is on and has no name, and its power is not known` : `Outlet ${outlet.outlet} draws ${chosen.watts} W now: something runs on it`) : chosen?.kind === "dark" ? `Outlet ${outlet.outlet} was switched off, and nobody named it`
     : outlet ? "" : [marked("anon") && "a ring draws power without a name", marked("dark") && "a hatched one is off without a name"].filter(Boolean).join(", ");
   const enter = e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); save(); } };
   const off = state.busy || !!blocked;
@@ -190,7 +196,7 @@ export function DockRack({ rack, map, lab, isStorage, onSelect, onAddServer, onL
     </>}>
       {storage ? <p>{rack.used == null ? "The units are not read yet" : `${rack.used} of ${rack.floors.length} shelves used`}</p> : <>
         <p>{kw(rack.watts)}{rack.partial && rack.watts != null && " at least"}{rack.shared && ", its PDU is shared"}, {rack.free ? many(rack.free, "free floor") : "no free floor"}</p>
-        <p>{devices.length ? <Links items={devices} onPick={d => onSelect({ kind: "dev", id: d.id })}/> : "No PDU and no KVM"}</p>
+        <p>{devices.length ? <Links items={devices} onPick={d => onSelect({ kind: "dev", id: d.id })}/> : map.known.devices === false ? "Its PDUs and KVMs are not read yet" : "No PDU and no KVM"}</p>
         {rack.maintenance && <p className="k-warn">Its PDU is in maintenance</p>}
       </>}
     </Who>

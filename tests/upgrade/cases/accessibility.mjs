@@ -1,8 +1,9 @@
 // Every page for assistive technology and by keyboard alone. The isolated preview only: no live accounts, no lab writes.
 //   Pages     axe finds nothing serious or critical on any page, band or window, on a phone and on a wide screen: signed
-//             out, with the lab's data, with an empty lab and with 100 monitors. What axe leaves open is measured here:
-//             the contrast of every text (also one character, also on stripes), the words on a button against its name,
-//             buttons of different lines that are called the same, and what does not fit the width of the screen.
+//             out, with the lab's data and the SSH use turned on, with an empty lab and with 100 monitors. What axe leaves
+//             open is measured here: the contrast of every text (also one character, also on stripes), the words on a
+//             button against its name, buttons of different lines that are called the same, and what does not fit the
+//             width of the screen.
 //   Keyboard  what is done every day works with Tab, the arrows, Enter, Space and Escape: the map and its details, the
 //             windows and their dialogs, the menus, Equipment, Power, the Ping monitor. The focus is always to be seen,
 //             stays inside a dialog and comes back to the button that opened it.
@@ -11,7 +12,7 @@ import { writeFileSync } from 'node:fs';
 import { launchIsolated, pinned } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { PREVIEW_PASSWORD, portFree, startPreview } from '../lib/preview.mjs';
-import { account, bar, PAGES, shown, VIEWS } from '../lib/site.mjs';
+import { account, bar, PAGES, shown, turnOnSshUse, VIEWS } from '../lib/site.mjs';
 
 const { default: AxeBuilder } = pinned('@axe-core/playwright');
 const PORT = 47816;
@@ -23,10 +24,6 @@ const EMPTY = {
   lab: 'The lab is empty', inventory: 'No equipment yet.', power: 'There is no PDU in Lab Manager yet.', consoles: 'No KVM yet.',
   scan: 'No equipment yet. Scan a barcode to register the first unit.', monitoring: 'No server is monitored yet.',
 };
-
-// FINDING: this link stands in many lines of the SSH settings and does not say whose address was not found
-// (ssh/ServersPart.jsx, AllowedWord); the other controls of the same lines do ("Allow SSH to OPT11").
-const TWICE = ['Address not found'];
 
 async function get(context, origin, endpoint) {
   const response = await context.request.get(`${origin}/api/${endpoint}`);
@@ -40,6 +37,7 @@ async function signIn(context, origin) {
     data: { username: 'admin', password: PREVIEW_PASSWORD, remember: false },
   });
   assert.equal(login.status(), 200);
+  await turnOnSshUse(context.request, origin, login);      // so the pages say who uses a server
   const overview = await get(context, origin, 'monitoring');
   const [incident] = await get(context, origin, 'monitoring/incidents');
   const sample = overview.targets.find(target => target.id === incident.target_id);
@@ -170,7 +168,7 @@ async function scan(t, page, key) {
   assert.ok(own.counted > 2, 'texts on the screen');
   assert.deepEqual(own.faint, [], 'texts with too little contrast');
   assert.deepEqual(own.unsaid, [], 'words that are not in the name of their button');
-  assert.deepEqual(own.twice.filter(({ name }) => !TWICE.includes(name)), [], 'one name for the buttons of different lines');
+  assert.deepEqual(own.twice, [], 'one name for the buttons of different lines');
   assert.deepEqual(own.sideways, [], 'wider than the screen');
   assert.equal(own.unnamedImages, 0, 'images without a text');
   assert.equal(own.headings, 1, 'one heading of the page');
@@ -515,7 +513,7 @@ async function dialogs(t, page, origin, width) {
 
 export default async function accessibility(t) {
   const { origin, stop } = await startPreview(t, { port: PORT, dist: buildFrontend(t).dir,
-    env: { DCIM_FIXTURE_ONE_PLACE: '1', ACCOUNTS_REGISTRATION_ENABLED: 'true', TEMP: t.tmp, TMP: t.tmp } });
+    env: { DCIM_FIXTURE_ONE_PLACE: '1', DCIM_TEST_SERVER_USE: '1', ACCOUNTS_REGISTRATION_ENABLED: 'true', TEMP: t.tmp, TMP: t.tmp } });
   // The move dialog asks for a preview of the move; labMap checks that every such request is a dry run.
   const lab = await launchIsolated(t, { origin, allowWrites: [/^POST \/api\/devices\/move-server$/] });
   t.measure('Edge', lab.browser.version());

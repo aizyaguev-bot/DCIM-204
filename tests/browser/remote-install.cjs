@@ -175,7 +175,12 @@ const NOT_SENT = 'No install command was sent, but the GRUB menu may have booted
     await option.waitFor();
     assert.ok(await options.getByRole('button', { disabled: true }).count() > 0, 'entries that do not boot from the network cannot be chosen');
     await p.waitForTimeout(450);   // a press in the first moment does not count
-    await option.click();          // one press is the choice
+    const send = panel.getByRole('button', { name: /^Boot from this entry/ });
+    assert.equal(await options.locator('[aria-pressed="true"]').count(), 1, 'the recommended entry is marked at first');
+    await option.click();          // a press marks it, the button under the list sends it
+    assert.equal(await option.getAttribute('aria-pressed'), 'true');
+    assert.equal((await job(p, apiId)).state, 'waiting_for_choice', 'nothing was sent yet');
+    await send.click();
     await panel.getByRole('alert').filter({ hasText: NOT_SENT }).waitFor({ timeout: 60000 });
     await panel.getByText('kvm_disconnected', { exact: true }).waitFor();
     assert.equal(await panel.getByText('The install command may already have been sent.', { exact: false }).count(), 0);

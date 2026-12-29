@@ -1,12 +1,12 @@
-// The pure part of Add server (server/AddServerDialog.jsx): which racks can take a new server, its floor, the free PDU
-// outlets and KVM ports of the rack, the name check and the rack_slots pin that keeps the floor chosen. No React, no
-// DOM: node --test imports it.
+// The pure part of Add server (server/AddServerDialog.jsx, map/DockPlace.jsx): which racks can take a new server, its
+// floor, the free PDU outlets of the rack, the name check and the rack_slots pin that keeps the floor chosen (the console
+// ports it can have: moveText.js consoleChoices). No React, no DOM: node --test imports it.
 //
 // The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A new server is a name on an
 // outlet (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor is pinned in
 // rack_slots first, so it lands on the floor chosen and no other server's floor changes.
 import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
-import { floorKvmPort, freeKvmPorts, kvmValue, moveServers, occupants } from "./moveModel.js";
+import { floorKvmPort, kvmValue, moveServers, occupants } from "./moveModel.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
 
 const asArray = value => (Array.isArray(value) ? value : []);
@@ -17,7 +17,6 @@ const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeri
 const INFRASTRUCTURE = /^(kvm[\s_-]*power|pdu)$/i;
 // "Nothing runs here": a default name, blank, or a free placeholder. Offered first.
 const FREE_FIRST = /^((outlet|port)\s*\d+|empty|free|spare|n\/a|-+)?$/i;
-const PLACEHOLDER = /^(empty|free|spare|n\/a|-+)$/i;
 
 // The PDUs of a rack (its own; a PDU shared from another rack would draw the server on that rack).
 export const rackOwnPdus = (devices, rack) => asArray(devices).filter(d => d && d.kind === "pdu" && d.rack === rack);
@@ -57,46 +56,18 @@ export function addOutlets(devices, pduStatuses, rack, empty = null) {
   return out.sort((a, b) => a.rank - b.rank || natural(a.pduName, b.pduName) || a.outlet - b.outlet);
 }
 
-// "PDU 05 · outlet 2 · Spare"
-export const outletText = o => `${o.pduName} · outlet ${o.outlet}${o.label ? ` · ${o.label}` : ""}`;
-
-// The outlet the dialog starts on for a floor: the one outlet labelled "empty" / "spare" with the floor's number (the
-// PDU says it feeds that floor), else the first free one, else "".
-export function defaultOutlet(outlets, floor) {
-  const list = asArray(outlets);
-  const numbered = list.filter(o => PLACEHOLDER.test(o.label) && o.outlet === floor);
-  if (numbered.length === 1) return numbered[0].value;
-  return list[0]?.value || "";
-}
-
-// The rack's free KVM ports ({ value, kvmId, kvmName, port, label }) and the one the dialog starts on: the port labelled
-// as a placeholder with the floor's number when there is exactly one, else none ("").
-export function addKvmPorts(devices, rack, empty = null) {
-  return freeKvmPorts(devices, rack, empty).map(p => ({ ...p, value: kvmValue(p) }));
-}
+// The console port a floor starts on, out of the free ones of the rack's own KVM: the port labelled as a placeholder with
+// the floor's number when there is exactly one, else none ("").
 export function defaultKvm(ports, floor) {
   const known = floorKvmPort(ports, floor);
   return known ? kvmValue(known) : "";
 }
 
-// Every floor (storage: shelf) of the rack: [{ u, label, taken: [names] }], "Floor 2 · free" or "Floor 1 · OPT51".
+// Every floor (storage: shelf) of the rack with the servers on it: [{ u, taken: [names] }].
 export function addFloors(locations, hidden, rack) {
   if (!rack) return [];
   const servers = moveServers(locations, hidden);
-  const word = placeWord(rack);
-  const Word = word[0].toUpperCase() + word.slice(1);
-  return Array.from({ length: floorsFor(rack) }, (_, i) => i + 1).map(u => {
-    const taken = occupants(servers, rack, u).map(s => s.name);
-    return { u, taken, label: `${Word} ${u} · ${taken.length ? taken.join(", ") : "free"}` };
-  });
-}
-
-// The floor the dialog starts on: the one asked for when it is free, else the first free one, else null.
-export function defaultFloor(floors, asked = null) {
-  const list = asArray(floors);
-  const free = list.filter(f => !f.taken.length);
-  if (Number.isInteger(asked) && free.some(f => f.u === asked)) return asked;
-  return free[0]?.u ?? null;
+  return Array.from({ length: floorsFor(rack) }, (_, i) => i + 1).map(u => ({ u, taken: occupants(servers, rack, u).map(s => s.name) }));
 }
 
 // Why the typed name cannot be added, or null: { text, key } (key: the existing server to open). A name must be a
@@ -114,7 +85,7 @@ export function nameProblem(name, locations, removed = null) {
     return { key, removed: true, name: shown, text: `${shown} was removed from the lab. Restore it, or choose another name.` };
   }
   if (row) {
-    const where = row.drawn?.rack ? `${rackLabel(row.drawn.rack)}${validFloor(row.drawn.u, row.drawn.rack) ? ` · ${placeWord(row.drawn.rack)} ${row.drawn.u}` : ""}`
+    const where = row.drawn?.rack ? `${rackLabel(row.drawn.rack)}${validFloor(row.drawn.u, row.drawn.rack) ? `, ${placeWord(row.drawn.rack)} ${row.drawn.u}` : ""}`
       : rackLabel(row.rack) || "not on a rack";
     return { key, name: row.name, text: `${row.name} already exists (${where}). Open it to change its place or ports.` };
   }

@@ -1,0 +1,15 @@
+/* Who uses a server over SSH: its word on the map and in the table, and its facts in the band and in the server's window
+   (server/sections/UseBlock.jsx). Prefix use-. Blue: somebody or something has the server, which is no fault (red, amber)
+   and no selection (green). */
+.use-word { flex: none; font-weight: 400; color: var(--ink-3); } .use-word:is([data-use="in_use"], [data-use="running"]) { font-weight: 700; color: #8fc4ff; } .use-word[data-use="free"] { color: var(--ink); }
+.use-head { --sp: 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp); } .use-head > .use-word { flex: 0 1 auto; } .use-head > [role="status"]:empty { margin-left: calc(-1 * var(--sp)); }
+.use li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; } .use li > * { min-width: 0; overflow-wrap: anywhere; } .use-who { display: contents; } .use-who > * { min-width: 0; overflow-wrap: anywhere; } .use-who > b { font-weight: 500; color: var(--ink); } .use li > small { flex: 1 0 100%; font-size: 12px; line-height: 17px; color: var(--ink-3); }
+.use .k-lk[aria-disabled="true"] { color: var(--ink-3); text-decoration: none; cursor: default; }
+/* Links in lines close together: the room around their words goes up from the first line and down from the others, so that
+   none lies on the words of the next. The last person keeps half of it above: a full band would scroll. */
+.use.use .k-lk { padding-block: 4px; margin-block: -4px; } .use .use-head > .k-lk { padding-block: 8px 0; margin-block: -8px 0; } .use :is(.use-why, li:not(:last-child)) > .k-lk { padding-block: 0 8px; margin-block: 0 -8px; }
+.use .use-form { display: flex; flex-wrap: wrap; gap: 3px 6px; padding-block: 3px 2px; } .use .use-form > .k-in { flex: 1 1 150px; width: auto; height: 28px; font-size: 13px; } .use-form > p { flex: 1 0 100%; }
+.lab-window .use-head { min-height: 28px; } .lab-window .use-word { font-size: 14px; } .lab-window .use li { padding-block: 4px; }
+@media (max-width: 1180px) { .d-b .use { padding-top: 3px; } .d-b .use li { padding-top: 8px; } .use .use-form > .k-in { height: 44px; font-size: 16px; } .use-form > .k-btn { height: 44px; }
+  .use.use .k-lk { position: relative; z-index: 1; } .use .use-head > .k-lk { padding-block: 24px 0; margin-block: -24px 0; } .use.use :is(p:not(.use-head), li) > .k-lk { padding-block: 0 24px; margin-block: 0 -24px; }
+  .use-why { padding-top: 6px; } .use.use .use-why.use-why > .k-lk { padding-block: 6px 18px; margin-block: -6px -18px; } }

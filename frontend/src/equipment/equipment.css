@@ -17,7 +17,6 @@
 .eq > .eq-body { grid-area: 2 / 2; min-width: 0; padding-bottom: 48px; }
 /* What was just done, with its Undo (window/window.css), never lies on a button: the room under the last line is for it,
    and while a question is open it stands at the top, over the bar that waits behind the question. */
-html:has(.eq):has(.racks-dialog) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { top: 8px; bottom: auto; }
 .eq-body > .k-note { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; } .eq-body > .k-note > div { flex: 1; min-width: 0; } .eq-body > .k-note .k-btn { flex: none; margin: -3px 0; }
 .eq-none { display: grid; justify-items: start; gap: 12px; padding: 28px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); } .eq-none > div { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -151,8 +150,7 @@ html:has(.eq):has(.racks-dialog) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { 
   .eq > .k-page-head .k-page-tools { flex: 1 1 100%; flex-wrap: wrap; } .eq-find { height: 44px; background: var(--raised-2); } .eq-tail { margin-left: auto; }
   .eq-body > .k-note, .eq-none { margin-inline: 12px; }
   .eq-picked[data-bulk] { position: fixed; z-index: var(--lm-z-menu); inset: auto 0 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--pop); } .eq-picked > span { flex: 1; min-width: 0; white-space: normal; } .eq.is-picking { padding-bottom: 96px; }
-  .eq > .eq-body { padding-bottom: 68px; } html:has(.eq-picked[data-bulk]) .lab-toasts.lab-toasts { bottom: calc(72px + env(safe-area-inset-bottom)); }    /* above the bar of the chosen lines */
-  html:has(.eq):has(.racks-dialog) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { left: 12px; width: calc(100vw - 76px); transform: none; }    /* beside the × of a question that fills the screen */
+  .eq > .eq-body { padding-bottom: 68px; }
   .eq-cells { gap: 6px; } .eq-list .eq-cell { width: 44px; height: 44px; font-size: 14px; } .eq-freeat { display: grid; padding: 4px 12px 12px; } .eq-freeat .eq-name { height: 44px; font-size: 15px; } .eq-freeat > span { margin-top: -8px; color: var(--ink-3); } .eq-key { padding: 0 12px; }
   .eq-h2, .eq-log { margin-inline: 12px; }
 }

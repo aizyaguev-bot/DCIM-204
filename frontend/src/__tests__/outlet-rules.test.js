@@ -18,6 +18,11 @@ test("an outlet that answers: only what makes sense for its state", () => {
   for (const action of ["on", "off", "cycle"]) assert.equal(why(action, unread), "", "an outlet without a reading may be switched, as before: the question reads it again first");
 });
 
+test("an outlet that is being power-cycled can still be switched on or off, but not cycled a second time", () => {
+  const cycling = { n: 4, state: "cycling", protected: false };
+  assert.deepEqual(["on", "off", "cycle"].map(action => why(action, cycling)), ["", "", "It is being power-cycled now"]);
+});
+
 test("the role, a request on its way, a disabled PDU and one that was not read refuse every action", () => {
   for (const action of ["on", "off", "cycle"]) for (const outlet of [on, off]) {
     assert.equal(why(action, outlet, {}, { operate: false }), NEEDS_OPERATOR);
@@ -59,4 +64,7 @@ test("Turn on all outlets and maintenance", () => {
   assert.equal(maintenanceWhy({ password_mode: "account" }, { operate: false }), NEEDS_OPERATOR);
   assert.match(maintenanceWhy(null, { operate: true }), /not loaded yet/);
   assert.match(maintenanceWhy({ password_mode: "unavailable" }, { operate: true }), /needs a password/);
+  // A disabled PDU is not shut down; one that was disabled while it is in maintenance can be restored.
+  const of = more => maintenanceWhy({ password_mode: "account" }, { operate: true, pdu: { name: "PDU-Rack-02", enabled: true, maintenance: null, ...more } });
+  assert.deepEqual([of({}), of({ enabled: false }), of({ enabled: false, maintenance: { started_at: 1 } })], ["", "PDU-Rack-02 is disabled; an Admin can enable it in its window", ""]);
 });

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api/client.js";
 import { chooseRenames, knownIdentities, renameCandidates, serverName } from "../api/renameEverywhere.js";
 import { useRenameEverywhere } from "../components/RenameEverywhereDialog.jsx";
-import { saveNotice } from "../deviceNames.js";
+import { notSent } from "../deviceNames.js";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { nowNamed, portNameEffect, undoPortName } from "./portName.js";
 
@@ -27,7 +27,7 @@ export default function usePortName({ device, n, what, label, byKey }) {
   // Nothing typed yet: a name saved elsewhere simply appears. Typed text stays, and a line says what changed.
   const moved = open && saved !== edit.saved;
   useEffect(() => { if (open && !busy && edit.draft === edit.label && (moved || label !== edit.label)) setEdit({ draft: label, label, saved, over: false }); }, [open, moved, label]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const effect = open ? portNameEffect({ byKey, device: { id: device.id, kind: what === "outlet" ? "pdu" : "kvm" }, n, now: label, next: edit.draft, removed: data.removed?.servers }) : null;
+  const effect = open ? portNameEffect({ byKey, device: { id: device.id, kind: what === "outlet" ? "pdu" : "kvm" }, n, now: label, next: edit.draft, removed: data.removed?.servers, known: data.locations != null }) : null;
 
   const refresh = () => Promise.all([act.app.refresh(), act.reload(["devices", "layout"])]);
   async function put(name, expected) {
@@ -86,10 +86,4 @@ export default function usePortName({ device, n, what, label, byKey }) {
       onChange: e => { setError(""); setEdit(old => old && { ...old, draft: e.target.value }); }, onKeyDown: e => { if (e.key === "Enter" && effect?.sure && !e.nativeEvent.isComposing) { e.preventDefault(); button.current?.focus(); } } },
     save: { ref: button, type: "submit", disabled: busy || !!effect?.refused },
   };
-}
-
-// Only a name that did not reach the device itself is worth a word; where names are not sent at all, nothing is said.
-function notSent(answer) {
-  const sent = saveNotice(answer?.device_names, answer?.device_names_reason);
-  return sent?.tone === "warn" ? ` ${sent.text}.` : "";
 }

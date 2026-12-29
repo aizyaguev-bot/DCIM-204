@@ -1,17 +1,18 @@
 // The details band of a server (map/Dock.jsx): how it is, its owner, power, console, network, units and activity, and
 // everything an Operator does with it one click away. The actions are the server window's own (server/serverParts.jsx):
 // power always asks, a move is previewed first, and an action that is refused says why.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccounts } from "../accounts.jsx";
 import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { powerItems } from "../server/PowerAction.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
+import { UseFacts, UseOff } from "../server/sections/UseBlock.jsx";
 import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
 import { scanTarget, switchValue } from "../server/serverIdentity.js";
 import { PACKAGES, ServerDialogs, useServerAct } from "../server/serverParts.jsx";
-import { blockWords, perKeyWords } from "../server/serverText.js";
+import { blockWords, eventDetail, perKeyWords } from "../server/serverText.js";
 import { saveMonitorAddress } from "../server/monitorAddress.js";
 import { useIncidents } from "../server/useIncidents.js";
 import { useOwnerSave } from "../server/useOwnerSave.js";
@@ -69,12 +70,13 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
   const extra = server.reasons.filter(r => /^KVM port/.test(r));
   return <>
     <Who mark={<Mark kind={server.status.mark} size={18}/>} name={server.name} rail={rail}
-      flag={server.ports.some(p => p.inUse) ? <span className="d-flag" title="Its console port is in use: someone may be working on it">In use</span> : null}>
+      flag={server.ports.some(p => p.inUse) ? <span className="d-flag" title="Its console port is in use: someone may be working on it">Console in use</span> : null}>
       <Status server={server}/>
-      <p>{place}{server.auto && <span className="k-dim" title={`It is there only because that is the next free ${word}; pin it in More`}> (automatic)</span>}</p>
-      {label && <p className="k-dim">On its outlet it is <span dir="auto">{label}</span></p>}
+      <p title={server.auto ? `It is there only because that is the next free ${word}; pin it in More` : undefined}>{place}{server.auto && <span className="k-dim"> (automatic)</span>}</p>
       {extra.map(text => <p key={text} className="k-warn">{text}</p>)}
       {server.maintenance && <p className="k-warn">Its PDU is in maintenance</p>}
+      {server.use ? <UseFacts server={server} full={phone} most={phone ? undefined : 3} onMore={() => lab.open({ kind: "server", id: key, sec: "full" })}/> : <UseOff/>}
+      {label && <p className="k-dim">On its outlet it is <span dir="auto">{label}</span></p>}
       {others.length > 0 && <p>Shares the {word} with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })}/></p>}
     </Who>
     <Owner {...ctx}/>
@@ -165,7 +167,7 @@ const brief = (note, pdu) => blockWords(note, pdu).replace(`${pdu} is in mainten
 function Power({ server, act, can, data, phone, onSelect }) {
   const group = act.power.group, feeds = group?.feeds || [], pending = act.power.pending, items = powerItems(group);
   const unread = f => data.pduStatuses?.[f.pduId] == null;      // its first reading is under way: not a fault
-  const say = f => (f.state === "on" ? `on${f.watts != null ? `, ${f.watts} W` : ""}` : f.state === "off" ? "off" : unread(f) ? "reading it now" : "no reading");
+  const say = f => (f.state === "on" ? `on${f.watts != null ? `, ${f.watts} W` : ""}` : ["off", "cycling"].includes(f.state) ? f.state : unread(f) ? "reading it now" : "no reading");
   const press = (item, label) => item && <ActBtn key={item.id} data-power={item.action} why={pending ? "A power request is in progress" : item.note} aria-label={`${plain(item.label)}, ${server.name}`}
     onClick={e => act.power.request(item.action, e.currentTarget, { scope: item.scope, feedId: item.feedId })}>{label}</ActBtn>;
   const whole = action => items.find(i => i.action === action && i.scope === "server");
@@ -273,7 +275,7 @@ function Activity({ server, record, lab, can, data, settled }) {
   const entries = buildTimeline({ key: server.key, incidents: incidents.rows, removedLog: data.removed?.log, admin: can.admin, units: record.units, lastChange: last, format: shortTime }).slice(0, 3);
   return <Column title="Recent activity" className="d-hush" rail={<><Btn data-action="history" onClick={() => lab.open({ kind: "server", id: server.key, sec: "activity" })}>History</Btn>
     {last && <IconBtn icon="close" label="Dismiss the last change" onClick={() => lab.dismissLastChange(server.key)}/>}</>}>
-    {entries.map(e => <p key={e.id} title={e.detail || undefined} dir="auto">{e.at != null && <span className="k-dim">{shortTime(e.at)} </span>}<span className={e.tone === "bad" ? "k-bad" : undefined}>{e.title}</span></p>)}
+    {entries.map(e => <p key={e.id} title={eventDetail(e) || undefined} dir="auto">{e.at != null && <span className="k-dim">{shortTime(e.at)} </span>}<span className={e.tone === "bad" ? "k-bad" : undefined}>{e.title}</span></p>)}
     {!entries.length && <p className="k-dim">{settled && incidents.loaded ? incidents.error ? "The history could not load" : "Nothing recorded" : "Reading"}</p>}
   </Column>;
 }

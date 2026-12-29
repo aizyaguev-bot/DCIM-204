@@ -121,7 +121,8 @@ export function consoleCell(row, time) {
   const text = port ? consoleShort(row.server) : links.length ? `${shortKvm(links[0].device_name)} port ${links[0].port}` : "";
   return { text: text || "No port", short: port ? `Port ${port.n}` : "", tone: empty ? "warn" : text ? null : "dim", port, inUse: !!port?.inUse, empty, tip: row.target ? linkTip(links, "kvm", time) : "" };
 }
-export const placeCell = row => (row.server ? placeText(row.server) : rackLabel(row.target?.rack) || "");
+// A monitor added by hand has a server without a place: then the rack that was typed for it.
+export const placeCell = row => (row.server && placeText(row.server)) || rackLabel(row.target?.rack) || "";
 
 // ── filters ──
 // main: always shown, small: on a phone too; the others are in the More menu. attention, device and unlinked are

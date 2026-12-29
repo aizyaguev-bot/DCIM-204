@@ -20,6 +20,7 @@ export function selectedThing(map, target, held = "") {
     const pdu = map.pduById.get(target.id), kvm = map.kvmById.get(target.id);
     if (pdu) return { kind: "pdu", id: `dev:${pdu.id}`, device: pdu, n: target.port || 0 };
     if (kvm) return { kind: "kvm", id: `dev:${kvm.id}`, device: kvm, n: target.port || 0 };
+    if (map.rackIds.has(target.id)) return selectedThing(map, { kind: "rack", id: map.rackIds.get(target.id) });      // old links name a rack so
     return { kind: "missing", id: `dev:${target.id}`, what: "device", name: target.id };
   }
   if (target.kind === "rack") {

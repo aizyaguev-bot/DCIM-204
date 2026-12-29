@@ -110,9 +110,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     passed.push(`AS-1 "Add server" stands on all ${await buttons.count()} floors without a server and nowhere else; the one in the line opens Rack-05, floor 2 with the cursor in Name, with PDU 05 outlet 2 (Spare) as the only outlet, chosen, and no free console port; without a name nothing is sent`);
 
     // ── AS-2 names that cannot be used ──
-    // FINDING: map/DockPlace.jsx DockFree shows the place as "Rack-05 · floor 1"; every other text, the dialog too, says
-    // "Rack-05, floor 1" (its nameProblem text goes through plain() there). Then: /^OPT51 already exists \(Rack-05, floor 1\)\./
-    for (const [typed, says] of [['Spare', /^“Spare” is not a server name /], ['opt51', /^OPT51 already exists \(Rack-05( ·|,) floor 1\)\./], ['OPT74', /^OPT74 was removed from the lab\. Restore it, or choose another name\./]]) {
+    for (const [typed, says] of [['Spare', /^“Spare” is not a server name /], ['opt51', /^OPT51 already exists \(Rack-05, floor 1\)\./], ['OPT74', /^OPT74 was removed from the lab\. Restore it, or choose another name\./]]) {
       await name.fill(typed);
       await refusal.filter({ hasText: says }).waitFor();
       assert.equal(await name.getAttribute('aria-invalid'), 'true', typed);
@@ -146,10 +144,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await outlets.first().waitFor(); await p.waitForFunction(() => document.querySelector('.dock [data-action="create-server"]')?.disabled === false);
     const before = await device('pdu5');
     writes.length = 0;
-    // FINDING: while it is saved the band says "OPT52 already exists (Rack-05, floor 2)" and "Rack-05 has no free outlet that
-    // Lab Manager knows of." for about a second, because the lists that are read again have the new server already
-    // (map/DockPlace.jsx DockFree and server/AddServerDialog.jsx show both also while busy). Then check here that no alert
-    // and no .k-warn is in the band between the click and the message.
+    // The lists that are read again while it is saved have the new server already: the band must not say then that its name
+    // exists or that its outlet is taken.
+    await p.evaluate(() => {
+      const look = () => { for (const el of document.querySelectorAll('section.dock[data-dock="free"] :is([role=alert], .k-warn, h3)')) if (el.matches('[role=alert], .k-warn') || /No free/.test(el.innerText)) window.__said.add(el.innerText); };
+      window.__said = new Set(); new MutationObserver(look).observe(document.querySelector('section.dock').parentElement, { childList: true, subtree: true, characterData: true });
+    });
     const [sent] = await Promise.all([p.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/api/devices/pdu5/labels')), add.click()]);
     const t0 = Date.now(), shown = async locator => { await locator.waitFor({ timeout: LIVE_MS + 5000 }); return Date.now() - t0; };
     const seen = await Promise.all([shown(outlet.filter({ hasText: new RegExp(`^${NAME}$`) })), shown(viewer.page.locator(`[data-floor="Rack-05.2"][data-key="${KEY}"]`))]);
@@ -158,6 +158,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.equal(sent.headers()['if-match'], before.labels_revision, 'sent with the revision of those names');
     await p.locator('.lab-toast', { hasText: `Added ${NAME}: Rack-05, floor 2, PDU 05 outlet 2.` }).waitFor({ timeout: 30000 });
     await band.getByRole('heading', { name: NAME, exact: true }).waitFor();
+    assert.deepEqual((await p.evaluate(() => [...window.__said])).filter(x => x !== 'No free console port'), [], 'while it is saved the band says nothing about its own name and outlet');
     assert.match(await words(band), /Rack-05, floor 2 .*PDU 05 Outlet 2, on/);
     assert.deepEqual([param(p, 'srv'), await floorOf(p, 'Rack-05.2').getAttribute('data-key')], [KEY, KEY], 'selected, and drawn on its floor');
     assert.deepEqual(writes, ['PUT /api/rack-slots', 'PATCH /api/devices/pdu5/labels'], 'the floor is pinned first, then the name');
@@ -175,10 +176,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const dialog = p.locator('[data-dialog="add-server"]');
     await dialog.getByText('There is no free place for a server now.', { exact: true }).waitFor({ timeout: 30000 });
     assert.match(await words(dialog.locator('[data-add-blocked="asked"]')), /^Rack-05 has no free outlet that Lab Manager knows of\.$/);
-    // FINDING: the refusal stands inside the label of the field (server/AddServerDialog.jsx), so the field is called "Name
-    // OPT52 already exists ... Open OPT52" while it is shown. It belongs beside the label, tied by aria-describedby; then
-    // this is getByLabel('Name', { exact: true }), here and on the phone below.
-    const typed = scope => scope.getByRole('textbox', { name: /^Name/ });
+    const typed = scope => scope.getByRole('textbox', { name: 'Name', exact: true });   // the refusal beside it is no part of its name
     await typed(dialog).fill(KEY);
     assert.match(await words(dialog.getByRole('alert')), new RegExp(`^${NAME} already exists \\(Rack-05, floor 2\\)\\..* Open ${NAME}$`));
     await typed(dialog).press('Enter'); await sleep(500);
@@ -190,10 +188,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     passed.push(`AS-4 with ${NAME} on it floor 2 has no button; floor 4 says "Rack-05 has no free outlet that Lab Manager knows of." and cannot be filled in; the dialog of ?add=server&rack=Rack-05 says that no place is free and refuses "${KEY}" with "Open ${NAME}"; when the name is taken off again, the button is back on the open page`);
 
     // ── AS-5 a phone; KVM 03 serves Rack-05 too, so its free ports are offered ──
-    // FINDING: the band offers only the ports of a KVM that stands in the rack (map/DockPlace.jsx addKvmPorts), the dialog
-    // also those of a KVM that serves it (moveText.js consoleChoices). With OPT51 on KVM 03 port 4 the band of Rack-05,
-    // floor 2 says "No free console port", the dialog offers ports 2 and 3.
     await putLabels('kvm3', { ...start.kvm3, 4: 'OPT51' });
+    await p.getByRole('button', { name: 'Add server on Rack-05, floor 2', exact: true }).click();
+    const bandPorts = free.getByRole('group', { name: 'Ports of KVM 03', exact: true }).getByRole('button');
+    await bandPorts.first().waitFor({ timeout: 30000 });
+    assert.deepEqual(await bandPorts.evaluateAll(els => els.map(e => [e.innerText.trim(), e.getAttribute('aria-pressed')])), [['2', 'false'], ['3', 'false']], 'the band of the free floor offers them too, and chooses none of another rack');
     const phone = await session('operator', { width: 390, height: 844 }), m = phone.page, ask = m.locator('[data-dialog="add-server"]');
     const fits = async what => { const fit = await ask.evaluate(d => { const r = d.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, page: document.documentElement.scrollWidth, inside: d.scrollWidth - d.clientWidth }; });
       assert.ok(fit.left >= 0 && fit.right <= 390 && fit.top >= 0 && fit.bottom <= 844 && fit.page <= 390 && fit.inside <= 0, `${what}: the dialog fits 390 px (${JSON.stringify(fit)})`); };

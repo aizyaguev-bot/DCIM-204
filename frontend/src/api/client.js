@@ -36,9 +36,6 @@ export const api = {
   // if nothing changed since that preview (else 409).
   renameOpt:   (oldName, newName, { dryRun, planRevision } = {}) => req("POST", "/api/devices/rename-opt", {
     old_name: oldName, new_name: newName, ...(dryRun ? { dry_run: true } : {}), ...(planRevision ? { plan_revision: planRevision } : {}) }),
-  deleteDevice: (id)          => req("DELETE", `/api/devices/${id}`),
-  getSyncMap:   ()             => req("GET",    "/api/devices/sync-map"),
-  getConnections: ()          => req("GET",    "/api/devices/connections"),
   downloadConnectionsCsv: async () => {
     const response = await fetch(`${BASE}/api/devices/connections.csv`);
     if (!response.ok) {
@@ -66,7 +63,6 @@ export const api = {
 
   // KVM
   getKvmStatus: (id, opts)    => req("GET",    `/api/kvms/${id}/status`, null, null, opts?.signal),
-  getViewerUrl: (id, port)    => req("GET",    `/api/kvms/${id}/ports/${port}/viewer`),
   markKvmFree: (id)           => req("POST",   `/api/kvms/${id}/mark-free`),
 };
 
@@ -79,7 +75,5 @@ export function deviceState(status) {
   if (status.reachable && status.error) return "error";
   return status.reachable ? "online" : "unknown";
 }
-export const STATE_TEXT = { online: "Online", offline: "Offline", error: "Error", unavailable: "Status unavailable", unknown: "Unknown" };
-export const STATE_DOT = { online: "online", offline: "offline", error: "warning", unavailable: "unknown", unknown: "unknown" };
 
 export const errorMessage = e => e?.detail || e?.message || String(e);

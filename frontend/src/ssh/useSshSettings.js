@@ -15,8 +15,8 @@ const DOMAINS = ["other", "devices", "removed"];        // SSH itself, the names
 // Changes that are not saved yet outlive a visit to another page (to correct an address, say), for the same person only.
 let parked = { who: "", edits: NO_EDITS };
 
-// who: the signed-in person. withKey: the part that shows the Lab Manager key is open. timeZone: the lab's.
-export function useSshSettings({ admin, accountMode, who = "", withKey = false, timeZone, act }) {
+// who: the signed-in person. withKey, withLog: the part that shows the Lab Manager key, or the log, is open. timeZone: the lab's.
+export function useSshSettings({ admin, accountMode, who = "", withKey = false, withLog = false, timeZone, act }) {
   const snapshot = useSshStatus(), live = snapshot.data, revision = live?.config_revision || "";
   const { hidden } = useRemovedServers();
   const [exact, setExact] = useState({ revision: "", data: null });          // an Admin's saved settings, word for word
@@ -73,6 +73,10 @@ export function useSshSettings({ admin, accountMode, who = "", withKey = false, 
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
   const { during } = useLiveReload(DOMAINS, () => latest.current());
+  // The log also has what was changed under SSH use, which the settings themselves know nothing of.
+  const logOpen = useRef(withLog);
+  useEffect(() => { if (withLog && !logOpen.current) readLog(); logOpen.current = withLog; }, [withLog, readLog]);
+  useLiveReload(["use"], () => (logOpen.current ? readLog() : null));
   // The status was read by somebody else (a dialog after a conflict) and has a newer revision.
   useEffect(() => { if (admin && revision && exact.revision !== revision && !reading.current) readExact(revision); }, [admin, revision, exact.revision, readExact]);
   useEffect(() => {

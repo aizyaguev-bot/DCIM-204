@@ -45,8 +45,9 @@ export function egressEvents(t, label, file) {
 /**
  * Starts the isolated preview on a fixed loopback port; it is stopped (and its blocked egress reported) on cleanup.
  * root: the tree whose backend and tests/browser/preview-server.py run (this checkout, or a release from lib/release.mjs).
+ * database: the file a stopped preview left (lib/database.mjs databaseOf); this one starts on a copy of it, without test data.
  */
-export async function startPreview(t, { port, accounts = true, dist = null, env = {}, label = `preview-${port}`, root = ROOT } = {}) {
+export async function startPreview(t, { port, accounts = true, dist = null, database = null, env = {}, label = `preview-${port}`, root = ROOT } = {}) {
   if (!port) throw new Error('startPreview needs a fixed port');
   if (!(await portFree(port))) throw new Error(`fixture port ${port} is in use; the fixture origin is fixed`);
   const egressLog = path.join(t.tmp, `${label}-egress.jsonl`);
@@ -58,6 +59,7 @@ export async function startPreview(t, { port, accounts = true, dist = null, env 
       VERIFY_EGRESS_LOG: egressLog,
       ...(accounts ? { DCIM_TEST_ACCOUNTS: '1' } : {}),
       ...(dist ? { DCIM_PREVIEW_DIST: dist } : {}),
+      ...(database ? { DCIM_PREVIEW_DATABASE: database } : {}),
       ...env,
     }),
   });

@@ -5,7 +5,7 @@
 //   ?tab=inventory[&type=server,unit,...][&show=<check>][&rack=<name>][&q=<text>]
 import { ADMIN_ONLY, hasRack, OPERATOR_ONLY, PROBLEMS } from "../lab/labIndex.js";
 import { showParam, typeChoice } from "../api/serversList.js";
-import { devicesNeedLook, deviceTrouble, feedWords, FILTERS, floorKey, freeText, hasWords, kw, many, portsText, searchWords, serverText, shortKvm, wattsText } from "../map/mapModel.js";
+import { alarmText, devicesNeedLook, deviceTrouble, feedWords, FILTERS, floorKey, freeText, hasWords, kw, many, portsText, searchWords, serverText, shortKvm, wattsText } from "../map/mapModel.js";
 import { placeWord, validFloor } from "../components/racks/floors.js";
 import { floorServer, unitTypeText, unitU } from "../units/unitModel.js";
 import { placeWords } from "../units/unitText.js";
@@ -37,7 +37,7 @@ const TYPE_ORDER = Object.fromEntries(TYPES.map((t, i) => [t.type, i]));
 const typeOf = type => TYPES.find(t => t.type === type);
 const lower = label => label.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
 
-// What a list of gaps shows, in one sentence. The addresses (show=) are the ones the old Manage page had.
+// What a list of gaps shows, in one sentence. The addresses (show=) are the ones that old links have.
 export const CHECKS = [
   { show: "unreachable", label: "Needs a look", note: "What does not answer or cannot be checked" },
   { show: "maybe-gone", label: "Maybe gone", note: "No power and no reply for 7 days, or not scanned for 30 days" },
@@ -52,13 +52,14 @@ export const CHECKS = [
 export const DELETED = { show: "deleted", label: "Deleted", title: "Deleted items", note: "Kept for 90 days, then gone for good" };
 const SHOWS = [...PROBLEMS, "no-owner"];
 
-// What of the lab was read: { monitoring, owners, units, power } of the map, and the cooling units.
+// What of the lab was read: { monitoring, owners, units, power, devices } of the map, and the cooling units.
 export const knownParts = (map, data) => ({ ...map.known, cooling: data?.chillers != null });
 // A list that needs a part of the lab which was not read has no number and is never said to be empty.
-const PART = { monitoring: "the ping monitors", owners: "the owners", units: "the units", cooling: "the cooling units" };
-const LIST_NEEDS = { unreachable: ["monitoring"], "maybe-gone": ["monitoring", "units"], "not-in-lm": ["monitoring"], "no-owner": ["owners"], "no-location": ["units"], unit: ["units"], cooling: ["cooling"] };
+const PART = { devices: "the PDUs and KVMs", monitoring: "the ping monitors", owners: "the owners", units: "the units", cooling: "the cooling units" };
+const LIST_NEEDS = { unreachable: ["devices", "monitoring"], "maybe-gone": ["devices", "monitoring", "units"], "not-in-lm": ["monitoring"], "no-owner": ["owners"], "no-location": ["devices", "units"], "free-ports": ["devices"],
+  unit: ["units"], cooling: ["cooling"], pdu: ["devices"], kvm: ["devices"], rack: ["devices"], all: ["devices", "units", "cooling"] };
 const unreadPart = (key, known) => (LIST_NEEDS[key] || []).find(part => known?.[part] === false) || "";
-export const unreadIn = (view, known) => PART[[view.show, ...view.types].map(key => unreadPart(key, known)).find(Boolean)] || "";
+export const unreadIn = (view, known) => PART[(view.show || view.types.length ? [view.show, ...view.types] : ["all"]).map(key => unreadPart(key, known)).find(Boolean)] || "";
 
 // The list an address names. A Viewer has no Deleted list. rack= belongs to the add-server dialog while add=server is
 // in the address (window/windowUrl.js), so it is no filter then.
@@ -95,17 +96,18 @@ export function listTitle({ show, types }, short = false) {
   return andList(types.map((t, i) => (i ? lower(typeOf(t).label) : typeOf(t).label)));
 }
 
-// ── status of a PDU or a KVM ── The words are the Lab page's (mapModel deviceTrouble). A device that was not read is no
-// problem of the device, so it has no colour.
+// ── status of a PDU or a KVM ── The words are the Lab page's (mapModel deviceTrouble); of a PDU that answers they are what
+// it reports as wrong itself: water, heat, its load. A device that was not read is no problem of the device, so it has no
+// colour.
 export function deviceStatus(d) {
   const trouble = deviceTrouble(d);
   if (!trouble) return { key: "up", word: "Online", tone: "ok", mark: "up", detail: "It answers" };
-  const key = d.maintenance ? "maint" : !d.enabled ? "off" : d.reach === "offline" ? "down" : d.reach === "error" ? "error" : "pending";
+  const key = d.maintenance ? "maint" : !d.enabled ? "off" : { online: "alarm", offline: "down", error: "error" }[d.reach] || "pending";
   const detail = { maint: `In maintenance${d.maintenance?.reason ? `: ${d.maintenance.reason}` : ""}`, off: `${d.name} is disabled in Lab Manager`, down: d.error || "It does not answer",
-    error: d.error || "It answers with an error", pending: d.reach === "unavailable" ? "Lab Manager could not read it; the device itself may be fine" : "Not read yet" }[key];
-  return { key, word: trouble.word, tone: key === "pending" ? "idle" : trouble.tone || "idle", mark: { maint: "error", off: "off", down: "down", error: "error", pending: "none" }[key], detail };
+    error: d.error || "It answers with an error", alarm: alarmText(trouble), pending: d.reach === "unavailable" ? "Lab Manager could not read it; the device itself may be fine" : "Not read yet" }[key];
+  return { key, word: trouble.word, tone: key === "pending" ? "idle" : trouble.tone || "idle", mark: { maint: "error", off: "off", down: "down", error: "error", alarm: "error", pending: "none" }[key], detail };
 }
-const STATUS_ORDER = ["down", "error", "stale", "noaddr", "maint", "unread", "pending", "off", "paused", "unmonitored", "up"];
+const STATUS_ORDER = ["down", "alarm", "error", "stale", "noaddr", "maint", "unread", "pending", "off", "paused", "unmonitored", "up"];
 
 // ── places ── in the words of the windows. A server stands on a floor; a unit may also be the whole rack's.
 export const serverPlace = (rack, n) => (!rack ? "" : n ? `${rackLabel(rack)}, ${placeWord(rack)} ${n}` : `${rackLabel(rack)}, no ${placeWord(rack)}`);
@@ -273,8 +275,8 @@ export const byPower = (rows, power) => (power ? rows.filter(r => r.server && (p
 export function railCounts(rows, filter = {}, known = {}) {
   const shown = filterRows(rows, filter), n = (key, view) => (unreadPart(key, known) ? null : listRows(shown, view).length);
   const free = shown.reduce((sum, r) => sum + r.free, 0);
-  return { all: known.units === false || known.cooling === false ? null : shown.length, types: Object.fromEntries(TYPES.map(t => [t.type, n(t.type, { types: [t.type] })])),
-    checks: Object.fromEntries(CHECKS.map(c => [c.show, c.show !== "free-ports" ? n(c.show, { show: c.show }) : free || (shown.some(r => r.unread) ? null : 0)])) };
+  return { all: unreadPart("all", known) ? null : shown.length, types: Object.fromEntries(TYPES.map(t => [t.type, n(t.type, { types: [t.type] })])),
+    checks: Object.fromEntries(CHECKS.map(c => [c.show, c.show !== "free-ports" || unreadPart(c.show, known) ? n(c.show, { show: c.show }) : free || (shown.some(r => r.unread) ? null : 0)])) };
 }
 
 // ── columns ──
@@ -426,7 +428,7 @@ export function freeDevices(rows, map) {
       const name = map.byKey.get(p.serverKey)?.name || p.label || "";
       const free = pdu ? p.kind === "free" : !p.label;
       const why = free ? "Free" : name ? `${name}${pdu && p.state !== "unknown" ? `, ${p.state}` : ""}${pdu && p.watts != null && p.state === "on" ? `, ${p.watts} W` : ""}`
-        : pdu && p.kind === "anon" ? `Draws ${p.watts} W, but has no name` : pdu && p.kind === "dark" ? "Off, and has no name" : "No reading";
+        : pdu && p.kind === "anon" ? (p.watts == null ? "On, but its power is not known and it has no name" : `Draws ${p.watts} W, but has no name`) : pdu && p.kind === "dark" ? "Off, and has no name" : "No reading";
       return { n: p.n, free, name, why, anon: pdu && p.kind === "anon", dark: pdu && p.kind === "dark", unknown: pdu && p.kind === "unknown" };
     });
     const n = what => cells.filter(c => c[what]).length;
@@ -483,10 +485,13 @@ const BASIC = [["Name", get("name")], ["Type", r => r.typeText], ["Status", get(
 const SERVER_FILE = [["Name", get("name")], ["Status", get("status")], ["Status detail", r => r.status?.detail || ""], ["Rack", r => r.rack], ["Floor", r => r.floor || ""], ["Owner", get("owner")], ["Power (W)", get("power")],
   ["PDU", r => r.server.feeds.map(f => f.pduName).join("; ")], ["Outlet", r => r.server.feeds.map(f => f.n).join("; ")], ["PDU address", r => [...new Set(asArray(r.server.record.pdu).map(p => p.pduIp).filter(Boolean))].join("; ")],
   ["KVM", r => r.server.ports.map(p => p.kvmName).join("; ")], ["Console port", r => r.server.ports.map(p => p.n).join("; ")], ["Switch port", get("switch")], ["Address", get("address")], ["Unit", get("unit")], ["P/N", get("pn")], ["S/N", get("sn")]];
+// A total that misses a part says so in the file too, and so does the power of a PDU that stands at each rack it feeds: a
+// sum of the column would count it twice.
+const powerNotes = r => (r.watts == null ? [] : [(r.server ? r.server.power : r.device || r).partial && "Power at least: an outlet gave no reading", r.shared && "Power of a PDU that feeds another rack too"]);
 // [heading, row => text] of a list's file: the columns of its type (more than fit on the screen), its marks and its id.
 export function fileColumns(type) {
   const own = type === "server" ? SERVER_FILE : type ? OF_TYPE[type].map(key => [{ power: "Power (W)", on: "Outlets on", used: "In use now" }[key] || COLUMN[key].label, get(key)]) : BASIC;
-  return [...own, ["Marks", r => [...r.marks, feedsOff(r.server), r.server?.auto && "Automatic floor"].filter(Boolean).join("; ")], ["Id", r => r.id]];
+  return [...own, ["Marks", r => [...r.marks, feedsOff(r.server), ...powerNotes(r), r.server?.auto && "Automatic floor"].filter(Boolean).join("; ")], ["Id", r => r.id]];
 }
 // The file of the free outlets and console ports: one line per device (freeDevices).
 export const FREE_FILE = [["Name", d => d.row.name], ["Type", d => d.row.typeText], ["Rack", d => d.row.place], ["Free", d => (d.row.unread ? "No reading" : d.free)], ["Free numbers", d => d.cells.filter(c => c.free).map(c => c.n).join("; ")], ["No reading", d => d.unknown || ""], ["Id", d => d.row.id]];

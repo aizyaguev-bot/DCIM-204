@@ -13,7 +13,7 @@ This file is the contract that the wave 1 and wave 2 packages build on. It cover
 | Path | What | Built by |
 |---|---|---|
 | `window/windowUrl.js` | URL rules, twin message parser, assistant detail (pure) | WP-0 (done) |
-| `window/labWindowContext.js` | context, `useLabWindow`, `useServerWindow` (alias), `useLabData` | WP-0 (done) |
+| `window/labWindowContext.js` | context, `useLabWindow`, `useLabData` | WP-0 (done) |
 | `window/LabWindowProvider.jsx` | provider, window registry, toasts, power and delete dialogs, `WindowBackdrop` | WP-0 (done) |
 | `window/WindowShell.jsx` | the frame of every window, `WindowSection` | WP-0 (done) |
 | `window/useWindowFocus.js` | keys and focus of a window | WP-0 (done) |
@@ -70,7 +70,7 @@ The tests are:
 - `open(target)` pushes a history entry `{...history.state, labWindow: token}`. It drops `kvmConsole`, and an old `view: {kind: pdu|kvm}` becomes `dashboard`.
 - `open(target, { replace: true })` replaces the entry instead. Use it after a rename (`act.rekey`) and for "No server named X" → Open.
 - Opening another window while one is open replaces it with a push, so Back returns to the previous window.
-- `close()` calls `history.back()` when this page pushed the current entry. Otherwise it calls `replaceState` without `srv`, `open` and `sec`.
+- `close()` calls `history.back()` when the current entry is a window's own step (`labWindow` in its state, also after the page was loaded again). Otherwise it calls `replaceState` without `srv`, `open` and `sec`.
 - Back, Escape and × all close the window. Escape and × wait while the window's `busyRef.current` is set.
 - The provider re-reads the address on `popstate` and after every render, so a `pushState` from `navigate()` is seen too.
 - An unknown key shows "No server named X" with a search box. An unknown kind opens nothing.
@@ -122,8 +122,6 @@ App reaches the provider only through `apiRef.current = { open, openServer, clos
 
 ### 3.1 `useLabWindow()`
 
-`useServerWindow` is the same hook.
-
 ```js
 {
   open(target, { replace }), openServer(key, { sec, moveTo, swapWith, replace }), close(),
@@ -168,6 +166,7 @@ All reads below are Viewer reads.
 | `shelves` | `GET /api/shelves` (v3, section 11): `null` while loading, `unavailableShelves()` without the backend |
 | `removed`, `hidden` | `useRemovedServers()` data and its hidden `Set` |
 | `engineers` | `useEngineers()` list |
+| `use` | `GET /api/ssh/use`, who uses the servers over SSH, an option: `null` while loading; without accounts always `{ enabled: false, can_check: false, servers: {} }` and no request |
 | `etags` | `{ rackItems, switches, chillers, twin, removed }`: the If-Match of a later save |
 
 Stores reload on the change feed:
@@ -175,12 +174,15 @@ Stores reload on the change feed:
 | Domain | Stores reloaded |
 |---|---|
 | layout | locations, switches, shelves |
-| devices | locations, shelves |
-| removed | locations |
-| monitoring | monitoring, locations |
+| devices | locations, shelves, use |
+| removed | locations, use |
+| monitoring | monitoring, locations, use |
 | inventory | rackItems, chillers |
 | owners | owners |
 | twin | twin |
+| use | use |
+
+`use` follows the other domains only while the option is on, and is then read again every 5 minutes as well.
 
 Previous data stays on screen while a store reloads. Wrap your saves in `act.during(fn)`. Never call `pokeChanges()`: the feed pokes itself after every successful write.
 
@@ -194,7 +196,7 @@ open(target, opts), openServer(key, opts), close(),
 openDelete(targets, { options, onDone }),   // the one DeleteDialog (lab/DeleteDialog.jsx), z-[60]
 openDialog(type, props), closeDialog(),     // a window's own dialog; the window renders it (see 5.3)
 openAddServer({ rack, shelf, seat, name }, { onAdded }),   // v3: the add-server dialog (section 11.3)
-toast(text, { undo, tone: "ok" | "error", timeout }),  // provider toasts, 15 s; undo() is the Undo button
+toast(text, { undo, tone: "ok" | "info" | "error", timeout }),  // provider toasts: 7 s, 15 s with an Undo (its button), an error until it is dismissed
 showResult(key, result),                    // the "Last change" panel: result = { title, lines: [text] }
 showOnRacks(rack), goTo(tab, target), showIn3d(ref),
 during(fn), reload(domains?),
@@ -396,7 +398,6 @@ buildLabIndex(data, role /* "viewer" | "operator" | "admin" or { operate, admin 
   { rows: [{ uid, kind, type, id, name, rack, place, connection, state, owner, address, badges, problems: Set, twinIds, searchText,
              open: target, deleteTarget, deleteRole, bulkBlockedWhy }],
     counts: { total, types: { type: n }, problems: { problem: n } }, mismatch: { unlinked, total } }
-filterRows(rows, { types, problem, q, rack })   // "deleted" rows show only under problem "deleted"
 liveForTwin(data)                               // the live side of classifyTwin
 classifyTwin(twinDoc, live) -> { linked: Map<twin id, uid>, only: [{ id, type, name, reason }] }
 classifyTwinJson(twinDoc, live)                 // the same with linked as a plain object (the fixture's shape)
@@ -525,7 +526,7 @@ The spec is `C:/t/one-place-spec-v3-shelf-ports.md` (v3, a delta on v1 and v2; v
 - The apply answers `{key, name, place, ports, names}`.
 - Refusals: 422 (name), 409 with a code (`deleted` with `{key, name, deleted_at, batch}`, `exists`, `taken`, `no_ports`), 403 (an Operator with `assign` or `reuse_deleted`).
 
-**Refusal bodies.** `detail` is a string, a pydantic list, or an object `{code, text | message, …}`. The request helpers turn each into an `Error` (see 11.2).
+**Refusal bodies.** `detail` is a string, a pydantic list, or an object `{code, text | message, …}`. `shelfError` turns each into an `Error` (see 11.2).
 
 ### 11.2 `api/shelves.js` (pure helpers and request helpers; node --test imports it)
 
@@ -535,33 +536,15 @@ normalizePlace(place) -> {rack, shelf, seat, feed?, source?, places?} | null    
 portKey(port) -> "3"                                  // decimal text without a leading zero
 seatLetter(seat) -> "A" | "B" | … | "AA" | ""
 placeText(place, { seats }) -> "Rack-05 · floor 3" | "Rack-06 · floor 1 · B" | ""   // seats > 1: seat 1 reads "· A"
-shelfTag(place) -> "R05·S3" | "Storage-Main·S3" | "R06·S1·B" | ""                  // a rack without digits keeps its name
 portPlace(device, port) -> {rack, shelf, seat, feed} | null                         // device.places of GET /api/devices
-isFreePortLabel(label) -> bool                         // §6.1 free
-seatPortsText(seat) -> "PDU 05 · outlets 3 and 4 · KVM 02 · port 3" | ""            // feed order
 
 // the document
 loadShelves() -> {revision, seeded, seed_report, racks, unmapped, off_shelf, problems, etag}   // 404 / not JSON: unavailableShelves()
 unavailableShelves() -> {unavailable: true, revision: null, …, racks: [], unmapped: {pdu: [], kvm: []}, off_shelf: [], problems: [], etag: null}
 normalizeShelves(body, etag) ; shelvesAvailable(locations) -> bool (shelves_revision is present) ; hasShelfMap(shelves) -> bool
-findRack(shelves, rack) ; findSeat(shelves, { rack, shelf, seat = 1 }) -> seat | null
 serverSeat(shelves, key) -> {rack, shelf, seat, seats, status, mapped, kvm_only} | null    // the seat that shows the server
 
-// Add server and Assign (§7.1, §7.10)
-pduServes(pdu, rack) -> bool                           // its own rack or "shared:<rack>" in its notes (split on ",", trimmed, exact)
-freeShelfCandidates({devices, pduStatuses, shelves, rack, shelf}) -> {pdu:[…], kvm:[…], suggested:{pdu, kvm}}
-//   candidate = { value: "<device_id>:<port>", kind, device_id, device_name, rack, port, label, own, text: "PDU 05 · outlet 2 · Spare" }
-//   pdu: free unmapped outlets of the PDUs that serve the rack (own first, then shared); kvm: free unmapped ports of every KVM
-//   (the rack's own first). From shelves.unmapped (free only); without it (no backend), from the devices (ports with no
-//   places entry). A reachable PDU whose live name of the outlet is a server, "KVM Power" or "PDU" never offers it.
-//   suggested.pdu: the one candidate whose label is a placeholder ("Spare", "empty") and whose number is the shelf's (the
-//   old floorOutlet rule, shared PDUs included); null when none or two match. suggested.kvm: the same among the rack's own KVMs.
-addServerBody(input) -> {name, rack, shelf, seat?, owner_id?, assign?, reuse_deleted?}   // accepts candidates and "<id>:<port>"
-shelfPortChanges(changes) -> [{device_id, port, place|null}]
-
-// requests (fetch; the account transport adds the CSRF header)
-previewAddServer(body) ; addServer(body, planRevision)                       // POST /api/shelves/add-server, dry_run true / false
-previewShelfPorts(changes, revision) ; saveShelfPorts(changes, revision, planRevision)   // PUT /api/shelves/ports
+// refusals
 shelfError(status, body) -> Error { message, status, detail?, code?, info?, unavailable? }
 //   message: the server's text (detail, or detail.text / detail.message); code and info: an object detail;
 //   unavailable: a 404 "Not found" (the backend has no such route yet), message UNAVAILABLE_TEXT
@@ -597,7 +580,6 @@ withPlaceConflict(group, conflict) -> {...group, placeConflict, wholeServerBlock
 - The provider renders its default export lazily (`import.meta.glob`, so the build works without the file), with props `{ rack, shelf, seat, name, onClose, onAdded }`. It also passes `u` (= shelf) for WP-5's current dialog, which reads `{ rack, u }`.
 - `data-dialog="add-server"`, `useDialogFocus`, a portal to `document.body`.
 - On success the dialog shows the toast (§8.1), calls `onAdded(result)`, then `onClose()`, then `act.openServer(key)`. The provider's `onAdded` calls the opener's `onAdded` and reloads `devices` and `layout`.
-- WP-5S reads `data.shelves` (call `useLabData("shelves")`) and uses `previewAddServer` / `addServer`, and `freeShelfCandidates` for the Admin assign sub-form.
 
 **Power.** The provider passes `conflicts = placeConflicts(locations, shelves)` to `useServerPower` and adds `blocked` to `act.power`.
 
@@ -642,7 +624,7 @@ The twin's "Add server here" (WP-7) sends that message; App passes the target to
 
 - `blocked(name, scope = "server")` returns the reason, or `null`.
 - `groupFor(name)` returns the group with `placeConflict` and `wholeServerBlocked`, so the menus and the Racks pill can show the reason.
-- `request(name, action, opener, { scope: "server" })` opens no confirmation. It shows the reason as an error toast and answers `"blocked"` (not `false`, so callers do not add "no PDU outlet").
+- `request(name, action, opener, { scope: "server" })` opens no confirmation. It shows the reason as a toast (tone "info") and answers `"blocked"` (not `false`, so callers do not add "no PDU outlet").
 - The switch checks again on the latest map and refuses: "… — nothing was switched."
 - One outlet (`scope: "feed"`) stays switchable.
 
@@ -654,11 +636,11 @@ WP-P disables the whole-server items in `PowerAction` and `PowerBlock` with `rec
 |---|---|
 | WP-S | builds the backend shapes of 11.1 (`shelves_revision` always on `/locations`) |
 | WP-P | `record.place`, `placeConflict`, `pdu[i].place`, `act.power.blocked`; `target_place` moves |
-| WP-5S | the dialog props of 11.3, `useLabData("shelves")`, `previewAddServer`, `addServer`, `freeShelfCandidates`, `seatPortsText`, `act.openAddServer` everywhere |
-| WP-DW | `portPlace`, `placeText`, `findSeat`, `previewShelfPorts`, `saveShelfPorts`, `act.openAddServer({ rack, shelf, seat })` |
+| WP-5S | the dialog props of 11.3, `act.openAddServer` everywhere |
+| WP-DW | `portPlace`, `placeText`, `act.openAddServer({ rack, shelf, seat })` |
 | WP-M | `data.shelves` (`off_shelf`, `problems`, `seed_report`), `act.openAddServer({})` |
 | WP-7 | the twin message of 11.4 |
-| WP-4 | `shelfTag(portPlace(device, port))` |
+| WP-4 | `portPlace(device, port)` |
 | lead | `tests/browser/preview-server.py` `DCIM_FIXTURE_SHELVES=1`, after WP-S |
 
 ### 11.8 Interpretations made by the lead
@@ -666,8 +648,8 @@ WP-P disables the whole-server items in `PowerAction` and `PowerBlock` with `rec
 1. **Detecting the backend.** The provider asks `GET /api/shelves` only when `/locations` names `shelves_revision` (spec §3.3), so today's fixture and an older VM never see a 404 in the console. `loadShelves()` called directly still turns a 404 into `unavailableShelves()`.
 2. **Add server is a dialog, not a window.** It opens over the open window, and the server window opens after a successful add. `parseWindow` ignores `add=`.
 3. **Conflict power.** Only whole-server requests are refused, as the spec's "whole-server power" says; a single feed stays switchable in the server window too. The refusal is a toast, because `PowerConfirmDialog` (WP-5's file) has no room for an outside reason.
-4. **Seat letters.** `placeText` shows the letter for seat 2 and up, and for seat 1 only when it is told the shelf has more than one seat. `shelfTag` writes "R06·S1·B".
-5. **Pre-selection.** `suggested.pdu` follows the old `floorOutlet` rule over the PDUs that serve the rack, shared ones included, so two matches (one on a shared PDU) pre-select nothing. `suggested.kvm` looks at the rack's own KVMs only.
+4. **Seat letters.** `placeText` shows the letter for seat 2 and up, and for seat 1 only when it is told the shelf has more than one seat.
+5. **Pre-selection.** `floorOutlet` (`components/racks/serverMove.js`) pre-selects an outlet only when the PDUs that serve the rack, shared ones included, label exactly one as free ("Spare", "empty") with the floor's number, so two matches (one on a shared PDU) pre-select nothing.
 6. **An empty map is no map.** With WP-S installed but nothing in `shelf_ports`, `GET /api/shelves` lists every drawn server as `used, mapped: false`. Screens use `hasShelfMap` before acting on `mapped: false` (the record's `shelfSeat` is `null` then), so the fixture without `DCIM_FIXTURE_SHELVES` reads exactly as before.
 
 ## 12. One place, release R1 (INT-A)

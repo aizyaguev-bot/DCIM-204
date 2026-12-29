@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { getDeviceNames, getNameSyncStatus, pushDeviceNames } from "../api/deviceNames.js";
 import {
   applyResults, classifyPort, deviceNamesForMode, failedResultPorts, hasPending, nameSyncErrorText, nameText, normalizeCompare,
-  normalizeResults, normalizeStatus, portNoun, pushBody, resultHeadline, saveNotice, syncSummary, writablePorts, writeBlock,
+  normalizeResults, normalizeStatus, notSent, portNoun, pushBody, resultHeadline, saveNotice, syncSummary, writablePorts, writeBlock,
   MODE_TEXT, noticeDuration, NOTICE_MS, NOTICE_WARN_MS,
 } from "../deviceNames.js";
 import { neverWritten, writeLine } from "../devices/deviceModel.js";
@@ -164,9 +164,15 @@ test("not_sent shows the server's reason as a warning and is never 'Sent to devi
   assert.deepEqual(saveNotice("manual", "Too many ports changed at once; write them from the device page"),
     { text: "Not sent to device: Too many ports changed at once; write them from the device page", tone: "warn" });
   assert.deepEqual(saveNotice("manual", ""), { text: "Not sent: manual mode", tone: "muted" });
+  // No long dash of the server reaches the page.
+  assert.equal(saveNotice("not_sent", "Internal error — retry").text, "Not sent to device: Internal error: retry");
+  assert.equal(normalizeResults({ ok: false, results: [{ port: "1", status: "failed", reason: "Interrupted by a restart — retry" }] }).results[0].reason, "Interrupted by a restart: retry");
   // "queued" stays "Sent to device" even if a reason were present.
   assert.deepEqual(saveNotice("queued", "ignored"), { text: "Sent to device", tone: "ok" });
   assert.equal(noticeDuration(refused), NOTICE_WARN_MS);
+  // In a page's own message after a save only a name that did not reach the device is worth a word.
+  assert.equal(notSent({ device_names: "not_sent", device_names_reason: "bad name" }), " Not sent to device: bad name.");
+  assert.deepEqual([{ device_names: "queued" }, { device_names: "off" }, { device_names: "manual" }, {}, undefined].map(notSent), ["", "", "", "", ""]);
   assert.equal(noticeDuration(saveNotice("queued")), NOTICE_MS);
 });
 

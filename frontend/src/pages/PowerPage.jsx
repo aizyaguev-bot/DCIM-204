@@ -5,8 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { useMediaQuery } from "../components/racks/hooks.js";
+import { deviceMap } from "../devices/deviceModel.js";
 import { buildMap } from "../map/mapModel.js";
 import { outletQuestion, turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
+import { sshNote } from "../server/SshNotice.jsx";
 import { NEEDS_OPERATOR, outletsToTurnOn } from "../outletRules.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { copyText } from "../ui/copyText.js";
@@ -29,24 +31,22 @@ const focusAt = (id, still = true) => { const at = placeOf(id); (at?.querySelect
 const elsewhere = () => { const tab = window.history.state?.tab || new URLSearchParams(window.location.search).get("tab"); return !!tab && tab !== "power"; };
 
 // What is chosen, in the address (focus=). The first choice is a history step and the next ones replace it, so Back
-// closes it instead of walking through every outlet that was looked at.
+// closes it instead of walking through every outlet that was looked at. powerFocus in the entry's state: it is the choice's
+// own step, also after the page was loaded again.
 function useChoice() {
   const [focus, setFocus] = useState(() => parsePower(window.location.search).focus);
-  const own = useRef(new Set()), seq = useRef(0);
   const choose = useCallback(next => {
     const search = focusSearch(window.location.search, next), { labWindow, kvmConsole, ...state } = window.history.state || {};
     if (parsePower(window.location.search).focus) write("replaceState", window.history.state, search);
     else {
-      const token = `${next}#${++seq.current}`;
-      own.current.add(token);
       if (!state.tab) write("replaceState", { ...state, tab: "power" }, window.location.search);     // Back returns to this page
-      write("pushState", { ...state, tab: "power", powerFocus: token }, search);
+      write("pushState", { ...state, tab: "power", powerFocus: true }, search);
     }
     setFocus(next);
   }, []);
   const close = useCallback(() => {
     const { powerFocus, ...state } = window.history.state || {};
-    if (powerFocus && own.current.has(powerFocus)) { window.history.back(); return "back"; }
+    if (powerFocus) { window.history.back(); return "back"; }
     write("replaceState", state, focusSearch(window.location.search, ""));
     setFocus("");
     return "replaced";
@@ -58,7 +58,8 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
   const lab = useLabData("all");
   const { data, can, act, errors } = lab;
   const phone = useMediaQuery("(max-width: 1180px)");       // strips under each other and a sheet: phones and tablets (power.css)
-  const map = useMemo(() => buildMap(data, { operate: can.operate }), [data, can.operate]);
+  // Without the list of servers its outlets still have their names, their readings and their switches.
+  const map = useMemo(() => (errors.locations ? deviceMap(data, can) : buildMap(data, { operate: can.operate })), [data, can, !errors.locations]);
   const confirm = useConfirm();
 
   const { focus, setFocus, choose, close } = useChoice();
@@ -180,7 +181,7 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
   // ── what is done here ── An outlet is switched after a question that names it and reads it again (outletConfirm.js).
   async function power(pdu, o, action) {
     const id = outletId(pdu.id, o.n), name = outletName(o, map.byKey.get(o.serverKey));
-    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: o.n, action, reread: () => api.getPduStatus(pdu.id) }));
+    const accepted = await confirm(outletQuestion({ device: pdu.device, shown: pdu.status, before: data.pduStatuses?.[pdu.id], number: o.n, action, ssh: sshNote(data.use), reread: () => api.getPduStatus(pdu.id) }));
     if (!accepted) return;
     setRunning(r => ({ ...r, [id]: action }));
     try {
@@ -211,7 +212,7 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "" })
   // ── the page ──
   if (!map.ready || !map.pdus.length) return <Page title="Power" name="power" className="pw pw-wait">
     {!map.ready && errors.locations ? <div role="alert" className="k-note" data-tone="bad">The lab could not be read: {errors.locations} <Btn size="sm" onClick={() => lab.reload()}>Try again</Btn></div>
-      : !map.ready ? <p role="status" className="k-empty">Reading the PDUs…</p>
+      : !map.ready || map.known.devices === false ? <p role="status" className="k-empty">Reading the PDUs</p>
       : <div className="k-empty"><p>There is no PDU in Lab Manager yet.</p>{can.admin ? <Btn kind="go" icon="plus" onClick={() => act.goTo("inventory", { params: { type: "pdu" } })}>Add a PDU in Equipment</Btn> : <p>An Admin can add one in Equipment.</p>}</div>}
   </Page>;
 

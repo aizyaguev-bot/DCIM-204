@@ -766,7 +766,6 @@ export function proposalConsoles(proposal) {
 // ---------------------------------------------------------------------------------------------------------------
 export const DATA_CONFIRM_LABEL = "אשר שינוי";
 export const DATA_DRIFT_TEXT = "המיקומים השתנו מאז ההצעה";
-export const DATA_CHANGED_EVENT = "dcim-assistant-data-changed";
 export const EMPTY_LABEL = "ריק";
 export const NO_POSITION = "בלי מיקום";
 // router._admit's generic text for a refused proposal; the data headline already says it.

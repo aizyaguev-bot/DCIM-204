@@ -4,7 +4,7 @@
 import { deviceState } from "../api/client.js";
 import { isSpareLabel } from "../components/racks/serverMove.js";
 import { buildMap, kw, many } from "../map/mapModel.js";
-import { NEEDS_OPERATOR, outletsToTurnOn, outletWhy as outletRule, turnOnAllWhy as turnOnAllRule } from "../outletRules.js";
+import { maintenanceWhy as maintenanceRule, NEEDS_OPERATOR, outletsToTurnOn, outletWhy as outletRule, turnOnAllWhy as turnOnAllRule } from "../outletRules.js";
 import { ranges } from "./rackModel.js";
 
 const list = value => (Array.isArray(value) ? value : []);
@@ -14,9 +14,14 @@ const text = value => (value == null ? "" : String(value).trim());
 export { NEEDS_OPERATOR, outletsToTurnOn };
 export const NEEDS_ADMIN = "Needs the Admin role";
 
-// The lab's model for a window. A device's window also works when the list of servers could not be read: its outlets
-// then have their names and no servers.
-export const deviceMap = (data, can) => buildMap(data?.locations ? data : { ...data, locations: { servers: [], racks: [] } }, { operate: !!can?.operate });
+// The lab's model for a PDU's or KVM's window, and for Power and Consoles. They also work when the list of servers could
+// not be read: the outlets and ports then have their names, and map.known.servers is false.
+export function deviceMap(data, can) {
+  const operate = !!can?.operate;
+  if (data?.locations) return buildMap(data, { operate });
+  const map = buildMap({ ...data, locations: { servers: [], racks: [] } }, { operate });
+  return { ...map, known: { ...map.known, servers: false } };
+}
 
 // ── the state, in words ──
 // word and tone: the window's head (window/WindowShell.jsx). say: the sentence under it, only when something is wrong.
@@ -66,7 +71,7 @@ export function outletRows(pdu, map) {
     return { ...o, server: map.byKey.get(o.serverKey) || null, name: nameOf(o, read.get(o.n), pdu.device?.labels), amps: finite(amps) ? amps : null };
   });
 }
-export const OUTLET_STATE = { on: "On", off: "Off", unknown: "No reading", waiting: "–" };
+export const OUTLET_STATE = { on: "On", off: "Off", cycling: "Cycling", unknown: "No reading", waiting: "–" };
 // What a row without a name says: "Free" only when a reading shows that nothing draws power there. "dark" is an outlet that
 // somebody switched off: nobody can say that nothing hangs on it.
 export const outletBlank = kind => (kind === "free" ? "Free" : "No name");
@@ -83,19 +88,13 @@ export function outletsSentence(rows, { waiting = false } = {}) {
     unread && !waiting && `${unread} without a reading`].filter(Boolean).join(", ");
 }
 
-// Why an outlet, or all of them, cannot be switched now ("" when it can): the rules of the whole site (outletRules.js);
+// Why an outlet, all of them or the maintenance cannot be switched now ("" when it can): the rules of the whole site (outletRules.js);
 // only for a disabled PDU its own window says something else. protection: the state of the list of protected outlets.
 const disabled = (pdu, can) => can?.operate && !pdu.enabled && `${pdu.name} is disabled in Lab Manager`;
 export const outletWhy = (action, { pdu, outlet, can, busy = false, protection = null }) =>
   (!busy && disabled(pdu, can)) || outletRule(action, { pdu, outlet, operate: can?.operate, busy, protection });
 export const turnOnAllWhy = ({ pdu, status, can }) => disabled(pdu, can) || turnOnAllRule({ ...pdu, status, reach: deviceState(status) }, { operate: can?.operate });
-
-// Shut down for maintenance and Restore power need a password that the server knows.
-export function maintenanceWhy(maintenance, can) {
-  if (!can?.operate) return NEEDS_OPERATOR;
-  if (maintenance?.password_mode == null) return "The maintenance state is not loaded yet";
-  return maintenance.password_mode === "unavailable" ? "Maintenance needs a configured password" : "";
-}
+export const maintenanceWhy = (maintenance, can, pdu) => (!pdu.maintenance && disabled(pdu, can)) || maintenanceRule(maintenance, { operate: can?.operate, pdu });
 
 // The maintenance a PDU is in, told: { title, reason, back, failed }.
 export function maintenanceText(m, when) {

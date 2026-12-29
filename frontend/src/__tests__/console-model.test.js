@@ -113,6 +113,7 @@ test("where a server stands and what its outlet does, in words; a missing readin
   assert.deepEqual([map.byKey.get("opt11"), map.byKey.get("opt12")].map(s => feedText(s.feeds[0])), ["PDU-Rack-01 outlet 1, on, 100 W", "PDU-Rack-01 outlet 2, off"]);
   assert.equal(feedText({ pduName: "PDU-Rack-02", n: 4, state: "on", watts: null }), "PDU-Rack-02 outlet 4, on");
   assert.equal(feedText({ pduName: "PDU-Rack-02", n: 4, state: "unknown", watts: null }), "PDU-Rack-02 outlet 4, no reading");
+  assert.equal(feedText({ pduName: "PDU-Rack-02", n: 4, state: "cycling", watts: 0 }), "PDU-Rack-02 outlet 4, cycling");
 });
 
 // ── what the viewer answered ──
@@ -164,6 +165,9 @@ test("the search finds a server's own words, its KVM, one port, the free ports a
   assert.deepEqual(find("port 2"), ["k1:2", "k2:2"]);
   assert.deepEqual(find("free"), ["k1:3", "k1:4", "k2:2"]);
   assert.deepEqual(find("free kvm-unit-1"), ["k1:3", "k1:4"]);
+  const used = buildMap(lab({ use: { enabled: true, servers: { opt11: { name: "OPT11", state: "free", people: [], jobs: [], checked_at: "2026-12-28T10:00:00Z" } } } }), { operate: true });
+  assert.equal(used.byKey.get("opt11").use.state, "free");
+  assert.deepEqual(ids(consoleRows(used, "free")), ["k1:3", "k1:4", "k2:2"], "a server that nobody uses over SSH is no free port");
   assert.deepEqual(find("in use"), ["k1:1"]);
   assert.deepEqual(find("in use rack-02"), [], "every word counts");
   assert.deepEqual(find("In Use OPT11"), ["k1:1"]);

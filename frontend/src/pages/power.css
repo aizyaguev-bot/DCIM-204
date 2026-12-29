@@ -99,7 +99,6 @@
   .pw-dock[data-dock="pdu"] > .d-who { grid-column: 1 / 4; } .pw-pmaint { grid-column: span 2; }
   .pw-dock[data-dock="maintenance"] > .d-who { grid-column: 1 / 4; } .pw-mpdus { grid-column: 4 / 9; } .pw-mlog { grid-column: 9 / 15; }
   .pw-dock[data-dock="missing"] > .d-who, .pw-all { grid-column: 1 / 15; } .pw-dock > .pw-all { padding-right: 30px; }
-  html:has(.pw) .lab-toasts { inset: 4px var(--pad) auto auto; width: min(420px, calc(100vw - 32px)); transform: none; }          /* over no outlet, as on the Lab page */
 }
 @media (min-width: 1700px) {
   .pw { --pw-label: 220px; --pw-gut: 24px; --pw-gap: 6px; }

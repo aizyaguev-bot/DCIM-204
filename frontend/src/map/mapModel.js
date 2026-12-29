@@ -10,7 +10,8 @@ import { rackNames, deviceReach } from "../lab/labIndex.js";
 import { MAIN_STORAGE } from "../api/inventory.js";
 import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
-import { isStorageRack, placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
+import { foundUse, sentenceOf, STATES, useOf, wordsOf } from "../api/serverUse.js";
+import { placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
 import { stamp } from "../monitor/time.js";
 import { sumKnown } from "../power.js";
@@ -73,18 +74,19 @@ export function serverStatus({ power, monitor, read = true, timeZone = undefined
   }
 }
 
-// A server's feeds as one reading: on when any feed is on, watts of the feeds that report (null when none does).
+// A server's feeds as one reading: on when any feed is on, "cycling" while one is being power-cycled and none is on; watts of
+// the feeds that report (null when none does).
 // partial: the watts miss a feed that is not off; off: how many of its feeds are off while another is on.
 function powerOf(feeds) {
   if (!feeds.length) return { state: "none", watts: null, partial: false, off: 0, where: "" };
-  const state = feeds.some(f => f.state === "on") ? "on" : feeds.some(f => f.state === "off") ? "off" : "unknown";
+  const state = ["on", "cycling", "off"].find(is => feeds.some(f => f.state === is)) || "unknown";
   const shown = feeds.find(f => f.state === state) || feeds[0], watts = sumKnown(feeds.map(f => f.watts));
   return { state, watts, partial: watts != null && feeds.some(f => f.state !== "off" && f.watts == null),
     off: state === "on" ? feeds.filter(f => f.state === "off").length : 0, where: `${shown.pduName} outlet ${shown.n}` };
 }
 // "46 W" ("46 W+" when a feed gave no reading), "Off", "1 of 2 feeds off", "No outlet", or "No reading" when no PDU
 // reported this server's outlet, whatever number came with it. "Reading": its PDU was asked and has not answered yet.
-export const wattsText = ({ power, feeds }) => (power.state === "off" ? "Off" : power.state === "none" ? "No outlet"
+export const wattsText = ({ power, feeds }) => (power.state === "off" ? "Off" : power.state === "cycling" ? "Cycling" : power.state === "none" ? "No outlet"
   : power.off ? `${power.off} of ${feeds.length} feeds off` : power.waiting ? "Reading" : power.state === "unknown" || power.watts == null ? "No reading" : `${Math.round(power.watts)} W${power.partial ? "+" : ""}`);
 // Its outlets in the map and the table: the number alone while its PDU is the one of its rack, else with the PDU, so
 // nobody pulls the outlet with the same number beside the server. away: a feed of a PDU that does not serve its rack.
@@ -119,6 +121,7 @@ export function pduAlarm(d) {
   if (d.temperature > HOT) return { word: `${d.temperature} °C`, tone: "bad" };
   return d.load > FULL ? { word: `${Math.round(d.load * 100)} % load`, tone: "bad" } : null;
 }
+export const alarmText = alarm => (alarm.word === "Water leak" ? "It reports a water leak" : `It reports ${alarm.word}`);
 
 // What is wrong with a PDU or a KVM, in a word or two for the map, or null. A request of Lab Manager itself that failed
 // is "No reading": it says nothing about the device. "Reading": the page asked it and waits for the first answer.
@@ -175,34 +178,49 @@ export function bandCells(devices, racks) {
   return cells.sort((a, b) => a.from - b.from);
 }
 
-const EMPTY = { ready: false, known: { monitoring: false, owners: false, units: false, power: false }, racks: [], storages: [], pdus: [], kvms: [], servers: [], byKey: new Map(), pduById: new Map(), kvmById: new Map(),
+const EMPTY = { ready: false, known: { devices: false, monitoring: false, owners: false, units: false, power: false, use: null }, racks: [], storages: [], pdus: [], kvms: [], servers: [], byKey: new Map(), pduById: new Map(), kvmById: new Map(), rackIds: new Map(),
   unplaced: [], looseCooling: [], loads: [], deviceProblems: [], filters: [], bands: { pdus: [], kvms: [] },
   totals: { watts: null, partial: true, servers: 0, on: 0, problems: 0, freeFloors: 0, freeOutlets: 0, freePorts: 0, loadsWatts: null } };
 
+// Who uses a server over SSH (api/serverUse.js) as the map, the table and the filters say it: nothing about one that is
+// switched off, whose last reading tells of the time before.
+export const seenUse = s => (s.use && s.power.state !== "off" ? s.use : null);
+
 // The status line's filters, in their order. main: always shown; some: shown as soon as there is one; the others are in
-// its More menu. needs: what must have been read before their number is known (null until then, never 0).
+// its More menu. needs: what must have been read before their number is known (null until then, never 0). one: what a
+// single server of it is called, when its word is a noun; brief: its word where there is little room.
+// The SSH use is an option: while it is off its filters are gone.
+const used = (key, state, more) => ({ key, word: STATES[state].filter, needs: "use", test: s => seenUse(s)?.state === state, ...more });
 export const FILTERS = [
   { key: "down", word: "no reply", tone: "bad", mark: "down", main: true, needs: "monitoring", test: s => s.status.key === "down" },
   { key: "error", word: "check failed", tone: "warn", mark: "error", main: true, needs: "monitoring", test: s => ["error", "stale"].includes(s.status.key) },
   { key: "noaddr", word: "no address", tone: "warn", mark: "noaddr", main: true, needs: "monitoring", test: s => s.status.key === "noaddr" },
   { key: "noreading", word: "no power reading", main: true, needs: "power", test: s => s.power.state === "unknown" },
   { key: "off", word: "off", mark: "off", some: true, needs: "power", test: s => s.power.state === "off" || s.power.off > 0 },
+  used("inuse", "in_use", { some: true }),
+  used("job", "running", { some: true, brief: n => (n === 1 ? "job" : "jobs") }),
+  used("free", "free", { some: true, one: "free server", brief: () => "free" }),
   { key: "maint", word: "in maintenance", test: s => s.maintenance },
   { key: "noowner", word: "no owner", needs: "owners", test: s => s.noOwner },
   { key: "nokvm", word: "no console port", test: s => !s.ports.length },
   { key: "unmonitored", word: "not monitored", needs: "monitoring", test: s => ["unmonitored", "paused"].includes(s.status.key) },
   { key: "unplaced", word: "not on a floor", test: s => !s.floor },
+  used("idle", "idle"),
+  used("nossh", "unknown"),
 ];
+// How many servers a filter leaves: null while that is not known yet, 0 when there is no such filter.
+export const leftBy = (map, show) => { const f = map.filters.find(x => x.key === show); return f ? f.n : show && map.known.use === false ? 0 : null; };
 
 // -> { ready, known, racks, storages, pdus, kvms, servers, byKey, pduById, kvmById, unplaced, looseCooling, loads,
-//      deviceProblems, filters, bands, totals }. known: which of the lists were read (a list that was not is no answer). admin / operate decide only whether an address is searchable and shown.
+//      deviceProblems, filters, bands, totals }. known: which of the lists were read (a list that was not is no answer);
+//      known.use: the option is on, false when it is off. admin / operate decide only whether an address is searchable and shown.
 export function buildMap(data, { operate = false } = {}) {
   if (!data || data.locations == null) return EMPTY;
   const devices = asArray(data.devices);
   const storageNames = storageRacksFromDevices(devices);
   setStorageRacks(storageNames);              // floors.js answers by rack type from here on
   const hidden = data.hidden;
-  const known = { monitoring: data.monitoring != null, owners: data.owners != null, units: data.rackItems != null, power: false };
+  const known = { devices: data.devicesRead !== false, monitoring: data.monitoring != null, owners: data.owners != null, units: data.rackItems != null, power: false, use: data.use == null ? null : data.use.enabled === true };
   const timeZone = text(data.monitoring?.timezone) || undefined;
   const pduStatuses = withoutRemovedStatuses(data.pduStatuses || {}, hidden) || {};
   const kvmStatuses = withoutRemovedStatuses(data.kvmStatuses || {}, hidden) || {};
@@ -218,14 +236,14 @@ export function buildMap(data, { operate = false } = {}) {
     const feeds = record.pdu.map(p => ({ pduId: p.device_id, pduName: p.device_name, n: Number(p.port), label: p.label, state: p.state, watts: p.watts }));
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
-    const sw = record.switch?.value;
+    const sw = record.switch?.value, use = useOf(data.use, record.name, !!monitor?.host);
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
       feeds, ports, power, monitor, status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
       switchPort: sw ? `${sw.switch}${sw.port ? `:${sw.port}` : ""}` : "",
-      address: operate ? text(monitor?.host) : "",
+      address: operate ? text(monitor?.host) : "", use: use && { ...use, text: sentenceOf(use, { timeZone }) },
       units: record.units.map(item => unitEntry(item)),
     };
     server.problem = server.reasons.length > 0;
@@ -278,9 +296,10 @@ export function buildMap(data, { operate = false } = {}) {
     const outlets = devicePorts(d, status, "outlets", { state: "unknown", watts: null }).map(o => {
       const serverKey = outletOwner.get(`${d.id}:${o.number}`) || null;
       const label = isFreeOutletLabel(o.label) || isRemovedServer(o.label, hidden) ? "" : o.label;
-      const known = o.state === "on" || o.state === "off";
-      // dark: off and without a name. Somebody switched it off, so nobody can say that nothing hangs on it.
-      const kind = !known ? "unknown" : serverKey ? "server" : label ? "named" : o.watts > 0 ? "anon" : o.state === "off" && !isSpareLabel(o.label) ? "dark" : "free";
+      const known = ["on", "off", "cycling"].includes(o.state), spare = isSpareLabel(o.label);
+      // anon: on without a name, and it draws power or nobody can say that it draws none. dark: off (or being cycled) and
+      // without a name: somebody switched it off, so nobody can say that nothing hangs on it.
+      const kind = !known ? "unknown" : serverKey ? "server" : label ? "named" : o.watts > 0 || (o.state === "on" && !finite(o.watts) && !spare) ? "anon" : o.state !== "on" && !spare ? "dark" : "free";
       return { n: o.number, label, serverKey, state: known ? o.state : "unknown", watts: finite(o.watts) ? o.watts : null, kind, protected: keep.includes(o.number) };
     });
     return { id: d.id, name: text(d.name) || d.id, ip: text(d.ip), model: text(d.model), device: d, status, racks, enabled: d.enabled !== false,
@@ -324,14 +343,17 @@ export function buildMap(data, { operate = false } = {}) {
   const storages = all.filter(name => isStorage(name) && (!known.units || items[name] || devices.some(d => d?.rack === name) || other.has(name) || servers.some(s => s.rack === name)))
     .map(name => { const floors = floorsOf(name, STORAGE_SHELVES); return { name, floors, other: other.get(name) || [], used: known.units ? floors.filter(f => f.server || f.slot.length).length : null }; });
 
-  const loads = pdus.flatMap(p => p.outlets.filter(o => o.kind === "anon").map(o => ({ pduId: p.id, pduName: p.name, n: o.n, watts: o.watts }))).sort((a, b) => b.watts - a.watts);
+  const loads = pdus.flatMap(p => p.outlets.filter(o => o.kind === "anon").map(o => ({ pduId: p.id, pduName: p.name, n: o.n, watts: o.watts }))).sort((a, b) => (b.watts || 0) - (a.watts || 0));
   servers.sort((a, b) => byRack(a.rack, b.rack) || (a.floor || 99) - (b.floor || 99) || natural(a.name, b.name));
   const rackOrder = racks.map(r => r.name);
   return {
-    ready: true, known, racks, storages, pdus, kvms, servers, byKey, pduById: new Map(pdus.map(p => [p.id, p])), kvmById: new Map(kvms.map(k => [k.id, k])),
+    ready: true, known, racks, storages, pdus, kvms, servers, byKey, pduById: new Map(pdus.map(p => [p.id, p])), kvmById: new Map(kvms.map(k => [k.id, k])), rackIds: new Map(devices.filter(d => d?.kind === "rack" && d.rack).map(d => [d.id, d.rack])),
     unplaced: servers.filter(s => !s.floor), looseCooling, loads,
     deviceProblems: deviceProblems(asArray(data.monitoring?.targets).filter(t => t?.removed !== true)),
-    filters: FILTERS.map(f => ({ key: f.key, word: f.word, tone: f.tone || null, mark: f.mark || null, main: !!f.main, some: !!f.some, n: f.needs && !known[f.needs] ? null : servers.filter(f.test).length })),
+    filters: FILTERS.filter(f => f.needs !== "use" || known.use).map(f => {
+      const n = f.needs && !known[f.needs] ? null : servers.filter(f.test).length;
+      return { key: f.key, word: n === 1 && f.one ? f.one : f.word, brief: f.brief?.(n) || null, tone: f.tone || null, mark: f.mark || null, main: !!f.main, some: !!f.some, n };
+    }),
     bands: { pdus: bandCells(pdus, rackOrder), kvms: bandCells(kvms, rackOrder) },
     totals: { watts: sumKnown(pdus.map(p => p.watts)), partial: pdus.some(p => p.partial), servers: servers.length, on: servers.filter(s => s.power.state === "on").length,
       problems: servers.filter(s => s.problem).length, freeFloors: racks.reduce((n, r) => n + r.free, 0), freeOutlets: pdus.reduce((n, p) => n + p.free, 0),
@@ -340,11 +362,12 @@ export function buildMap(data, { operate = false } = {}) {
 }
 
 // ── finding ──
-// Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N.
+// Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N, and
+// who uses it over SSH.
 // Main storage is found by its name and by its key, "Storage-Main".
 const rackWords = rack => (rackLabel(rack) === rack ? rack : `${rackLabel(rack)} ${rack}`);
 const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac, entry.item?.notes];
-export const serverText = s => [s.name, s.key, s.address, s.owner, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word,
+export const serverText = s => [s.name, s.key, s.address, s.owner, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word, ...(seenUse(s) ? [s.use.word, ...wordsOf(s.use)] : []),
   ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`, f.label]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`, p.label]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
 // The words of a search text, all of which must be found. "floor 2", "outlet 1" and "port 5" are one thing each, not two
@@ -385,7 +408,7 @@ export function findInMap(map, { q = "", show = "" } = {}) {
       target: { kind: entry.kind, id: entry.id } }, [...slotText(entry), entry.rack]);
     return { servers, floors, others };
   }
-  const filter = FILTERS.find(f => f.key === show);
+  const filter = FILTERS.find(f => f.key === show && (f.needs !== "use" || map.known.use));
   return filter ? { servers: map.servers.filter(filter.test), floors: [], others: [] } : null;
 }
 // The results in the order they are listed, one row each: { id, kind, target, server | floor, entry | other }. First what
@@ -434,20 +457,20 @@ export function devicesNeedLook(map) {
   // A PDU that answers and reports water, heat or a load near its limit.
   for (const d of map.pdus) {
     const alarm = d.enabled && d.reach === "online" && !rows.some(r => r.id === d.id) && pduAlarm(d);
-    if (alarm) rows.push({ id: d.id, name: d.name, alarm: alarm.word, servers: map.servers.filter(s => s.feeds.some(f => f.pduId === d.id)).length });
+    if (alarm) rows.push({ id: d.id, name: d.name, alarm: alarmText(alarm), servers: map.servers.filter(s => s.feeds.some(f => f.pduId === d.id)).length });
   }
   // Red when it does not answer, amber for anything else; the device's own words come after what they mean.
   const byId = id => map.pduById.get(id) || map.kvmById.get(id) || null;
   return rows.map(row => {
-    if (row.alarm) return { id: row.id, name: row.name, servers: row.servers, text: row.alarm === "Water leak" ? "It reports a water leak" : `It reports ${row.alarm}`, tone: "bad", mark: "error" };
+    if (row.alarm) return { id: row.id, name: row.name, servers: row.servers, text: row.alarm, tone: "bad", mark: "error" };
     const d = byId(row.id), down = d?.reach === "offline", why = d?.error || row.text;
-    const means = down ? "Not reachable" : d?.reach === "error" ? (d.device?.kind === "kvm" ? "Its sign-in failed" : "It answers with an error") : "";
+    const means = down ? "Does not answer" : d?.reach === "error" ? (d.device?.kind === "kvm" ? "Its sign-in failed" : "It answers with an error") : "";
     return { ...row, text: means && why ? `${means}: ${why}` : means || why || "Its check failed", tone: down ? "bad" : "warn", mark: down ? "down" : "error" };
   });
 }
 
-// What the text found in a server that its row does not show by itself: a unit, its switch, its address, an outlet or a
-// console port. "" when its name, owner or place did it.
+// What the text found in a server that its row does not show by itself: a unit, its switch, its address, who uses it, an
+// outlet or a console port. "" when its name, owner or place did it.
 export function foundBy(server, q = "") {
   const shown = [server.name, server.owner, rackWords(server.rack), server.floor && `${placeWord(server.rack)} ${server.floor}`].filter(Boolean).join(" ").toLowerCase();
   const words = searchWords(q).filter(w => !hasWords(shown, [w])), has = value => !!value && words.some(w => hasWords(String(value).toLowerCase(), [w]));
@@ -457,11 +480,14 @@ export function foundBy(server, q = "") {
   if (unit) return [unit.name, has(unit.sn) ? `S/N ${unit.sn}` : unit.pn ? `P/N ${unit.pn}` : ""].filter(Boolean).join(", ");
   if (has(server.switchPort)) return `Switch ${server.switchPort}`;
   if (has(server.address)) return `Address ${server.address}`;
+  const use = seenUse(server), user = use && (foundUse(use, has) || (has(use.word) && use.text));
+  if (user) return user;
   return server.feeds.map(f => `${f.pduName} outlet ${f.n}`).find(has) || server.ports.map(p => `${p.kvmName} port ${p.n}`).find(has) || "";
 }
-// Why a server is in a result: what the text found in it, else its status or what needs a look.
-export function whyFound(server, q = "") {
-  const by = foundBy(server, q);
+// Why a server is in a result: what the text found in it, who uses it when a filter of the SSH use shows it, else its
+// status or what needs a look.
+export function whyFound(server, q = "", show = "") {
+  const by = foundBy(server, q) || (FILTERS.some(f => f.key === show && f.needs === "use") && server.use?.text);
   if (by) return { text: by, tone: null };
   const own = ["bad", "warn"].includes(server.status.tone);
   return { text: own || !server.problem ? server.status.brief || server.status.detail : server.reasons[0], tone: own ? server.status.tone : server.problem ? "warn" : null };

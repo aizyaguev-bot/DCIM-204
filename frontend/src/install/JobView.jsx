@@ -8,18 +8,22 @@ import { eventRows, heldText, kvmOf, lengthText, nowOf, profileOf, screenAt, sec
 const words = value => (value && typeof value === "object" ? value.message || value.detail || value.code || JSON.stringify(value) : String(value ?? ""));
 const ARM_MS = 400;             // as in the questions: a press that was meant for what stood here before does not count
 
-// The options read from the computer's screen, in the order they have there. A press sends the choice.
+// The options read from the computer's screen, in the order they have there. A press marks one, the recommended one is
+// marked at first; the button under them sends it, because only a new start takes it back.
 function Choices({ job, kind, busy, onChoose }) {
   const options = normalizeOptions(kind === "boot" ? job.boot_options ?? job.options : job.grub_options ?? job.options, job.highlight_row);
-  const shown = options.map(o => o.id).join("|"), since = useRef(0), [sent, setSent] = useState(null);
-  useEffect(() => { since.current = performance.now(); setSent(null); }, [job.id, shown, kind]);
+  const shown = options.map(o => o.id).join("|"), since = useRef(0), [marked, setMarked] = useState(null), [sent, setSent] = useState(false);
+  useEffect(() => { since.current = performance.now(); setMarked(null); setSent(false); }, [job.id, shown, kind]);
   if (!options.length) return <p className="k-warn">No options were read from the screen yet. Refresh the screenshot or wait.</p>;
-  return <ul className="pi-choices" aria-label="Options on screen">{options.map(o => {
-    const notes = [sent === o.id && busy && "Sending", o.recommended && "Recommended", !o.selectable && (kind === "boot" ? "Not a network boot entry" : "Not an install entry"), o.highlighted && "Highlighted on screen"].filter(Boolean)
+  const able = options.filter(o => o.selectable), mark = able.find(o => o.id === marked) || able.find(o => o.recommended), word = kind === "boot" ? "Boot from this entry" : "Use this profile";
+  return <><ul className="pi-choices" aria-label="Options on screen">{options.map(o => {
+    const notes = [o.recommended && "Recommended", !o.selectable && (kind === "boot" ? "Not a network boot entry" : "Not an install entry"), o.highlighted && "Highlighted on screen"].filter(Boolean)
       .map((note, i) => (i ? note.charAt(0).toLowerCase() + note.slice(1) : note));
-    return <li key={String(o.id)}><button type="button" data-main={o.recommended ? "" : undefined} disabled={busy || !o.selectable}
-      onClick={() => { if (performance.now() - since.current < ARM_MS) return; setSent(o.id); onChoose(kind, o.id); }}><b dir="auto" className="k-mono">{o.label}</b>{notes.length > 0 && <small>{notes.join(", ")}</small>}</button></li>;
-  })}</ul>;
+    return <li key={String(o.id)}><button type="button" aria-pressed={o === mark} disabled={busy || !o.selectable}
+      onClick={() => setMarked(o.id)}><b dir="auto" className="k-mono">{o.label}</b>{notes.length > 0 && <small>{notes.join(", ")}</small>}</button></li>;
+  })}</ul>
+  <div className="pi-go"><Btn kind="go" disabled={busy || !mark} aria-label={mark ? `${word}, ${mark.label}` : undefined} title={mark ? undefined : "Choose one of them first"}
+    onClick={() => { if (performance.now() - since.current < ARM_MS) return; setSent(true); onChoose(kind, mark.id); }}>{sent && busy ? "Sending" : word}</Btn></div></>;
 }
 
 // What the person checks before the install: the computer, its console port, the profile and every changed address.

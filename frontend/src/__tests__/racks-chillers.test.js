@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as mod from "../components/racks/chillers.js";
-const { normalizeChillers, groupChillers, updateChiller, placeChiller, addChiller, newChillerId, assertKeepsUnits,
-  describePlace, describeFloor, floorLabel, validPlace, placeWord, coolingChange, undoCoolingChange, COOLING_DELETE_ERROR } = mod;
+import { placeWord, validFloor } from "../components/racks/floors.js";
+const { normalizeChillers, updateChiller, addChiller, newChillerId, assertKeepsUnits, describePlace, floorLabel, validShelf,
+  coolingChange, undoCoolingChange, COOLING_DELETE_ERROR } = mod;
 
-const RACKS = ["Rack-01", "Rack-04"];
 const doc = () => ({
   units: [
     { id: "ch4", name: "Cooling", rack: "Rack-04", u: 3, serial: "keep-me" },
@@ -27,32 +27,13 @@ test("normalizeChillers tolerates missing and broken documents and never drops a
   assert.notEqual(n.units, d.units, "a copy, so an edit never changes the original");
 });
 
-test("groupChillers: two units on one shelf, unplaced, no rack, rack not found", () => {
-  const g = groupChillers(doc().units, RACKS);
-  assert.deepEqual(g.byRack["Rack-04"].placed[3].map(u => u.id), ["ch4", "ch4b"]);
-  assert.deepEqual(g.byRack["Rack-04"].unplaced.map(u => u.id), ["ch4c"]);
-  assert.deepEqual(g.byRack["Rack-01"], { placed: {}, unplaced: [] });
-  assert.deepEqual(g.unassigned.map(x => [x.unit.id, x.reason]), [["ch-free", "no-rack"], ["ch-lost", "rack-not-found"]]);
+test("validShelf: only a whole number 1-42 is a saved place", () => {
+  assert.deepEqual([1, 42, 0, 43, 99, "3", 2.5, null, undefined].map(u => validShelf(u)), [true, true, false, false, false, false, false, false, false]);
 });
 
-test("groupChillers: undefined is null, and only a whole shelf 1-42 is placed", () => {
-  const units = [
-    { id: "a", name: "A", rack: "Rack-01" },
-    { id: "b", name: "B", rack: "Rack-01", u: "3" },
-    { id: "c", name: "C", rack: "Rack-01", u: 0 },
-    { id: "d", name: "D", rack: "Rack-01", u: 99 },
-    { id: "e", name: "E", rack: "Rack-01", u: 42 },
-    { id: "f", name: "F" },
-  ];
-  const g = groupChillers(units, RACKS);
-  assert.deepEqual(g.byRack["Rack-01"].unplaced.map(u => u.id), ["a", "b", "c", "d"]);
-  assert.deepEqual(Object.keys(g.byRack["Rack-01"].placed), ["42"]);
-  assert.deepEqual(g.unassigned.map(x => [x.unit.id, x.reason]), [["f", "no-rack"]]);
-});
-
-test("updateChiller and placeChiller change only that unit and keep everything else", () => {
+test("updateChiller changes only that unit and keeps everything else", () => {
   const d = doc();
-  const moved = placeChiller(d, "ch4c", "Rack-01", 2);
+  const moved = updateChiller(d, "ch4c", { rack: "Rack-01", u: 2 });
   assert.deepEqual(moved.units.find(u => u.id === "ch4c"), { id: "ch4c", name: "Chiller-3", rack: "Rack-01", u: 2 });
   assert.deepEqual(moved.units.filter(u => u.id !== "ch4c"), d.units.filter(u => u.id !== "ch4c"));
   assert.deepEqual(moved.connections, d.connections);
@@ -81,7 +62,7 @@ test("addChiller uses the id made outside; a duplicate id changes nothing", () =
 
 test("assertKeepsUnits refuses an edit that drops a unit, with the exact text", () => {
   const d = doc();
-  assert.doesNotThrow(() => assertKeepsUnits(d, placeChiller(d, "ch4", null, null)));
+  assert.doesNotThrow(() => assertKeepsUnits(d, updateChiller(d, "ch4", { rack: null, u: null })));
   assert.throws(() => assertKeepsUnits(d, { ...d, units: d.units.slice(1) }), { message: COOLING_DELETE_ERROR });
   assert.equal(COOLING_DELETE_ERROR, "Cooling units cannot be deleted. Move the unit to another rack or leave it unassigned instead.");
 });
@@ -90,7 +71,7 @@ test("there is no delete helper", () => {
   for (const name of ["removeChiller", "deleteChiller", "dropChiller"]) assert.equal(typeof mod[name], "undefined", name);
 });
 
-test("describePlace and describeFloor: floors 1-4 as the rack card numbers them, Main storage shelves", () => {
+test("describePlace: floors 1-4 by their number, Main storage shelves", () => {
   assert.equal(describePlace({ rack: "Rack-04", u: 3 }), "Rack-04 · Floor 3");
   assert.equal(describePlace({ rack: "Rack-04", u: null }), "Rack-04 · not on a floor");
   assert.equal(describePlace({ rack: "Rack-04", u: "3" }), "Rack-04 · not on a floor");
@@ -99,18 +80,11 @@ test("describePlace and describeFloor: floors 1-4 as the rack card numbers them,
   assert.equal(describePlace({ rack: "Storage-Main", u: null }), "Main storage · not on a shelf");
   assert.equal(describePlace({ rack: null, u: 3 }), "No rack");
   assert.equal(describePlace({}), "No rack");
-  assert.equal(describeFloor({ rack: "Rack-04", u: 4 }), "Floor 4");
-  assert.equal(describeFloor({ rack: "Rack-04", u: 17 }), "U17 (not one of floors 1–4)");
-  assert.equal(describeFloor({ rack: "Rack-04", u: null }), "Not on a floor");
-  assert.equal(describeFloor({ rack: "Rack-04", u: "x" }), 'Invalid floor "x"');
-  assert.equal(describeFloor({ rack: "Storage-Main", u: 12 }), "Shelf 12");
-  assert.equal(describeFloor({ rack: "Storage-Main", u: 99 }), 'Invalid shelf "99"');
-  assert.equal(describeFloor({ rack: "Storage-Main", u: 20 }), "Shelf 20 (not one of shelves 1–16)");
 });
 
-test("validPlace: a rack offers floors 1-4 only, Main storage shelves 1-16", () => {
-  assert.deepEqual([0, 1, 4, 5, 17, 42, "2", 2.5, null].map(u => validPlace(u, "Rack-04")), [false, true, true, false, false, false, false, false, false]);
-  assert.deepEqual([0, 1, 7, 16, 17, 42, 43, "3"].map(u => validPlace(u, "Storage-Main")), [false, true, true, true, false, false, false, false]);
+test("validFloor: a rack has floors 1-4 only, Main storage shelves 1-16, and a place is named by them", () => {
+  assert.deepEqual([0, 1, 4, 5, 17, 42, "2", 2.5, null].map(u => validFloor(u, "Rack-04")), [false, true, true, false, false, false, false, false, false]);
+  assert.deepEqual([0, 1, 7, 16, 17, 42, 43, "3"].map(u => validFloor(u, "Storage-Main")), [false, true, true, true, false, false, false, false]);
   assert.equal(floorLabel(2, "Rack-01"), "Floor 2");
   assert.equal(floorLabel(5, "Rack-01"), "U5");
   assert.equal(placeWord("Rack-01"), "floor");
@@ -122,10 +96,10 @@ test("an undo restores the unit, and is refused when it was changed again since"
   const unit = d.units.find(u => u.id === "ch4c");
   const change = coolingChange(unit, { rack: "Rack-05", u: 2 });
   assert.deepEqual(change, { unitId: "ch4c", name: "Chiller-3", before: { name: "Chiller-3", rack: "Rack-04", u: null }, after: { name: "Chiller-3", rack: "Rack-05", u: 2 } });
-  const moved = placeChiller(d, "ch4c", "Rack-05", 2);
+  const moved = updateChiller(d, "ch4c", { rack: "Rack-05", u: 2 });
   const back = undoCoolingChange(moved, change);
   assert.deepEqual(back.units.find(u => u.id === "ch4c"), unit);
-  const changedAgain = placeChiller(moved, "ch4c", "Rack-01", 7);
+  const changedAgain = updateChiller(moved, "ch4c", { rack: "Rack-01", u: 7 });
   assert.throws(() => undoCoolingChange(changedAgain, change), /changed in another session after your change; nothing was undone/);
   assert.equal(coolingChange(unit, { rack: null, u: 5 }).after.u, null);
 });

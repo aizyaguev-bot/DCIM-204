@@ -432,14 +432,6 @@ export function nextPollDelay({ status, startedAt, now = Date.now(), failures = 
   return visible ? POLL_INTERVAL_MS : POLL_HIDDEN_INTERVAL_MS;
 }
 
-// Why polling is not running: "final", "idle" (pending), "timeout", or null (it should run).
-export function pollStopReason({ status, startedAt, now = Date.now(), maxMs = POLL_MAX_MS } = {}) {
-  if (isFinal(status)) return "final";
-  if (status !== "executing") return "idle";
-  if (Number.isFinite(startedAt) && now - startedAt >= maxMs) return "timeout";
-  return null;
-}
-
 const RANK = s => (s === "pending" ? 0 : s === "executing" ? 1 : isFinal(s) ? 2 : -1);
 const progressDone = p => count(obj(obj(p)?.progress)?.done);
 

@@ -21,7 +21,7 @@ export function outletNote(feed, server) {
   return [ownLabel(feed, server), rack && !text(feed?.pduName).toLowerCase().includes(rack.toLowerCase()) ? `in ${rackLabel(rack)}` : ""].filter(Boolean).join(", ");
 }
 
-const NOW = { on: "On", off: "Off" };
+const NOW = { on: "On", off: "Off", cycling: "Cycling" };
 export const stateWord = state => NOW[state] || "No reading";
 const THEN = { on: "goes on", off: "goes off", cycle: "goes off and on again" };
 // "On, goes off"; "Off, goes on"; "No reading, goes off".
@@ -59,7 +59,7 @@ export function changedMeanwhile(targets, statuses) {
     const status = statuses?.[feed.pduId], now = (status?.reachable ? status.outlets || [] : []).find(o => Number(o.number) === Number(feed.outlet));
     if (!now) return `${outletName(feed)} gives no reading now, so it is not switched. Try again when the PDU answers.`;
     if (text(now.label) !== text(feed.label)) return `${outletName(feed)} is ${text(now.label) || "without a name"} now, not ${text(feed.label)}: somebody changed it while this question was open.`;
-    if (now.state !== feed.state) return `${outletName(feed)} is ${{ on: "on", off: "off" }[now.state] || "without a reading"} now: it changed while this question was open.`;
+    if (now.state !== feed.state) return `${outletName(feed)} is ${{ on: "on", off: "off", cycling: "being power-cycled" }[now.state] || "without a reading"} now: it changed while this question was open.`;
   }
   return null;
 }

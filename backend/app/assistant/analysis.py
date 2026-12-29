@@ -94,9 +94,9 @@ LOAD_ASSUMPTION = "assumption: 80% load warning (UI constant)"
 TEMP_TIGHT_C = 27.0
 TEMP_OVER_C = 30.0
 TEMP_ASSUMPTION = "assumption: 27 / 30 °C UI constant (lab twin); no temperature threshold is configured"
-UI_POWER_ASSUMPTION_HE = "הנחה: 16 A / 208 V לכל PDU — קבוע ממשק, לא סף מוגדר בשרת (16 A / 208 V UI constant)"
-LOAD_ASSUMPTION_HE = "הנחה: עומס מעל 80% נחשב צר — קבוע ממשק"
-TEMP_ASSUMPTION_HE = "הנחה: 27 / 30 °C כספי טמפרטורה — קבוע ממשק בתאום הדיגיטלי; אין סף טמפרטורה מוגדר בשרת"
+UI_POWER_ASSUMPTION_HE = "הנחה: 16 A / 208 V לכל PDU (קבוע ממשק, לא סף שהוגדר בשרת)"
+LOAD_ASSUMPTION_HE = "הנחה: עומס מעל 80% נחשב צר (קבוע ממשק)"
+TEMP_ASSUMPTION_HE = "הנחה: 27 / 30 °C כספי טמפרטורה (קבוע ממשק בתאום הדיגיטלי); אין סף טמפרטורה מוגדר בשרת"
 READING_FRESH_S = 3600              # cached PDU readings older than this are treated as stale
 VERDICTS = ("ok", "tight", "over", "unknown")
 DIMENSIONS = ("space", "power", "cooling", "network", "redundancy", "weight", "cabling")
@@ -288,7 +288,7 @@ def score_entity(*, kind: str, severities: list[str] | tuple = (), statuses: lis
     scope = int(min(SCOPE_CAP, SCOPE_PER_SERVER * count) * weight + 0.5)   # round half up
     scope_text = f"היקף: {count} שרתים מושפעים (+{scope})"
     if weight != 1.0:
-        scope_text += " — משקל מופחת: תקלת KVM פוגעת בגישת קונסולה בלבד"
+        scope_text += ", במשקל מופחת: תקלת KVM פוגעת בגישת קונסולה בלבד"
     reasons.append(scope_text)
 
     if any(flag is True for flag in in_use):
@@ -296,7 +296,7 @@ def score_entity(*, kind: str, severities: list[str] | tuple = (), statuses: lis
         reasons.append(f"השפעה על שירות: לפחות לשרת מושפע אחד יש בעלים רשום, כלומר הוא בשימוש (+{SERVICE_POINTS})")
     else:
         service = 0
-        reasons.append("השפעה על שירות: לא ידועה — אין בעלים רשום לשרתים המושפעים (+0)")
+        reasons.append("השפעה על שירות: לא ידועה, כי אין בעלים רשום לשרתים המושפעים (+0)")
 
     discount = 0
     hints = list(redundancy)
@@ -306,10 +306,10 @@ def score_entity(*, kind: str, severities: list[str] | tuple = (), statuses: lis
             reasons.append("יתירות: השרת אינו זמין כעת, ולכן הזנה חלופית אפשרית אינה מורידה את העדיפות (0)")
         elif possible and possible == len(hints):
             discount = REDUNDANCY_ALL_POINTS
-            reasons.append(f"יתירות: לכל השרתים המושפעים ייתכן מקור הזנה נוסף — לא מאומת (−{discount})")
+            reasons.append(f"יתירות: לכל השרתים המושפעים ייתכן מקור הזנה נוסף, לא מאומת (−{discount})")
         elif possible:
             discount = REDUNDANCY_SOME_POINTS
-            reasons.append(f"יתירות: ל-{possible} מתוך {len(hints)} שרתים ייתכן מקור הזנה נוסף — לא מאומת (−{discount})")
+            reasons.append(f"יתירות: ל-{possible} מתוך {len(hints)} שרתים ייתכן מקור הזנה נוסף, לא מאומת (−{discount})")
         else:
             reasons.append("יתירות: לא נמצא מקור הזנה חלופי ידוע (0)")
     elif kind in FEED_KINDS:
@@ -801,7 +801,7 @@ def analyze_impact_data(kind: str, entity_id: str, dependencies: Any, problems: 
         reasons = list(scored["reasons"])
         via_ports = {v.rsplit(" ", 1)[-1] for v in entry["via"]}
         if "off" in entry["feed_states"] or (outlet_off & via_ports):
-            reasons.append("השערה: PDU מדווח שקע כבוי עבור שרת זה — יש לאמת את מצב השקע בדף ה-PDU לפני כל פעולה")
+            reasons.append("השערה: PDU מדווח שקע כבוי עבור שרת זה. יש לאמת את מצב השקע בדף ה-PDU לפני כל פעולה")
         if summary and summary.get("maintenance"):
             reasons.append("PDU שמזין שרת זה נמצא בתחזוקה פעילה")
         ranked.append({
@@ -1002,10 +1002,10 @@ def _evaluate_pdu(pdu: dict, rules: dict, power_w: float | None) -> dict:
     headroom_w = ratio_now = ratio_after = None
     if pdu["stale"]:
         verdict = "unknown"
-        reasons.append("קריאות ה-PDU ישנות או לא זמינות (" + ", ".join(pdu["stale_reasons"]) + ") — לא ניתן לקבוע מרווח")
+        reasons.append("קריאות ה-PDU ישנות או לא זמינות (" + ", ".join(pdu["stale_reasons"]) + "), ולכן לא ניתן לקבוע מרווח")
     elif used_w is None:
         verdict = "unknown"
-        reasons.append("אין קריאת עומס מלאה מה-PDU (ערך חסר אינו 0) — לא ניתן לקבוע מרווח")
+        reasons.append("אין קריאת עומס מלאה מה-PDU (ערך חסר אינו 0), ולכן לא ניתן לקבוע מרווח")
     else:
         headroom_w = limit_w - used_w
         ratio_now = used_w / limit_w if limit_w else None
@@ -1026,7 +1026,7 @@ def _evaluate_pdu(pdu: dict, rules: dict, power_w: float | None) -> dict:
         if power_w is not None:
             reasons.append(f"אחרי הוספת {_fmt(power_w)} W העומס יהיה כ-{_fmt(ratio_after * 100 if ratio_after is not None else None)}%")
         if voltage is None:
-            reasons.append("המתח לא נמדד — הנחה 208 V (קבוע ממשק)")
+            reasons.append("המתח לא נמדד; הנחה: 208 V (קבוע ממשק)")
         if amps_estimated and current_max is None and watts_max is None:
             reasons.append("הזרם חושב מההספק ולא נמדד ישירות")
     if pdu["shared"]:
@@ -1144,7 +1144,7 @@ def plan_capacity_data(rack: str, *, layout: Any = None, power: Any = None, depe
         missing.append("שיוך PDU לארון וקריאות עומס")
     elif power_w is None:
         power_verdict = "over" if verdicts and all(v == "over" for v in verdicts) else "unknown"
-        power_reasons = ["לא צוינה צריכת ההספק של הציוד החדש — לא ניתן לקבוע אם יש מספיק מרווח"]
+        power_reasons = ["לא צוינה צריכת ההספק של הציוד החדש, ולכן לא ניתן לקבוע אם יש מספיק מרווח"]
         missing.append("צריכת ההספק של הציוד החדש (W)")
     elif best is not None:
         power_verdict = "ok"
@@ -1160,7 +1160,7 @@ def plan_capacity_data(rack: str, *, layout: Any = None, power: Any = None, depe
         missing.append("קריאות עומס עדכניות ומלאות לכל ה-PDU של הארון")
     power_reasons.append(
         "סך העומס הידוע בארון: " + (f"{_fmt(rack_total)} W" if rack_total is not None else "לא ידוע")
-        + ("" if total_complete else " (חלקי — חלק מהקריאות חסרות או ישנות)")
+        + ("" if total_complete else " (חלקי: חלק מהקריאות חסרות או ישנות)")
         + "; כל PDU נספר פעם אחת לפי מזהה, וקריאות מבוא אינן מחוברות לסכום השקעים")
     dims["power"] = _dimension(power_verdict, power_reasons, power_ids, pdus=evaluated,
                                rack_total_w=rack_total, rack_total_complete=total_complete,
@@ -1182,7 +1182,7 @@ def plan_capacity_data(rack: str, *, layout: Any = None, power: Any = None, depe
         verdict = "over" if hottest > TEMP_OVER_C else "tight" if hottest > TEMP_TIGHT_C else "ok"
         cooling_reasons = [f"הטמפרטורה הגבוהה בחיישני ה-PDU: {_fmt(hottest)} °C ({source_pdu['name']}, לפני "
                            f"{_fmt(source_pdu['env_age_s'])} שניות)",
-                           "חיישן PDU בלבד — אין מדידת קיבולת קירור או זרימת אוויר"]
+                           "חיישן PDU בלבד; אין מדידת קיבולת קירור או זרימת אוויר"]
         dims["cooling"] = _dimension(verdict, cooling_reasons, power_ids, max_temperature_c=hottest,
                                      chillers=chiller_names[:10], threshold_source=TEMP_ASSUMPTION)
         assumptions.append(TEMP_ASSUMPTION_HE)
@@ -1214,12 +1214,12 @@ def plan_capacity_data(rack: str, *, layout: Any = None, power: Any = None, depe
             pdu_ids.add(_text(entry["id"], 120).casefold())
     feeds = len(pdu_ids)
     if feeds >= 2:
-        dims["redundancy"] = _dimension("ok", [f"{feeds} יחידות PDU זמינות לארון (כולל משותפות) — ייתכן חיבור כפול",
+        dims["redundancy"] = _dimension("ok", [f"{feeds} יחידות PDU זמינות לארון (כולל משותפות); ייתכן חיבור כפול",
                                                "הזנות A/B ו-UPS אינן מתועדות במערכת; היתירות לא אומתה"],
                                         [*power_ids, *dep_ids], pdu_count=feeds)
         missing.append("אימות הזנות A/B ו-UPS עבור ה-PDU של הארון")
     elif feeds == 1:
-        dims["redundancy"] = _dimension("tight", ["PDU יחיד לארון — אין מקור הזנה חלופי ידוע"],
+        dims["redundancy"] = _dimension("tight", ["PDU יחיד לארון; אין מקור הזנה חלופי ידוע"],
                                         [*power_ids, *dep_ids], pdu_count=1)
     else:
         dims["redundancy"] = _dimension("unknown", ["לא נמצא PDU לארון, לכן אין מידע על יתירות"],
@@ -1239,7 +1239,7 @@ def plan_capacity_data(rack: str, *, layout: Any = None, power: Any = None, depe
         overall_text = "לא מומלץ בתנאים הנוכחיים: חריגה בממדים: " + ", ".join(_DIMENSION_HE[n] for n in over)
     elif open_dims:
         overall = "conditional"
-        overall_text = ("מותנה — אין אישור מלא: חסר מידע או שהמרווח צר בממדים: " + ", ".join(_DIMENSION_HE[n] for n in open_dims))
+        overall_text = ("מותנה, אין אישור מלא: חסר מידע או שהמרווח צר בממדים: " + ", ".join(_DIMENSION_HE[n] for n in open_dims))
     else:
         overall = "yes"
         overall_text = "כל הממדים שנבדקו תקינים לפי הנתונים הקיימים"

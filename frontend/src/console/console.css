@@ -2,9 +2,8 @@
    Prefix cn-. The pane fills everything under the bar: above a lab window (55), under every question (60), menu (62) and
    message (70). While it is open the bar lies over it (58), so its pages, its search and its menus work as always. */
 :root:has([data-console-pane]) { --lm-z-bar: 58; overflow: hidden; }
-/* The assistant and the older dialogs come over the console too. */
+/* The assistant comes over the console too. */
 :root:has([data-console-pane]) #assistant-panel { z-index: 59; }
-:root:has([data-console-pane]) .fixed.inset-0.z-50 { z-index: 60; }
 
 .cn { --cn-list: 200px; --cn-line: 44px; position: fixed; inset: var(--bar) 0 0; z-index: var(--lm-z-console, 57); display: grid; grid-template: minmax(0, 1fr) auto / var(--cn-list) minmax(0, 1fr);
   background: var(--ground); color: var(--ink-2); font: 400 13px/18px var(--sans); }
@@ -51,7 +50,6 @@
 .cn-name p { flex: 1 0 100%; font-size: 12px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
 
 /* What was just done, with its Undo: over the viewer's lower right corner, never over the buttons under it. */
-@media (min-width: 1001px) { html:has([data-console-pane]) .lab-toasts.lab-toasts.lab-toasts { left: auto; right: 8px; bottom: 60px; width: min(480px, calc(100vw - 32px)); transform: none; } }
 
 @media (min-width: 1700px) { .cn { --cn-list: 240px; } .cn-list > [role="group"] > p { flex-basis: 28px; } .cn-row { font-size: 14px; } }
 @media (max-height: 800px) and (min-width: 1001px) { .cn { --cn-line: 40px; } .cn-strip { min-height: 42px; padding-block: 4px; } }

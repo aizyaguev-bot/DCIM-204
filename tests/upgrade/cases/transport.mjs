@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { ROOT, sleep, waitFor } from '../lib/common.mjs';
+import { databaseOf, withDb } from '../lib/database.mjs';
 import { PREVIEW_PASSWORD, PREVIEW_VERSION, portFree, startPreview } from '../lib/preview.mjs';
 import { signOut } from '../lib/site.mjs';
 import {
@@ -51,16 +51,6 @@ function sessionCookie(response) {
 }
 
 const describeCookie = cookie => ['dcim_session=<redacted>', ...Object.entries(cookie.attrs).map(([key, value]) => (value === true ? key : `${key}=${value}`))].join('; ');
-
-function withDb(file, fn) {
-  const db = new DatabaseSync(file);
-  try {
-    db.exec('PRAGMA busy_timeout = 10000');
-    return fn(db);
-  } finally {
-    db.close();
-  }
-}
 
 async function firefox(t, { origin, label, trustCa = null, allowWrites = null }) {
   const policies = path.join(t.tmp, `${label}-policies.json`);
@@ -288,9 +278,7 @@ export default async function (t) {
   });
 
   const preview = await startPreview(t, { port: APP_PORT, accounts: true, dist: build.dir });
-  const dataDir = await waitFor(() => readFileSync(preview.logFile, 'utf8').match(/^ISOLATED_PREVIEW_DATA=(.+)$/m)?.[1].trim(), 15_000,
-    'the preview did not print ISOLATED_PREVIEW_DATA');
-  const dbFile = path.join(dataDir, 'preview.db');
+  const dbFile = await databaseOf(preview);
   const appEdge = await startEdge(t, nginx, appConf);
   validator.app = validate(nginx, appEdge).output;
   const EDGE = secure(APP_EDGE.httpsPort);

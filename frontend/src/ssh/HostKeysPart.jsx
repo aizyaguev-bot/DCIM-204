@@ -8,19 +8,20 @@ import { HOST_KEY_CHECK, hostKeyRows, nameList } from "./settingsModel.js";
 import { ServerName } from "./ServersPart.jsx";
 import { useListSearch, useShown } from "./settingsParts.jsx";
 
-export default function HostKeysPart({ s, admin, focus, act, onAccept }) {
+// refused: the servers that SSH use could not read because their key changed.
+export default function HostKeysPart({ s, refused, admin, focus, act, onAccept }) {
   return <section className="ss-part" aria-labelledby="ss-h-host-keys" data-part="host-keys">
     <header className="ss-h"><h2 id="ss-h-host-keys">Host keys</h2></header>
-    {!s.status ? !s.error && <p role="status" className="ss-none">Reading the host keys</p> : s.source === "system" ? <KnownHosts s={s}/> : <Pins s={s} admin={admin} focus={focus} act={act} onAccept={onAccept}/>}
+    {!s.status ? !s.error && <p role="status" className="ss-none">Reading the host keys</p> : s.source === "system" ? <KnownHosts s={s} refused={refused}/> : <Pins s={s} admin={admin} focus={focus} act={act} onAccept={onAccept}/>}
   </section>;
 }
 
-function KnownHosts({ s }) {
-  const changed = s.rows.filter(row => row.last?.word === "Host key changed"), lines = changed.length ? changed.map(row => `ssh-keygen -R ${row.address}`) : ["ssh-keygen -R <address of the server>"];
+function KnownHosts({ s, refused }) {
+  const changed = s.rows.filter(row => row.last?.word === "Host key changed" || refused.includes(row.key)), lines = changed.length ? changed.map(row => `ssh-keygen -R ${row.address}`) : ["ssh-keygen -R <address of the server>"];
   return <div className="ss-text">
     <p><b>Host keys are checked by the VM account's known_hosts</b></p>
     <p>There is nothing to confirm here. A server whose key changed is refused, and the pins that Lab Manager kept with other sign-in keys are not used.</p>
-    {changed.length > 0 && <p className="k-note" data-tone="warn">The last session was refused because the host key changed: {nameList(changed.map(row => row.name), 6)}.</p>}
+    {changed.length > 0 && <p className="k-note" data-tone="warn">Refused, because the host key changed: {nameList(changed.map(row => row.name), 6)}.</p>}
     <p>A reinstalled server has a new key. When you know that it was reinstalled, remove the old line on the VM, as the account that runs Lab Manager, then connect again. When it was not reinstalled, do not connect: someone may be intercepting the connection.</p>
     <Code text={lines.join("\n")} label="Command that removes an old host key on the VM"/>
     {changed.length > 0 && <CopyBtn text={lines.join("\n")} what="that removes the old host key">Copy the command</CopyBtn>}

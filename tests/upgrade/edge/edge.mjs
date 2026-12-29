@@ -50,7 +50,7 @@ export function nginxBinary(t) {
   if (result.status === 3) throw new MissingFixture('pinned nginx: run python tests/upgrade/edge/provision.py');
   if (result.status !== 0) throw new Error(`nginx provisioning failed (${result.status}): ${result.output.slice(-1000)}`);
   const info = JSON.parse(result.stdout.trim().split('\n').pop());
-  info.binary = run(info.nginx, ['-v'], { timeout: 30_000 }).output;
+  info.binary = run(info.nginx, ['-v']).output;     // its first start: on a busy machine the virus scanner takes a minute
   return info;
 }
 

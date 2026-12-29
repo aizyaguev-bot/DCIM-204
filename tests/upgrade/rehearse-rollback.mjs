@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Rollback rehearsal (tooling, not a verify case). Loopback fixtures only, behind the egress guard.
-//   node tests/upgrade/rehearse-rollback.mjs [--keep-tmp]
+//   node tests/upgrade/rehearse-rollback.mjs [--report-dir <dir>] [--keep-tmp]
 // One TLS edge rendered from the production templates (CSP enforced, HSTS stage 1, asset retention) stays up while
 // its private upstream switches, one restart each, from release A (v2.47.1 as the VM serves it today: git archive of
 // f279ca4, its own backend and committed frontend/dist) to release B (this checkout: backend, frontend built from
-// source) and back to A. Checked: restart windows, trusted TLS and unchanged redirects at every probe, stale-tab
-// asset retrieval in both directions, fresh tabs on both releases, Secure cookies and CSRF after the rollback, the
-// monitor fallback (/api/version where /api/health does not exist), 502 (never a made-up success) while the upstream
+// source) and back to A. Each release starts on the database the one before it left, as on the VM. Checked: restart
+// windows, trusted TLS and unchanged redirects at every probe, the database (B adds its tables and changes nothing of
+// A's; A runs on a database that holds B's tables and leaves them alone; a session lives through both switches),
+// stale-tab asset retrieval in both directions, fresh tabs on both releases, Secure cookies and CSRF after the rollback,
+// the monitor fallback (/api/version where /api/health does not exist), 502 (never a made-up success) while the upstream
 // is down, and the edge's rollback stages (CSP report-only, HSTS clear) validated before each reload while a WebSocket
 // through the same nginx stays open. Report: .verify-upgrade/rehearsal-<time>/report.md (exit 1 on any problem).
 import { spawnSync } from 'node:child_process';
@@ -19,10 +21,11 @@ import tls from 'node:tls';
 import { launchIsolated } from './lib/browser.mjs';
 import { buildFrontend } from './lib/build.mjs';
 import { MissingFixture, ROOT, sleep, waitFor } from './lib/common.mjs';
+import { contentsOf, databaseOf } from './lib/database.mjs';
 import { installEgressGuard } from './lib/egress-guard.mjs';
 import { PREVIEW_PASSWORD, PREVIEW_VERSION, startPreview } from './lib/preview.mjs';
 import { RELEASE_V2_47_1, extractRelease } from './lib/release.mjs';
-import { shown } from './lib/site.mjs';
+import { goTo, shown } from './lib/site.mjs';
 import {
   EDGE_NAME, deferFinalSweep, edgeAssets, edgeConfig, edgeTmp, logCount, makePki, nginxBinary, renderEdge, request,
   servedBy, startEdge, validate,
@@ -38,6 +41,10 @@ const EDGE = `https://${EDGE_NAME}:${EDGE_PORTS.httpsPort}`;
 const CLEAR = `http://${EDGE_NAME}:${EDGE_PORTS.legacyPort}`;
 const DEADLINE_MS = 25 * 60_000;
 const SIGN_IN_WRITES = [/^POST \/api\/auth\/(login|logout)$/];
+// The tables of B that A does not have (backend/app/server_use.py): made by B's first start, unknown to A.
+const TABLES_OF_B = ['server_use', 'server_use_addresses', 'server_use_state'];
+const SETTINGS = { start_page: 'racks', refresh_seconds: 30, confirm_power: true, compact_racks: true };   // not the defaults
+const NEW_START = { ...SETTINGS, start_page: 'scan' };      // a start page that only B lets one choose
 
 function describe(error) {
   return error instanceof Error ? (error.stack || error.message).split('\n').slice(0, 6).join('\n') : String(error);
@@ -69,10 +76,33 @@ class Rehearsal {
   artifact(name) { return path.join(this.dir, name.replace(/[^\w.-]+/g, '_')); }
 }
 
-/** One release's preview (that tree's backend and tests/browser/preview-server.py) behind the egress guard. */
-function startRelease(t, { root, port, dist = null, label }) {
-  return startPreview(t, { port, accounts: true, dist, label, root });
+/**
+ * One release's preview (that tree's backend and tests/browser/preview-server.py) behind the egress guard. after: the
+ * release that ran before it and has stopped by now; this one goes on with its database. (null: a new one, with test data)
+ */
+async function startRelease(t, { root, port, dist = null, label, after = null }) {
+  const preview = await startPreview(t, { port, accounts: true, dist, label, root, database: after?.database, env: { DCIM_TEST_SERVER_USE: '1' } });
+  return { ...preview, database: await databaseOf(preview) };
 }
+
+/** A session outside a browser, through the edge: ask() sends its cookie and CSRF token. */
+async function signedIn(ca) {
+  const login = await request(`${EDGE}/api/auth/login`, { method: 'POST', ca, body: JSON.stringify({ username: 'admin', password: PREVIEW_PASSWORD }),
+    headers: { 'content-type': 'application/json', origin: EDGE } });
+  assert.equal(login.status, 200, login.text);
+  const cookie = login.headers['set-cookie'].find(value => value.startsWith('dcim_session='));
+  const headers = { cookie: cookie.split(';')[0], 'x-dcim-csrf': JSON.parse(login.text).csrf_token };
+  return {
+    cookie,
+    async ask(method, uri, body = null, origin = EDGE) {
+      const response = await request(`${EDGE}${uri}`, { method, ca, ...(body ? { body: JSON.stringify(body) } : {}),
+        headers: { ...headers, origin, ...(body ? { 'content-type': 'application/json' } : {}) } });
+      return { status: response.status, body: JSON.parse(response.text) };
+    },
+  };
+}
+
+const without = (contents, names) => Object.fromEntries(Object.entries(contents).filter(([name]) => !names.includes(name)));
 
 /** TEST-ONLY: the rendered nginx.conf plus a plain-HTTP loopback listener to the stub's echo WebSocket. */
 function withWebSocketListener(edge) {
@@ -152,6 +182,12 @@ async function firefox(t, pki, label) {
   });
 }
 
+async function newTab(lab) {
+  const page = await lab.newPage();
+  page.setDefaultTimeout(30_000);
+  return page;
+}
+
 // Signed in as the admin: release A has the bar with the tabs, B the one of today (lib/site.mjs).
 const adminOnA = page => page.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
 const adminOnB = page => page.getByRole('button', { name: 'Account: Lab Admin, Admin', exact: true }).waitFor();
@@ -217,8 +253,8 @@ async function restart(t, label, ca, stopOld, startNew) {
 
 async function main() {
   const keepTmp = process.argv.includes('--keep-tmp');
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const dir = path.join(ROOT, '.verify-upgrade', `rehearsal-${stamp}`);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-'), given = process.argv.indexOf('--report-dir') + 1;
+  const dir = given ? path.resolve(process.argv[given]) : path.join(ROOT, '.verify-upgrade', `rehearsal-${stamp}`);
   mkdirSync(dir, { recursive: true });
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'verify-rehearsal-'));
   const t = new Rehearsal(dir, tmp);
@@ -294,7 +330,7 @@ async function run(t) {
   t.measure('release_a', { entry: entryA, assets: assetsA.length, lazy: lazyA, bytes: 'identical to the repository (checked by extractRelease)' });
   t.measure('release_b', { entry: buildB.entry, assets: buildB.files.length });
   t.note('Release A = git archive of v2.47.1 (its backend, preview fixture and committed frontend/dist, the bundle the VM serves). Release B = this checkout (backend) with its frontend built from source.');
-  t.note('One upstream restart = stop the preview process, start the other release on the same private port. The fixture kills the process; on the VM scripts/install-monitoring.py stops the one backend gracefully and starts the installed commit. Each preview has its own temporary database, so sessions do not survive a fixture restart; on the VM the database stays.');
+  t.note('One upstream restart = stop the preview process, start the other release on the same private port. The fixture kills the process; on the VM scripts/install-monitoring.py stops the one backend gracefully and starts the installed commit. The database goes from one release to the next (a copy of the file the stopped one left), and the second start on is the app\'s own; the JSON files next to it are made anew each time.');
   t.note('Stale-tab retrieval: from a page still running the previous release, its not-yet-loaded lazy chunks are requested exactly as a lazy load does (dynamic import; a stylesheet link for CSS), through the edge.');
 
   const retained = path.join(edgeTmp(t), 'retained');
@@ -309,18 +345,25 @@ async function run(t) {
     assert.deepEqual([edgeConf.manifest.csp, edgeConf.manifest.hsts], ['enforce', 'stage1']);
   });
   const edge = await startEdge(t, nginx, edgeConf);
+  // Firefox starts with the first check that needs it: without it only the checks of a tab fail.
+  const opened = {};
+  const firefoxOf = async release => (opened[release] ??= await firefox(t, pki, `firefox-${release}`));
+  const tabOf = async release => (opened[`tab-${release}`] ??= await newTab(await firefoxOf(release)));
 
   // ── (a) release A serves; its assets are retained; a tab opens on A ──
   let upstream = await startRelease(t, { root: treeA, port: APP_PORT, label: 'release-a' });
-  const browserA = await firefox(t, pki, 'firefox-a');
-  const tabA = await browserA.newPage();
-  tabA.setDefaultTimeout(30_000);
-  await t.check('(a) release A serves through the edge (v2.47.1 bundle), its assets are retained, and a Firefox tab signs in over trusted TLS', async () => {
+  await t.check('(a) release A serves through the edge (v2.47.1 bundle) and its assets are retained', async () => {
     const page = await request(`${EDGE}/`, { ca });
     assert.equal(entryOf(page.text), entryA);
     assert.equal(entryA, '/assets/index-Otr-UkS9.js', 'the committed v2.47.1 bundle');
     const sync = edgeAssets(['sync', '--root', retained, '--dist', distA, '--release', 'v2.47.1']);
     assert.equal(sync.status, 0, sync.output);
+  });
+  const session = await signedIn(ca);   // lives through both switches, with what it saves
+  assert.equal((await session.ask('PUT', '/api/me/preferences', SETTINGS)).status, 200);
+  const devices = (await session.ask('GET', '/api/devices/')).body;
+  await t.check('(a) a Firefox tab signs in on A over trusted TLS', async () => {
+    const tabA = await tabOf('a');
     await signIn(tabA, adminOnA);
     const issuer = (await (await tabA.goto(`${EDGE}/?tab=dashboard`)).securityDetails())?.issuer;
     assert.equal(issuer, 'Lab Manager test CA (temporary)');
@@ -328,8 +371,9 @@ async function run(t) {
   });
 
   // ── (b) install B with one restart ──
-  const install = await restart(t, 'install', ca, () => upstream.stop(),
-    () => startRelease(t, { root: ROOT, port: APP_PORT, dist: buildB.dir, label: 'release-b' }));
+  const first = upstream;
+  const install = await restart(t, 'install', ca, () => first.stop(),
+    () => startRelease(t, { root: ROOT, port: APP_PORT, dist: buildB.dir, label: 'release-b', after: first }));
   upstream = install.next;
   t.measure('window_install', install.window);
   const baseline = install.samples[0].tls;
@@ -344,7 +388,30 @@ async function run(t) {
     const verify = edgeAssets(['verify', '--root', retained, '--dist', buildB.dir]);
     assert.equal(verify.status, 0, verify.output);
   });
+  await t.check('(b) B starts on the database A left: it adds its three tables and changes nothing else; the session from A is still signed in, with what it saved', async () => {
+    const left = contentsOf(first.database), now = contentsOf(upstream.database);
+    assert.deepEqual(Object.keys(now).filter(name => !left[name]), TABLES_OF_B);
+    assert.deepEqual(without(now, TABLES_OF_B), left);
+    const me = await session.ask('GET', '/api/me');
+    assert.deepEqual([me.status, me.body.username, me.body.preferences], [200, 'admin', SETTINGS]);
+    assert.deepEqual((await session.ask('GET', '/api/devices/')).body, devices);
+    t.measure('database_of_a', { tables: Object.values(left).filter(entry => entry.rows).length, rows: Object.values(left).reduce((sum, entry) => sum + (entry.rows?.length ?? 0), 0) });
+  });
+  await t.check('(b) B fills its tables: SSH use is turned on, a round reads the servers, an address gets a name; it also saves a start page A does not offer', async () => {
+    assert.equal((await session.ask('PUT', '/api/ssh/use', { enabled: true })).status, 200);
+    const use = await waitFor(async () => {
+      const { body } = await session.ask('GET', '/api/ssh/use');
+      return body.checked_at && !body.checking && body;
+    }, 60_000, 'the first round did not end');
+    assert.equal(use.servers.opt11.state, 'in_use');
+    assert.equal((await session.ask('PUT', '/api/ssh/use/addresses', { address: '10.7.12.33', name: 'Dana' })).status, 200);
+    assert.equal((await session.ask('PUT', '/api/me/preferences', NEW_START)).status, 200);
+    const rows = Object.fromEntries(TABLES_OF_B.map(name => [name, contentsOf(upstream.database)[name].rows.length]));
+    assert.ok(TABLES_OF_B.every(name => rows[name] > 0), JSON.stringify(rows));
+    t.measure('tables_of_b', rows);
+  });
   await t.check('(b) the A tab, still open, loads its not-yet-loaded lazy chunk and stylesheet from the retained assets (B no longer has them)', async () => {
+    const tabA = await tabOf('a');
     const loaded = await tabA.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
     const pending = lazyA.filter(uri => !loaded.includes(uri));
     assert.equal(pending.length, 2, `A's SshTerminal chunk and stylesheet not loaded yet: ${pending}`);
@@ -357,11 +424,11 @@ async function run(t) {
     }
     assert.ok(results.some(result => result.appItself === 404), 'at least one file exists only in the retained copy');
   });
-  const browserB = await firefox(t, pki, 'firefox-b');
-  const tabB = await browserB.newPage();
-  tabB.setDefaultTimeout(30_000);
-  await t.check('(b) a fresh tab works on B (sign-in over trusted TLS, the Lab page with its map); /api/health is 200 {"status":"ok"} and /api/version answers', async () => {
+  await t.check('(b) a fresh tab works on B (sign-in over trusted TLS, the start page just saved, the Lab page with its map); /api/health is 200 {"status":"ok"} and /api/version answers', async () => {
+    const tabB = await tabOf('b');
     await signIn(tabB, adminOnB);
+    await shown(tabB, NEW_START.start_page);
+    await goTo(tabB, 'lab');
     await shown(tabB, 'lab');
     const health = await request(`${EDGE}/api/health`, { ca });
     assert.deepEqual([health.status, health.text, health.headers['cache-control']], [200, '{"status":"ok"}', 'no-store']);
@@ -370,8 +437,9 @@ async function run(t) {
   });
 
   // ── (c) roll back to A behind the same edge ──
-  const rollback = await restart(t, 'rollback', ca, () => upstream.stop(),
-    () => startRelease(t, { root: treeA, port: APP_PORT, label: 'release-a-again' }));
+  const second = upstream;
+  const rollback = await restart(t, 'rollback', ca, () => second.stop(),
+    () => startRelease(t, { root: treeA, port: APP_PORT, label: 'release-a-again', after: second }));
   upstream = rollback.next;
   t.measure('window_rollback', rollback.window);
   await t.check(`(c) roll back to A with one upstream restart behind the same edge (stop to ready ${rollback.window.stopToReadyMs} ms): TLS trusted with the same certificate and the legacy redirect unchanged at every probe; the outage is 502`, async () => {
@@ -379,29 +447,47 @@ async function run(t) {
     const page = await request(`${EDGE}/`, { ca });
     assert.equal(entryOf(page.text), entryA, 'A serves again');
   });
+  await t.check('(c) A starts on the database B left: it changes nothing in it, B\'s three tables stay as they are, and the session is still signed in, with what it saved', async () => {
+    const left = contentsOf(second.database);
+    assert.deepEqual(contentsOf(upstream.database), left);
+    const me = await session.ask('GET', '/api/me');
+    assert.deepEqual([me.status, me.body.username, me.body.preferences], [200, 'admin', NEW_START]);
+    assert.deepEqual((await session.ask('GET', '/api/devices/')).body, devices);
+    // What B wrote into a table of A: the SSH log has events A does not know, and is still served.
+    const log = await session.ask('GET', '/api/ssh/sessions');
+    assert.deepEqual([log.status, log.body.map(entry => entry.event).sort()], [200, ['use_address_named', 'use_check_on']]);
+  });
+  await t.check('(c) the A UI works after the rollback: a fresh tab is still signed in, starts with the page chosen in B and opens two more; without its session it signs in again over trusted TLS', async () => {
+    const fresh = await newTab(await firefoxOf('a'));
+    await fresh.goto(`${EDGE}/`);
+    await adminOnA(fresh);
+    await fresh.getByRole('heading', { level: 1, name: 'Scan & Track', exact: true }).waitFor();
+    const nav = fresh.getByRole('navigation', { name: 'Main navigation' });
+    for (const tab of ['Racks', 'Power']) {
+      await nav.getByRole('button', { name: tab, exact: true }).click();
+      await sleep(1000);
+    }
+    await fresh.context().clearCookies();
+    await signIn(fresh, adminOnA);
+    await fresh.close();
+  });
   await t.check('(c) after the rollback: Secure, HttpOnly, SameSite=Lax cookie issued over HTTPS; a same-origin write with the CSRF header works; a cross-origin write is rejected', async () => {
-    const login = await request(`${EDGE}/api/auth/login`, { method: 'POST', ca, body: JSON.stringify({ username: 'admin', password: PREVIEW_PASSWORD }),
-      headers: { 'content-type': 'application/json', origin: EDGE } });
-    assert.equal(login.status, 200);
-    const cookie = login.headers['set-cookie'].find(value => value.startsWith('dcim_session='));
+    const { cookie, ask } = await signedIn(ca);
     assert.match(cookie, /; HttpOnly/i);
     assert.match(cookie, /; Secure/i);
     assert.match(cookie, /; SameSite=lax/i);
-    const session = cookie.split(';')[0];
-    const csrf = JSON.parse(login.text).csrf_token;
-    const preferences = JSON.stringify({ start_page: 'dashboard', refresh_seconds: 15, confirm_power: true, compact_racks: false });
-    const put = origin => request(`${EDGE}/api/me/preferences`, { method: 'PUT', ca, body: preferences,
-      headers: { 'content-type': 'application/json', cookie: session, origin, 'x-dcim-csrf': csrf } });
-    assert.equal((await put(EDGE)).status, 200);
-    const foreign = await put('https://evil.test');
-    assert.deepEqual([foreign.status, JSON.parse(foreign.text).detail], [403, 'Cross-origin action rejected']);
+    const preferences = { start_page: 'dashboard', refresh_seconds: 15, confirm_power: true, compact_racks: false };
+    assert.equal((await ask('PUT', '/api/me/preferences', preferences)).status, 200);
+    const foreign = await ask('PUT', '/api/me/preferences', preferences, 'https://evil.test');
+    assert.deepEqual([foreign.status, foreign.body.detail], [403, 'Cross-origin action rejected']);
   });
   await t.check('(c) the B tab, still open, loads its not-yet-loaded lazy chunks from the retained assets after the rollback (A does not have them)', async () => {
+    const tabB = await tabOf('b');
     const loaded = await tabB.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
     const dynamic = Object.values(buildB.manifest ?? {}).filter(chunk => chunk.isDynamicEntry)
       .flatMap(chunk => [chunk.file, ...(chunk.css ?? [])]).map(file => `/${file}`);
     const pending = [...new Set(dynamic)].filter(uri => !loaded.includes(uri));
-    assert.ok(pending.length >= 3, `B has lazy chunks the Lab page did not load: ${pending.length}`);
+    assert.ok(pending.length >= 3, `B has lazy chunks its tab did not load: ${pending.length}`);
     const results = await loadFromStaleTab(tabB, edge, pending, `http://127.0.0.1:${APP_PORT}`);
     const live = new Set(assetsA);
     t.measure('stale_tab_b', { files: results.length, servedFromRetained: results.filter(result => result.servedBy === '-/-').length,
@@ -411,17 +497,6 @@ async function run(t) {
       assert.equal(result.appItself, live.has(result.uri) ? 200 : 404, `${result.uri}: the app on A has it only if A shares it`);
     }
     assert.ok(results.filter(result => result.appItself === 404).length >= 3, 'B\'s own lazy chunks exist only in the retained copy');
-  });
-  await t.check('(c) the A UI works after the rollback (a fresh tab: sign-in over trusted TLS, two tabs)', async () => {
-    const fresh = await browserA.newPage();
-    fresh.setDefaultTimeout(30_000);
-    await signIn(fresh, adminOnA);
-    const nav = fresh.getByRole('navigation', { name: 'Main navigation' });
-    for (const tab of ['Racks', 'Power']) {
-      await nav.getByRole('button', { name: tab, exact: true }).click();
-      await sleep(1000);
-    }
-    await fresh.close();
   });
 
   // ── (d) monitor fallback ──
@@ -488,8 +563,7 @@ async function run(t) {
 
   writeFileSync(t.artifact('validator.txt'), Object.entries(validator).map(([label, output]) => `## ${label}\n${output}\n`).join('\n'));
   writeFileSync(t.artifact('edge-access.log'), readFileSync(edge.accessLog, 'utf8'));
-  await browserA.browser.close();
-  await browserB.browser.close();
+  for (const release of ['a', 'b']) await opened[release]?.browser.close();
   await upstream.stop();
   await stub.stop();
 }

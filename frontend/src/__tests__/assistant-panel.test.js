@@ -72,6 +72,10 @@ test("four questions are suggested, and the first is about what is selected", ()
   assert.equal(about.length, 4);
   assert.equal(about[0], "מה המצב של שרת OPT11?");
   assert.deepEqual(suggestions({ kind: "page", word: "עמוד", name: "ניטור" }), EXAMPLES, "a page is not a thing to ask the state of");
+  // The site knows who uses the servers only while an Admin has the check on (SSH use).
+  assert.deepEqual(suggestions(null, true), ["אילו שרתים פנויים?", ...EXAMPLES.slice(0, 3)]);
+  const server = suggestions(contextChip({ tab: "lab", detail: { kind: "server", id: "opt11" } }, all), true);
+  assert.deepEqual(server, ["מה המצב של שרת OPT11?", "מי מחובר לשרת OPT11?", ...EXAMPLES.slice(0, 2)]);
 });
 
 // ── names that open something ──

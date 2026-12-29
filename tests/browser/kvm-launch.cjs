@@ -254,7 +254,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8774';
       await tabOpen(tab, 1);
       const leaseTab = await leaseOf(await usedTab);
       await tool(true).waitFor({ timeout: 2000 });
-      await serverWindow.locator('.lab-window-head').getByText(/^in use$/i).waitFor();
+      await serverWindow.locator('.lab-window-head').getByText(/^console in use$/i).waitFor();
       const again = [];
       page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/mark-in-use')) again.push(request.url()); });
       const pages = context.pages().length;

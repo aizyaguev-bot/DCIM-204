@@ -58,6 +58,13 @@ export function editProblem(device, form, devices) {
   return (same(form.name, device.name) ? null : nameProblem(device.kind, form.name, devices, device.id))
     || (text(form.ip) === (device.ip || "") ? null : addressProblem(device.kind, form.ip, devices, device.id)) || countProblem(device.kind, form.port_count);
 }
+// Fields that were typed into and that another session saved too since then: { field: the value that is saved now }.
+// was: what was saved when each field was first touched.
+export function movedFields(device, draft, was) {
+  const now = editForm(device);
+  return Object.fromEntries(Object.keys(draft).filter(f => f in was && text(now[f]) !== text(was[f]) && text(now[f]) !== text(draft[f])).map(f => [f, now[f]]));
+}
+export const movedText = (field, value) => `It was changed meanwhile: ${field === "enabled" ? (value ? "enabled" : "disabled") : text(value) || "empty"} now. Saving replaces it.`;
 // Only what differs from the saved device.
 export function editBody(device, form) {
   const body = {}, was = editForm(device);
@@ -86,7 +93,7 @@ export function editQuestion(device, changes) {
   };
 }
 // What "disabled" means (backend: routers/pdus.py outlet_power, name_sync.py, alerts.py).
-export const disabledText = kind => (kind === "pdu" ? "While it is disabled, its outlets cannot be switched and no alert is sent about it. It is still read."
+export const disabledText = kind => (kind === "pdu" ? "While it is disabled, its outlets cannot be switched, it cannot be shut down for maintenance, and no alert is sent about it. It is still read."
   : "While it is disabled, no name is written to it and no alert is sent about it. Its consoles still open.");
 
 // "Outlets" / "Ports": what the number does. Names go to a device only up to it (backend/app/name_sync.py).

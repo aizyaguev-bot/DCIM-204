@@ -4,7 +4,7 @@ import { isSpareLabel } from "./components/racks/serverMove.js";
 import { isServerLabel } from "./server/serverKey.js";
 
 const VERB = { on: "Power on", off: "Power off", cycle: "Power cycle" };
-const STATE = state => (state === "on" ? "on" : state === "off" ? "off" : "without a reading");
+const STATE = state => ({ on: "on", off: "off", cycling: "being power-cycled" }[state] || "without a reading");
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const outletOf = (status, number) => status?.outlets?.find(o => String(o.number) === String(number)) || null;
 const named = label => !!label && !/^Outlet \d+$/.test(label);
@@ -40,14 +40,15 @@ export function outletChange(device, before, now, number) {
   return null;
 }
 
-// One outlet. shown: the reading the window shows (its text); before: App's reading (compared with reread()).
-export function outletQuestion({ device, shown, before = shown, number, action, reread }) {
+// One outlet. shown: the reading the window shows (its text); before: App's reading (compared with reread()); ssh: name =>
+// the line that says who is connected to that server over SSH (server/SshNotice.jsx), for a server that loses its power.
+export function outletQuestion({ device, shown, before = shown, number, action, reread, ssh = null }) {
   const target = outletTarget(device, shown, number), outlet = outletOf(shown, number);
   return {
     title: `Power ${action} ${target}?`,
     action: VERB[action] || `Power ${action}`, tone: action === "on" ? "primary" : "danger",
     targets: [`${target}, ${stateOf(outlet)}`],
-    impact: VERB[action] ? impactOf(outlet, action) : "",
+    impact: VERB[action] ? impactOf(outlet, action) : "", note: ssh && action !== "on" && isServerLabel(outlet?.label) ? ssh(outlet.label) : null,
     revalidate: reread ? async () => outletChange(device, before, await reread(), number) : undefined,
   };
 }

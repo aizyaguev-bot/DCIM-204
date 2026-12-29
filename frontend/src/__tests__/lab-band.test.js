@@ -37,6 +37,13 @@ test("naming an outlet: a new name adds a server, and what the old name loses is
   assert.equal(say(pdu, 1, "OPT11 (PSU1)", "opt11"), null, "the same server, written otherwise");
 });
 
+test("naming an outlet while the list of servers could not be read: nobody is told that the name is new", () => {
+  const blind = (now, next, removed) => portNameEffect({ byKey: new Map(), device: pdu, n: 5, now, next, removed, known: false });
+  assert.deepEqual(blind("Outlet 5", "OPT11"), { text: "The list of servers could not be read, so it is not known whether this is the name of a server already.", sure: true });
+  assert.deepEqual([blind("OPT11", ""), blind("", "KVM Power")], [null, null]);
+  assert.equal(blind("", "OPT74", [{ key: "opt74", name: "OPT74", active: true }]).refused, true, "a removed server is refused all the same");
+});
+
 test("naming an outlet: the name of a removed server is refused, a restored one is not", () => {
   const gone = [{ key: "opt74", name: "OPT74" }];
   assert.deepEqual(say(pdu, 5, "", "opt74", gone), { text: "OPT74 was removed from the lab. Restore it first, or use another name.", refused: true });
@@ -66,7 +73,7 @@ function nameField(names) {
   let at = 0, seen = { ...names };
   const state = first => { const i = at++; if (!(i in cells)) cells[i] = first; return [cells[i], next => { cells[i] = typeof next === "function" ? next(cells[i]) : next; }]; };
   const effect = (run, deps) => { const i = at++, was = cells[i]; if (!was || deps.some((d, k) => !Object.is(d, was[k]))) { cells[i] = deps; effects.push(run); } };
-  const env = { api, chooseRenames, knownIdentities, renameCandidates, serverName, nowNamed, portNameEffect, undoPortName, errorMessage: e => e.detail || e.message, saveNotice: () => null,
+  const env = { api, chooseRenames, knownIdentities, renameCandidates, serverName, nowNamed, portNameEffect, undoPortName, errorMessage: e => e.detail || e.message, notSent: () => "",
     useRef: first => { const i = at++; return (cells[i] ??= { current: first }); }, useState: state, useEffect: effect, useRenameEverywhere: () => ({ ask: async () => null, dialog: null }),
     useLabWindow: () => ({ data: { devices: [{ id: "p1", kind: "pdu", labels: seen }], removed: { servers: [] } }, act: { during: run => run(), reload: async () => {}, app: { refresh: async () => { see(); } }, toast: (text, more = {}) => toasts.push([text, more.undo]) } }) };
   const use = new Function(...Object.keys(env), `${hook}\nreturn usePortName;`)(...Object.values(env));
@@ -159,4 +166,9 @@ test("an address for a server without a monitor: one is made, but not over one t
   await taken.save({ key: "opt12", name: "OPT12", host: "x" });
   assert.equal(taken.calls.at(-1)[0], "PUT", "without from: as before, the newest one is changed");
   await assert.rejects(taken.save({ key: "opt12", name: "OPT12", host: "  " }), /Type an address/);
+  // So every form that saves one says what it started from.
+  for (const path of ["../map/DockServer.jsx", "../monitor/MonitorSide.jsx", "../equipment/EditCells.jsx", "../server/sections/OwnerNetworkBlock.jsx"]) {
+    const calls = readFileSync(new URL(path, import.meta.url), "utf8").match(/saveMonitorAddress\(\{[^}]*\}/g);
+    assert.ok(calls?.length && calls.every(call => /\bfrom\b/.test(call)), path);
+  }
 });

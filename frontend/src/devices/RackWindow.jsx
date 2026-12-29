@@ -81,7 +81,7 @@ export default function RackWindow({ target, onClose }) {
     </>}
     more={more} deleteTarget={{ kind: "rack", id: name }} deleteRole="admin">
     {(rack.pdus.length > 0 || !storage) && <Section title="Power" id="power">
-      {!rack.pdus.length && <p className="k-dim">No PDU feeds it, so a server here has no outlet</p>}
+      {!rack.pdus.length && <p className="k-dim">{rack.wired ? "No PDU feeds it, so a server here has no outlet" : "The PDUs are not read yet"}</p>}
       {rack.pdus.map(pdu => { const line = pduLine(pdu, name); return <div key={pdu.id} className="dv-of"><div className="sv-line dv-wire">
         <span className="dv-wrap"><Lk dir="auto" onClick={() => act.open({ kind: "dev", id: pdu.id })}>{pdu.name}</Lk>{line.trouble && <Trouble of={line.trouble}/>}<span>{line.load}</span><span>{line.amps}</span></span><span>{line.free}</span></div>
         {line.shared && <p className="k-dim">{line.shared}</p>}</div>; })}

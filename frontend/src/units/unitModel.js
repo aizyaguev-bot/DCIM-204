@@ -26,7 +26,7 @@ export function findUnit(rackItems, id) {
   return null;
 }
 
-// A unit's floor as Racks draws it (serverMove.js unitFloor): a whole number 0-42, else 0 (the rack level).
+// A unit's floor as the map draws it: a whole number 0-42 (an old record can have it as text), else 0 (the rack level).
 export function unitU(item) {
   const n = typeof item?.u === "string" && item.u.trim() ? Number(item.u) : item?.u;
   return Number.isInteger(n) && n >= 0 && n <= 42 ? n : 0;
@@ -40,9 +40,9 @@ export function unitPlace(item, rack) {
   return `${name} · U ${u}`;
 }
 
-// The server whose owner a unit on (rack, u) takes (unitOwner.js rule): the first server Racks draws on that floor or
-// shelf (u 1 and up), never a removed one. Several servers on one floor: the first in the Racks order (buildRackRows,
-// and the 3D twin): a server listed in rack_positions[rack] (`order`, GET /api/rack-positions) by its first listed DCIM
+// The server whose owner a unit on (rack, u) takes (unitOwner.js rule): the first server the map draws on that floor or
+// shelf (u 1 and up), never a removed one. Several servers on one floor: the first in the order of the map and of the
+// 3D twin: a server listed in rack_positions[rack] (`order`, GET /api/rack-positions) by its first listed DCIM
 // id, before every unlisted one; the unlisted ones by name. /locations rows: { key, name, dcim_ids, drawn }. Returns
 // { key, name, dcim_ids } or null.
 export function floorServer(locations, rack, u, hidden = null, order = null) {
@@ -65,7 +65,7 @@ export function floorServer(locations, rack, u, hidden = null, order = null) {
 }
 
 // A unit's owner by the lab owner's rule: { owner, server }. server: the server on its floor it takes the owner from
-// (then the owner is read-only in the unit's window); null: its own saved owner ("item:<id>"). rackOrder: the Racks
+// (then the owner is read-only in the unit's window); null: its own saved owner ("item:<id>"). rackOrder: the saved
 // order (data.rackOrder) that picks the server on a shared floor.
 export function unitOwner(item, rack, { locations, owners, hidden, rackOrder } = {}) {
   const server = floorServer(locations, rack, unitU(item), hidden, rackOrder);

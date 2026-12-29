@@ -154,19 +154,6 @@ test("Connections, Locations and PDU–KVM mapping are no Admin sections any mor
   }
 });
 
-test("the summary helper uses the read-only connections endpoint", async t => {
-  const payload = { servers: [{ key: "opt2", name: "OPT2" }], generated_at: "2026-10-20T10:00:00Z" };
-  const calls = stubFetch(t, new Response(JSON.stringify(payload), { status: 200 }));
-  assert.deepEqual(await api.getConnections(), payload);
-  assert.equal(calls[0].url, "/api/devices/connections");
-  assert.equal(calls[0].options.method, "GET");
-});
-
-test("the summary helper preserves the Viewer denial for the access message", async t => {
-  stubFetch(t, new Response(JSON.stringify({ detail: "Operator role needed" }), { status: 403 }));
-  await assert.rejects(api.getConnections(), error => error.status === 403 && error.detail === "Operator role needed");
-});
-
 test("CSV download keeps the response bytes and dated attachment filename", async t => {
   const calls = stubFetch(t, new Response("\ufeffServer,Server IP\r\nOPT2,192.0.2.2\r\n", {
     headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename=lab-connections-2026-10-20.csv' },

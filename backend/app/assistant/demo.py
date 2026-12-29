@@ -100,11 +100,21 @@ _RULES = (
     ("capacity", ("ארון", "rack")),
 )
 
+# Who uses a server over SSH, what runs on it, whether it is free: asked of servers, not of a free floor, outlet or port.
+_USE = re.compile(r"מי\s+(?:מחובר|מחוברת|משתמש|משתמשת)|משתמשים|בשימוש|תפוס|פנוי|מה\s+רץ|רץ\s+משהו|"
+                  r"who(?:'s|\s+is|\s+are)?\s+(?:on|using|connected|logged)|who\s+uses|\bin\s+use\b|\bfree\b|"
+                  r"what(?:'s|\s+is)?\s+run(?:s|ning)", re.IGNORECASE)
+_NOT_USE = re.compile(r"פורט|שקע|קומ(?:ה|ת|ות)|מקום|מדפ|מדף|קונסול|להוסיף|הוספ|בעבר|היסטורי|"
+                      r"\b(?:kvm|pdu|ports?|outlets?|floors?|shelf|shelves|consoles?|room|space|add|history|past)\b", re.IGNORECASE)
+_ALL_SERVERS = re.compile(r"שרתים|אילו|איזה\s+שרת|\b(?:servers|which)\b", re.IGNORECASE)
+
 
 def classify(question: str) -> str:
-    """Intent of a question: history, work, capacity, entity_status, dependencies, server_status, problems or
+    """Intent of a question: use, history, work, capacity, entity_status, dependencies, server_status, problems or
     overview (`answer` turns an overview that names equipment into an answer about that equipment)."""
     text = f" {str(question).casefold()} "
+    if _USE.search(text) and not _NOT_USE.search(text):
+        return "use"
     for intent, words in _RULES:
         if any(word in text for word in words):
             return intent
@@ -1691,6 +1701,125 @@ def _steps_for(kind) -> list[str]:
     }.get(kind, ["אמת את הבעיה בפרטי הציוד באתר ופיזית", "תעד את הממצאים"])
 
 
+USE_REASON_HE = {
+    "waiting": "עוד לא נבדק", "unreachable": "לא ענה", "refused": "פורט ה-SSH שלו סגור",
+    "auth_failed": "לא קיבל את הכניסה של Lab Manager", "host_key_changed": "מפתח המארח שלו השתנה",
+    "connect_timeout": "לא ענה בזמן", "connection_failed": "חיבור ה-SSH נכשל", "not_allowed": "ה-SSH כבוי עבורו",
+    "outside": "מחוץ לרשתות המעבדה", "unresolved": "הכתובת שלו לא נמצאה", "no_answer": "התשובה שלו לא הובנה",
+    "late": "לא נקרא לאחרונה",
+}
+
+
+def _use_reason(entry: dict) -> str:
+    return USE_REASON_HE.get(entry.get("reason"), "לא היה אפשר לקרוא אותו")
+
+
+def _use_people(entry: dict) -> str:
+    """Who is connected to a server, with what runs there or how long ago a key was pressed."""
+    who = []
+    for person in [p for p in _list(entry.get("people")) if isinstance(p, dict)][:5]:
+        name = "מישהו בקונסולה של השרת עצמו" if person.get("kind") == "console" else _text(person.get("name"), 60) or "מישהו ללא שם"
+        runs = ", ".join(_text(r, 40) for r in _list(person.get("running"))[:3])
+        idle = person.get("idle_minutes")
+        said = f"מריץ {runs}" if runs else f"פעיל לאחרונה {_ago(idle * 60)}" if isinstance(idle, int) and idle >= 5 else ""
+        who.append(f"{name} ({said})" if said else name)
+    return ", ".join(who) or "מישהו מחובר"
+
+
+def _use_left(entry: dict) -> str:
+    """What was left running on a server and by whom; else that its processor is busy, and with what."""
+    jobs = [j for j in _list(entry.get("jobs")) if isinstance(j, dict)]
+    left = ", ".join(_text(j.get("name"), 40) + (f" (השאיר {_text(j.get('from'), 60)})" if j.get("from") else "") for j in jobs[:4])
+    busiest, total = ", ".join(_text(name, 40) for name in _list(entry.get("busiest"))[:3]), entry.get("jobs_total") or 0
+    return left or (_count(total, "תוכנית אחת", "תוכניות") if total else f"המעבד עמוס{f', בעיקר {busiest}' if busiest else ''}")
+
+
+def use_warning(entry: dict) -> str:
+    """One server that somebody uses, for the card of an action that cuts its power (actions/resolve.py)."""
+    label = _text(entry.get("label"), 60)
+    return f"{label} בשימוש דרך SSH: {_use_people(entry)}." if entry.get("state") == "in_use" else f"ב-{label} רצה עבודה: {_use_left(entry)}."
+
+
+def _use_text(run: _Run, entry: dict) -> str:
+    """What is known of one server in a sentence: who is connected, what was left running, or that it is free."""
+    label, state = _text(entry.get("label"), 60), entry.get("state")
+    since = f" מאז {run.when(entry['since'])}" if entry.get("since") else ""
+    if state == "in_use":
+        return f"{label} בשימוש{since}: {_use_people(entry)}."
+    if state == "idle":
+        return f"חיבור לא פעיל ל-{label}{since}: {_use_people(entry)}."
+    if state == "running":
+        return f"אף אחד לא פעיל ב-{label}, אבל רצה בו עבודה{since}: {_use_left(entry)}."
+    if state == "free":
+        return f"{label} פנוי: אף אחד לא מחובר אליו ב-SSH ולא נשארה בו תוכנית שרצה."
+    return f"לא ידוע אם {label} פנוי: {_use_reason(entry)}."
+
+
+def _asked_servers(entries: list[dict], question: str, query: str) -> list[dict]:
+    """The servers a question names: whole names in it ("OPT15 Dana Levi" before "OPT15"), else the name that was found in it."""
+    text, query = question.casefold(), query.casefold()
+    names = [(entry, _text(entry.get("label"), 120).casefold()) for entry in entries]
+    said = [(entry, name) for entry, name in names if name and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text)]
+    if said:
+        return [entry for entry, name in said if not any(name != other and name in other for _, other in said)]
+    return ([entry for entry, name in names if query in (name, str(entry.get("id")).casefold())]
+            or [entry for entry, name in names if name.split(" ")[0] == query])
+
+
+async def _use(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
+    """Who uses the servers over SSH and which are free, or the same of the servers the question names."""
+    query = target.get("query")
+    if not query and target.get("from_context") and target.get("kind") == "server" and not _ALL_SERVERS.search(question):
+        query, out.context_used = target["id"], _named("server", target["id"])
+    result = await run.call("list_server_use")
+    if result is None or result.data.get("enabled") is None:
+        out.summary = "לא היה אפשר לקרוא מי משתמש בשרתים, ולכן לא ידוע אילו מהם פנויים."
+        return
+    if not result.data["enabled"]:
+        out.summary = "הבדיקה מי משתמש בשרתים דרך SSH כבויה, ולכן לא ידוע מי מחובר ואילו שרתים פנויים."
+        out.check("מנהל (Admin) מפעיל את הבדיקה בעמוד Admin, SSH, SSH use.")
+        return
+    ids, entries = _ids(result, "server_use"), [e for e in _list(result.data.get("servers")) if isinstance(e, dict)]
+    checked = f"הבדיקה האחרונה הסתיימה {run.when(result.data['checked_at'])}." if result.data.get("checked_at") else ""
+    if query:
+        asked = _asked_servers(entries, question, query)
+        if not asked:
+            resolved = await _resolve(run, out, query, ("server",))
+            if resolved is None:
+                return
+            if resolved.get("kind") != "server":
+                await _entity_report(run, out, resolved["kind"], resolved["id"], resolved.get("label"))
+                return
+            label = _text(resolved.get("label") or resolved["id"], 60)
+            asked = _asked_servers(entries, "", resolved["id"]) or _asked_servers(entries, "", label)
+            if not asked:
+                out.summary = f"{label} אינו נבדק: אין לו באתר כתובת שאפשר להתחבר אליה ב-SSH, ולכן לא ידוע אם הוא פנוי."
+                return
+        out.summary = " ".join(_use_text(run, entry) for entry in asked[:5])
+        for entry in asked[:5]:
+            last = _dict(entry.get("last_used"))
+            if last.get("at"):
+                out.fact(f"שימוש אחרון ב-{_text(entry.get('label'), 60)}: {run.when(last['at'])}" + (f", {_text(last.get('by'), 60)}" if last.get("by") else "") + ".", ids)
+            out.ref(_ref("server", entry.get("id"), entry.get("label")))
+        out.fact(checked or out.summary, ids)
+        return
+    by = {state: [e for e in entries if e.get("state") == state] for state in ("free", "in_use", "running", "idle", "unknown")}
+    out.summary = (_counts((len(by["free"]), ("שרת אחד פנוי", "שרתים פנויים")), (len(by["in_use"]), ("שרת אחד בשימוש", "בשימוש")),
+                           (len(by["running"]), ("באחד רצה עבודה", "שרצה בהם עבודה")), (len(by["idle"]), ("חיבור לא פעיל אחד", "חיבורים לא פעילים")),
+                           (len(by["unknown"]), ("אחד לא ידוע", "לא ידועים"))) or "אין שרתים שנבדקים") + "."
+    if by["free"]:
+        out.fact(f"פנויים: {', '.join(_text(e.get('label'), 40) for e in by['free'][:60])}.", ids)
+    used = [*by["in_use"], *by["running"], *by["idle"]]
+    for entry in used[:_MAX_FACTS - 3]:
+        out.fact(_use_text(run, entry), ids)
+    if checked:
+        out.fact(checked, ids)
+    if by["unknown"]:
+        out.missing("לא ידוע אם הם פנויים: " + ", ".join(f"{_text(e.get('label'), 40)} ({_use_reason(e)})" for e in by["unknown"][:40]) + ".")
+    for entry in used if re.search(r"מי\s|בשימוש|תפוס|\bwho\b|in\s+use", question, re.IGNORECASE) else by["free"]:
+        out.ref(_ref("server", entry.get("id"), entry.get("label")))
+
+
 async def _overview(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
     result = await run.call("lab_status_overview")
     if result is None:
@@ -1733,7 +1862,7 @@ async def _overview(run: _Run, out: _Answer, question: str, target: dict, contex
 
 _HANDLERS = {"problems": _problems, "server_status": _server_status, "dependencies": _dependencies,
              "entity_status": _entity_status, "about": _about,
-             "capacity": _capacity, "history": _history, "work": _work, "overview": _overview}
+             "capacity": _capacity, "history": _history, "work": _work, "overview": _overview, "use": _use}
 
 
 async def answer(*, question: str, history: list[dict] | None, context: dict | None, ctx: ToolContext,

@@ -5,8 +5,8 @@ What is on which page: [where everything is](layout.md).
 ## Engineers and owners
 
 Admins manage the directory of engineers in **Admin › Engineers**, independently of login
-accounts. An owner is chosen from the active engineers: on a server's details in **Lab**,
-in the row of a record in **Equipment**, or for several records at once there (Operator).
+accounts. An owner is chosen from the active engineers (Operator): in a server's details in
+**Lab**, or in the line of the server in **Equipment**.
 A unit has no owner of its own: it belongs to the owner of the server on its floor.
 
 Assignments use engineer IDs, so renaming a directory entry updates the owner everywhere;

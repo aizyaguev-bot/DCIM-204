@@ -15,7 +15,7 @@ const saveError = (e, device) => (e?.status === 409
   ? `The port names of ${device} were changed in another session. The lists now show the latest; check them and save again.`
   : e?.detail || e?.message || "The change was not saved.");
 
-// outlet: an entry of addServerModel addOutlets; port: one of addKvmPorts, or null.
+// outlet: an entry of addServerModel addOutlets; port: one of moveText.js consoleChoices, or null.
 export async function saveNewServer({ act, devices, rack, floor, outlet, port = null, name, engineerId = null, address = "" }) {
   const serverName = String(name).trim();
   const key = windowKey(serverName);

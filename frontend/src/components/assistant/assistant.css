@@ -154,10 +154,7 @@
 @media (min-width: 1440px) { :root:has(#assistant-panel) .lab-window-layer:not([data-size="wide"]) { right: var(--as-w); } }
 @media (min-width: 1001px) { :root:has(#assistant-panel) .cn { right: var(--as-w); } }
 @media (min-width: 641px) and (min-height: 501px), (min-width: 1001px) {
-  :root:has(#assistant-panel) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { left: calc((100vw - var(--as-w)) / 2); right: auto; width: min(480px, calc(100vw - var(--as-w) - 24px)); transform: translateX(-50%); }
-  :root:has(#assistant-panel):has(.lab-window-layer) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { left: 12px; transform: none; }
 }
-@media (min-width: 1181px) { :root:has(#assistant-panel):is(:has(.lab), :has(.pw), :has([data-console-pane])):not(:has(.lab-window-layer)) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { left: auto; right: calc(var(--as-w) + var(--pad)); transform: none; } }
 
 /* ── narrow and touch ── */
 @media (max-width: 1000px) {
@@ -174,7 +171,6 @@
   .as-step { flex-wrap: wrap; justify-content: flex-end; } .as-step > .k-in { flex-basis: calc(100% - 26px); margin-left: 0; scroll-margin-bottom: 60px; }
   /* the console opened from here lies over it */
   :root:has([data-console-pane]) #assistant-panel[data-under] { z-index: 20; }
-  :root:has(#assistant-panel:not([data-under])) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { top: 106px; bottom: auto; }          /* under the tabs */
 }
 /* On a low screen all of a dialog scrolls: between a fixed head and fixed fields nothing would be left for what is asked. */
 @media (max-height: 500px) { .racks-dialog.dlg.as-dlg { display: block; overflow-y: auto; } .as-dlg > form, .as-dlg .dlg-body { display: block; overflow: visible; } }
@@ -183,7 +179,6 @@
 /* A low screen (a phone on its side): one line for the head, less around the question, so the conversation keeps its height. */
 @media (max-height: 500px) and (max-width: 1000px) {
   .as-top { display: flex; align-items: center; } .as-head { display: contents; } .as-head h2 { padding-inline-start: 14px; } .as-tabs { order: 1; flex: 1; padding: 2px 8px; } .as-head > .k-btn, .as-head > .k-sp + * { order: 2; } .as-head .k-sp { display: none; } .as-top .k-btn { height: 40px; }
-  :root:has(#assistant-panel:not([data-under])) .lab-toasts.lab-toasts.lab-toasts.lab-toasts { top: 54px; }
   .as-ask { display: grid; padding-block: 4px 2px; } .as-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; } .as-box > .as-about, .as-voice { grid-column: 1 / -1; } .as-box textarea { min-height: 40px; padding-block: 9px; } .as-hint { display: none; } .as-ask .as-fold > summary { min-height: 26px; }
 }
 /* no room for the words of the two buttons in the head: their signs instead */

@@ -38,8 +38,13 @@ export function contextChip(context, { lab = null, devices = [] } = {}) {
 }
 
 export const EXAMPLES = ["מה נפל במעבדה?", "מה לבדוק קודם?", "אילו רכיבים מושפעים מתקלה במתג?", "איפה אפשר להוסיף שרת חדש?"];
-// Four questions for an empty conversation; with something selected the first one is about it.
-export const suggestions = chip => (chip && chip.kind !== "page" ? [`מה המצב של ${named(chip.word, chip.name)}?`, ...EXAMPLES.slice(0, 3)] : EXAMPLES);
+// Four questions for an empty conversation; with something selected the first one is about it. use: the site knows who uses
+// the servers (Admin, SSH use), so that is asked too.
+export function suggestions(chip, use = false) {
+  const [fell, first, ...others] = EXAMPLES, about = chip && chip.kind !== "page" ? named(chip.word, chip.name) : "";
+  const asked = use ? [chip?.kind === "server" ? `מי מחובר ל${about}?` : "אילו שרתים פנויים?"] : [];
+  return [...(about ? [`מה המצב של ${about}?`] : []), ...asked, fell, first, ...others].slice(0, 4);
+}
 
 // ── the names the site can open ──
 // Map of a lower-case name -> { kind, id, name }: the servers, PDUs, KVMs and racks that exist now, by their exact name.

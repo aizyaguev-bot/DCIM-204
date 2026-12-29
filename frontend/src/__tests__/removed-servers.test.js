@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  describeRemoval, hiddenSet, isRemovedServer, removeServer, restoreServer, withoutRemoved, withoutRemovedMonitoring,
-  withoutRemovedTargets,
+  hiddenSet, isRemovedServer, restoreServer, withoutRemoved, withoutRemovedMonitoring, withoutRemovedTargets,
 } from "../api/removedServers.js";
 import { attentionItems, buildServers } from "../labDisplay.js";
 
@@ -64,52 +63,20 @@ test("monitor targets are filtered by their server_key, else by their inventory 
   assert.equal(withoutRemovedMonitoring(null, hidden), null);
 });
 
-test("describeRemoval lists what is cleaned and what stays", () => {
-  const plan = {
-    name: "OPTN45",
-    layout: [
-      { file: "rack_overrides.json", rack: "Rack-01", id: "optn45 (psu1)" },
-      { file: "rack_positions.json", rack: "Rack-01", id: "optn45 (psu1)" },
-      { file: "rack_slots.json", rack: "Rack-01", id: "optn45 (psu1)", slot: 2 },
-      { file: "switch_assignments.json", rack: null, id: "optn45 (psu1)" },
-    ],
-    owner: { keys: ["optn45"], name: "Roy" },
-    monitor: { id: "t45", name: "OPTN45", host: "optn45", enabled: true },
-    pins: [{ rack: "Rack-01", id: "optn4", slot: 3 }],
-    ports: [{ device_id: "pdu-a", device_name: "PDU-A", kind: "pdu", port: "2" }, { device_id: "kvm-a", device_name: "KVM-A", kind: "kvm", port: "2" }],
-    units_kept: [{ id: "u1", name: "Switch under test" }],
-  };
-  assert.deepEqual(describeRemoval(plan), {
-    cleaned: ["Its rack assignment (Rack-01)", "Its rack shelf (U) position (Rack-01 U2)", "Its rack order entry (Rack-01)",
-      "Its switch port", "Its owner (Roy)", "Its ping monitor is paused (optn45); its history is kept"],
-    kept: ["1 other server keeps its shelf position", "The PDU/KVM labels stay as they are: PDU-A outlet 2, KVM-A port 2",
-      "Equipment on its shelf stays in the rack: Switch under test"],
-  });
-  assert.deepEqual(describeRemoval(null), { cleaned: [], kept: [] });
-  assert.deepEqual(describeRemoval({ monitor: { enabled: false } }).cleaned, ["Its ping monitor stays paused; its history is kept"]);
-});
-
-test("remove and restore send the ETag the page holds as If-Match (no fresh read); the key goes in the body", async () => {
+test("restore sends the ETag the page holds as If-Match (no fresh read); the key goes in the body", async () => {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url, method: init.method, headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : null });
-    if (init.method === "GET") return new Response(JSON.stringify({ servers: [], hidden: [] }), { status: 200, headers: { ETag: '"rev-1"' } });
-    if (url.endsWith("/restore")) return new Response(JSON.stringify({ detail: "This server is not in the removed list any more. Reload the list." }), { status: 404 });
-    return new Response(JSON.stringify({ ok: true, removed: { key: "optn45", name: "OPTN45" } }), { status: 200 });
+    return new Response(JSON.stringify({ detail: "This server is not in the removed list any more. Reload the list." }), { status: 404 });
   };
   try {
-    const result = await removeServer("OPTN45 (PSU1)", { reason: "gone", planRevision: "plan-1", etag: '"shown-1"' });
-    assert.equal(result.removed.key, "optn45");
-    assert.deepEqual(calls[0], { url: "/api/removed-servers", method: "POST", headers: { "Content-Type": "application/json", "If-Match": '"shown-1"' },
-      body: { name: "OPTN45 (PSU1)", reason: "gone", plan_revision: "plan-1" } });
     await assert.rejects(restoreServer("optn44/45", '"shown-2"'), e => e.status === 404 && /not in the removed list/.test(e.message));
-    assert.deepEqual(calls[1], { url: "/api/removed-servers/restore", method: "POST", headers: { "Content-Type": "application/json", "If-Match": '"shown-2"' },
+    assert.deepEqual(calls[0], { url: "/api/removed-servers/restore", method: "POST", headers: { "Content-Type": "application/json", "If-Match": '"shown-2"' },
       body: { key: "optn44/45" } });
-    await removeServer("OPTN45", {});   // no ETag held: no If-Match (the server answers 428), never a fresh read
-    assert.equal(calls.length, 3);
-    assert.equal(calls[2].headers["If-Match"], undefined);
-    assert.ok(!calls.some(c => c.method === "GET"));
+    await assert.rejects(restoreServer("optn45"));   // no ETag held: no If-Match (the server answers 428), never a fresh read
+    assert.deepEqual(calls.map(c => c.method), ["POST", "POST"]);
+    assert.equal(calls[1].headers["If-Match"], undefined);
   } finally {
     globalThis.fetch = original;
   }

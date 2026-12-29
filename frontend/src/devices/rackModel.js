@@ -9,14 +9,14 @@ const join = names => (names.length < 2 ? names.join("") : `${names.slice(0, -1)
 
 // The rack of the map by its name, or null: { name, storage, floors, other, servers, used, read, watched, pdus, kvms }, its
 // PDUs and KVMs as the map has them. read: the list of units was read; until then nobody can say what is free in it.
-// watched: the ping monitors were read; until then nobody can say that its servers are fine. Main storage is always
-// there, also when nothing is in it.
+// watched: the ping monitors were read; until then nobody can say that its servers are fine. wired: the list of PDUs and
+// KVMs was read. Main storage is always there, also when nothing is in it.
 export function rackOf(map, name) {
   const rack = map.racks.find(r => r.name === name), store = rack ? null : map.storages.find(s => s.name === name) || (name === MAIN_STORAGE ? { name, floors: [], other: [], used: 0 } : null);
   if (!rack && !store) return null;
   const { floors, other } = rack || store, used = floors.filter(f => f.server || f.slot.length).length;
   const servers = [...floors.flatMap(f => [f.server, ...f.more]), ...other.map(o => o.server)].filter(Boolean);
-  return { name, storage: !rack, floors, other, servers, used, read: map.known.units, watched: map.known.monitoring, pdus: map.pdus.filter(p => p.racks.includes(name)),
+  return { name, storage: !rack, floors, other, servers, used, read: map.known.units, watched: map.known.monitoring, wired: map.known.devices !== false, pdus: map.pdus.filter(p => p.racks.includes(name)),
     kvms: rack ? rack.kvms.map(id => map.kvmById.get(id)).filter(Boolean) : map.kvms.filter(k => k.rack === name) };
 }
 
@@ -35,7 +35,8 @@ export function rackWords(rack) {
   const free = rack.floors.filter(f => !f.server).length;
   if (rack.storage) return { word: "Storage", tone: "off", facts: [!rack.read ? "Its units are not read yet" : rack.floors.length ? `${rack.used} of ${rack.floors.length} shelves used` : "Nothing is in it"] };
   const floors = free ? many(free, "free floor") : "No free floor", servers = serversTrouble(rack.servers);
-  if (!rack.pdus.length) return servers ? { ...servers, facts: ["No PDU", floors] } : { word: "No PDU", tone: "off", facts: [floors] };
+  const none = rack.wired === false ? "Its PDU is not read yet" : "No PDU";
+  if (!rack.pdus.length) return servers ? { ...servers, facts: [none, floors] } : { word: none, tone: "off", facts: [floors] };
   const wrong = rack.pdus.map(p => ({ p, trouble: deviceTrouble(p) })).find(x => x.trouble?.tone === "bad") || rack.pdus.map(p => ({ p, trouble: deviceTrouble(p) })).find(x => x.trouble?.tone);
   const known = rack.pdus.map(p => p.watts).filter(w => w != null), watts = known.length ? known.reduce((a, b) => a + b, 0) : null;
   const load = watts == null ? "" : `${kw(watts)}${rack.pdus.some(p => p.partial) ? " at least" : ""}`;

@@ -155,10 +155,9 @@ body:has(.ac-notice) .sh-app[data-page="ssh"] { height: calc(100dvh - 44px); min
   .ac-table td.ac-do { position: absolute; top: 6px; right: 6px; width: auto; }
   .k-page[data-page="users"] tbody tr::after { content: ""; order: 1; flex: 1 1 100%; } .ac-table td[data-label] { order: 2; }    /* the dates are a line of their own */
   /* What was just done moves to the top while a question is open: at the bottom it would lie on the question's buttons. */
-  html:has(.ac-table):has([aria-modal="true"]) .lab-toasts.lab-toasts { top: 60px; bottom: auto; }
   /* The page's one button stands beside its heading, the sentence under both. */
   .k-page:is([data-page="users"], [data-page="engineers"], [data-page="assistant"], [data-page="help"]) .k-page-head > p { order: 1; flex: 1 1 100%; } .k-page:is([data-page="users"], [data-page="assistant"], [data-page="help"]) .k-page-tools { margin-left: auto; } .k-page[data-page="engineers"] .k-page-tools { flex: 1 1 100%; }
-  .ac-value.ac-value { height: 32px; } .ac-owns .k-lk { padding: 10px 0; margin: -7px 10px -7px 0; } .ac-help .k-lk { min-width: 44px; padding-block: 12px; margin-block: -12px; }
+  .ac-value.ac-value { height: 44px; margin-block: -6px; } .ac-owns .k-lk { padding: 10px 0; margin: -7px 10px -7px 0; } .ac-help .k-lk { min-width: 44px; padding-block: 12px; margin-block: -12px; }
   .ac-roles label { padding-block: 11px; } .ac-keyform .k-check { padding-block: 12px; margin-block: -8px; }
   .ac-ver { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 1px 10px; min-height: 48px; padding: 8px 14px; } .ac-ver > small { grid-area: 1 / 3; } .ac-ver > span { grid-area: 2 / 2 / auto / -1; } .ac-ver > span:empty { display: none; }
   .ac-notes { padding: 2px 14px 16px; }

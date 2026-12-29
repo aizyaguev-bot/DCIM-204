@@ -34,6 +34,18 @@
   .tb :is(th, td) { padding-right: 8px; } .tb thead th[data-c="power"], .tb .tb-n { padding-right: 16px; }
   .tb col[data-c="name"] { width: 118px; } .tb col[data-c="status"] { width: 98px; } .tb[data-grouped] col[data-c="place"] { width: 92px; } .tb col[data-c="power"] { width: 92px; } .tb col[data-c="outlet"] { width: 74px; } .tb col[data-c="console"] { width: 98px; } .tb col[data-c="switch"] { width: 50px; } .tb col[data-c="address"] { width: 84px; } .tb col[data-c="pn"] { width: 138px; } .tb col[data-c="sn"] { width: 96px; } .tb col[data-c="do"] { width: 82px; }
 }
+/* The column of the SSH use takes its room from the bars of the power and from the widest columns; its words are shorter
+   under 1440 (map.css). */
+.tb col[data-c="use"] { width: 184px; }
+@media (max-width: 1760px) and (min-width: 1181px) {
+  .tb[data-use] { min-width: 1230px; } .tb[data-use] .tb-bar { display: none; } .tb[data-use] .tb-n:has(.tb-bar) { justify-content: flex-end; } .tb[data-use] :is(thead th[data-c="power"], .tb-n) { padding-right: 12px; }
+  .tb[data-use] col[data-c="use"] { width: 146px; } .tb[data-use] col[data-c="name"] { width: 128px; } .tb[data-use] col[data-c="power"] { width: 80px; } .tb[data-use] col[data-c="outlet"] { width: 70px; } .tb[data-use] col[data-c="console"] { width: 100px; } .tb[data-use] col[data-c="switch"] { width: 64px; } .tb[data-use] col[data-c="address"] { width: 92px; } .tb[data-use] col[data-c="pn"] { width: 140px; } .tb[data-use] col[data-c="sn"] { width: 100px; } .tb[data-use] col[data-c="do"] { width: 62px; }
+}
+@media (max-width: 1760px) and (min-width: 1561px) { .tb[data-use] col[data-c="use"] { width: 180px; } }
+@media (max-width: 1439px) and (min-width: 1181px) {
+  .tb[data-use] col[data-c="use"] { width: 116px; } .tb[data-use] col[data-c="name"] { width: 112px; } .tb[data-use] col[data-c="status"] { width: 98px; } .tb[data-use][data-grouped] col[data-c="place"] { width: 90px; } .tb[data-use] col[data-c="outlet"] { width: 64px; } .tb[data-use] col[data-c="console"] { width: 102px; } .tb[data-use] col[data-c="switch"] { width: 54px; } .tb[data-use] col[data-c="address"] { width: 86px; } .tb[data-use] col[data-c="pn"] { width: 134px; } .tb[data-use] col[data-c="sn"] { width: 94px; } .tb[data-use] col[data-c="do"] { width: 60px; }
+}
+@media (max-width: 1360px) and (min-width: 1181px) { .tb[data-use] col[data-c="use"] { width: 100px; } .tb[data-use] col[data-c="console"] { width: 98px; } .tb[data-use] col[data-c="switch"] { width: 48px; } }
 
 @media (max-width: 1180px) {
   /* the search's servers are the table's own lines here: the list under it keeps only what the table has not (units, PDUs) */

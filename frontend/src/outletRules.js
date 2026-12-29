@@ -26,6 +26,7 @@ export function outletWhy(action, { pdu, outlet, operate, busy = false, protecti
   if (action !== "on" && protection === "invalid") return "The list of protected outlets cannot be read, so nothing is switched off";
   if (action !== "on" && outlet.protected) return "Protected: it is never switched off from Lab Manager";
   if (outlet.state === action) return `It is ${action} already`;
+  if (action === "cycle" && outlet.state === "cycling") return "It is being power-cycled now";
   return action === "cycle" && outlet.state === "off" ? "It is off; switch it on instead" : "";
 }
 
@@ -43,8 +44,10 @@ export function turnOnAllWhy(pdu, { operate, busy = false }) {
 }
 
 // Shut down for maintenance and Restore need a password that the server knows (maintenance: the lab's maintenance state).
-export function maintenanceWhy(maintenance, { operate }) {
+// pdu: the one that is asked about; a disabled one is not shut down, but it can be restored, or it would stay dark.
+export function maintenanceWhy(maintenance, { operate, pdu = null }) {
   if (!operate) return NEEDS_OPERATOR;
+  if (pdu && !pdu.enabled && !pdu.maintenance) return `${pdu.name} is disabled; an Admin can enable it in its window`;
   if (maintenance?.password_mode == null) return "The maintenance state is not loaded yet";
   return maintenance.password_mode === "unavailable" ? "Maintenance needs a password: an Admin sets up accounts or the Lab Manager password first" : "";
 }

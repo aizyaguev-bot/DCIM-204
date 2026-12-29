@@ -13,20 +13,16 @@
    layer                value  used by
    --lm-z-raised            1  sticky table headings
    --lm-z-sticky           20  a toolbar that stays while its page scrolls
-   --lm-z-bar              25  the bar at the top (ui/kit.css)
-   --lm-z-popover          30  a list opened over the page (Tailwind z-30: the account menu's click-away layer)
-   --lm-z-menu             40  the account menu, page menus
-   [z-[45]]                45  the assistant panel
-   [z-50]                  50  dialogs
+   --lm-z-bar              25  the bar at the top (ui/kit.css); 58 while a console is open (console/console.css)
+   --lm-z-menu             40  the bar for the ticked lines of Equipment on a phone
+   --lm-z-assistant        45  the assistant (components/assistant/assistant.css); 59 while a console is open
    [z-[55]]                55  lab windows
-   --lm-z-display          60  the lab display and its narrow-screen notice (Tailwind z-[60]: dialogs over a lab window;
-                               window.css lifts .fixed.inset-0.z-50 to 60 while a lab window is open)
+   --lm-z-console          57  the KVM console (ui/kit.css)
+   --lm-z-display          60  the lab display and its narrow-screen notice (Tailwind z-[60]: dialogs over a lab window)
    --lm-z-popup            62  menus (ui/kit.css .k-pop), above windows and their dialogs
-   [z-[65]]                65  the KVM console
    --lm-z-toast            70  what was just done, with its Undo (window/window.css)
-   --lm-z-modal            80  account modals: Add user, Temporary password
    [z-[1000]]            1000  the sign-in screen */
-:root { --lm-z-raised: 1; --lm-z-sticky: 20; --lm-z-popover: 30; --lm-z-menu: 40; --lm-z-display: 60; --lm-z-toast: 70; --lm-z-modal: 80; }
+:root { --lm-z-raised: 1; --lm-z-sticky: 20; --lm-z-menu: 40; --lm-z-display: 60; --lm-z-toast: 70; }
 
 html, body, #root { height: 100%; }
 body {
@@ -63,7 +59,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .racks-field :is(input, select, textarea):is(:disabled, [readonly]), .account-fields :is(input, select):is(:disabled, [readonly]) { opacity: 1; background: var(--key-lo); color: var(--ink-3); }
 .racks-field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--bad); }
 .racks-field ::placeholder, .account-fields ::placeholder { color: var(--ink-3); opacity: 1; } :is(.racks-field, .account-fields) :hover:not(:disabled, [readonly])::placeholder { color: var(--ink-2); }
-.k-field > small.k-bad { color: var(--bad-ink); }
+.k-field > small.k-bad { color: var(--bad-ink); } .k-field > small.k-warn { color: var(--warn-ink); }
 .racks-mono { font-family: var(--mono); font-size: .93em; }
 .racks-muted { font-size: 13px; color: var(--ink-3); }
 
@@ -183,11 +179,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-fields .account-check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
 .account-check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .account-error { font-size: 13px; color: var(--bad-ink); }
-
-/* What a link or a search just showed, for a moment. */
-@keyframes racks-flash { from { outline: 2px solid var(--focus); outline-offset: 2px; } to { outline: 2px solid transparent; outline-offset: 2px; } }
-.is-flash { animation: racks-flash 1.2s ease-out; }
-@media (prefers-reduced-motion: reduce) { .is-flash { animation: none; } }
 
 /* The wall display's sign-in is the lab display's, not a page of the site: it keeps the colours it was made with. */
 .auth-tv { color: #d4d4d4; }

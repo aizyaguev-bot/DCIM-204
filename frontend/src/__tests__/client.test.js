@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, deviceState, errorMessage, STATE_TEXT } from "../api/client.js";
+import { api, deviceState, errorMessage } from "../api/client.js";
 
 function stubFetch(response) {
   const calls = [];
@@ -65,6 +65,4 @@ test("device state separates a failed request, offline and reachable-with-error"
   assert.equal(deviceState({ reachable: false, error: "Fixture: PDU unavailable" }), "offline");
   assert.equal(deviceState({ reachable: true, ports: [], error: "Device API authentication failed" }), "error");
   assert.equal(deviceState({ reachable: true, ports: [{ number: 1 }], error: null }), "online");
-  assert.equal(STATE_TEXT[deviceState({ requestFailed: true })], "Status unavailable");
-  assert.notEqual(STATE_TEXT[deviceState({ reachable: true, error: "x" })], "Online");
 });

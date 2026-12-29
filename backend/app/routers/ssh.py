@@ -4,6 +4,7 @@ import codecs
 from contextlib import suppress
 import contextvars
 import errno
+import functools
 import ipaddress
 import json
 import logging
@@ -56,6 +57,8 @@ SOURCE_CACHE_MAX = 4096
 _SOURCE_CACHE: dict = {}
 # The VM's own addresses, read once per request (GET /api/ssh/key) instead of once per resolved host.
 _OWN_ADDRESSES = contextvars.ContextVar("ssh_own_addresses", default=None)
+# The threads in which the lookups of the present task run, when it brings its own (the checks of server_use.py do).
+lookup_threads = contextvars.ContextVar("ssh_lookup_threads", default=None)
 UNRESOLVED_DETAIL = "SSH target could not be resolved safely"
 PROHIBITED_DETAIL = "SSH target resolves to a prohibited address"
 NO_KEYS_REASON = ("No SSH key is available: the VM account has no usable key in ~/.ssh and the Lab Manager key "
@@ -169,6 +172,13 @@ def allowed_address(value, own):
     return str(address)
 
 
+async def lookup(host, timeout):
+    """What getaddrinfo says of a host's SSH port, within `timeout` seconds."""
+    loop, threads = asyncio.get_running_loop(), lookup_threads.get()
+    return await asyncio.wait_for(loop.getaddrinfo(host, 22, type=socket.SOCK_STREAM) if threads is None else loop.run_in_executor(
+        threads, functools.partial(socket.getaddrinfo, host, 22, type=socket.SOCK_STREAM)), timeout)
+
+
 async def resolve_target(host):
     host = checked_host(host)
     own = _OWN_ADDRESSES.get()
@@ -184,8 +194,7 @@ async def resolve_target(host):
         except AddressFamilyUnavailable:
             raise HTTPException(403, "SSH target address family is unavailable") from None
     try:
-        answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, 22, type=socket.SOCK_STREAM),
-                                        getattr(get_settings(), "ssh_connect_timeout_seconds", 10))
+        answers = await lookup(host, getattr(get_settings(), "ssh_connect_timeout_seconds", 10))
     except (OSError, asyncio.TimeoutError):
         raise HTTPException(403, "SSH target could not be resolved safely") from None
     if not answers:
@@ -352,8 +361,7 @@ async def host_addresses(host, *, cached=True):
         addresses = [canonical_ip(host)]
     except ValueError:
         try:
-            answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, 22, type=socket.SOCK_STREAM),
-                                            min(5, getattr(get_settings(), "ssh_connect_timeout_seconds", 10)))
+            answers = await lookup(host, min(5, getattr(get_settings(), "ssh_connect_timeout_seconds", 10)))
             addresses = sorted({canonical_ip(answer[4][0]) for answer in answers}) or None
         except (OSError, asyncio.TimeoutError, UnicodeError, ValueError):
             addresses = None
@@ -953,7 +961,8 @@ def client_keys_for(key_source, directory=None, target=None):
 
 def connect_failure(library, error, reached):
     """Map a connection error to a fixed reason; the library's own text is never shown or stored."""
-    if isinstance(error, library.PermissionDenied):
+    # A server that was offered more keys than it takes hangs up in the middle of the sign-in.
+    if isinstance(error, library.PermissionDenied) or "too many authentication failures" in str(error).lower():
         return "auth_failed"
     if isinstance(error, ConnectionRefusedError):
         return "refused"
@@ -974,14 +983,13 @@ async def denied_addresses(hosts):
     """Every address the turned-off hosts resolve to now (lookups that fail are left out)."""
     timeout = min(5, getattr(get_settings(), "ssh_connect_timeout_seconds", 10))
 
-    async def lookup(host):
+    async def addresses(host):
         try:
             return {canonical_ip(host)}
         except ValueError:
             pass
         try:
-            answers = await asyncio.wait_for(
-                asyncio.get_running_loop().getaddrinfo(host, 22, type=socket.SOCK_STREAM), timeout)
+            answers = await lookup(host, timeout)
         except (OSError, asyncio.TimeoutError, UnicodeError):
             return set()
         found = set()
@@ -989,7 +997,7 @@ async def denied_addresses(hosts):
             with suppress(ValueError):
                 found.add(canonical_ip(answer[4][0]))
         return found
-    return set().union(*await limited(list(hosts), lookup)) if hosts else set()
+    return set().union(*await limited(list(hosts), addresses)) if hosts else set()
 
 
 async def connect_target(host):
@@ -1043,7 +1051,7 @@ SYSTEM_READY_GRACE = 30       # Seconds past ConnectTimeout to wait for the firs
 # OpenSSH client messages (stderr, exit status 255) -> fixed reason tokens. The text itself never leaves this module.
 SYSTEM_FAILURES = (
     ("host_key_changed", ("REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed")),
-    ("auth_failed", ("Permission denied",)),
+    ("auth_failed", ("Permission denied", "Too many authentication failures")),
     ("refused", ("Connection refused",)),
     ("connect_timeout", ("timed out during banner exchange",)),
     ("unreachable", ("No route to host", "Could not resolve hostname", "Connection timed out",
@@ -1284,7 +1292,19 @@ class Handshake:
 
 
 async def site_connection(library, key, host, address, user, offers, timeout, shake):
-    """Sign in with AsyncSSH, for the key sources other than the VM's own ssh command; `shake` is filled on the way."""
+    """Sign in with AsyncSSH, for the key sources other than the VM's own ssh command; `shake` is filled on the way. While
+    somebody else reads or writes the key files, the server's host key cannot be compared: then again, up to three times."""
+    for pause in (0.2, 0.5, None):
+        try:
+            return await sign_in(library, key, host, address, user, offers, timeout, shake)
+        except Exception:
+            if pause is None or not shake.storage_errors or any(error.status_code != 503 for error in shake.storage_errors):
+                raise
+        shake.storage_errors.clear()
+        await asyncio.sleep(pause)
+
+
+async def sign_in(library, key, host, address, user, offers, timeout, shake):
     tried = []
 
     class Client(library.SSHClient):

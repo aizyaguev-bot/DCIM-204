@@ -37,24 +37,6 @@ export function useMediaQuery(query) {
   return matches;
 }
 
-export function useDebounced(value, ms) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return debounced;
-}
-
 export const prefersReducedMotion = () => {
   try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; }
 };
-
-// Briefly outlines an element after a jump (skipped when the viewer prefers less motion).
-export function flash(el) {
-  if (!el || prefersReducedMotion()) return;
-  el.classList.remove("is-flash");
-  void el.offsetWidth;
-  el.classList.add("is-flash");
-  setTimeout(() => el.classList.remove("is-flash"), 1200);
-}

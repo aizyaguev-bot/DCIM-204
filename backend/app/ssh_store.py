@@ -1357,10 +1357,16 @@ def _iso(value):
 
 
 async def list_sessions(db, *, denials: bool = False) -> list[dict]:
-    event_filter = SshSession.event == "denied" if denials else SshSession.event != "denied"
-    rows = (await db.execute(select(SshSession).where(event_filter).order_by(
-        SshSession.started_at.desc(), SshSession.id.desc(),
-    ).limit(200))).scalars().all()
+    async def newest(limit, *wanted):
+        return (await db.execute(select(SshSession).where(*wanted).order_by(
+            SshSession.started_at.desc(), SshSession.id.desc()).limit(limit))).scalars().all()
+    if denials:
+        rows = await newest(200, SshSession.event == "denied")
+    else:
+        # An Operator names addresses (server_use.py), as many as they like: that must not push the rest out of the list.
+        names = SshSession.event.like("use\\_address\\_%", escape="\\")
+        rows = sorted([*await newest(200, SshSession.event != "denied", ~names), *await newest(50, names)],
+                      key=lambda row: (row.started_at, row.id), reverse=True)
     return [{"id": row.id, "user": row.user, "user_id": row.user_id, "user_name": row.user_name,
              "remote_user": row.remote_user,
              "client_ip": row.client_ip, "connected_ip": row.connected_ip,

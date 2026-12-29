@@ -274,12 +274,12 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     for (const title of ['Name', 'Status', 'Rack', 'Floor', 'Owner', 'Power (W)', 'PDU', 'Outlet', 'PDU address', 'KVM', 'Console port', 'Switch port', 'Address']) assert.ok(titles.includes(title), `the file has ${title}: ${titles}`);
     assert.equal(csv.rows.find(r => r.startsWith('OPT11,')).split(',')[titles.indexOf('PDU address')], '192.0.2.1');
     // coverage lists: the same counts as Admin › Connections had (the servers that are not removed)
-    const { filterConnections } = await mod('api/serversList.js');
+    const had = { 'missing-kvm': s => !s.kvm.length, 'missing-pdu': s => !s.pdu.length, 'single-feed': s => s.pdu.length === 1 };
     const removedKeys = new Set((await json(operator, '/api/removed-servers')).hidden);
     const conn = (await json(operator, '/api/devices/connections')).servers.filter(s => !removedKeys.has(s.key));
-    for (const id of ['missing-kvm', 'missing-pdu', 'single-feed']) {
+    for (const id of Object.keys(had)) {
       page = await equipment(operator, `type=server&show=${id}`);
-      assert.deepEqual((await shownUids(page)).sort(), filterConnections(conn, { connection: id }).map(s => `server:${s.key}`).sort(), `${id}: the servers Connections had`);
+      assert.deepEqual((await shownUids(page)).sort(), conn.filter(had[id]).map(s => `server:${s.key}`).sort(), `${id}: the servers Connections had`);
     }
     // One of two feeds is off: the server is on, and its row and the Power filter tell. That, a port in use, "+1", the names
     // and the arrow of a sorted heading are never cut, however wide the window is.

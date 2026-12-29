@@ -14,12 +14,14 @@ export const isDefaultPort = label => !text(label) || /^(outlet|port)\s*\d+$/i.t
 //   text     what saving does
 //   sure     Enter in the field must not save it yet: it goes to the button, which says what it does (button)
 //   refused  it cannot be saved
-export function portNameEffect({ byKey, device, n, now, next, removed = [] }) {
+// known: false while the list of servers could not be read, so that nobody is told that a name is new.
+export function portNameEffect({ byKey, device, n, now, next, removed = [], known = true }) {
   const name = text(next), pdu = device.kind === "pdu", word = pdu ? "outlet" : "console port", key = keyOf(name);
   if (name === text(now) || (key && key === keyOf(now))) return null;
   const others = s => (pdu ? s.feeds.filter(f => f.pduId !== device.id || f.n !== n) : s.ports.filter(p => p.kvmId !== device.id || p.n !== n)).length;
   const gone = key && (removed || []).find(r => r?.key === key && r.active !== false);
   if (gone) return { text: `${text(gone.name) || name} was removed from the lab. Restore it first, or use another name.`, refused: true };
+  if (!known) return key ? { text: "The list of servers could not be read, so it is not known whether this is the name of a server already.", sure: true } : null;
   const from = byKey.get(keyOf(now)) || null, to = key ? byKey.get(key) || null : null;
   // Nothing else names this server: no other port, no saved place or switch port, no monitor.
   const only = from && from.feeds.length + from.ports.length === 1 && !from.monitor && !from.switchPort && !from.record?.kept_position?.rack;

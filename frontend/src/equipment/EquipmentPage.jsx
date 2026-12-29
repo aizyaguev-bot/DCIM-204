@@ -14,7 +14,7 @@ import { buildMap } from "../map/mapModel.js";
 import { rackLabel } from "../components/racks/floors.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
-import { Btn, MenuBtn, Page } from "../ui/kit.jsx";
+import { Btn, Menu, MenuBtn, Page } from "../ui/kit.jsx";
 import { saveText } from "../ui/saveText.js";
 import { useLabData } from "../window/labWindowContext.js";
 import { unreadText } from "../window/unreadText.js";
@@ -39,7 +39,7 @@ const writeSorts = value => { try { sessionStorage.setItem(SORT_KEY, JSON.string
 export default function EquipmentPage() {
   const lab = useLabData("all");
   const { data, index, can, act, current, errors } = lab;
-  const phone = useMediaQuery("(max-width: 1000px)"), lines = useMediaQuery("(max-width: 1180px)"), tight = useMediaQuery("(max-width: 1279px)");
+  const phone = useMediaQuery("(max-width: 1000px)"), lines = useMediaQuery("(max-width: 1180px)"), tight = useMediaQuery("(max-width: 1279px)"), narrow = useMediaQuery("(max-width: 640px)");
   const confirm = useConfirm();
   const { q, setQ } = useSearch();
   const [, redraw] = useReducer(n => n + 1, 0);
@@ -95,8 +95,17 @@ export default function EquipmentPage() {
   const none = show === "free-ports" ? !devices.length : !list.length;
   const [deleted, setDeleted] = useState(null);                     // { shown, total } of the Deleted list
   const filtered = !!(q.trim() || rack || power || kindOf);
-  const [shownN, totalN] = show === "deleted" ? [deleted?.shown ?? null, deleted?.total ?? null] : show === "free-ports" ? [list.reduce((n, r) => n + r.free, 0), whole.reduce((n, r) => n + r.free, 0)] : unreadIn(view, known) ? [null, null] : [list.length, whole.length];
+  const [shownN, totalN] = show === "deleted" ? [deleted?.shown ?? null, deleted?.total ?? null] : unreadIn(view, known) ? [null, null] : show === "free-ports" ? [list.reduce((n, r) => n + r.free, 0), whole.reduce((n, r) => n + r.free, 0)] : [list.length, whole.length];
   const clear = () => { setQ(""); setPower(""); setKindOf(""); replace({ rack: "", q: "" }); };
+
+  // ── its order ── A click on a heading; rows of two lines have no headings, so the same orders are in a menu then: a
+  // button of its own, and on a phone the menu "Sort this list" opens.
+  const setOrder = next => setSorts(old => { const all = { ...old, [listKey]: next }; writeSorts(all); return all; });
+  const sortable = lines && whole.length > 1 && show !== "deleted" && show !== "free-ports";
+  const by = columns.find(c => c.key === sort.key) || null, turned = !!by && sort.dir !== (by.num ? -1 : 1), sortedBy = by ? `Sorted by ${by.label}` : "";
+  const orders = () => ["Sort by", { id: "own", label: "Rack by rack", checked: !by, onSelect: () => setOrder(NO_SORT) },
+    ...columns.map(c => ({ id: c.key, label: c.label, checked: c === by, hint: c === by && turned ? "reversed" : undefined, note: c === by && !turned ? "Choose it again to reverse it" : undefined, onSelect: () => setOrder(nextSort(sort, c.key)) }))];
+  const [ordering, setOrdering] = useState(false), moreButton = useRef(null);
 
   // ── choosing several ──
   const [selected, setSelected] = useState(() => new Set());
@@ -188,9 +197,11 @@ export default function EquipmentPage() {
       items={() => [{ id: "any", label: "Any power", checked: !power, onSelect: () => setPower("") }, ...POWERS.map(([key, label]) => ({ id: key, label, hint: byPower(found, key).length, checked: key === power, onSelect: () => setPower(key) }))]}>{powerWord}</MenuBtn>}
     {mixed && <MenuBtn kind="quiet" className="eq-find" data-on={kindOf ? "" : undefined} menuLabel="Type" data-action="type" aria-label={`${typeWord}. Show one type only`}
       items={() => [{ id: "all", label: "All types", checked: !kindOf, onSelect: () => setKindOf("") }, ...listKinds.map(t => ({ id: t.type, label: t.label, hint: whole.filter(r => r.type === t.type).length, checked: t.type === kindOf, onSelect: () => setKindOf(t.type) }))]}>{typeWord}</MenuBtn>}
+    {sortable && !narrow && <MenuBtn kind="quiet" className="eq-find" icon={by ? (sort.dir === 1 ? "up" : "down") : undefined} data-on={by ? "" : undefined} menuLabel="Sort by" data-action="sort" aria-label={`${sortedBy || "Sort"}. Choose another order`} items={orders}>{sortedBy || "Sort"}</MenuBtn>}
     {filtered && <Btn kind="quiet" className="eq-clear" data-action="clear" onClick={clear}>Clear filters</Btn>}
   </>;
   const more = () => [
+    narrow && sortable && { id: "sort", label: "Sort this list", icon: "swap", note: by ? `${sortedBy}${turned ? ", reversed" : ""}` : undefined, onSelect: () => setOrdering(true) },
     lines && show !== "deleted" && { id: "csv", label: "Export this list (CSV)", icon: "download", disabled: none, onSelect: exportList },
     { id: "csv-servers", label: "Export all servers with every feed (CSV)", icon: "download", note: "Every server of the lab, whatever is shown here", onSelect: exportServers },
     lines && show !== "deleted" && { id: "pick", label: "Select several", icon: "check", disabled: !pick, note: pick ? undefined : "Nothing here can be deleted with your role", onSelect: () => setPicking(true) },
@@ -217,12 +228,13 @@ export default function EquipmentPage() {
     {filters}
     {!can.operate ? <span className="k-dim eq-tail" title="Your account sees everything here and changes nothing">Read only</span> : choosing && !phone ? chosen : <span className="eq-acts eq-tail">
       {!lines && show !== "deleted" && <Btn data-action="export" icon="download" disabled={none} onClick={exportList}>Export CSV</Btn>}
-      <MenuBtn square icon="more" label="Files, cooling history and outlet counts" data-action="more" items={more}/>
+      <MenuBtn ref={moreButton} square icon="more" label={`${narrow ? "Order, files" : "Files"}, cooling history and outlet counts`} data-action="more" items={more}/>
+      {ordering && sortable && <Menu anchor={moreButton.current} items={orders()} label="Sort by" onClose={back => { setOrdering(false); if (back) moreButton.current?.focus({ preventScroll: true }); }}/>}
       <MenuBtn kind="go" icon="plus" menuLabel="Add" data-action="add" items={adds}>Add</MenuBtn></span>}
   </>;
 
   // ── the list ──
-  const about = ready ? listNote(view, list, type, { edit: can.operate && !lines }) : "";
+  const about = ready ? [listNote(view, list, type, { edit: can.operate && !lines }), narrow && sortable && sortedBy].filter(Boolean).join(". ") : "";
   const unread = unreadText(errors);
   const ctx = { act, can, data, view, edit: editing, onEdit: setEdit, onOpen: row => act.open(row.open), current };
   const shared = { groups, type, ctx, selected, onToggle: toggle };
@@ -232,7 +244,7 @@ export default function EquipmentPage() {
       {(elsewhere > 0 || (filtered && whole.length > 0)) && <div>{elsewhere > 0 && <Btn onClick={() => go(keep)}>{`Show ${elsewhere} in all equipment`}</Btn>}{filtered && whole.length > 0 && <Btn onClick={clear}>Clear filters</Btn>}</div>}</div>
     : show === "free-ports" ? <FreePorts devices={devices} act={act} lines={lines}/>
     : lines ? <LineList {...shared} picking={picking}/>
-    : <EquipmentTable {...shared} columns={columns} sort={sort} pick={pick} byRack={!show && !filtered} onSort={key => setSorts(old => { const next = { ...old, [listKey]: nextSort(sort, key) }; writeSorts(next); return next; })} onToggleAll={toggleShown} onTop={search.focus}/>;
+    : <EquipmentTable {...shared} columns={columns} sort={sort} pick={pick} byRack={!show && !filtered} onSort={key => setOrder(nextSort(sort, key))} onToggleAll={toggleShown} onTop={search.focus}/>;
 
   return <>
     <Page name="equipment" className={phone && choosing && can.operate ? "eq is-picking" : "eq"} title={phone ? <ListMenu groups={groupsOfLists} view={view} keep={keep} go={go} title={[title, count].filter(Boolean).join(" ")}><span className="eq-now">{heading}</span></ListMenu> : heading} note={about ? <span title={about}>{about}</span> : null} tools={ready ? tools : null}>

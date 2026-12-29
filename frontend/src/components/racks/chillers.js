@@ -1,26 +1,20 @@
-// Cooling units (chillers.json): pure helpers for the Racks page. A unit is { id, name, rack, u } plus any extra
-// fields another client saved; rack null = not in any rack, u null = in the rack but not on a floor (rack level).
+// Cooling units (chillers.json): pure helpers of their window, of Add and of their history. A unit is { id, name, rack,
+// u } plus any extra fields another client saved; rack null = not in any rack, u null = in the rack but not on a floor
+// (rack level).
 // A rack has floors 1-RACK_FLOORS, Main storage shelves 1-STORAGE_SHELVES (floors.js). A saved u above them
-// (old data, e.g. 17) is kept as it is and drawn under the rack card's "Other" line, never moved without a choice.
+// (old data, e.g. 17) is kept as it is and listed with what stands on no floor of the rack, never moved without a choice.
 // Cooling units are never deleted here: there is no delete helper, and assertKeepsUnits refuses an edit that drops one.
-import { rackHasFloors, rackLabel, validFloor, floorsFor, placeWord, placesWord } from "./floors.js";
-
-export { placeWord };
+import { rackHasFloors, rackLabel, validFloor, placeWord } from "./floors.js";
 
 export const COOLING_DELETE_ERROR = "Cooling units cannot be deleted. Move the unit to another rack or leave it unassigned instead.";
 
 const isObject = value => value != null && typeof value === "object" && !Array.isArray(value);
 
 // A numbered place (U) a unit can be saved on: a whole number from 1 to 42 (a string, 0 or 99 is not one). Only the
-// rack's floors (Main storage: its shelves) are offered (validPlace); a higher U is old data, shown as it is.
+// rack's floors (Main storage: its shelves) are offered (floors.js validFloor); a higher U is old data, shown as it is.
 export const MAX_SHELF = 42;
 export function validShelf(u) {
   return Number.isInteger(u) && u >= 1 && u <= MAX_SHELF;
-}
-
-// A place the cooling dialog offers in that rack: a floor (1-RACK_FLOORS), or a shelf 1-STORAGE_SHELVES in Main storage.
-export function validPlace(u, rack) {
-  return validFloor(u, rack);
 }
 
 export function normalizeChillers(doc) {
@@ -30,25 +24,6 @@ export function normalizeChillers(doc) {
     units: Array.isArray(base.units) ? [...base.units] : [],
     connections: Array.isArray(base.connections) ? base.connections : [],
   };
-}
-
-// byRack: every known rack gets { placed: { [u]: Unit[] }, unplaced: Unit[] }; units whose rack is missing or not
-// one of rackNames are listed in unassigned with the reason.
-export function groupChillers(units, rackNames) {
-  const byRack = {};
-  const known = new Set(rackNames || []);
-  for (const rack of known) byRack[rack] = { placed: {}, unplaced: [] };
-  const unassigned = [];
-  for (const unit of units || []) {
-    if (!isObject(unit)) continue;
-    const rack = unit.rack ?? null;
-    if (rack === null || rack === "") { unassigned.push({ unit, reason: "no-rack" }); continue; }
-    if (!known.has(rack)) { unassigned.push({ unit, reason: "rack-not-found" }); continue; }
-    const group = byRack[rack];
-    if (validShelf(unit.u)) (group.placed[unit.u] ||= []).push(unit);
-    else group.unplaced.push(unit);
-  }
-  return { byRack, unassigned };
 }
 
 // Changes only the unit with that id (name, rack, u); everything else in the document is kept as it is.
@@ -64,10 +39,6 @@ export function updateChiller(doc, id, changes) {
   const units = [...base.units];
   units[at] = next;
   return { ...base, units };
-}
-
-export function placeChiller(doc, id, rack, u) {
-  return updateChiller(doc, id, { rack, u });
 }
 
 // The id is made by the caller (newChillerId) before the save, so a retried save cannot add the unit twice.
@@ -89,10 +60,7 @@ export function assertKeepsUnits(before, after) {
   }
 }
 
-export const shelfLabel = u => `U${String(u).padStart(2, "0")}`;
-
-// A cooling unit's numbered place as the rack card numbers it: "Floor 2" (floors 1-RACK_FLOORS), "U17" above them
-// (the card's "Other" line), "Shelf 7" in Main storage.
+// A cooling unit's numbered place: "Floor 2" (floors 1-RACK_FLOORS), "U17" above them, "Shelf 7" in Main storage.
 export function floorLabel(u, rack) {
   if (!rackHasFloors(rack)) return `Shelf ${u}`;
   return validFloor(u) ? `Floor ${u}` : `U${u}`;
@@ -102,16 +70,6 @@ export function describePlace(unit) {
   const rack = unit?.rack ?? null;
   if (rack === null || rack === "") return "No rack";
   return `${rackLabel(rack)} · ${validShelf(unit.u) ? floorLabel(unit.u, rack) : `not on a ${placeWord(rack)}`}`;
-}
-
-// The floor part of a unit's place, as the dialog shows it: "Floor 3", "Not on a floor", "U17 (not one of floors
-// 1-4)" or "Invalid floor "x"" (Main storage: "Shelf 7", "Shelf 20 (not one of shelves 1-16)", "Not on a shelf", …).
-export function describeFloor(unit) {
-  const rack = unit?.rack ?? null, word = placeWord(rack);
-  if (validPlace(unit?.u, rack)) return floorLabel(unit.u, rack);
-  if (validShelf(unit?.u)) return `${floorLabel(unit.u, rack)} (not one of ${placesWord(rack)} 1–${floorsFor(rack)})`;
-  if (unit?.u == null || unit?.u === "") return `Not on a ${word}`;
-  return `Invalid ${word} "${String(unit.u)}"`;
 }
 
 // One cooling change, kept so it can be undone: before/after are { name, rack, u }.

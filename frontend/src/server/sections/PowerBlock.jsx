@@ -23,7 +23,7 @@ export function feedNotes(feed, maintenance) {
   }
   if (feed.protected) notes.push({ tone: "warn", text: "Protected outlet: it is never switched off from Lab Manager." });
   const b = feed.blocked || {};
-  if (!feed.inMaintenance && b.on && b.on === b.off && b.off === b.cycle) notes.push({ pdu: b.on !== BLOCK.unknown, tone: "bad", text: b.on });
+  if (!feed.inMaintenance && b.on && b.on === b.off && b.off === b.cycle) notes.push({ pdu: b.on !== BLOCK.unknown && b.on !== BLOCK.cycling, tone: b.on === BLOCK.cycling ? "warn" : "bad", text: b.on });
   return notes;
 }
 

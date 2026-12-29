@@ -14,9 +14,6 @@ export function setStorageRacks(names) {
 }
 export const isStorageRack = rack => rack != null && storageRacks.has(rack);
 
-// The storage racks among rack stats ({ rack, rackType }): the ones whose type is "storage", and Main storage.
-export const storageRackNames = rackStats => (rackStats || []).filter(rs => rs?.rackType === "storage" || rs?.rack === MAIN_STORAGE).map(rs => rs.rack);
-
 // The storage racks from the device list: Main storage, and every rack whose first PDU or rack device (in list order)
 // has model "Storage".
 export function storageRacksFromDevices(devices) {

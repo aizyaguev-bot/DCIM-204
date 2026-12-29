@@ -15,6 +15,7 @@ import { buildMap } from "../map/mapModel.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, IconBtn, Page } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
+import SshNotice from "../server/SshNotice.jsx";
 import "../install/install.css";
 
 const POLL_MS = 1500;
@@ -459,6 +460,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
       {dialog.resumed && <p title={`Job ${dialog.jobId}`}>Starts the existing job #{shortId(dialog.jobId)}{dialog.createdBy ? `, created by ${dialog.createdBy}` : ""}.</p>}
       <p>Reboot method: <strong>{REBOOT_METHOD_LABELS[dialog.method] || dialog.method}</strong></p>
       {dialog.method === "pdu_cycle" && <p className="k-bad">Power to the computer's PDU outlets will be cut and restored. The computer is not shut down cleanly.</p>}
+      <SshNotice use={data.use} name={dialog.computer.name}/>
       <p>Nothing is installed at this step. You will choose the boot entry and confirm the install separately.</p>
       <p dir="rtl" lang="he">הפעולה מאתחלת את המחשב ופותחת את תפריט האתחול. נדרשת סיסמה לאישור.</p>
     </PxeConfirmDialog>}
@@ -466,6 +468,7 @@ export default function RemoteInstallView({ config, onOpenConsole, kvmNames }) {
       passwordMode={passwordMode} onSubmit={submitInstall} onClose={closeDialog}>
       <p><strong dir="auto">{current.computer_name}</strong><br/>{kvmOf(current, kvmNames)}, <span dir="auto">{profileOf(current)}</span></p>
       <p className="k-bad">The installer may erase the disk and overwrite the operating system and all data on this computer, depending on the profile. This cannot be undone or cancelled once sent.</p>
+      <SshNotice use={data.use} name={current.computer_name}/>
       <p dir="rtl" lang="he">ההתקנה עלולה לדרוס את מערכת ההפעלה והמידע במחשב. נדרשת סיסמה לאישור.</p>
     </PxeConfirmDialog>}
     {dialog?.kind === "complete" && current && <PxeConfirmDialog title="Mark as completed" confirmLabel="Mark as completed" busyLabel="Saving"

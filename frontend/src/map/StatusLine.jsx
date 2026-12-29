@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { floorName } from "../components/racks/floors.js";
-import { Btn, Icon, IconBtn, Mark, MenuBtn, Seg, Toggle, Updated } from "../ui/kit.jsx";
+import { Btn, Icon, Mark, MenuBtn, Seg, Toggle, Updated } from "../ui/kit.jsx";
 import ShelfLabels from "./ShelfLabels.jsx";
 
 export default function StatusLine({ map, state, patch, mover, filling = null, onCancelMove, lastUpdated, onRefresh, onAddServer, onExport, phone }) {
@@ -20,7 +20,7 @@ export default function StatusLine({ map, state, patch, mover, filling = null, o
   </div>;
   const flip = key => patch({ show: state.show === key ? "" : key });
   const chip = f => <Toggle key={f.key} on={state.show === f.key} tone={f.tone} data-filter={f.key} disabled={!f.n && state.show !== f.key} onClick={() => flip(f.key)}>
-    {f.mark && <Mark kind={f.mark} size={13}/>}<span><b>{f.n ?? "–"}</b> {f.word}</span></Toggle>;
+    {f.mark && <Mark kind={f.mark} size={13}/>}<span className={f.brief && "lab-whole"}><b>{f.n ?? "–"}</b> {f.word}</span>{f.brief && <span className="lab-brief"><b>{f.n ?? "–"}</b> {f.brief}</span>}</Toggle>;
   const first = map.filters.filter(f => f.main || (f.some && f.n > 0) || f.key === state.show);
   const more = () => map.filters.filter(f => !f.main).map(f => ({ id: f.key, label: f.word[0].toUpperCase() + f.word.slice(1), icon: "filter", checked: f.key === state.show || undefined, hint: f.n ?? "–", disabled: !f.n && f.key !== state.show, onSelect: () => flip(f.key) }));
   const refresh = async () => { setBusy(true); try { await onRefresh?.(); } finally { setBusy(false); } };
@@ -32,7 +32,7 @@ export default function StatusLine({ map, state, patch, mover, filling = null, o
     "-",
     { id: "refresh", label: "Read the devices again", icon: "cycle", hint: lastUpdated ? lastUpdated.toLocaleTimeString("en-GB") : undefined, disabled: busy, onSelect: refresh },
   ];
-  return <div className="lab-line">
+  return <div className="lab-line" data-use={map.known.use ? "" : undefined}>
     <div className="lab-filters" role="group" aria-label="Show only">
       {first.map(chip)}
       <MenuBtn kind="quiet" className="lab-more" items={more} menuLabel="More filters">More</MenuBtn>

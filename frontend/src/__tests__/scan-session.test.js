@@ -29,7 +29,7 @@ function lab(items = [unit("a", "Rack-01", 1), unit("b", "Rack-01", 2), unit("c"
       server.posts.push([path, body]);
       await wait();
       if (server.failNext) { const e = server.failNext; server.failNext = null; throw e; }
-      if (revision !== `"${server.rev}"`) fail(409, "Equipment changed in another session. Refresh, review its location, and try again.");
+      if (revision !== `"${server.rev}"`) fail(409, "Equipment changed in another session. Nothing was saved; check its place and try again.");
       let item;
       if (path === "") { item = { ...unit(`n${server.items.length}`, body.rack, body.u, { name: body.name, type: body.type, barcode: body.code, shelf_position: body.position }) }; server.items.push(item); }
       else {
@@ -298,7 +298,7 @@ test("Undo takes back the whole last Save, the last unit first", async () => {
   await scan("RACK:Rack-04"); await scan("BC-a"); await scan("BC-b");
   await session.save();
   await session.undo(state().result.undo);
-  assert.deepEqual(server.undone.map(u => [u.action, u.item.id, u.before.rack, u.before.u]), [["moved", "b", "Rack-01", 2], ["moved", "a", "Rack-01", 1]]);
+  assert.deepEqual(server.undone.map(u => [u.action, u.item.id, u.before.rack, u.before.u, u.seen]), [["moved", "b", "Rack-01", 2, ""], ["moved", "a", "Rack-01", 1, ""]], "and that neither was confirmed before");
   assert.deepEqual(state().items.filter(i => i.id !== "c").map(i => [i.id, i.rack, i.u]), [["a", "Rack-01", 1], ["b", "Rack-01", 2]]);
   assert.ok(state().log.every(e => e.undone && !e.undo));
   assert.match(state().result.text, /Undone\. It is back here/);

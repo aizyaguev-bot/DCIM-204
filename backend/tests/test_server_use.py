@@ -1,20 +1,23 @@
 """Who uses the servers over SSH (server_use.py): made-up answers of the command, and SSH servers on 127.0.0.1 only."""
 import asyncio
-from contextlib import contextmanager
+from collections import defaultdict, deque
+from contextlib import contextmanager, suppress
 import json
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from app import accounts, server_use, ssh_store
-from app.models import PingTarget
+from app.models import Device, PingTarget
 from app.routers import removed_servers, server_use as routes, ssh
 from app.server_use import CheckFailure, ServerUse, ServerUseAddress, ServerUseState, parse, state_of
 from tests.test_ssh import api, browser, library, no_system_ssh_config  # noqa: F401 (fixtures)
@@ -74,8 +77,8 @@ TWO_PEOPLE = dict(
 def test_people_are_told_apart_by_their_address_and_the_check_does_not_count_itself():
     reading = read(**TWO_PEOPLE)
     dana, noam = reading["connections"]
-    assert dana == {"address": DANA, "age": 7500, "idle": 30, "seen": True, "user": "root", "running": [{"name": "bringup.py", "age": 7140}]}
-    assert noam == {"address": NOAM, "age": 5400, "idle": 1200, "seen": True, "user": "root", "running": []}
+    assert dana == {"address": DANA, "age": 7500, "idle": 30, "seen": True, "moving": False, "user": "root", "running": [{"name": "bringup.py", "age": 7140}]}
+    assert noam == {"address": NOAM, "age": 5400, "idle": 1200, "seen": True, "moving": False, "user": "root", "running": []}
     assert reading["address"] == VM and reading["jobs"] == [] and reading["console"] == []
     assert reading["load"] == 3.2 and reading["cores"] == 32 and reading["busiest"] == ["bringup.py"]
     assert state_of(reading) == "in_use"
@@ -151,13 +154,46 @@ def test_an_account_that_is_not_root_sees_only_the_addresses():
     reading = read(net=[socket(DANA, 51514)], pids=False)
     assert [(c["address"], c["seen"], c["idle"]) for c in reading["connections"]] == [(DANA, False, None)]
     assert state_of(reading) == "in_use"        # connected, and nothing says that the session stands still
+    working = read(net=[socket(DANA, 51514)], pids=False, processes=[ps(3000, 1, "02:00:00", "soak"), ps(3100, 1, "03:00:00", "fio")], group=[scope(3000, 5), scope(3100, 6)], sessions=[login(5, DANA), login(6, NOAM)])
+    assert working["connections"][0]["running"] == [{"name": "soak", "age": 7200}] and [job["name"] for job in working["jobs"]] == ["fio"]
 
 
 def test_who_is_only_knocking_is_not_there_and_a_tunnel_is_an_idle_session():
-    knock = read(net=[socket(DANA, 51514, 2088)], processes=[ps(2088, 1200, "00:07", "sshd"), ps(2089, 2088, "00:07", "sshd")])
-    assert knock["connections"] == [] and state_of(knock) == "free"
-    tunnel = read(net=[socket(DANA, 51514, 2088)], processes=[ps(2088, 1200, "08:00:00", "sshd"), ps(2089, 2088, "08:00:00", "sshd")])
-    assert [c["running"] for c in tunnel["connections"]] == [[]] and state_of(tunnel) == "idle"
+    one = lambda *processes: read(net=[socket(DANA, 51514, 2088)], processes=processes)
+    for knock in (one(ps(2088, 1200, "00:07", "sshd"), ps(2089, 2088, "00:07", "sshd", user="sshd")), one(ps(2088, 1200, "01:10", "sshd-session"), ps(2089, 2088, "01:10", "sshd-auth")),
+                  one(ps(2088, 1200, "00:01", "sshd"))):
+        assert knock["connections"] == [] and state_of(knock) == "free"
+    for age in ("00:07", "08:00:00"):           # it signed in and started nothing: a tunnel, or the way to another server
+        tunnel = one(ps(2088, 1200, age, "sshd"), ps(2089, 2088, age, "sshd"))
+        assert [c["running"] for c in tunnel["connections"]] == [[]] and state_of(tunnel) == "idle"
+
+
+def test_a_copy_and_a_tunnel_that_data_goes_through_are_use():
+    copy = lambda cpu: read(net=[socket(DANA, 51514, 2089, 2088)], processes=[ps(2088, 1200, "00:40", "sshd"), ps(2089, 2088, "00:40", "sshd", cpu=cpu), ps(2090, 2089, "00:40", "sftp-server", cpu=cpu)])
+    assert state_of(copy(0.2)) == "idle" and state_of(copy(12.0)) == "in_use" and copy(12.0)["connections"][0]["running"] == [{"name": "sftp-server", "age": 40}]
+    tunnel = lambda age, cpu: read(net=[socket(DANA, 51514, 2089, 2088)], processes=[ps(2088, 1200, age, "sshd"), ps(2089, 2088, age, "sshd", cpu=cpu)])
+    assert [state_of(tunnel("08:00:00", 3.0)), state_of(tunnel("08:00:00", 0.4)), state_of(tunnel("00:20", 9.0))] == ["in_use", "idle", "idle"]       # the sign-in itself needs the processor
+
+
+def test_where_systemd_listens_for_sshd_the_people_are_still_told_apart():
+    listening = answer(**TWO_PEOPLE).replace("users:(", 'users:(("systemd",pid=1,fd=50),')      # it holds every connection too
+    assert parse(listening, MARK) == read(**TWO_PEOPLE)
+
+
+def test_another_check_of_this_site_is_nobody_and_its_leftovers_are_no_work():
+    other = lambda age, tty, name: read(net=[socket(VM, 52200, 8102, 8101)], processes=[ps(8101, 1200, age, "sshd"), ps(8102, 8101, age, "sshd"), ps(8103, 8102, age, name, tty), ps(8104, 8103, "00:00", "ps")])
+    assert other("00:03", "?", "sh")["connections"] == [] and state_of(other("00:03", "?", "sh")) == "free"
+    assert len(other("00:03", "pts/4", "bash")["connections"]) == 1             # a terminal of the site that was opened just now
+    assert len(other("05:00", "?", "bash")["connections"]) == 1
+    left = read(processes=[ps(8200, 1, "1-00:00:00", "ps"), ps(8201, 1, "1-00:00:00", "sh")], group=[scope(8200, 800), scope(8201, 800)], sessions=[login(800, VM)])
+    assert left["jobs"] == [] and state_of(left) == "free"
+
+
+def test_a_tool_with_a_hundred_connections_crowds_out_nobody():
+    many = range(5000, 5100)
+    reading = read(net=[*(socket(TOOL, 40000 + n, n) for n in many), socket(DANA, 51514, 2088)],
+                   processes=[*(ps(n, 1200, "01:00:00", "sshd") for n in many), ps(2088, 1200, "01:00:00", "sshd"), ps(2089, 2088, "01:00:00", "bash", "pts/0")])
+    assert len(reading["connections"]) == server_use.MAX_CONNECTIONS and [c["address"] for c in reading["connections"]].count(DANA) == 1
 
 
 def test_a_login_at_the_console_counts_and_a_desktop_there_does_not():
@@ -167,6 +203,41 @@ def test_a_login_at_the_console_counts_and_a_desktop_there_does_not():
     assert reading["console"] == [{"user": "root", "age": 300, "idle": 100, "running": [{"name": "mlxconfig", "age": 240}]},
                                   {"user": "root", "age": 259200, "idle": 90000, "running": []}]
     assert reading["jobs"] == [] and state_of(reading) == "in_use"
+
+
+@pytest.mark.parametrize("tty", ["tty3", "ttyS4", "ttyAMA0", "hvc0", "ttyUSB0"])
+def test_a_login_at_every_kind_of_console_is_found(tty):
+    reading = read(tty=[f"/dev/{tty} {NOW - 60}"], processes=[ps(801, 1, "05:00", "bash", tty)])
+    assert [(c["idle"], c["age"]) for c in reading["console"]] == [(60, 300)] and state_of(reading) == "in_use"
+
+
+def test_a_key_in_a_terminal_that_no_connection_explains_is_use():
+    desktop = [ps(3400, 1, "9-00:00:00", "Xvnc"), ps(3402, 3400, "9-00:00:00", "gnome-terminal-"), ps(3403, 3402, "9-00:00:00", "bash", "pts/7")]
+    vnc = lambda ago: read(tty=[f"/dev/pts/7 {NOW - ago}"], processes=desktop)
+    assert state_of(vnc(60)) == "in_use" and [c["idle"] for c in vnc(60)["console"]] == [60] and state_of(vnc(3700)) == "free"
+    pane = read(tty=[f"/dev/pts/3 {NOW - 60}"], processes=[ps(3100, 1, "2-00:00:00", "tmux: server"), ps(3101, 3100, "2-00:00:00", "bash", "pts/3")])
+    assert pane["console"] == [] and state_of(pane) == "free"                   # who pressed it came over SSH, and has left
+
+
+def test_what_at_systemd_run_and_a_virtual_machine_run_is_work():
+    reading = read(processes=[ps(3000, 1, "05:00:00", "stress"), ps(3100, 1, "04:00:00", "fio"), ps(3200, 1, "03:00:00", "qemu-kvm"), ps(3300, 1, "02:00:00", "postgres"), ps(3400, 1, "9-00:00:00", "atd"), ps(3401, 3400, "01:00:00", "simv")],
+                   group=[scope(3000, 7), " 3100 0::/system.slice/run-u12.service", " 3200 0::/machine.slice/machine-qemu\\x2d1\\x2dvm1.scope", " 3400 0::/system.slice/atd.service", " 3401 0::/system.slice/atd.service"],
+                   sessions=[login(7, service="atd")])
+    assert [job["name"] for job in reading["jobs"]] == ["stress", "fio", "qemu-kvm", "simv"] and state_of(reading) == "running"
+
+
+@pytest.mark.parametrize("kind,counts", [("user", True), ("user-early", True), ("user-light", True), ("background", False), ("greeter", False), ("manager", False)])
+def test_only_the_session_of_a_person_holds_work(kind, counts):
+    reading = read(processes=[ps(3000, 1, "05:00:00", "stress")], group=[scope(3000, 7)], sessions=[login(7, DANA, kind=kind)])
+    assert [job["name"] for job in reading["jobs"]] == ["stress"] * counts
+
+
+def test_a_container_that_keeps_the_processor_busy_is_work_and_the_others_are_services():
+    inside = f"0::/system.slice/docker-{'a1' * 32}.scope"
+    reading = read(tty=[f"/dev/pts/0 {NOW - 10}"], processes=[ps(5000, 4999, "3-00:00:00", "nginx", cpu=0.3), ps(5100, 5099, "05:00:00", "python3", "pts/0", cpu=97.0), ps(5101, 5100, "05:00:00", "python3", "pts/0", cpu=60.0)],
+                   group=[f" {pid} {inside}" for pid in (5000, 5100, 5101)], script=["5100 train.py", "5101 train.py"])
+    assert [(job["name"], job["count"]) for job in reading["jobs"]] == [("train.py", 1)]
+    assert reading["console"] == []             # its terminals have the same names as the server's
 
 
 def test_an_editor_over_ssh_is_use_and_its_server_that_stayed_behind_is_no_job():
@@ -179,12 +250,47 @@ def test_an_editor_over_ssh_is_use_and_its_server_that_stayed_behind_is_no_job()
     assert gone["jobs"] == [] and state_of(gone) == "free"
 
 
-@pytest.mark.parametrize("text", ["", "bash: /bin/sh: not found", answer()[:-30], answer(mark="ffff"), answer().replace(ps(1, 0, "40-03:04:05", "systemd"), "").split("@ps")[0] + f"@ps\n@@lm-use {MARK} end\n",
+def test_the_server_of_an_editor_beside_its_connection_belongs_to_it():
+    reading = read(net=[socket(DANA, 51514, 2089, 2088)], tty=[f"/dev/pts/2 {NOW - 90}"], script=["4000 /ide Cursor"], sessions=[login(5, DANA)],
+                   processes=[ps(2088, 1200, "01:00:00", "sshd"), ps(2089, 2088, "01:00:00", "sshd"), ps(2090, 2089, "01:00:00", "bash"), ps(4000, 1, "01:00:00", "node"),
+                              ps(4001, 4000, "30:00", "bash", "pts/2"), ps(4002, 4001, "20:00", "make", "pts/2")], group=[scope(p, 5) for p in (2088, 2089, 2090, 4000, 4001, 4002)])
+    assert [(c["idle"], c["running"]) for c in reading["connections"]] == [(90, [{"name": "Cursor", "age": 3600}, {"name": "make", "age": 1200}])] and reading["jobs"] == []
+
+
+@pytest.mark.parametrize("text", ["", "bash: /bin/sh: not found", answer()[:-30], answer(mark="ffff"), answer(own=False), answer().replace(OWN[2] + "\n", ""), answer().replace(ps(1, 0, "40-03:04:05", "systemd"), "").split("@ps")[0] + f"@ps\n@@lm-use {MARK} end\n",
                                   "This account is not available.\n"])
 def test_an_answer_that_is_not_whole_is_no_answer(text):
     with pytest.raises(CheckFailure) as error:
         parse(text, MARK)
-    assert error.value.reason == "no_answer"
+    assert (error.value.reason, error.value.pause) == ("no_answer", False)
+
+
+def test_a_server_on_which_a_command_hangs_is_sick():
+    with pytest.raises(CheckFailure) as error:
+        parse(answer().split("@ps")[0] + f"\n@@lm-use {MARK} stuck\n", MARK)
+    assert (error.value.reason, error.value.pause) == ("no_answer", True)
+
+
+PAIRS = [(10000 + n, socket(f"10.9.{n // 250}.{n % 250}", 1000 + n, 10000 + n)) for n in range(9000)]
+
+
+@pytest.mark.parametrize("hostile", [
+    dict(processes=["4000 1 01:00 0.0 ? root x" + " " * 900_000 + "y"]), dict(processes=["1" * 900_000]), dict(net=["0 0 10.7.10.11:22 10.7.12.33:" + "1" * 900_000]),
+    dict(processes=[ps(10000 + n, 9999 + n if n else 1, "01:00", "bash", "pts/0") for n in range(9000)]), dict(processes=[ps(10000 + n, 1, "01:00", "x", f"tty{n}") for n in range(9000)], tty=[f"/dev/tty{n} 5" for n in range(9000)]),
+    dict(net=[line for _, line in PAIRS], processes=[ps(pid, 1200, "01:00:00", "sshd") for pid, _ in PAIRS]), dict(group=["1 " + "session-" * 100_000]), dict(sessions=["Id=" + "1" * 900_000]),
+])
+def test_no_answer_keeps_the_site_waiting(hostile):
+    began = time.process_time()
+    with suppress(CheckFailure):
+        read(**hostile)
+    assert time.process_time() - began < 5          # some hundredths of a second; what must not come back are minutes
+
+
+def test_impossible_numbers_say_nothing():
+    reading = read(processes=[ps(3000, 1, "999999999999-00:00:00", "stress"), ps(3100, 1, "-1:-7", "fio", cpu=float("9" * 300))], group=[scope(3000, 7), scope(3100, 7)], tty=[f"/dev/pts/0 {10 ** 30}", "/dev/pts/1 x"],
+                   load="nan inf 1e999 1/900 9010", cores="9" * 300, sessions=[login(7, DANA)])
+    assert [(job["name"], job["age"]) for job in reading["jobs"]] == [("stress", 0), ("fio", 0)] and reading["load"] is None and reading["cores"] is None
+    json.dumps([reading, server_use.jobs_of(reading, time.time(), {})], allow_nan=False)
 
 
 def test_what_the_accounts_start_files_print_is_not_read():
@@ -197,6 +303,13 @@ def test_names_are_plain_and_short():
     reading = read(processes=[ps(3000, 1, "02:00:00", "\x1b[31mרץ" + "x" * 90)], group=[scope(3000, 7)], sessions=[login(7, "a\x07b" + "c" * 400)])
     job = reading["jobs"][0]
     assert re.fullmatch(r"[\x20-\x7e]{1,40}", job["name"]) and re.fullmatch(r"[\x20-\x7e]{1,253}", job["from"])
+
+
+def test_a_server_that_tells_the_dns_name_of_a_login_means_its_address():
+    reading = read(processes=[ps(3000, 1, "05:00:00", "stress")], group=[scope(3000, 7)], sessions=[login(7, "Noam-VM.lab.example")])
+    book = {NOAM: ServerUseAddress(address=NOAM, name="Noam", host="noam-vm.lab.example", counts=True)}
+    assert [(job["from"], job["address"]) for job in server_use.jobs_of(reading, NOW, book)] == [("Noam", NOAM)]
+    assert [(job["from"], job["address"]) for job in server_use.jobs_of(reading, NOW, {})] == [("Noam-VM", "")]
 
 
 # ── what it means ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -215,7 +328,8 @@ def reading_of(*connections, jobs=(), console=(), load=0.0, cores=16):
     (reading_of(session(idle=9999, running=[("python3", 5)])), (), "in_use"),
     (reading_of(load=0.99), (), "free"), (reading_of(load=1.0), (), "running"), (reading_of(load=1.0, cores=128), (), "free"), (reading_of(load=6.4, cores=128), (), "running"),
     (reading_of(session(idle=7200), load=3.0), (), "running"),
-    (reading_of(load=None, cores=None), (), "free"),
+    (reading_of(load=None, cores=None), (), "free"), (reading_of({**session(), "moving": True}), (), "in_use"), (reading_of(session(seen=False)), (), "in_use"),
+    (reading_of(console=[session(address="", idle=5)]), (), "in_use"), (reading_of({**session(TOOL, idle=5), "site_user": "Dana Levi"}), {TOOL}, "in_use"),
     (reading_of(session(TOOL, idle=5)), {TOOL}, "free"), (reading_of(session(TOOL, running=[("python3", 60)])), {TOOL}, "free"),
     (reading_of(session(TOOL, running=[("python3", 600)])), {TOOL}, "running"), (reading_of(session(TOOL), session(DANA, idle=5)), {TOOL}, "in_use"),
 ])
@@ -226,15 +340,15 @@ def test_the_state_of_a_reading(reading, ignored, state):
 # ── the command itself, run by this computer's shell with a made-up ps, ss and loginctl ─────────────────────────────
 
 STUBS = r"""
-timeout() { shift; "$@"; }
-ss() { [ "$*" = '-tnp state established ( sport = :2222 )' ] || echo "WRONG ss $*"; echo 'Recv-Q Send-Q Local Address:Port Peer Address:Port'; echo '0 0 10.7.10.11:2222 10.7.12.33:51514 users:(("sshd",pid=300,fd=4))'; }
+timeout() { [ "$1 $2 $3" = '-s KILL 5' ] || echo "WRONG timeout $*"; shift 3; "$@"; }
+ss() { [ "$*" = '-tnp state established ( sport = :2222 )' ] || echo "WRONG ss $*"; echo 'Recv-Q Send-Q Local Address:Port Peer Address:Port'; echo '0 0 10.7.10.11:2222 10.7.12.33:51514 users:(("sshd",pid=300,fd=4))'
+  echo '0 0 10.7.10.11:2222 10.7.0.5:52144 users:(("sshd",pid=400,fd=4))'; }
 loginctl() { echo "asked $*" >> "$LOG"; echo Id=5; echo Name=root; echo RemoteHost=10.7.12.33; echo Service=sshd; echo Class=user; }
 stat() { echo "/dev/pts/0 1799999990"; }
 ps() { case "$*" in
   *args=*) cat "$ARGS";;
-  *'pid= -o cgroup='*) echo ' 300 0::/user.slice/user-0.slice/session-5.scope'; echo ' 301 0::/user.slice/user-0.slice/session-5.scope'; echo ' 77 0::/system.slice/docker-9.scope';;
-  *cgroup=*) echo '0::/user.slice/user-0.slice/session-5.scope'; echo '0::/user.slice/user-0.slice/session-5.scope';;
-  *comm=*) echo '  1 0 40-01:02:03 0.0 ? root systemd'; echo '300 1 02:00 0.0 ? root sshd'; echo '301 300 02:00 0.0 pts/0 root bash';;
+  *'pid= -o cgroup='*) echo ' 300 0::/user.slice/user-0.slice/session-5.scope'; echo ' 301 0::/user.slice/user-0.slice/session-5.scope'; echo ' 77 0::/system.slice/nginx.service';;
+  *comm=*) echo '  1 0 40-01:02:03 0.0 ? root systemd'; echo '300 1 02:00 0.0 ? root sshd'; echo '301 300 02:00 0.0 pts/0 root bash'; echo '400 1 00:00 0.0 ? root sshd'; echo "$$ 400 00:00 0.0 ? root sh";;
   *) echo "WRONG ps $*";; esac; }
 """
 COMMAND_LINES = [       # what ps shows, and the only thing that may leave the server
@@ -244,24 +358,58 @@ COMMAND_LINES = [       # what ps shows, and the only thing that may leave the s
     ("-bash", None), ("bash TOKEN=hunter2", None), ("perl -ne print hunter2 file", None), ("perl -I /opt/lib tool.pl hunter2", "tool.pl"), ("ruby -e puts(:hunter2)", None),
     ("java -Xmx4g -Dkey=hunter2 -cp /a/hunter2.jar com.lab.Main hunter2", "com.lab.Main"), ("java -jar /opt/agent.jar hunter2", "agent.jar"), ("node /srv/app/server.js hunter2", "server.js"), ("node -e hunter2()", None),
     ("expect -f login.exp hunter2", "login.exp"), ("expect -c spawn hunter2", None), ("sshpass -p hunter2 ssh root@opt12", None), ("mysql -phunter2", None), ("/usr/bin/env hunter2", None),
-    ("/root/.vscode-server/bin/abc/node /root/.vscode-server/x --connection-token=hunter2", "/ide"), ("sh /root/.cursor-server/bin/server.sh hunter2", "/ide")]
+    ("/root/.vscode-server/bin/abc/node /root/.vscode-server/x --connection-token=hunter2", "/ide"), ("sh /root/.cursor-server/bin/server.sh hunter2", "/ide Cursor"),
+    ("/root/.vscode-server-insiders/bin/a/node hunter2", "/ide"), ("/root/.vscodium-server/bin/a/node hunter2", "/ide"), ("/root/.windsurf-server/bin/a/node hunter2", "/ide Windsurf"),
+    ("/root/.cache/JetBrains/RemoteDev/dist/a/bin/remote-dev-server.sh run hunter2", "/ide JetBrains"), ("python3 /root/.vscode-server/extensions/ms-python.debugpy-2026.1/libs/debugpy/adapter hunter2", "debugpy"),
+    ("python3 -m debugpy --listen 5678 hunter2", "debugpy"), ("bash -c while [ 1 ]; do echo ##Moba## hunter2; done", "/watch"),
+    ("python3 -um pytest hunter2", "pytest"), ("python3 -mpytest hunter2", "pytest"), ("python3 -uW ignore run.py hunter2", "run.py"), ("python3 -Wignore run.py", "run.py"), ("python3 --check-hash-based-pycs hunter2 run.py", None),
+    ("python3 - hunter2", None), ("python3 -- run.py hunter2", "run.py"), ("bash -oe pipefail go.sh hunter2", "go.sh"), ("bash +o posix go.sh", "go.sh"), ("bash -login /root/go.sh hunter2", "go.sh"),
+    ("bash --rcfile /root/hunter2 go.sh", "go.sh"), ("sh -xc hunter2", None), ("zsh -f ./run.zsh hunter2", "run.zsh"), ("java --add-opens java.base/hunter2=ALL -jar /opt/a.jar hunter2", "a.jar"),
+    ("java --add-opens=java.base/x=ALL -Dk=hunter2 com.lab.Main", "com.lab.Main"), ("expect -flogin.exp hunter2", "login.exp"), ("expect -D 1 x.exp hunter2", "x.exp"), ("tclsh -encoding hunter2 run.tcl", "run.tcl"),
+    ("perl -wI /opt/hunter2 tool.pl", "tool.pl"), ("perl -we hunter2", None), ("node --max-old-space-size=4096 server.js", "server.js"), ("node --secret hunter2 server.js", None)]
+
+
+def run_command(tmp_path, stubs="", lines=()):
+    """(what SCRIPT prints with these made-up commands, what loginctl was asked)."""
+    (tmp_path / "args").write_text("".join(f"{500 + n:>6} {line}\n" for n, line in enumerate(lines)), encoding="ascii", newline="\n")
+    log = tmp_path / "log"
+    log.write_text("", encoding="ascii")
+    head = f"ARGS='{(tmp_path / 'args').as_posix()}'; LOG='{log.as_posix()}'; SSH_CONNECTION='{VM} 52144 10.7.10.11 2222'\n" + STUBS + stubs
+    ran = subprocess.run([shutil.which("sh"), "-s"], input=(head + server_use.SCRIPT.replace("MARK", MARK)).encode(), capture_output=True, timeout=60)
+    text = ran.stdout.decode("utf-8", "replace").replace("\r", "")
+    assert ran.returncode == 0 and "WRONG" not in text
+    return text, log.read_text().splitlines()
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="no shell here")
 def test_the_command_reads_and_tells_only_names(tmp_path):
-    (tmp_path / "args").write_text("".join(f"{500 + n:>6} {line}\n" for n, (line, _) in enumerate(COMMAND_LINES)), encoding="ascii", newline="\n")
-    log = tmp_path / "log"
-    head = f"ARGS='{(tmp_path / 'args').as_posix()}'; LOG='{log.as_posix()}'; SSH_CONNECTION='{VM} 52144 10.7.10.11 2222'\n" + STUBS
-    done = subprocess.run([shutil.which("sh"), "-s"], input=(head + server_use.SCRIPT.replace("MARK", MARK)).encode(), capture_output=True, timeout=60)
-    text = done.stdout.decode("utf-8", "replace").replace("\r", "")
-    assert done.returncode == 0 and "WRONG" not in text
+    text, asked = run_command(tmp_path, lines=[line for line, _ in COMMAND_LINES])
     assert "hunter2" not in text                # no argument, whatever it holds
     script = text.split("@script\n")[1].split("@sessions")[0].splitlines()
     assert script == [f"{500 + n} {name}" for n, (_, name) in enumerate(COMMAND_LINES) if name]
-    assert log.read_text().split() == "asked --no-pager show-session 5 -p Id -p Name -p RemoteHost -p Service -p Class".split()
+    assert asked == ["asked --no-pager show-session 5 -p Id -p Name -p RemoteHost -p Service -p Class"]
     reading = parse(text, MARK)
     assert [(c["address"], c["age"]) for c in reading["connections"]] == [(DANA, 120)]
-    assert "docker" not in text
+    assert "nginx" not in text
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="no shell here")
+def test_the_command_ends_where_another_one_hangs_and_does_without_what_is_missing(tmp_path):
+    for hanging in ("ss", "ps"):                # timeout says 137 of a program it had to kill
+        text, _ = run_command(tmp_path, stubs=f"{hanging}() {{ return 137; }}\n")
+        assert text.endswith(f"\n@@lm-use {MARK} stuck\n") and "@script" not in text
+        with pytest.raises(CheckFailure) as error:
+            parse(text, MARK)
+        assert error.value.pause
+    netstat = "ss() { return 127; }\nnetstat() { echo 'tcp 0 0 10.7.10.11:2222 10.7.12.33:51514 ESTABLISHED 300/sshd'; echo 'tcp 0 0 10.7.10.11:2222 10.7.0.5:52144 ESTABLISHED 400/sshd'; }\n"
+    assert [c["address"] for c in parse(run_command(tmp_path, stubs=netstat)[0], MARK)["connections"]] == [DANA]
+    with pytest.raises(CheckFailure):           # neither of them: nobody knows who is there
+        parse(run_command(tmp_path, stubs="ss() { return 127; }\nnetstat() { return 127; }\n")[0], MARK)
+    ended = """loginctl() { echo "$3 $4" >> "$LOG"; [ "$3 $4" = "5 -p" ] || return 1; echo Id=5; echo RemoteHost=10.7.12.33; }
+ps() { case "$*" in *comm=*) echo "$$ 400 00:00 0.0 ? root sh"; echo '301 1 02:00 0.0 ? root fio';; *cgroup=*) echo ' 301 0::/user.slice/session-5.scope'; echo ' 302 0::/user.slice/session-6.scope';; esac; }
+"""
+    text, asked = run_command(tmp_path, stubs=ended)
+    assert asked == ["5 6", "5 -p", "6 -p"] and [job["from"] for job in parse(text, MARK)["jobs"]] == [DANA]     # one that ended meanwhile hides no other
 
 
 def test_the_command_only_reads():
@@ -283,6 +431,9 @@ async def use(api, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(server_use, "_wake", None)
     monkeypatch.setattr(server_use, "unavailable", lambda: "")
     monkeypatch.setattr(server_use, "reverse_name", lambda address: {NOAM: "noam-vm.lab.example"}.get(address, ""))
+    for name in ("FRESH_SECONDS", "REFUSED_SECONDS"):       # here the same server answers something else a moment later
+        monkeypatch.setattr(routes, name, 0)
+    monkeypatch.setattr(routes, "_asked", defaultdict(deque))
     recorded = []
 
     async def record(domains):
@@ -299,8 +450,8 @@ async def use(api, monkeypatch, tmp_path):  # noqa: F811
         asked.append(server["key"])
         await asyncio.sleep(0.01)
         said = answers[server["key"]]
-        if isinstance(said, str):
-            raise CheckFailure(said)
+        if isinstance(said, (str, CheckFailure)):
+            raise CheckFailure(said) if isinstance(said, str) else said
         return answer(mark=mark, **said)
     monkeypatch.setattr(server_use, "probe", probe)
     async with api.factory() as db:
@@ -331,8 +482,34 @@ async def test_a_round_reads_every_server_and_says_why_one_could_not_be_read(use
         (DANA, "address", DANA, "", 0, ["bringup.py"]), ("noam-vm", "host", NOAM, "noam-vm.lab.example", 20, [])]
     assert entry["load"] == 3.2 and entry["cores"] == 32 and entry["busy"] is True and entry["busiest"] == ["bringup.py"]
     assert entry["last_used"]["by"] == DANA and answer_["servers"]["opt12"]["last_used"] is None
-    assert answer_["servers"]["opt12"] | {"checked_at": "", "since": ""} == {"state": "free", "reason": "", "checked_at": "", "since": "", "people": [], "jobs": [], "jobs_total": 0,
+    assert answer_["servers"]["opt12"] | {"checked_at": "", "since": ""} == {"name": "OPT12", "state": "free", "reason": "", "checked_at": "", "since": "", "people": [], "jobs": [], "jobs_total": 0,
         "last_used": None, "load": 0.2, "cores": 16, "busy": False, "busiest": []}
+
+
+async def test_a_server_whose_name_has_a_space_is_found_by_its_name(use):
+    async with use.factory() as db:
+        db.add(PingTarget(id="two-words", source_key="server:opt15 dana levi", name="OPT15 Dana Levi", host="opt15", source="manual"))
+        await db.commit()
+    key = ssh_store.slug("opt15 dana levi")
+    use.answers[key] = TWO_PEOPLE
+    await server_use.run_round()
+    with browser(use, "operator") as client:
+        entry = get(client)["servers"][key]
+        assert key.startswith("s-") and entry["name"] == "OPT15 Dana Levi" and entry["state"] == "in_use"
+        assert client.post(f"/api/ssh/use/{key}/check").json()["server"]["name"] == "OPT15 Dana Levi"
+
+
+async def test_a_server_with_two_records_is_read_and_counted_once(use):
+    async with use.factory() as db:      # "OPT14 (VM)" stands on an outlet and was added to the Ping monitor too
+        db.add(Device(id="pdu-vm", kind="pdu", name="PDU VM", ip="10.7.0.90", labels_json=json.dumps({"1": "OPT14 (VM)"})))
+        db.add(PingTarget(id="vm-record", source_key="server:opt14 (vm)", name="OPT14 (VM)", host="opt14", source="inventory"))
+        await db.commit()
+        known, servers = await server_use.lab_servers(db)
+    assert [s["key"] for s in known if s["name"] == "OPT14"] == ["opt14", ssh_store.slug("opt14 (vm)")]
+    assert [s["key"] for s in servers if s["name"] == "OPT14"] == ["opt14"]
+    await server_use.run_round()
+    with browser(use, "operator") as client:
+        assert [key for key, entry in get(client)["servers"].items() if entry["name"] == "OPT14"] == ["opt14"]
 
 
 async def test_a_viewer_learns_the_state_and_given_names_only(use):
@@ -349,7 +526,7 @@ async def test_a_viewer_learns_the_state_and_given_names_only(use):
     servers = json.loads(text)["servers"]
     assert [set(p) for p in servers["local"]["people"]] == [{"name", "kind", "since", "idle_minutes"}] * 2
     assert [(p["name"], p["kind"]) for p in servers["local"]["people"]] == [("Dana Levi", "named"), ("", "other")]
-    assert set(servers["local"]) == {"state", "reason", "checked_at", "since", "people", "jobs_total", "last_used"}
+    assert set(servers["local"]) == {"name", "state", "reason", "checked_at", "since", "people", "jobs_total", "last_used"}
     assert servers["opt12"]["state"] == "running" and servers["opt12"]["jobs_total"] == 1 and servers["opt12"]["last_used"]["by"] == ""
     assert servers["local"]["last_used"]["by"] == "Dana Levi"
 
@@ -405,7 +582,7 @@ async def test_a_server_that_refused_the_sign_in_is_left_alone_for_an_hour_unles
         use.answers["opt13"] = {}
         assert client.post("/api/ssh/use/opt13/check").json()["server"]["state"] == "free"
         use.answers["opt13"] = "host_key_changed"
-        assert client.post("/api/ssh/use/opt13/check").json()["server"] | {"checked_at": "", "since": ""} == {"state": "unknown", "reason": "host_key_changed", "checked_at": "", "since": "",
+        assert client.post("/api/ssh/use/opt13/check").json()["server"] | {"checked_at": "", "since": ""} == {"name": "OPT13", "state": "unknown", "reason": "host_key_changed", "checked_at": "", "since": "",
             "people": [], "jobs": [], "jobs_total": 0, "last_used": None, "load": None, "cores": None, "busy": False, "busiest": []}
         use.asked.clear()
         await server_use.run_round()
@@ -413,6 +590,52 @@ async def test_a_server_that_refused_the_sign_in_is_left_alone_for_an_hour_unles
         assert client.post("/api/ssh/use/check").json() == {"started": True}
         await server_use.run_round()
         assert "opt13" in use.asked
+
+
+async def test_who_asks_again_and_again_gets_the_last_answer(use, monkeypatch):
+    monkeypatch.setattr(routes, "FRESH_SECONDS", 15)
+    monkeypatch.setattr(routes, "REFUSED_SECONDS", 150)
+    monkeypatch.setattr(routes, "CHECKS_A_MINUTE", 3)
+
+    async def ago(seconds):
+        async with use.factory() as db:
+            await db.execute(update(ServerUse).values(checked_at=time.time() - seconds))
+            await db.commit()
+    await server_use.run_round()
+    with browser(use, "operator") as client:
+        ask = lambda key: client.post(f"/api/ssh/use/{key}/check")
+        for seconds, wanted in ((0, []), (20, ["local"]), (160, ["local", "opt13"])):        # the one that refused is left alone for longer
+            await ago(seconds)
+            use.asked.clear()
+            assert ask("local").json()["server"]["state"] == "in_use" and ask("opt13").json()["server"]["reason"] == "auth_failed"
+            assert use.asked == wanted
+        await ago(20)
+        refused = ask("opt12")
+        assert refused.status_code == 429 and refused.json()["detail"] == "Too many checks in one minute. Try again shortly."
+        for seconds, wanted in ((20, False), (160, True)):                                   # "Check now" for all of them
+            await ago(seconds)
+            use.asked.clear()
+            client.post("/api/ssh/use/check")
+            await server_use.run_round()
+            assert ("opt13" in use.asked) is wanted
+    with browser(use) as client:                # another user is not held up
+        await ago(20)
+        assert client.post("/api/ssh/use/opt12/check").status_code == 200
+
+
+async def test_a_server_that_does_not_get_well_is_asked_once_an_hour(use):
+    use.answers.update(opt12=CheckFailure("no_answer", pause=True), opt13="no_answer", opt14="connection_failed")
+
+    async def next_round():
+        use.asked.clear()
+        await server_use.run_round()
+        return sorted(use.asked)
+    await next_round()
+    assert await next_round() == ["local", "opt13", "opt14"]            # a command hangs on opt12: one more would stay there each time
+    async with use.factory() as db:             # it has been hanging up for ten minutes
+        await db.execute(update(ServerUse).where(ServerUse.server_key == "opt14").values(since=time.time() - server_use.FAILING_SECONDS - 1))
+        await db.commit()
+    assert await next_round() == ["local", "opt13", "opt14"] and await next_round() == ["local", "opt13"]
 
 
 async def test_the_option_is_off_until_an_admin_turns_it_on(use):
@@ -451,6 +674,31 @@ async def test_it_cannot_be_turned_on_where_ssh_cannot_run(use, monkeypatch):
         assert refused.status_code == 409 and refused.json()["detail"] == "This VM cannot run the ssh command."
 
 
+async def test_why_a_vm_cannot_check(api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(server_use, "get_settings", lambda: api.settings)
+    config, path = ssh_store.read_config(), [""]
+    monkeypatch.setattr(ssh_store, "read_config", lambda: config)
+    monkeypatch.setattr(ssh, "system_ssh_path", lambda: (path[0], "" if path[0] else "not found"))
+    monkeypatch.setattr(ssh_store, "installed", lambda: False)
+    assert server_use.unavailable() == "SSH support is not installed on this VM."
+    monkeypatch.setattr(ssh_store, "installed", lambda: True)
+    assert server_use.unavailable() == ""
+    config["key_source"] = "system"
+    assert server_use.unavailable() == "This VM cannot run the ssh command."
+    path[0] = "/usr/bin/ssh"
+    assert server_use.unavailable() == ""
+    api.settings.ssh_terminal_enabled = False
+    assert server_use.unavailable() == "SSH is switched off for this site."
+    api.settings.accounts_enabled = False
+    assert server_use.unavailable() == "The site has no user accounts, so SSH is not used."
+    api.settings.accounts_enabled = api.settings.ssh_terminal_enabled = True
+
+    def damaged():
+        raise HTTPException(503, "The SSH settings cannot be read")
+    monkeypatch.setattr(ssh_store, "read_config", damaged)
+    assert server_use.unavailable() == "The SSH settings cannot be read"
+
+
 async def test_an_old_reading_is_not_shown_as_the_state_of_now(use):
     await server_use.run_round()
     async with use.factory() as db:
@@ -468,6 +716,42 @@ async def test_an_old_reading_is_not_shown_as_the_state_of_now(use):
             await db.execute(update(ServerUse).values(checked_at=time.time() - 100 * 60))
             await db.commit()
         assert get(client)["servers"]["opt12"]["state"] == "free"          # with a round an hour, that is the last one
+
+
+async def test_a_reading_that_cannot_be_shown_hides_no_other_server(use):
+    await server_use.run_round()
+    async with use.factory() as db:
+        await db.execute(update(ServerUse).where(ServerUse.server_key == "local").values(reading_json='{"connections": 7}'))
+        await db.commit()
+    for role in ("viewer", "operator", "admin"):
+        with browser(use, role) as client:
+            servers = get(client)["servers"]
+            assert (servers["local"]["state"], servers["local"]["reason"], servers["opt12"]["state"]) == ("unknown", "no_answer", "free")
+
+
+async def test_a_wrong_clock_of_the_vm_does_not_last(use):
+    await server_use.run_round()
+    now, ahead = time.time(), time.time() + 30 * 86400
+    async with use.factory() as db:             # what was written while the clock was a month ahead
+        await db.execute(update(ServerUseState).values(next_run_at=ahead, lease_owner="gone", lease_until=ahead))
+        await db.execute(update(ServerUse).values(checked_at=ahead, retry_at=ahead))
+        await db.commit()
+        assert await server_use.claim(db, "me", now) and not await server_use.claim(db, "other", now + 1)
+    with browser(use, "operator") as client:
+        assert {(entry["state"], entry["reason"]) for key, entry in get(client)["servers"].items() if key in ("local", "opt12")} == {("unknown", "late")}
+    use.asked.clear()
+    await server_use.run_round()
+    assert sorted(use.asked) == ["local", "opt12", "opt13", "opt14"]
+
+
+async def test_what_was_read_of_a_server_goes_with_its_new_name(use):
+    await server_use.run_round()
+    async with use.factory() as db:
+        await server_use.renamed(db, "local", "opt12")       # a record of that name stood there too
+        await server_use.renamed(db, "nobody", "opt14")
+        await db.commit()
+        assert json.loads((await db.get(ServerUse, "opt12")).last_used_json)["address"] == DANA
+        assert await db.get(ServerUse, "local") is None and await db.get(ServerUse, "opt14") is not None
 
 
 async def test_removed_servers_are_not_read_and_not_shown(use):
@@ -500,6 +784,54 @@ async def test_a_terminal_of_the_site_is_the_person_who_opened_it(use):
         assert sorted((p["name"], p["kind"]) for p in get(client)["servers"]["local"]["people"]) == [("", "other"), ("Dana Levi", "site")]
 
 
+async def test_the_vm_as_a_tool_leaves_the_terminals_of_the_site(use):
+    use.answers["local"] = dict(net=[socket(VM, 50001, 2101, 2088), socket(VM, 50002, 2301, 2288)], tty=[f"/dev/pts/0 {NOW - 30}", f"/dev/pts/1 {NOW - 30}"],
+                                processes=[ps(2088, 1200, "10:00", "sshd"), ps(2101, 2088, "10:00", "sshd"), ps(2102, 2101, "10:00", "bash", "pts/0"),
+                                           ps(2288, 1200, "03:00:00", "sshd"), ps(2301, 2288, "03:00:00", "sshd"), ps(2302, 2301, "03:00:00", "bash", "pts/1")])
+    async with use.factory() as db:
+        db.add(ssh_store.SshSession(user="dana", user_name="Dana Levi", server_key="local", host="127.0.0.1", started_at=time.time() - 601))
+        await db.commit()
+    await server_use.run_round()
+    with browser(use) as client:
+        client.put("/api/ssh/use/addresses", json={"address": VM, "counts": False})
+        entry = get(client)["servers"]["local"]
+        assert entry["state"] == "in_use" and [(p["name"], p["kind"]) for p in entry["people"]] == [("Dana Levi", "site")]
+
+
+async def test_what_was_left_running_in_a_terminal_of_the_site_is_that_persons(use):
+    use.answers["local"] = dict(processes=[ps(3000, 1, "05:00", "stress")], group=[scope(3000, 7)], sessions=[login(7, VM)])
+    now = time.time()
+
+    async def terminal(user, name, server, started, ended):
+        async with use.factory() as db:
+            db.add(ssh_store.SshSession(user=user, user_name=name, server_key=server, host="127.0.0.1", started_at=now + started, ended_at=None if ended is None else now + ended))
+            await db.commit()
+
+    async def job():
+        await server_use.run_round()
+        with browser(use, "operator") as client:
+            entry = get(client)["servers"]["local"]
+        assert entry["state"] == "running" and entry["people"] == []
+        return entry["jobs"][0]["from"], entry["last_used"]["by"]
+    await terminal("noam", "Noam", "opt12", -900, -60)          # on another server
+    await terminal("old", "Old", "local", -9000, -8000)         # over before it began
+    assert await job() == ("Lab Manager VM", "Lab Manager VM")
+    await terminal("dana", "Dana Levi", "local", -900, -60)
+    assert await job() == ("Dana Levi", "Dana Levi")
+    await terminal("noam", "Noam", "local", -900, None)         # two were there: nobody knows whose it is
+    assert await job() == ("Lab Manager VM", "Lab Manager VM")
+
+
+async def test_who_was_there_last_stays_known_while_only_the_processor_is_busy(use):
+    use.answers["opt12"] = TWO_PEOPLE
+    await server_use.run_round()
+    use.answers["opt12"] = dict(load="5.0 5.0 5.0 9/900 9010")
+    await server_use.run_round()
+    with browser(use, "operator") as client:
+        entry = get(client)["servers"]["opt12"]
+    assert entry["state"] == "running" and entry["busy"] is True and entry["last_used"]["by"] == DANA
+
+
 async def test_two_who_ask_at_once_share_one_sign_in(use):
     async with use.factory() as db:
         known, servers = await server_use.lab_servers(db)
@@ -522,6 +854,72 @@ async def test_since_holds_while_the_state_does(use):
     await server_use.run_round()
     async with use.factory() as db:
         assert (await db.get(ServerUse, "opt12")).since > first
+
+
+async def test_one_check_that_fails_does_not_begin_since_again(use):
+    async def since():
+        await server_use.run_round()
+        async with use.factory() as db:
+            row = await db.get(ServerUse, "opt12")
+            return row.state, row.since
+    state, first = await since()
+    use.answers["opt12"] = "unreachable"
+    lost = await since()
+    use.answers["opt12"] = {}
+    assert state == "free" and lost[0] == "unknown" and lost[1] > first and await since() == ("free", first)
+    async with use.factory() as db:             # nobody looked for a quarter of an hour
+        await db.execute(update(ServerUse).values(checked_at=time.time() - 16 * 60, since=time.time() - 9000))
+        await db.commit()
+    assert (await since())[1] > first
+
+
+async def test_what_an_admin_takes_back_during_a_round_counts_at_once(use, monkeypatch):
+    monkeypatch.setattr(server_use, "CONCURRENCY", 1)
+    answered, turn, configs = server_use.probe, iter(range(100)), []
+    monkeypatch.setattr(ssh_store, "read_config", lambda: {"turn": next(turn)})
+
+    async def probe(server, config, known, networks, mark):
+        configs.append(config["turn"])
+        if len(configs) == 3:
+            async with use.factory() as db:
+                await db.execute(update(ServerUseState).values(enabled=False))
+                await db.commit()
+        return await answered(server, config, known, networks, mark)
+    monkeypatch.setattr(server_use, "probe", probe)
+    await server_use.run_round()
+    assert configs == [0, 1, 2] and len(use.asked) == 3         # the permissions are read before every sign-in, and so is the option
+
+
+async def test_the_loop_outlives_a_round_that_failed_and_a_restart_of_the_site(use, monkeypatch):
+    rounds, waiting = [], asyncio.Event()
+
+    async def a_round(factory):
+        rounds.append(1)
+        if len(rounds) == 1:
+            raise RuntimeError("unexpected")
+        waiting.set()
+        await asyncio.sleep(60)
+    monkeypatch.setattr(server_use, "run_round", a_round)
+    task = asyncio.create_task(server_use.use_loop())
+
+    async def state(**values):
+        async with use.factory() as db:
+            if values:
+                await db.execute(update(ServerUseState).values(**values))
+                await db.commit()
+            return await db.get(ServerUseState, 1)
+    for _ in range(200):
+        await asyncio.sleep(0.02)
+        if use.recorded:
+            break
+    row = await state(next_run_at=0.0)
+    assert row.last_completed_at is None and row.lease_owner == "" and not task.done()
+    server_use.wake()
+    await asyncio.wait_for(waiting.wait(), 10)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    row = await state()
+    assert (row.next_run_at, row.last_completed_at, row.lease_owner) == (0.0, None, "")         # read again as soon as the site is back
 
 
 async def test_one_process_runs_a_round_and_the_pages_are_told(use):
@@ -582,6 +980,27 @@ async def test_strangers_are_forgotten_and_named_addresses_stay(use):
     await server_use.name_addresses()
     async with use.factory() as db:
         assert set(await server_use.address_book(db)) == {"10.7.1.2", "10.7.1.3"}
+
+
+async def test_a_flood_of_addresses_is_not_written_down(use, monkeypatch):
+    monkeypatch.setattr(server_use, "MAX_ADDRESSES", 30)
+    use.answers["local"] = dict(net=[socket(f"10.8.0.{n}", 1000 + n, 5000 + n) for n in range(1, 56)], processes=[ps(5000 + n, 1200, "01:00:00", "sshd") for n in range(1, 56)])
+    kept = []
+    for _ in range(3):
+        await server_use.run_round()
+        async with use.factory() as db:
+            kept.append(len(await server_use.address_book(db)))
+    assert kept == [20, 40, 40]
+
+
+async def test_names_for_addresses_push_nothing_out_of_the_log(use):
+    async with use.factory() as db:
+        db.add(ssh_store.SshSession(user="dana", server_key="local", host="127.0.0.1", started_at=1.0, ended_at=2.0))
+        for n in range(260):
+            db.add(ssh_store.SshSession(user="operator", server_key="", host=DANA, event="use_address_named", started_at=10.0 + n, ended_at=10.0 + n))
+        await db.commit()
+        rows = await ssh_store.list_sessions(db)
+    assert len(rows) == 51 and rows[-1]["user"] == "dana" and rows[0]["started_at"] > rows[1]["started_at"]
 
 
 async def test_without_user_accounts_there_is_no_ssh_and_no_check(use, monkeypatch):
@@ -704,6 +1123,52 @@ async def test_a_refused_sign_in_says_so(api, monkeypatch, library):  # noqa: F8
         assert error.value.reason == "auth_failed" and seen["exec"] == []
 
 
+async def test_a_busy_key_store_is_asked_again_and_a_vm_without_a_key_says_so(api, monkeypatch, library):  # noqa: F811
+    server, config, known, networks = await server_and_config(api)
+    with browser(api) as client:
+        with one_command_server(client, monkeypatch, library, lambda script: "text", []) as seen:
+            with pytest.raises(CheckFailure) as error:
+                client.portal.call(server_use.probe, server, config, known, networks, MARK)
+        assert error.value.reason == "no_key" and seen["exec"] == []
+        key, pin, turns = vm_key(api, library), ssh_store.pin_host, []
+
+        def busy(*args, **kwargs):
+            turns.append(1)
+            if len(turns) < 3:
+                raise HTTPException(503, "The SSH key store is busy")
+            return pin(*args, **kwargs)
+        monkeypatch.setattr(ssh_store, "pin_host", busy)
+        with one_command_server(client, monkeypatch, library, lambda script: "text", [key.convert_to_public()]):
+            assert client.portal.call(server_use.probe, server, config, known, networks, MARK) == "text" and len(turns) == 3
+            turns.clear()
+            monkeypatch.setattr(ssh_store, "pin_host", lambda *args, **kwargs: (turns.append(1), (_ for _ in ()).throw(HTTPException(500, "damaged")))[1])
+            with pytest.raises(CheckFailure) as error:
+                client.portal.call(server_use.probe, server, config, known, networks, MARK)
+            assert error.value.reason == "connection_failed" and len(turns) == 1        # damaged is not busy
+
+
+def test_a_server_that_was_offered_too_many_keys_refused_the_sign_in(library):  # noqa: F811
+    assert ssh.connect_failure(library, library.DisconnectError(2, "Too many authentication failures"), True) == "auth_failed"
+    assert ssh.system_failure(b"Received disconnect from 127.0.0.1 port 22:2: Too many authentication failures") == "auth_failed"
+
+
+async def test_a_dns_that_does_not_answer_blocks_the_threads_of_the_checks_only(monkeypatch):
+    names = []
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        names.append(threading.current_thread().name)
+        return [(2, 1, 6, "", ("10.7.10.11", 22))]
+    monkeypatch.setattr(ssh.socket, "getaddrinfo", getaddrinfo)
+    assert (await ssh.lookup("opt12", 5))[0][4][0] == "10.7.10.11"
+
+    async def of_a_check():
+        ssh.lookup_threads.set(server_use.LOOKUPS)
+        return await ssh.lookup("opt12", 5)
+    await asyncio.create_task(of_a_check())
+    await ssh.lookup("opt12", 5)
+    assert [name.startswith("server-use") for name in names] == [False, True, False]
+
+
 async def test_only_servers_the_terminal_may_reach_are_read(api, monkeypatch):  # noqa: F811
     server, config, known, networks = await server_and_config(api)
     never = lambda *args, **kwargs: pytest.fail("a connection was tried")
@@ -759,6 +1224,8 @@ async def test_the_program_is_given_the_script_and_never_outlives_the_check():
     out, err, status = await server_use.run_system(echo, None, b"x" * 200000, 30)
     assert (out.strip(), err.strip(), status) == (b"200000", b"note", 3)
     started = time.monotonic()
-    with pytest.raises(asyncio.TimeoutError):
-        await server_use.run_system([sys.executable, "-c", "import time; print('go', flush=True); time.sleep(60)"], None, b"", 1.5)
-    assert time.monotonic() - started < 20
+    with pytest.raises(asyncio.TimeoutError):       # not a word: the connection did not come about
+        await server_use.run_system([sys.executable, "-c", "import time; time.sleep(60)"], None, b"", 1.5)
+    with pytest.raises(CheckFailure) as error:      # it signed in, and a command on the server hangs
+        await server_use.run_system([sys.executable, "-c", "import time; print('go', flush=True); time.sleep(60)"], None, b"", 4)
+    assert (error.value.reason, error.value.pause) == ("no_answer", True) and time.monotonic() - started < 30

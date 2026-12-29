@@ -1,8 +1,8 @@
-// SSH settings (?tab=admin&section=ssh[&show=keys|networks|host-keys|log][&focus=<server>]). The first line says whether
-// SSH works; under it stands one part: the servers with what is missing, the sign-in keys, the allowed networks, the host
-// keys or the audit log (Admin). An Operator reads what an Admin changes. Private keys never leave the VM; only the public
-// key, key file names and fingerprints are shown. Data and saves: ssh/useSshSettings.js, rules and words:
-// ssh/settingsModel.js.
+// SSH settings (?tab=admin&section=ssh[&show=use|keys|networks|host-keys|log][&focus=<server>]; under show=use the focus can
+// also be an address). The first line says whether SSH works; under it stands one part: the servers with what is missing, who
+// uses the servers, the sign-in keys, the allowed networks, the host keys or the audit log (Admin). An Operator reads what an
+// Admin changes. Private keys never leave the VM; only the public key, key file names and fingerprints are shown. Data and
+// saves: ssh/useSshSettings.js, of SSH use ssh/useServerUse.js; rules and words: ssh/settingsModel.js, ssh/serverUseModel.js.
 import { useEffect, useState } from "react";
 import { useAccounts } from "../accounts";
 import { httpErrorText } from "../api/ssh";
@@ -13,8 +13,11 @@ import LogPart from "../ssh/LogPart.jsx";
 import NetworksPart from "../ssh/NetworksPart.jsx";
 import PasswordDialog from "../ssh/PasswordDialog.jsx";
 import ServersPart from "../ssh/ServersPart.jsx";
+import UsePart from "../ssh/UsePart.jsx";
+import { changedKeys, railOf } from "../ssh/serverUseModel.js";
 import { PartLink } from "../ssh/settingsParts.jsx";
 import { count, focusOf, headOf, hostKeyRows, leftOut, openSessions, partHref, partOf, partParams, PARTS } from "../ssh/settingsModel.js";
+import { useServerUse } from "../ssh/useServerUse.js";
 import { useSshSettings } from "../ssh/useSshSettings.js";
 import { Btn, cx, Icon, Mark, MenuBtn, Page } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
@@ -32,7 +35,7 @@ function Settings({ admin, accountMode, who }) {
   const phone = useMediaQuery("(max-width: 1000px)");
   // The address says which part is shown (App draws the page again on every step and on Back).
   const part = partOf(window.location.search), focus = focusOf(window.location.search), timeZone = data.monitoring?.timezone;
-  const s = useSshSettings({ admin, accountMode, who, withKey: part === "keys", timeZone, act });
+  const s = useSshSettings({ admin, accountMode, who, withKey: part === "keys", withLog: part === "log", timeZone, act }), use = useServerUse({ open: part === "use" });
   const [choice, setChoice] = useState("");              // the sign-in keys that are picked but not saved; "": the saved ones
   const [dialog, setDialog] = useState(null);
   useEffect(() => { setChoice(""); }, [s.source]);
@@ -41,7 +44,7 @@ function Settings({ admin, accountMode, who }) {
   useEffect(() => { if (s.notice) document.querySelector(".ss-body > .k-note[data-tone='ok']")?.scrollIntoView({ block: "nearest" }); }, [s.notice]);
   const go = (show, server) => act.goTo("admin", { params: partParams(show, server) });
   const pins = s.source === "system" ? null : hostKeyRows(s.servers), out = leftOut(s.rows).length, running = openSessions(s.log.data);
-  const counts = { "": s.status ? { n: s.rows.length } : null, networks: out ? { n: out, tone: "error" } : null, log: running ? { n: `${running} open` } : null,
+  const counts = { "": s.status ? { n: s.rows.length } : null, use: railOf(use.use.data), networks: out ? { n: out, tone: "error" } : null, log: running ? { n: `${running} open` } : null,
     "host-keys": pins && (pins.changed.length || pins.unconfirmed.length) ? { n: pins.changed.length + pins.unconfirmed.length, tone: pins.changed.length ? "down" : "error" } : null };
   const parts = PARTS.filter(p => !p.admin || admin).map(p => ({ ...p, ...counts[p.id] }));
   const head = headOf({ status: s.status, saved: s.saved, blockers: s.blockers, servers: s.servers, results: s.results });
@@ -60,7 +63,7 @@ function Settings({ admin, accountMode, who }) {
 
   return <Page title="SSH settings" name="ssh-settings" className="ss"
     note={head ? <span className="ss-state" role="status" data-state={head.state}>{head.state !== "none" && <Mark kind={head.state} size={13}/>}<b>{head.word}.</b> {head.text}</span> : s.error ? null : "Reading the SSH status"}
-    tools={<Btn kind={phone ? "quiet" : ""} disabled={s.loading} onClick={() => { s.clearSetting(); s.refresh(); }}>{s.loading ? "Refreshing" : "Refresh"}</Btn>}>
+    tools={<Btn kind={phone ? "quiet" : ""} disabled={s.loading} onClick={() => { s.clearSetting(); s.refresh(); use.refresh(); }}>{s.loading ? "Refreshing" : "Refresh"}</Btn>}>
     {!phone && <nav className="ss-rail" aria-label="SSH settings"><ul>{parts.map(p => <li key={p.id}><PartEntry entry={p} here={p.id === part} go={go}/></li>)}</ul></nav>}
     <div className="ss-body">
       {s.error && <div role="alert" className="k-note" data-tone="bad"><p>SSH status could not load: {s.error}{s.status ? " What you see is from before." : ""}</p><Btn size="sm" onClick={s.refresh}>Try again</Btn></div>}
@@ -69,8 +72,9 @@ function Settings({ admin, accountMode, who }) {
       {phone && <MenuBtn kind="quiet" className="ss-lists" caret={false} menuLabel="Parts of the SSH settings" aria-label={`${label}${part === "" && s.status ? ` ${s.rows.length}` : ""}, choose another part`} items={() => parts.map(p => ({ id: p.id || "servers", label: p.label, hint: p.n, checked: p.id === part, href: partHref(p.id), onSelect: () => go(p.id) }))}>
         {label}{part === "" && s.status && <> <span className="ss-n">{s.rows.length}</span></>}<Icon name="down" size={18}/></MenuBtn>}
       {part === "keys" ? <KeysPart s={s} admin={admin} go={go} choice={choice} setChoice={setChoice} onGenerate={() => setDialog({ kind: s.status.key_exists ? "rotate" : "generate", fingerprint: s.status.public_key_fingerprint || s.key.data?.fingerprint || "" })}/>
+        : part === "use" ? <UsePart u={use} admin={admin} go={go} focus={focus} phone={phone} timeZone={timeZone} act={act}/>
         : part === "networks" ? <NetworksPart s={s} focus={focus} devices={data.devices} act={act}/>
-        : part === "host-keys" ? <HostKeysPart s={s} admin={admin} focus={focus} act={act} onAccept={(server, pinned, fingerprint) => setDialog({ kind: "accept", server, pinned, fingerprint })}/>
+        : part === "host-keys" ? <HostKeysPart s={s} refused={changedKeys(use.use.data)} admin={admin} focus={focus} act={act} onAccept={(server, pinned, fingerprint) => setDialog({ kind: "accept", server, pinned, fingerprint })}/>
         : part === "log" ? (admin ? <LogPart s={s} accountMode={accountMode} timeZone={timeZone} phone={phone} onEndAll={() => setDialog({ kind: "end-sessions" })}/> : <p role="alert" className="ss-none">The audit log needs the Admin role.</p>)
         : <ServersPart s={s} admin={admin} accountMode={accountMode} go={go} focus={focus} phone={phone} act={act}/>}
       <SaveBar s={s} part={part} go={go} onSave={save}/>

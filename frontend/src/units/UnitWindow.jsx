@@ -11,7 +11,7 @@ import { accountRequest } from "../accounts.jsx";
 import { loadLayout } from "../api/layout.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
-import { floorsFor, isStorageRack, placeWord, rackHasFloors, validFloor } from "../components/racks/floors.js";
+import { floorsFor, isStorageRack, rackHasFloors, validFloor } from "../components/racks/floors.js";
 import { useEngineers } from "../engineers.jsx";
 import { Lk, useCopyLink } from "../map/dockParts.jsx";
 import { Section, Value } from "../server/sections/parts.jsx";

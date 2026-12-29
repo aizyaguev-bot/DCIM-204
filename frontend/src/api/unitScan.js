@@ -137,14 +137,15 @@ async function placeOnce(parsed, target) {
     const before = placeOf(item);
     if (samePlace(before, target)) return { action: "confirmed", before, after: target, ...await fillMissing(item, parsed, revision) };
     const saved = await updateInventory(`/${encodeURIComponent(item.id)}/location`, target, revision);
-    return { action: "moved", before, after: target, ...await fillMissing(saved.data, parsed, saved.revision) };
+    return { action: "moved", before, seen: item.last_seen_at || "", after: target, ...await fillMissing(saved.data, parsed, saved.revision) };
   }
   const saved = await updateInventory("", { code: parsed.code, name: parsed.name, type: parsed.type, ...scanDetails(parsed), ...target }, revision);
   return { action: "created", item: saved.data, before: null, after: target, filled: {} };
 }
 
-// target: { rack, u, position }. Resolves to { action: "created" | "moved" | "confirmed", item, before, after, filled,
-// fillError? }; filled: the fields this scan added to a known unit ({} for a new unit, which got them on create).
+// target: { rack, u, position }. Resolves to { action: "created" | "moved" | "confirmed", item, before, seen?, after, filled,
+// fillError? }; filled: the fields this scan added to a known unit ({} for a new unit, which got them on create); seen: when
+// a moved unit was confirmed before ("" = never): Undo gives that back, because nobody saw it where it goes back to.
 export async function placeScannedUnit(parsed, target) {
   const place = { rack: target.rack, u: target.u, position: target.position || "" };
   try {
@@ -223,6 +224,6 @@ export async function undoScannedUnit(result) {
   const current = data.matches.find(m => m.id === id);
   if (!current) throw failure("The unit no longer exists. Nothing was undone.");
   if (!untouchedSinceScan(current, current.rack, result)) throw failure(CHANGED);
-  await updateInventory(`/${encodeURIComponent(id)}/location`, result.before, revision);
+  await updateInventory(`/${encodeURIComponent(id)}/location`, { ...result.before, ...(result.seen == null ? {} : { seen: result.seen }) }, revision);
   return null;
 }

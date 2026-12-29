@@ -100,8 +100,8 @@ racks. Reprint labels after renaming a rack.
 **Whole rack** prints `RACK:<URL-encoded rack>`. It selects the rack without a floor
 (`u: 0`). A floor label scanned afterwards refines the place.
 
-**Main storage** prints `STORE:MAIN`. It selects one shared `Storage-Main` inventory
-location for the entire storage unit, without shelves or positions. No new device
+**Main storage** prints `STORE:MAIN`. It selects one shared inventory location
+(saved as `Storage-Main`) for the entire storage unit, without shelves or positions. No new device
 credentials or PDU records are created. The same equipment ID and history are kept when
 moving between a shelf, a whole rack and main storage. The physical storage unit is
 whichever unit receives this single label.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BLOCK, serverPowerGroup, planServerPower, sameTargets, powerErrorText, actionBlock, serverDisplayName, otherFeeds } from "../components/racks/serverPower.js";
+import { BLOCK, serverPowerGroup, planServerPower, sameTargets, powerErrorText, serverDisplayName, otherFeeds } from "../components/racks/serverPower.js";
 
 const pdu = (id, rack, labels = {}, extra = {}) => ({ id, kind: "pdu", name: `PDU ${id.slice(3)}`, rack, labels, ...extra });
 const status = (outlets, reachable = true) => ({ reachable, outlets: outlets.map(([number, label, state]) => ({ number, label, state, watts: 10 })) });
@@ -59,6 +59,9 @@ test("every block reason", () => {
   const w3 = world();
   w3.pduStatuses.pdu1.outlets[0].state = "unknown";
   assert.deepEqual(serverPowerGroup("OPT11", w3).feeds[0].blocked, { on: BLOCK.unknown, off: BLOCK.unknown, cycle: BLOCK.unknown });
+  w3.pduStatuses.pdu1.outlets[0].state = "cycling";
+  const again = serverPowerGroup("OPT11", w3).feeds[0];
+  assert.deepEqual([again.state, again.blocked], ["cycling", { on: BLOCK.cycling, off: BLOCK.cycling, cycle: BLOCK.cycling }], "it is on its way, which is no missing reading");
   // maintenance: On and Cycle blocked, Off allowed
   const w4 = world();
   w4.maintenance = { pdus: { pdu1: { since: "now" } } };
@@ -89,7 +92,7 @@ test("plans: skipped feeds, no partial execution, cycle on one feed", () => {
   w.maintenance = { pdus: { pdu2: {} } };
   const blocked = planServerPower(serverPowerGroup("OPT99", w), "on", "server");
   assert.equal(blocked.disabledReason, `PDU 2 outlet 3: ${BLOCK.maintenance}`);
-  assert.equal(actionBlock(serverPowerGroup("OPT11", world()), "on"), "OPT11 is already on");
+  assert.equal(planServerPower(serverPowerGroup("OPT11", world()), "on").disabledReason, "OPT11 is already on");
   assert.equal(planServerPower(null, "on").disabledReason, "This server has no PDU outlet");
 });
 

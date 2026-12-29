@@ -9,7 +9,7 @@ import { buildLabIndex } from "../lab/labIndex.js";
 import { buildMap, devicesNeedLook, serversNeedLook } from "../map/mapModel.js";
 import { BULK_MAX, byPower, canSelect, CHECKS, columnsFor, consoleShort, deviceStatus, emptyText, equipmentRows, fileColumns, fileName, filterRows, FREE_FILE, freeDevices, groupRows, knownParts, listHref, listNote, listParams, listRows, listTitle,
   listType, mapTarget, nextSort, noneText, pastOwner, racksText, railCounts, readView, rowLines, sortRows, toggleAll, toggleRow, unreadIn, withParams } from "../equipment/equipmentModel.js";
-import { coolingVersions, entryNote, entryTarget, filterDeleted, filterLegacy, keptUntil, outletCountsQuestion, outletCountsText, portsText, purgeQuestion, restoredResult, timeText, typeWord } from "../equipment/pastModel.js";
+import { coolingVersions, entryNote, entryTarget, filterDeleted, filterLegacy, keptUntil, outletCountsQuestion, outletCountsText, portsText, purgeQuestion, removedNote, restoredResult, timeText, typeWord } from "../equipment/pastModel.js";
 
 const STORE = "Storage-Main", DAY = 86400000, ago = days => new Date(Date.now() - days * DAY).toISOString();
 const port = (id, name, n, label) => ({ device_id: id, device_name: name, port: String(n), label });
@@ -217,6 +217,10 @@ test("the bar's text finds what it finds on the Lab page: a floor and its number
   assert.deepEqual(names(filterRows(rows, { q: "aa:bb:cc" })), ["OPT11", "BF3"], "a unit by its MAC address, and the server of its floor");
   assert.deepEqual(names(filterRows(rows, { q: "900-9d3b6" })), ["OPT11", "BF3"], "and by its part number");
   assert.deepEqual(names(filterRows(rows, { rack: "Rack-10" })), ["PDU-Rack-02/10"], "a PDU counts in every rack it feeds");
+  assert.deepEqual(find("  LEVI   dana "), ["OPT11"], "in any case, order and number of spaces");
+  assert.deepEqual(find(" "), find(""), "nothing typed leaves the list as it is");
+  const hebrew = lab(); hebrew.chillers.units[1].name = "צ׳ילר נייד";
+  assert.deepEqual(names(filterRows(build("admin", hebrew).rows, { q: "צ׳ילר" })), ["צ׳ילר נייד"], "a cooling unit, in Hebrew too");
 });
 
 test("the rail counts what each list would show with the rack and the text as they are", () => {
@@ -271,6 +275,10 @@ test("sorting puts what is missing last both ways, and a third click brings the 
   assert.deepEqual(names(sortRows(servers, second)), ["OPT12", "OPT13", "OPT11", "OPT21", "OPT99"]);
   assert.equal(names(sortRows(servers, { key: "owner", dir: -1 }))[0], "OPT11");
   assert.equal(sortRows(servers, { key: "", dir: 1 }), servers);
+  // Names sort as people read them, two of the same keep the lab's order, and the list itself is not changed.
+  const places = ["Rack-10", "Rack-2, floor 2", "Rack-2, floor 2"].map((place, order) => ({ name: `S${order}`, place, order }));
+  assert.deepEqual(names(sortRows(places, { key: "place", dir: 1 })), ["S1", "S2", "S0"]);
+  assert.deepEqual(names(places), ["S0", "S1", "S2"]);
 });
 
 test("everything is grouped by type in the lab's order, and one plain list in any other", () => {
@@ -352,12 +360,16 @@ test("a part of the lab that was not read is unknown: no 0, no \"No owner\", no 
   const monitors = counts({ monitoring: null });
   assert.deepEqual(["unreachable", "maybe-gone", "not-in-lm", "single-feed"].map(k => monitors.n.checks[k]), [null, null, null, 4]);
   assert.equal(emptyText({ show: "unreachable", types: [] }, monitors.known), "Nothing is known here yet: the ping monitors are not read.");
+  // The list of PDUs and KVMs failed: no 0 PDUs, no 0 free ports, and nobody says that none is there.
+  const devices = counts({ devices: [], devicesRead: false }), says = view => emptyText({ show: null, types: [], ...view }, devices.known);
+  assert.deepEqual([devices.n.all, ...["pdu", "kvm", "rack", "server"].map(t => devices.n.types[t]), ...["free-ports", "unreachable", "single-feed"].map(k => devices.n.checks[k])], [null, null, null, null, 5, null, null, 4]);
+  assert.deepEqual([says({ types: ["pdu"] }), says({ show: "free-ports" })], Array(2).fill("Nothing is known here yet: the PDUs and KVMs are not read."));
   const units = counts({ rackItems: null, chillers: null });
   assert.deepEqual([units.n.all, units.n.types.unit, units.n.types.cooling, units.n.types.server, units.n.checks["no-location"]], [null, null, null, 5, null]);
   const rack = units.rows.find(r => r.uid === "rack:Rack-01"), store = units.rows.find(r => r.uid === `rack:${STORE}`);
   assert.deepEqual([rack.units, rack.cooling, rack.servers], [null, null, 3]);
   if (store) assert.deepEqual([store.floors, store.floorsText], [null, ""], "nor is every shelf free");
-  assert.equal(unreadIn({ show: null, types: ["server"] }, units.known), "", "the servers were read");
+  assert.deepEqual([unreadIn({ show: null, types: ["server"] }, units.known), unreadIn({ show: null, types: [] }, units.known)], ["", "the units"], "the servers were read, but not everything");
   assert.equal(emptyText({ show: "unreachable", types: [] }, knownParts(map, lab())), emptyText({ show: "unreachable", types: [] }));
 });
 
@@ -423,6 +435,10 @@ test("a list's file has the columns of its type, and a name that looks like a fo
   const [, line] = csvText(fileColumns("server"), [at("server:opt21")]).split("\r\n");
   assert.match(line, /No reading/, "a missing reading is a word in the file, not 0");
   assert.match(csvText(fileColumns(""), [at("unit:s5")]), /"'=Spare"/);
+  // A total that misses a part, and the power of a PDU that stands at each rack it feeds, say so in the file too.
+  const marks = (type, row) => new Map(fileColumns(type)).get("Marks")(row), pdu = at("dev:p1"), rack = at("rack:Rack-01"), least = "Power at least: an outlet gave no reading";
+  assert.deepEqual([marks("pdu", pdu), marks("pdu", { ...pdu, device: { ...pdu.device, partial: true } })], ["", least]);
+  assert.deepEqual([marks("rack", { ...rack, watts: 106, partial: true, shared: true }), marks("rack", { ...rack, watts: null, partial: true, shared: true })], [`${least}; Power of a PDU that feeds another rack too`, ""]);
   assert.equal(fileName({ show: "maybe-gone", types: ["server"] }, "2026-12-28"), "lab-maybe-gone-server-2026-12-28.csv");
   assert.equal(fileName({ show: null, types: [] }, "2026-12-28"), "lab-equipment-2026-12-28.csv");
 });
@@ -485,12 +501,20 @@ test("the earlier places of the cooling units: what each save changed, and what 
   assert.deepEqual(coolingVersions(null, null), []);
 });
 
+test("a removed server's name is still on an outlet only when it is there now", () => {
+  const ports = [{ device_id: "p1", device_name: "PDU-Rack-01", kind: "pdu", port: "1" }, { device_id: "p1", device_name: "PDU-Rack-01", kind: "pdu", port: "4" }, { device_id: "k1", device_name: "KVM-Unit-1", kind: "kvm", port: "1" }];
+  const devices = [{ id: "p1", labels: { 1: "OPT11 (PSU1)", 4: "Outlet 4" } }, { id: "k1", labels: {} }], server = { key: "opt11", name: "OPT11", active: true, ports, reason: "Sold" };
+  assert.equal(removedNote(server, devices), "Its name is still on PDU-Rack-01 outlet 1. Its name was on PDU-Rack-01 outlet 4, KVM-Unit-1 port 1. Sold");
+  assert.equal(removedNote({ ...server, active: false, reason: "" }, []), "Shown again: its name is on a new port. Its name was on PDU-Rack-01 outlet 1, PDU-Rack-01 outlet 4, KVM-Unit-1 port 1", "nothing is claimed without the devices");
+  assert.equal(removedNote({ key: "opt11", ports: [] }, devices), "");
+});
+
 test("saving the outlet counts asks first and says that names may then be written to the PDUs", () => {
   const fixes = outletCountCandidates(lab().devices, lab().pduStatuses);
   assert.deepEqual(fixes, [{ id: "p1", name: "PDU-Rack-01", count: 7 }], "one that gives no reading has no count to save");
   const asked = outletCountsQuestion(fixes);
   assert.equal(asked.title, "Save the outlet count of PDU-Rack-01?");
   assert.deepEqual(asked.targets, ["PDU-Rack-01: 7 outlets"]);
-  assert.match(asked.impact, /write its outlet names to these PDUs/);
+  assert.match(asked.impact, /^Add server then offers their free outlets even while they do not answer\..*write its outlet names to these PDUs/);
   assert.deepEqual(outletCountsText([{ name: "A", count: 24 }, { name: "B", error: "it is in maintenance" }]), { tone: "bad", text: "A has 24 outlets. B was not saved: it is in maintenance" });
 });

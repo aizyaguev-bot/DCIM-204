@@ -9,7 +9,8 @@
 //           what scrolls under them, windows, messages, questions, forms, the KVM console, the lab display, the sign-in.
 //           The table of layers in index.css has every layer in use.
 // Microsoft Edge against the guarded preview on 47818 (DCIM_FIXTURE_ONE_PLACE=1), a fixed clock, reduced motion. Every read
-// is asked once and then answered the same, so two tabs draw the same data. Nothing is written but the sign-in; the mark on
+// is asked once and then answered the same, so two tabs draw the same data. The admin signs in and turns the SSH use on
+// before the pages open. After that only the power question writes: it has its (made-up) server read again. The mark on
 // a KVM port is answered in the page. What this case compared up to v2.48.0 is in README.md, "Retired checks".
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -18,17 +19,13 @@ import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { ROOT, sleep } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
-import { account, choose, goTo, PAGES, shown, VIEWS } from '../lib/site.mjs';
+import { account, choose, goTo, PAGES, shown, turnOnSshUse, VIEWS } from '../lib/site.mjs';
 
 const PORT = 47818;
 const HEIGHTS = { 390: 844, 1440: 900 };
 const SRC = path.join(ROOT, 'frontend', 'src');
 const LAST_SHARED = 'index.css';     // Tailwind and what dialogs and forms share: the last sheet before those of the pages
 const TERMINAL = '?tab=ssh&server=opt11';
-
-// FINDING: the table of layers in index.css is behind the code. The KVM console lies at 57 (it says 65); while it is open the
-// bar is at 58 and the assistant at 59 (console/console.css). Nothing is drawn at 30, 50, 65 or 80 any more.
-const NOT_IN_TABLE = [57, 58, 59], UNUSED = [30, 50, 65, 80];
 
 const files = (dir, ending) => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
   const file = path.join(dir, entry.name);
@@ -115,17 +112,19 @@ export default async function styles(t) {
   const build = buildFrontend(t);
   const sources = files(SRC, /\.css$/).map(file => [inSrc(file), read(file).replace(/\/\*[\s\S]*?\*\//g, '')]);
   const shared = [...read(path.join(SRC, 'main.jsx')).matchAll(/^import "\.\/(.+\.css)";/gm)].map(match => match[1]);
-  const { origin } = await startPreview(t, { port: PORT, dist: build.dir, env: { DCIM_FIXTURE_ONE_PLACE: '1' } });
+  const { origin } = await startPreview(t, { port: PORT, dist: build.dir, env: { DCIM_FIXTURE_ONE_PLACE: '1', DCIM_TEST_SERVER_USE: '1' } });
   const lab = await launchIsolated(t, {
-    origin, allowWrites: [], viewport: { width: 1440, height: HEIGHTS[1440] },
+    origin, allowWrites: [/^POST \/api\/ssh\/use\/opt13\/check$/], viewport: { width: 1440, height: HEIGHTS[1440] },
     expectConsole: [/^Failed to load resource: the server responded with a status of 401\b/],     // the session ends once, on purpose
     contextOptions: { reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'Asia/Jerusalem' },
   });
   await lab.context.clock.setFixedTime(new Date(Math.floor(Date.now() / 60_000) * 60_000));
   const login = await lab.context.request.post(`${origin}/api/auth/login`, { data: { username: 'admin', password: PREVIEW_PASSWORD } });
   assert.equal(login.status(), 200, 'the fixture admin signs in');
+  await turnOnSshUse(lab.context.request, origin, login);
 
-  // Every read is asked once; SSH is on here for the terminal, whose session is answered in the page.
+  // Every read is asked once; SSH is on here for the terminal, whose session is answered in the page. There is no key of Lab
+  // Manager's own, so the settings do not ask for it.
   const answers = new Map();
   let ended = false;
   const fetched = async (route, name) => {
@@ -134,7 +133,7 @@ export default async function styles(t) {
         const response = await route.fetch();
         if (name !== '/api/ssh/status') return { response };
         const status = await response.json(), opt11 = { key: 'opt11', name: 'OPT11', host: 'opt11.fixture.test', user: 'root', allowed: true };
-        return { json: { ...status, enabled: true, installed: true, available: true, transport_allowed: true, key_source: 'vm', key_exists: true,
+        return { json: { ...status, enabled: true, installed: true, available: true, transport_allowed: true, key_source: 'vm', key_exists: false,
           servers: [...(status.servers ?? []).filter(server => server?.key !== 'opt11'), opt11] } };
       } catch (error) {
         if (attempt === 3 || !/ECONNRESET|socket hang up/i.test(String(error?.message))) throw error;
@@ -379,10 +378,12 @@ export default async function styles(t) {
     const drawn = [...css.matchAll(/z-index: *(?:var\((--lm-z-[a-z]+)(?:, *(\d+))?\)|(\d+))/g)].flatMap(([, token, fallback, value]) => (token ? tokens.filter(([name]) => name === token).map(([, n]) => n).concat(fallback ? Number(fallback) : []) : [Number(value)]))
       .concat([...jsx.matchAll(/\bz-(?:\[(\d+)\]|(\d+))(?=[\s"'`])/g)].map(([, a, b]) => Number(a ?? b))).filter(value => value >= 20);
     const listed = new Map(rows), layers = [...new Set(drawn)].sort((a, b) => a - b);
+    // A row may name a second value of its layer: "the bar at the top; 58 while a console is open".
+    const besides = [...table.matchAll(/\b(\d+) while /g)].map(([, value]) => Number(value));
     t.measure('layers in use', layers);
     assert.ok(rows.length >= 10 && layers.length >= 10, `${rows.length} rows, ${layers.length} layers`);
-    assert.deepEqual(tokens.filter(([name, value]) => listed.has(name) && listed.get(name) !== value && !NOT_IN_TABLE.includes(value)), [], 'tokens with another value than in the table');
-    assert.deepEqual(layers.filter(value => ![...listed.values()].includes(value) && !NOT_IN_TABLE.includes(value)), [], 'layers that are not in the table');
-    assert.deepEqual([...listed.values()].filter(value => value >= 20 && !layers.includes(value) && !UNUSED.includes(value)), [], 'layers of the table that nothing uses');
+    assert.deepEqual(tokens.filter(([name, value]) => listed.has(name) && listed.get(name) !== value && !besides.includes(value)), [], 'tokens with another value than in the table');
+    assert.deepEqual(layers.filter(value => ![...listed.values(), ...besides].includes(value)), [], 'layers that are not in the table');
+    assert.deepEqual([...listed.values()].filter(value => value >= 20 && !layers.includes(value)), [], 'layers of the table that nothing uses');
   });
 }

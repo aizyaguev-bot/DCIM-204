@@ -9,6 +9,7 @@ import { maintenanceStateFor } from "../components/MaintenanceColumn.jsx";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { api } from "../api/client.js";
 import { outletQuestion } from "../outletConfirm.js";
+import { sshNote } from "../server/SshNotice.jsx";
 import { useCopyLink } from "../map/dockParts.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DeviceEditDialog from "./DeviceEditDialog.jsx";
@@ -25,7 +26,7 @@ export default function PduWindow({ target, device, status, can, act, onClose })
   // confirm_power says), like everywhere else. The outlet is read again before it is switched, and compared with App's
   // reading: in the shown one the name of a removed server reads as the outlet's default name.
   const outletAction = async (n, a) => {
-    const question = outletQuestion({ device, shown: status, before: data.pduStatuses?.[device.id], number: n, action: a,
+    const question = outletQuestion({ device, shown: status, before: data.pduStatuses?.[device.id], number: n, action: a, ssh: sshNote(data.use),
       reread: () => api.getPduStatus(device.id) });
     if (!(await confirm(question))) return;
     return act.app.outletAction(device, n, a, true);

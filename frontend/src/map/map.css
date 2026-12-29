@@ -19,7 +19,7 @@
 .lab-filters, .lab-views, .lab-tools { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .lab-filters { margin-left: -10px; } .lab-views { gap: 10px; }
 .lab-more.lab-more { height: 30px; padding: 0 10px; font-weight: 400; }
-.lab-updated { min-width: 116px; }
+.lab-updated { min-width: 116px; } .lab-brief { display: none; }
 .lab-views .k-seg button { display: inline-flex; align-items: center; gap: 6px; }
 .lab-line[data-moving] { display: flex; } .lab-ask { font-size: 14px; color: var(--ink); }
 
@@ -33,16 +33,18 @@
 .map-rack > header { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; height: calc(var(--head) - var(--fg)); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .map-rack h2 { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--ink); min-width: 0; }
 .map-rack h2 button { max-width: calc(100% + 12px); padding: 2px 6px; margin: -2px -6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; color: var(--ink); } .map-rack h2 button:hover, .map-rack h2 [data-on] { background: var(--raised-2); }
-.map-rack > header > :is(.k-bad, .k-warn) { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }          /* before the rack's name does */
+.map-rack > header > :is(.k-bad, .k-warn) { flex: 0 99999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }          /* before the rack's name does */
 .map-other { flex: none; padding: 3px 5px; margin: -3px -5px; border-radius: 4px; color: var(--ink-2); } .map-other:hover { background: var(--raised-2); }
 
 .map-floor { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; border-radius: 5px; background: var(--hole); cursor: pointer; }
 .map-srv { flex: none; display: flex; flex-direction: column; justify-content: center; width: 100%; height: var(--srv-h); padding: 0 var(--in); border-radius: 5px 5px 1px 1px; background: var(--srv); color: var(--ink-2); font-size: var(--mid); line-height: 16px; text-align: left; cursor: pointer; }
-.map-ln { display: flex; align-items: center; gap: var(--ln); min-width: 0; white-space: nowrap; } .map-ln > :is(.k-cut, .map-mid) { flex: 1; } .map-ln > .map-mid:has(+ .map-way) { flex: 0 1 auto; }
+.map-ln { display: flex; align-items: center; gap: var(--ln); min-width: 0; white-space: nowrap; } .map-ln > :is(.k-cut, .map-mid) { flex: 1; } .map-ln > :is(.k-cut, .map-mid):has(~ .map-way) { flex: 0 1 auto; }
 .map-mid { display: flex; min-width: 0; overflow: hidden; white-space: pre; } .map-mid > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .map-mid > :nth-child(2) { flex: none; }
 .map-nm { font-size: var(--big); line-height: var(--nm); letter-spacing: -.02em; }
 /* What gives way to the name beside it, whole: without room it wraps out of its line ("auto", "No owner", "5 of 16"). */
-.map-way { flex: 1; min-width: 0; max-height: 1lh; margin-left: calc(-1 * var(--ln)); display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; overflow: hidden; } .map-way::before { content: "\200b"; margin-right: var(--ln); } .map-none.map-way { justify-content: flex-start; margin: 0; } .map-none::before { margin: 0; }
+.map-way { flex: 1; min-width: 0; max-height: 1lh; margin-left: calc(-1 * var(--ln)); display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; overflow: hidden; } .map-way::before { content: "\200b"; margin-right: var(--ln); } .map-none.map-way { justify-content: flex-start; margin: 0; } .map-none::before { margin: 0; } .map-none + .map-way { flex: 0 1 auto; }
+/* "auto" and what counts more, laid out from the right: "auto" goes first. */
+.map-way.is-two { flex-direction: row-reverse; justify-content: flex-start; } .is-two::before { margin: 0; } .is-two > * { margin-left: var(--ln); } .is-two > .map-auto { order: 1; }
 .map-w, .map-none { color: var(--ink-3); } .map-w { font-variant-numeric: tabular-nums; } .map-w.k-warn { color: var(--warn-ink); }
 .map-auto { flex: none; font-size: var(--low); color: var(--ink-3); border-bottom: 1px dotted #6d7868; line-height: 13px; }
 .map-st { font-weight: 700; color: var(--ink); }
@@ -80,7 +82,7 @@
 .map-floor.is-free .map-srv, .map-floor.is-free:hover .map-srv { background: none; } .map-floor.is-free .map-nm { color: var(--ink-2); font-weight: 500; }
 .map-floor.is-free:hover::before { border-color: var(--ink-3); }
 /* In a narrow column the word gives way to the button beside it, whole: it wraps out of its line. */
-.map-floor.is-free:has(> .map-new) .map-srv .map-ln { flex-wrap: wrap; height: var(--nm); overflow: hidden; margin-right: 92px; } .map-floor.is-free:has(> .map-new) .map-srv .map-ln::before { content: ""; width: 0; margin-right: -5px; }
+.map-floor.is-free:has(> .map-new) .map-srv .map-ln { flex-wrap: wrap; height: var(--nm); overflow: hidden; margin-right: 92px; } .map-floor.is-free:has(> .map-new) .map-srv .map-ln::before { content: "\200b"; width: 0; line-height: var(--nm); margin-right: -5px; }
 .k-btn.map-new { position: absolute; top: calc((var(--srv-h) - 24px) / 2); right: 6px; padding: 0 7px 0 5px; gap: 3px; background: var(--key-lo); } .k-btn.map-new:hover { background: var(--key-hi); }
 .map-floor.is-sel, .map-shelf.is-sel { outline: 2px solid var(--accent); z-index: 1; }
 .map-srv:focus-visible { outline: 0; } .map-floor:has(.map-srv:focus-visible) { outline: 2px solid var(--focus); }
@@ -106,7 +108,7 @@
 .map-band[data-row="pdu"] .map-cell { grid-row: 2; } .map-band[data-row="kvm"] .map-cell { grid-row: 3; }
 .map-band[data-plain] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); column-gap: var(--gap); } .map-band[data-plain][data-row="pdu"] { grid-row: 2; } .map-band[data-plain][data-row="kvm"] { grid-row: 3; } .map-band[data-plain] .map-cell { grid-row: auto; }
 .map-dev { display: block; width: 100%; min-width: 0; border-radius: 2px; color: var(--ink-2); text-align: left; cursor: pointer; }
-.map-cap { display: flex; gap: 4px; font-size: var(--mid); line-height: 16px; white-space: nowrap; } .map-cap b { font-weight: 500; letter-spacing: -.015em; color: var(--ink-2); } .map-cap span { flex: none; font-size: var(--low); color: var(--ink-3); } .map-cap .k-bad { color: var(--bad-ink); } .map-cap .k-warn { color: var(--warn-ink); } .map-cap .map-trouble { flex: 0 1 auto; min-width: 0; } .map-cell[data-span="1"] .map-trouble ~ .map-free:not(.is-hot) { display: none; }
+.map-cap { display: flex; gap: 4px; font-size: var(--mid); line-height: 16px; white-space: nowrap; } .map-cap b { font-weight: 500; letter-spacing: -.015em; color: var(--ink-2); } .map-cap span { flex: none; font-size: var(--low); color: var(--ink-3); } .map-cap .k-bad { color: var(--bad-ink); } .map-cap .k-warn { color: var(--warn-ink); } .map-cap .map-trouble { flex: 0 1 auto; min-width: 0; } .map-cap .map-kw { flex: 1; min-width: 0; max-height: 1lh; display: flex; flex-wrap: wrap; overflow: hidden; } .map-kw::before { content: "\200b"; } .map-cell[data-span="1"] .map-trouble ~ .map-free:not(.is-hot) { display: none; }
 .map-pdu .map-free { margin-left: auto; }
 .map-dev:hover b { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .map-cap .map-free.is-hot { font-size: var(--mid); font-weight: 700; color: var(--accent-ink); } .map-cap .map-free.is-soft { color: var(--ink); }
@@ -149,6 +151,9 @@
 }
 /* A high window: the band shows eight lines, the floors have the room to give. */
 @media (min-height: 1000px) and (min-width: 1181px) and (max-width: 1699px), (min-height: 1060px) and (min-width: 1700px) { .lab { --dock: 264px; } }
+/* The filters of the SSH use need the room of the time (it is in the menu at the right too), then shorter words. */
+@media (max-width: 1560px) { .lab-line[data-use] .lab-updated { display: none; } }
+@media (max-width: 1439px) { .lab-whole { display: none; } .lab-brief { display: inline; } }
 /* Small laptops: the same picture, tighter: nine columns leave 119 px of a floor for its mark, name, "+1" and watts. */
 @media (max-width: 1440px) and (min-width: 1181px) { .lab { --ln: 4px; } .map-srv .k-mark { width: 11px; height: 11px; } }
 @media (max-width: 1360px) and (min-width: 1181px) {
@@ -173,13 +178,13 @@
 @media (max-width: 1180px) {
   .lab { display: flex; flex-direction: column; --gap: 4px; } html:has(.lab[data-open]) { overflow: hidden; }
   .lab-line { order: 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; padding: 0 12px; } .lab-filters { flex: 1 1 100%; justify-content: space-between; margin-left: -6px; margin-right: -6px; overflow-x: auto; } .lab-filters .k-tg, .lab-more.lab-more { height: 44px; padding: 0 6px; gap: 5px; font-size: 12px; }
-  .lab-filters :is([data-filter="noreading"], [data-filter="off"]):not([aria-pressed="true"]) { display: none; } .lab-views .k-seg:first-child:not(:only-of-type) { display: none; } .lab-line[data-moving] { flex-wrap: nowrap; padding-block: 10px; } .lab-line .k-btn.sm { height: 44px; } .lab-line .k-btn.sm.sq { width: 44px; } .lab-line .k-seg button { height: 40px; }
+  .lab-filters :is([data-filter="noreading"], [data-filter="off"]):not([aria-pressed="true"]), .lab-line[data-use] .k-tg:disabled { display: none; } .lab-views .k-seg:first-child:not(:only-of-type) { display: none; } .lab-line[data-moving] { flex-wrap: nowrap; padding-block: 10px; } .lab-line .k-btn.sm { height: 44px; } .lab-line .k-btn.sm.sq { width: 44px; } .lab-line .k-seg button { height: 40px; }
   .lab-map, .map-grid { display: contents; }
   .map-racks { order: 1; display: grid; grid-template-columns: 11px repeat(var(--racks), minmax(0, 1fr)); column-gap: 4px; padding: 6px 12px 0 8px; }
   .map-nums, .map-rack { gap: 4px; } .map-nums { padding-top: 28px; } .map-nums span { flex: none; padding: 0; line-height: 52px; }
   .map-rack > header { display: block; height: 24px; } .map-rack h2 { font-size: 12px; line-height: 24px; } .map-rack h2 button { min-width: 24px; height: 24px; padding: 0 4px; margin: 0; font-weight: 500; color: var(--ink-3); } .map-racks header > :not(h2), .map-word { display: none; }
   .map-floor { flex: none; height: 52px; } .map-srv, .map-floor.is-free .map-srv { flex: 1; height: auto; padding: 0 0 0 4px; border-radius: 5px; } .map-srv .map-ln, .map-slot, .map-in, .k-btn:is(.map-add, .map-new) { display: none; }
-  .map-tile { display: block; font-size: 18px; line-height: 20px; font-weight: 700; color: var(--ink); overflow: hidden; } .map-tile small { display: block; font-size: 11px; line-height: 14px; font-weight: 400; letter-spacing: -.02em; color: var(--ink-2); } .map-tile .k-mark { position: absolute; top: 4px; right: 2px; } .map-floor.is-free .map-tile { font-size: 12px; line-height: 15px; font-weight: 500; color: var(--ink-2); } .map-floor.is-free.is-target .map-tile { color: var(--accent-ink); }
+  .map-tile { display: block; font-size: 18px; line-height: 20px; font-weight: 700; color: var(--ink); overflow: hidden; } .map-tile small { display: block; font-size: 11px; line-height: 14px; font-weight: 400; letter-spacing: -.02em; color: var(--ink-2); } .map-tile .use-word { display: block; font-size: 11px; line-height: 13px; letter-spacing: -.02em; white-space: nowrap; } .map-tile .k-mark { position: absolute; top: 4px; right: 2px; } .map-floor.is-free .map-tile { font-size: 12px; line-height: 15px; font-weight: 500; color: var(--ink-2); } .map-floor.is-free.is-target .map-tile { color: var(--accent-ink); }
   .map-bi, .map-wires { display: none; }
   .map-band, .map-band[data-plain] { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: row; gap: 4px 18px; padding: 24px 12px 0; } .map-band[data-row="pdu"] { order: 3; } .map-key { order: 4; } .map-band[data-row="kvm"] { order: 5; }
   .map-band-title, .map-store > header { grid-column: 1 / 3; display: flex; align-items: baseline; justify-content: flex-start; gap: 10px; height: auto; padding: 0 0 4px; font-size: 15px; line-height: 20px; font-weight: 700; color: var(--ink); } .map-band-title span, .map-store > header > :not(h2) { flex: none; font-size: 12px; font-weight: 400; color: var(--ink-3); }

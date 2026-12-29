@@ -267,7 +267,7 @@ async def test_nothing_to_change_is_no_targets(sessions, planner):
 
 
 @pytest.mark.parametrize("state,details", [
-    ("off", ["שקע 3 ב-PDU-05 כבר כבוי — אין מה לאתחל. כדי להדליק אותו בקש 'תדליק את שקע 3 ב-PDU-05'."]),
+    ("off", ["שקע 3 ב-PDU-05 כבר כבוי, ואין מה לאתחל. כדי להדליק אותו בקש 'תדליק את שקע 3 ב-PDU-05'."]),
     ("unknown", []),   # not known to be off: no advice to power it on
 ])
 async def test_outlet_cycle_with_nothing_on_is_no_targets_with_hebrew_advice(sessions, monkeypatch, state, details):

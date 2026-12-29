@@ -1,11 +1,11 @@
 // The scanning desk: what to do next in one sentence, the field that every scan lands in, and the last answer under it
 // in large letters (what, where, saved or not, Undo). Then what that answer needs: a choice between units, the forms of
 // a new barcode, or the facts and the history of the unit.
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { UNIT_DETAILS, detailText } from "../api/inventory.js";
 import { useMediaQuery } from "../components/racks/hooks.js";
 import { fullStamp, stamp } from "../monitor/time.js";
-import { Btn, Field, Icon, Mark, Name, cx } from "../ui/kit.jsx";
+import { Btn, Field, Icon, Mark, cx } from "../ui/kit.jsx";
 import { NAME_MAX, READ_ONLY, nextStep } from "./scanSession.js";
 import { placeName, placeOf, samePlace } from "./places.js";
 import { UNIT_TYPES, typeLabel } from "./unitList.js";
@@ -95,12 +95,14 @@ function NewBarcode({ state, session }) {
   const [link, setLink] = useState(""), [name, setName] = useState(""), [type, setType] = useState("switch");
   const { busy, place } = state, free = state.items.filter(i => !i.barcode);
   const why = !place ? "Choose its place first: scan the label or tap the map." : null;
+  // Two of one name in one place: what tells them apart goes with it, because a barcode that was linked stays.
+  const which = i => free.some(o => o.id !== i.id && o.name === i.name && samePlace(placeOf(o), placeOf(i))) && (i.serial_number ? `, S/N ${i.serial_number}` : `, ${i.id}`);
   return <div className="sc-new">
     <form onSubmit={e => { e.preventDefault(); if (link) session.link(link); }}>
       <h3 className="k-h2">Link it to a unit</h3>
       <p>{free.length ? "The units that have no barcode yet." : "Every listed unit has a barcode already."}</p>
       <Field label="Existing equipment"><select className="k-in" value={link} disabled={busy || !free.length} onChange={e => setLink(e.target.value)}>
-        <option value="">Choose a unit</option>{free.map(i => <option key={i.id} value={i.id}>{i.name}, {placeName(placeOf(i))}</option>)}</select></Field>
+        <option value="">Choose a unit</option>{free.map(i => <option key={i.id} value={i.id}>{i.name}, {placeName(placeOf(i))}{which(i)}</option>)}</select></Field>
       <Btn type="submit" disabled={busy || !link}>Link barcode</Btn>
     </form>
     <form onSubmit={e => { e.preventDefault(); if (name.trim() && place) session.register({ name, type }); }}>

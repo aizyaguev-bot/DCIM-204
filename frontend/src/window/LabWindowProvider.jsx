@@ -6,6 +6,7 @@ import { useEngineers } from "../engineers.jsx";
 import { api, errorMessage } from "../api/client.js";
 import { loadLayout } from "../api/layout.js";
 import { loadTwinData } from "../api/twinData.js";
+import { serverUseApi } from "../api/serverUse.js";
 import { loadShelves, placeConflicts, shelvesAvailable, unavailableShelves } from "../api/shelves.js";
 import { useLiveReload } from "../api/useLiveReload.js";
 import { setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
@@ -20,13 +21,13 @@ import CoolingWindow from "../units/CoolingWindow.jsx";
 import TwinItemWindow from "../lab/TwinItemWindow.jsx";
 import DeleteDialog from "../lab/DeleteDialog.jsx";
 import AddServerDialog from "../server/lazyAddServerDialog.js";
-import { LabWindowContext, useLabData, useLabWindow, useServerWindow } from "./labWindowContext.js";
+import { LabWindowContext, useLabData, useLabWindow } from "./labWindowContext.js";
 import { answerOrder } from "./answerOrder.js";
 import { ADD_SERVER_KIND, addServerSearch, addServerTarget, isDocked, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
   windowTarget } from "./windowUrl.js";
 import "./window.css";
 
-export { useLabData, useLabWindow, useServerWindow };
+export { useLabData, useLabWindow };
 
 // The stores the windows read, the change-feed domains that reload each, and how each is read (all Viewer reads).
 // Layout-file stores keep { data, etag } (the ETag is a later save's If-Match).
@@ -43,12 +44,18 @@ const STORES = {
   // older backend never gets the request; without it: unavailableShelves(). Before /locations: not yet (undefined).
   shelves: { domains: ["devices", "layout"], load: ({ locations }) => (locations == null ? Promise.resolve(undefined)
     : shelvesAvailable(locations) ? loadShelves() : Promise.resolve(unavailableShelves())) },
+  // Who uses the servers over SSH, an option that is off until an Admin turns it on. The list follows the servers and their
+  // addresses.
+  use: { domains: ["use", "devices", "removed", "monitoring"], load: () => serverUseApi.get() },
 };
 const ALL = Object.keys(STORES);
+const LEGACY = ALL.filter(name => name !== "use"), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts nobody is asked who uses a server
 const SERVERS_ONLY = ["locations"];
 const SHELVES_ONLY = ["locations", "shelves"];
-const LIVE_DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"];
-const TOAST_MS = 15000, NOTE_MS = 7000;      // with an Undo or an error; a plain confirmation
+const LIVE_DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "use"];
+const UNDO_MS = 15000, NOTE_MS = 7000;       // how long a message with an Undo stays, and a plain confirmation; an error stays until it is dismissed
+const AGAIN_MS = 15000;                      // a list that could not be read is asked for again
+const USE_MS = 5 * 60000;
 
 // The window an address and its history entry name: an old PDU / KVM detail entry ({ view: { kind: "pdu", id } }),
 // else ?srv= / ?open=.
@@ -58,15 +65,16 @@ const withoutConsole = state => { const { kvmConsole, labWindow, ...rest } = sta
 // The one place every lab window lives (v2 §I). Mounted once by App around the page; it renders the open window, the
 // dialogs it opens (power, delete), and the toasts. Props from App:
 //   devices, pduStatuses, kvmStatuses, maintenance   App's own data (one copy for the whole page)
+//   devicesRead   the list of PDUs, KVMs and racks was read once; until then an empty list says nothing
 //   app      { goTo(tab, target), outletAction(device, n, action, confirmed), turnOnAll(device, numbers),
 //              openMaintenance(mode, pduId), saveLabels(id, labels, revision), markKvmFree(id),
-//              openConsole(deviceId, port), deleteDevice(id), switchFeeds(targets, action, opts), refresh() }
+//              openConsole(deviceId, port), switchFeeds(targets, action, opts), refresh() }
 //   apiRef   App's handle: apiRef.current = { open, openServer, close, current, openAddServer, toast }
 //   onWindowChange(target | null)   App's assistant context
 //   dock     the Lab page is shown: a server, a PDU or KVM, a rack and a floor are its selection (the details band shows
 //            them, windowUrl.js isDocked), not a window over the page. value.docked says so for the open target.
-export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kvmStatuses = {}, maintenance = null, app = {}, apiRef = null, onWindowChange = null, dock = false }) {
-  const { canOperate, canAdmin } = useAccounts();
+export function LabWindowProvider({ children, devices = [], devicesRead = true, pduStatuses = {}, kvmStatuses = {}, maintenance = null, app = {}, apiRef = null, onWindowChange = null, dock = false }) {
+  const { canOperate, canAdmin, mode } = useAccounts();
   const removed = useRemovedServers();
   const directory = useEngineers();
   const appRef = useRef(app);
@@ -78,7 +86,6 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const [current, setCurrent] = useState(locationTarget);
   const currentRef = useRef(current);
   currentRef.current = current;
-  const pushed = useRef(new Set());          // history entries this page pushed for a window (their labWindow token)
   const seq = useRef(0);
   const lastSearch = useRef(window.location.search);
   const openAddServerRef = useRef(null);       // act.openAddServer, for open() (declared below)
@@ -137,7 +144,6 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
       window.history.replaceState(state, "", href);
     } else {
       const token = `${windowId(clean)}#${++seq.current}`;
-      pushed.current.add(token);
       window.history.pushState({ ...state, labWindow: token }, "", href);
     }
     lastSearch.current = window.location.search;
@@ -152,7 +158,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const close = useCallback(() => {
     if (leaving.current) { leaving.current.next = null; return "back"; }
     const token = window.history.state?.labWindow;
-    if (token && pushed.current.has(token)) {
+    if (token) {           // the step of this window, also after the page was loaded again
       const mine = leaving.current = { next: null };
       setTimeout(() => { if (leaving.current === mine) leaving.current = null; }, 3000);   // a Back that never arrives must not block the page
       window.history.back();
@@ -218,7 +224,8 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     setInterest(i => ({ ...i, [k]: i[k] + 1 }));
     return () => setInterest(i => ({ ...i, [k]: i[k] - 1 }));
   }, []);
-  const wanted = current || interest.all > 0 ? ALL
+  const all = mode === "accounts" ? ALL : LEGACY;
+  const wanted = current || interest.all > 0 ? all
     : interest.shelves > 0 || adding ? SHELVES_ONLY
     : interest.servers > 0 ? SERVERS_ONLY : [];
   const wantedRef = useRef(wanted);
@@ -227,6 +234,7 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const storesRef = useRef(stores);
   storesRef.current = stores;
   const [errors, setErrors] = useState({});
+  const refused = useRef({});                  // { [list]: true } where the server said no (4xx), not that it could not answer
   const [order] = useState(answerOrder);
   const loadStore = useCallback(async name => {
     const turn = order.ask(name);
@@ -237,9 +245,18 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
       setStores(s => ({ ...s, [name]: value }));
       setErrors(e => { if (!(name in e)) return e; const next = { ...e }; delete next[name]; return next; });
     } catch (e) {
-      if (order.latest(name, turn)) setErrors(er => ({ ...er, [name]: errorMessage(e) }));
+      if (!order.latest(name, turn)) return;
+      refused.current = { ...refused.current, [name]: e?.status >= 400 && e.status < 500 };
+      setErrors(er => ({ ...er, [name]: errorMessage(e) }));
     }
   }, []);
+  // What could not be read is asked for again by itself while the page is in sight; what was refused is not.
+  const failed = Object.keys(errors).filter(name => !refused.current[name]).join(",");
+  useEffect(() => {
+    if (!failed) return undefined;
+    const timer = setInterval(() => { if (!document.hidden) for (const name of failed.split(",")) if (wantedRef.current.includes(name)) loadStore(name); }, AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [failed, loadStore]);
   const wantedKey = wanted.join(",");
   useEffect(() => { for (const name of wanted) if (name !== "shelves") loadStore(name); }, [wantedKey, loadStore]);
   // The shelf map follows /locations: read once /locations has loaded, and again when it starts or stops naming
@@ -248,15 +265,23 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const shelvesWanted = wanted.includes("shelves");
   useEffect(() => { if (shelvesWanted && shelvesSupport !== "unknown") loadStore("shelves"); }, [wantedKey, shelvesWanted, shelvesSupport, loadStore]);
   const reload = useCallback(async (domains = null) => {
-    const names = wantedRef.current.filter(name => !domains || STORES[name].domains.some(d => domains.includes(d)));
+    const useOff = storesRef.current.use?.enabled === false;      // then only the option itself can change it, not each new ping
+    const names = wantedRef.current.filter(name => !domains || (name === "use" && useOff ? ["use"] : STORES[name].domains).some(d => domains.includes(d)));
     await Promise.all(names.map(loadStore));
   }, [loadStore]);
   const live = useLiveReload(LIVE_DOMAINS, domains => reload(domains));
+  // A reading of the SSH use gets old while nothing changes, which the change feed does not tell: it is asked for again.
+  const useOn = wanted.includes("use") && stores.use?.enabled === true;
+  useEffect(() => {
+    if (!useOn) return undefined;
+    const timer = setInterval(() => { if (!document.hidden) loadStore("use"); }, USE_MS);
+    return () => clearInterval(timer);
+  }, [useOn, loadStore]);
   // Storage racks (16 shelves) by the rack's type, also when Racks was never opened (floors.js).
   useEffect(() => { setStorageRacks(storageRacksFromDevices(devices)); }, [devices]);
 
   const data = useMemo(() => ({
-    devices, pduStatuses, kvmStatuses, maintenance,
+    devices, devicesRead, pduStatuses, kvmStatuses, maintenance,
     locations: stores.locations ?? null,
     rackItems: stores.rackItems?.data ?? null,
     owners: stores.owners ?? null,
@@ -266,14 +291,15 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     chillers: stores.chillers?.data ?? null,
     twin: stores.twin ?? null,
     shelves: stores.shelves ?? null,
+    use: mode === "accounts" ? stores.use ?? null : NO_USE,
     removed: removed?.data ?? null,
     hidden: removed?.hidden ?? new Set(),
     engineers: directory?.engineers ?? null,
     etags: { rackItems: stores.rackItems?.etag ?? null, switches: stores.switches?.etag ?? null, chillers: stores.chillers?.etag ?? null,
       twin: stores.twin?.etag ?? null, removed: removed?.etag ?? null },
-  }), [devices, pduStatuses, kvmStatuses, maintenance, stores, removed?.data, removed?.hidden, removed?.etag, directory?.engineers]);
+  }), [devices, devicesRead, pduStatuses, kvmStatuses, maintenance, stores, mode, removed?.data, removed?.hidden, removed?.etag, directory?.engineers]);
   const role = canAdmin ? "admin" : canOperate ? "operator" : "viewer";
-  const full = wanted === ALL;
+  const full = wanted === all;
   const index = useMemo(() => (full ? buildLabIndex(data, role, { twin: TWIN_ENABLED }) : null), [full, data, role]);
   const servers = useMemo(() => serverList(stores.locations, { hidden: removed?.hidden, admin: !!canAdmin }), [stores.locations, removed?.hidden, canAdmin]);
   const can = useMemo(() => ({ operate: !!canOperate, admin: !!canAdmin }), [canOperate, canAdmin]);
@@ -282,8 +308,9 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
   const [toasts, setToasts] = useState([]);
   const toastSeq = useRef(0);
   const dismissToast = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), []);
-  // A plain confirmation makes room for the next message; one with an Undo or an error stays until its time is over.
-  const toast = useCallback((text, { undo = null, tone = "ok", timeout = undo || tone === "error" ? TOAST_MS : NOTE_MS } = {}) => {
+  // A plain confirmation makes room for the next message; one with an Undo stays until its time is over, an error until it
+  // is dismissed: somebody who looked away still sees that the switch failed.
+  const toast = useCallback((text, { undo = null, tone = "ok", timeout = tone === "error" ? 0 : undo ? UNDO_MS : NOTE_MS } = {}) => {
     const id = ++toastSeq.current;
     setToasts(list => [...list.filter(t => t.undo || t.tone === "error").slice(-2), { id, text, undo, tone }]);
     if (timeout) setTimeout(() => dismissToast(id), timeout);
@@ -324,7 +351,6 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
       saveLabels: (...a) => appRef.current.saveLabels?.(...a),
       markKvmFree: (...a) => appRef.current.markKvmFree?.(...a),
       openConsole: (...a) => appRef.current.openConsole?.(...a),
-      deleteDevice: (...a) => appRef.current.deleteDevice?.(...a),
       switchFeeds: (...a) => appRef.current.switchFeeds?.(...a),
       refresh: (...a) => appRef.current.refresh?.(...a),
     },
@@ -346,11 +372,10 @@ export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kv
     {deleting && <DeleteDialog targets={deleting.targets} options={deleting.options}
       onClose={() => setDeleting(null)}
       onDone={result => { const done = deleting.onDone; setDeleting(null); done?.(result); reload(); }}/>}
-    {adding && can.operate && <AddServerDialog key={adding.seq} rack={adding.rack} shelf={adding.shelf} seat={adding.seat ?? null} name={adding.name ?? ""}
-        u={adding.shelf} onClose={closeAddServer}
+    {adding && can.operate && <AddServerDialog key={adding.seq} rack={adding.rack} u={adding.shelf} name={adding.name ?? ""} onClose={closeAddServer}
         onAdded={result => { const added = adding.onAdded; added?.(result); reload(["devices", "layout"]); }}/>}
     {toasts.length > 0 && <div className="lab-toasts" role="status" aria-live="polite">
-      {toasts.map(t => <div key={t.id} className="lab-toast" data-tone={t.tone}>
+      {toasts.map(t => <div key={t.id} className="lab-toast" data-tone={t.tone} role={t.tone === "error" ? "alert" : undefined}>
         <span dir="auto">{t.text}</span>
         {t.undo && <button type="button" className="lab-window-btn" onClick={() => { dismissToast(t.id); t.undo(); }}>Undo</button>}
         <button type="button" className="lab-window-btn" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>×</button>

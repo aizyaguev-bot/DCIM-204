@@ -30,7 +30,7 @@ export default function PortsMoveDialog({ record, act, close }) {
   const locations = useMemo(() => normalizeLocations(data.locations), [data.locations]);
   const servers = useMemo(() => moveServers(data.locations, data.hidden), [data.locations, data.hidden]);
   const server = useMemo(() => locations.servers.find(s => s.key === record.key) || {
-    key: record.key, name: record.name, rack: record.rack, slot: record.slot, kept: null, keptKnown: false,
+    key: record.key, name: record.name, rack: record.rack, slot: record.slot,
     pdu: record.pdu.map(p => ({ device_id: p.device_id, device_name: p.device_name, port: p.port, label: p.label })),
     kvm: record.kvm.map(p => ({ device_id: p.device_id, device_name: p.device_name, port: p.port, label: p.label })),
   }, [locations, record]);

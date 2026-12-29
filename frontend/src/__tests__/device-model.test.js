@@ -67,6 +67,7 @@ test("a window works without the list of servers: names, no servers", () => {
   const { rows, pdu } = pduOf({ locations: null });
   assert.equal(pdu.name, "PDU-Rack-01");
   assert.deepEqual(rows.slice(0, 2).map(o => [o.name, o.server, o.kind]), [["OPT11 (PSU1)", null, "named"], ["", null, "free"]]);
+  assert.deepEqual([deviceMap(lab({ locations: null }), operator).known.servers, deviceMap(lab(), operator).known.servers], [false, undefined], "Power and Consoles say then that nobody knows what is a server");
 });
 
 test("why an outlet cannot be switched: the role first, then the PDU, then the outlet", () => {
@@ -100,8 +101,11 @@ test("Turn on all outlets takes every outlet that is not on, the unread ones too
 });
 
 test("maintenance: why it cannot start, and what a running one brings back", () => {
-  assert.deepEqual([maintenanceWhy(null, operator), maintenanceWhy({ password_mode: "unavailable" }, operator), maintenanceWhy({ password_mode: "account" }, viewer), maintenanceWhy({ password_mode: "account" }, operator)],
-    ["The maintenance state is not loaded yet", "Maintenance needs a configured password", "Needs the Operator role", ""]);
+  const pdu = { name: "PDU-Rack-01", enabled: true, maintenance: null }, off = { ...pdu, enabled: false }, mode = password_mode => ({ password_mode });
+  assert.deepEqual([maintenanceWhy(null, operator, pdu), maintenanceWhy(mode("unavailable"), operator, pdu), maintenanceWhy(mode("account"), viewer, pdu), maintenanceWhy(mode("account"), operator, pdu)],
+    ["The maintenance state is not loaded yet", "Maintenance needs a password: an Admin sets up accounts or the Lab Manager password first", "Needs the Operator role", ""]);
+  assert.deepEqual([maintenanceWhy(mode("account"), operator, off), maintenanceWhy(mode("account"), viewer, off), maintenanceWhy(mode("account"), operator, { ...off, maintenance: { started_at: 1 } })],
+    ["PDU-Rack-01 is disabled in Lab Manager", "Needs the Operator role", ""], "a disabled PDU is not shut down, but one that is down can be restored");
   const m = maintenanceText({ started_at: 5, started_by: "Dana", reason: " Rewiring ", outlets_off: [3, 5], failed: [7] }, at => `day ${at}`);
   assert.deepEqual(m, { title: "In maintenance since day 5 by Dana", reason: "Rewiring", back: "Restore power switches on 2 outlets: 3, 5.", failed: "Failed: outlet 7." });
   assert.match(maintenanceText({ started_at: 5, outlets_off: [] }, String).back, /switches none on/);
@@ -187,6 +191,12 @@ test("writing names to the device: each one before and after, and an empty name 
 test("an outlet that is off and has no name is counted by itself: somebody switched it off", () => {
   const rows = [{ kind: "server", serverKey: "opt11", state: "on" }, { kind: "dark", state: "off" }, { kind: "dark", state: "off" }, { kind: "free", state: "on" }];
   assert.equal(outletsSentence(rows), "2 of 4 on, 1 server, 2 off without a name, 1 free");
+});
+
+test("an outlet that is being power-cycled is neither off nor without a reading", () => {
+  const { rows } = pduOf({ pduStatuses: { pdu1: { ...reading, outlets: outlets.map(o => (o.number === 1 || o.number === 3 ? { ...o, state: "cycling", watts: 0 } : o)) } } });
+  assert.deepEqual([rows[0], rows[2]].map(o => [o.state, o.kind, OUTLET_STATE[o.state]]), [["cycling", "server", "Cycling"], ["cycling", "dark", "Cycling"]]);
+  assert.match(outletsSentence(rows), /, 2 without a reading$/, "only the two without a reading are counted as such");
 });
 
 test("a PDU that answers and reports water or heat is not simply online", () => {

@@ -26,7 +26,6 @@ export const EVENT = "dcim-data-changed";
 
 let started = false;
 let last = null;          // { rev, domains } of the last answer
-let timer = null;
 let inFlight = null;
 let again = false;
 
@@ -89,11 +88,8 @@ export function startChangeFeed() {
     return res;
   };
   const tick = () => { if (!document.hidden) pollChanges(); };
-  timer = setInterval(tick, POLL_MS);
+  setInterval(tick, POLL_MS);
   document.addEventListener("visibilitychange", tick);
   window.addEventListener("focus", tick);
   pollChanges();
 }
-
-// Tests only.
-export function _resetChangeFeed() { started = false; last = null; inFlight = null; again = false; if (timer) clearInterval(timer); timer = null; }

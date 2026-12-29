@@ -79,6 +79,7 @@ function leaveConsoleStep() {
   const { kvmConsole, ...state } = window.history.state || {};
   if (kvmConsole) window.history.replaceState(state, "");
 }
+const NO_DEVICES = [];
 const OPEN_ASSISTANT = "dcim-assistant-open";     // the assistant's own key: open or closed, per browser
 
 function LabManagerApp() {
@@ -86,7 +87,8 @@ function LabManagerApp() {
   // The lab assistant appears only when a language model is connected or assistant actions are on.
   const assistantShown = useAssistantUseful();
   useState(leaveConsoleStep);        // before a page reads it
-  const [devices, setDevices] = useState([]);
+  const [deviceList, setDevices] = useState(null);      // null until the list was read once
+  const devices = deviceList || NO_DEVICES;
   const search = useSearchState();   // the top bar's search box (shell/searchContext.js)
   const [pduStatuses, setPduStatuses] = useState({});   // { id: PduStatus }
   const [kvmStatuses, setKvmStatuses] = useState({});   // { id: KvmStatus }
@@ -130,7 +132,7 @@ function LabManagerApp() {
   const twinLoadedRef = useRef(false);
   // The ref last handed to the twin (in its src or a message), so Back / Forward can tell whether the twin has it.
   const twinRefRef = useRef(linkedTwinRef(location.search));
-  // "Show in 3D" moves keyboard focus to the twin once the Twin tab shows it (its button is gone with the Racks page).
+  // "Show in 3D" moves keyboard focus to the twin once the Twin tab shows it (its button is gone with the page it was on).
   const twinFocusRef = useRef(false);
   function showInTwin(ref) {
     twinRefRef.current = ref;
@@ -586,6 +588,7 @@ function LabManagerApp() {
       },
     });
     if (!accepted) return;
+    setKvmOpenError("");                            // what the try before this one said
     try {
       await api.markKvmFree(id);
       await loadKvmStatus(id);
@@ -656,7 +659,7 @@ function LabManagerApp() {
 
   return (
     <SearchContext.Provider value={search}>
-    <LabWindowProvider devices={devices} pduStatuses={pduStatuses} kvmStatuses={kvmStatuses} maintenance={maintenance}
+    <LabWindowProvider devices={devices} devicesRead={deviceList !== null} pduStatuses={pduStatuses} kvmStatuses={kvmStatuses} maintenance={maintenance}
       apiRef={labWindowRef} onWindowChange={setWindowTarget} dock={lab}
       app={{ goTo, outletAction: handleOutletAction, turnOnAll: handleTurnOnAll, openMaintenance: (mode, pduId) => setMaintenanceDialog({ mode, pduId }),
         saveLabels, markKvmFree: handleMarkKvmFree, openConsole: openKvmConsole, switchFeeds,

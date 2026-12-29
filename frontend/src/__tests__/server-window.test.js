@@ -5,7 +5,7 @@ import { NON_SERVER_LABEL, isServerLabel, windowKey } from "../server/serverKey.
 import { ownerOf, ownerReadKeys, ownerWriteKeys, switchOf, withSwitch } from "../server/ownerKey.js";
 import { buildRecord, dcimIdsOf, drawnOf, placeText, serverList } from "../server/serverRecord.js";
 import { ADD_SERVER_KIND, isDocked, legacyViewTarget, parseWindow, sameWindow, windowHref, windowId, windowSearch, windowTarget } from "../window/windowUrl.js";
-import { buildLabIndex, filterRows, PROBLEMS, TYPES } from "../lab/labIndex.js";
+import { buildLabIndex, PROBLEMS, TYPES } from "../lab/labIndex.js";
 import { storageRacksFromDevices } from "../components/racks/floors.js";
 import { conflictOf, placeConflicts, placePowerBlock } from "../api/shelves.js";
 
@@ -117,6 +117,8 @@ test("buildRecord: a two-PSU server without WP-B's fields (an older backend): id
   assert.deepEqual(r.owner, { value: "Alice", perKey: { "opt53 (psu1)": "Alice", "opt53 (psu2)": "Bob" }, disagree: true });
   assert.equal(r.powerGroup.feeds.length, 2, "one power group with both feeds");
   assert.equal(r.project, "Tray X", "a unit with no name: its model");
+  const old = { "Rack-05": [{ id: "text", name: "Old tray", u: "3" }, { id: "level", name: "Rack PDU", u: 0 }, { id: "high", name: "High", u: 99 }] };
+  assert.deepEqual(buildRecord("opt53", { ...data, rackItems: old }).units.map(u => u.id), ["text"], "an old record can have its floor as text");
   assert.deepEqual(dcimIdsOf({ name: "OPT7", pdu: [], kvm: [] }), ["opt7"]);
   assert.equal(drawnOf({ rack: "Rack-01", slot: null, pdu: [], kvm: [{}] }), null, "no PDU outlet: not drawn");
 });
@@ -187,9 +189,9 @@ test("server rows of the Manage index: badges, problems and who may select them"
   // WP-M adds rows of the other kinds (PDUs, KVMs, units, racks …) with the same shape: these checks are about servers.
   const serverRows = rows.filter(r => r.type === "server");
   assert.equal(counts.types.server, serverRows.length);
-  assert.deepEqual(filterRows(serverRows, { problem: "no-location" }).map(r => r.id).sort(), ["opt96", "optn85"]);
-  assert.deepEqual(filterRows(serverRows, { q: "fixture owner" }).map(r => r.id), ["opt11"]);
-  assert.deepEqual(filterRows(serverRows, { rack: "Rack-05" }).map(r => r.id), ["opt53"]);
+  assert.deepEqual(serverRows.filter(r => r.problems.has("no-location")).map(r => r.id).sort(), ["opt96", "optn85"]);
+  assert.deepEqual(serverRows.filter(r => r.searchText.includes("fixture owner")).map(r => r.id), ["opt11"]);
+  assert.deepEqual(serverRows.filter(r => r.rack === "Rack-05").map(r => r.id), ["opt53"]);
 });
 
 test("storage racks come from the device list too (Main storage and racks whose first device is Storage)", () => {
@@ -323,7 +325,7 @@ test("provider v3: data.shelves only after /locations names shelves_revision; ac
   // One lazy part for the dialog, shared with Racks (server/lazyAddServerDialog.js; it brings its own boundary).
   assert.match(provider, /import AddServerDialog from "\.\.\/server\/lazyAddServerDialog\.js";/);
   assert.match(provider, /\{adding && can\.operate && <AddServerDialog key=\{adding\.seq\}/);
-  assert.match(provider, /<AddServerDialog key=\{adding\.seq\} rack=\{adding\.rack\} shelf=\{adding\.shelf\} seat=\{adding\.seat \?\? null\} name=\{adding\.name \?\? ""\}/);
+  assert.match(provider, /<AddServerDialog key=\{adding\.seq\} rack=\{adding\.rack\} u=\{adding\.shelf\} name=\{adding\.name \?\? ""\}/);
   assert.match(provider, /onClose=\{closeAddServer\}/);
   assert.match(provider, /onAdded=\{result => \{ const added = adding\.onAdded; added\?\.\(result\);/);
   assert.match(provider, /showResult, showOnRacks, openAddServer,/);
@@ -332,13 +334,10 @@ test("provider v3: data.shelves only after /locations names shelves_revision; ac
   assert.match(read("../window/labWindowContext.js"), /openAddServer: noop, adding: null,/);
 });
 
-test("URL rules: srv= opens a server window over any tab; v1's alias and the window components keep their names", () => {
+test("URL rules: srv= opens a server window over any tab; the window components keep their names", () => {
   assert.deepEqual(parseWindow("?tab=dashboard&srv=opt11"), { kind: "server", id: "opt11" });
   assert.equal(windowSearch("?tab=inventory", { kind: "server", id: "opt12x" }), "?tab=inventory&srv=opt12x");
-  const context = read("../window/labWindowContext.js");
-  assert.match(context, /export const useServerWindow = useLabWindow;/);
   const provider = read("../window/LabWindowProvider.jsx");
-  assert.match(provider, /export \{ useLabData, useLabWindow, useServerWindow \};/);
   assert.match(provider, /server: ServerWindow, dev: DeviceWindow, rack: RackWindow, unit: UnitWindow, cooling: CoolingWindow, twin: TwinItemWindow/);
   const shell = read("../window/WindowShell.jsx");
   assert.match(shell, /role="dialog" aria-modal="true"/);
@@ -368,6 +367,28 @@ function pageWithWindows(search, { dock = false } = {}) {
   return { ...page, calls, timers, entries, shown: () => shown.now && windowId(shown.now), search: () => entries[at].search, state: () => entries[at].state, arrive() { at--; listeners.forEach(fn => fn()); } };
 }
 
+test("messages: a confirmation goes after 7 seconds, one with an Undo after 15, an error only when it is dismissed", () => {
+  const provider = read("../window/LabWindowProvider.jsx"), at = provider.indexOf("  const [toasts, setToasts]"), end = provider.indexOf("  const [changes, setChanges]", at);
+  assert.ok(at >= 0 && end > at);
+  const list = { now: [] }, timers = [];
+  const deps = { UNDO_MS: Number(/UNDO_MS = (\d+)/.exec(provider)[1]), NOTE_MS: Number(/NOTE_MS = (\d+)/.exec(provider)[1]), useRef: current => ({ current }), useCallback: fn => fn,
+    useState: init => { list.now = init; return [init, next => { list.now = next(list.now); }]; }, setTimeout: (fn, ms) => timers.push({ fn, ms }) };
+  const { toast, dismissToast } = new Function(...Object.keys(deps), `${provider.slice(at, end)}\nreturn { toast, dismissToast };`)(...Object.values(deps));
+  const seen = () => list.now.map(t => t.text), wait = () => timers.splice(0).map(t => t.ms);
+  toast("Saved.");
+  assert.deepEqual(wait(), [7000]);
+  toast("Moved.", { undo: () => {} });
+  assert.deepEqual([seen(), wait()], [["Moved."], [15000]], "a plain confirmation makes room for the next message");
+  const failed = toast("Action failed.", { tone: "error" });
+  assert.deepEqual([seen(), wait()], [["Moved.", "Action failed."], []], "nobody misses that a switch failed");
+  toast("Outlet 4 is protected.", { tone: "info", timeout: 8000 });
+  assert.deepEqual(wait(), [8000], "a time of its own");
+  dismissToast(failed);
+  assert.deepEqual(seen(), ["Moved.", "Outlet 4 is protected."]);
+  for (const n of [1, 2, 3, 4]) toast(`Fault ${n}`, { tone: "error" });
+  assert.deepEqual(seen(), ["Fault 2", "Fault 3", "Fault 4"], "never more than three");
+});
+
 test("a window is a history step: Back closes it, a second Close does not leave the page, and what is asked for meanwhile opens after it", () => {
   const p = pageWithWindows("?tab=monitoring");
   p.openServer("opt11");
@@ -383,6 +404,9 @@ test("a window is a history step: Back closes it, a second Close does not leave 
   const link = pageWithWindows("?tab=monitoring&srv=opt11");
   assert.equal(link.shown(), "server:opt11");
   assert.deepEqual([link.close(), link.calls.back, link.shown(), link.search()], ["replaced", 0, null, "?tab=monitoring"]);
+  // The page was loaded again while the window was open: the step is still the window's own, so Close leaves no second one.
+  const again = pageWithWindows("?tab=monitoring&srv=opt11"); again.entries[0].state = { labWindow: "server:opt11#1" };
+  assert.deepEqual([again.close(), again.calls.back], ["back", 1]);
   // A Back that never arrives does not hold the page for ever.
   const stuck = pageWithWindows("?tab=monitoring");
   stuck.openServer("opt11"); stuck.close();

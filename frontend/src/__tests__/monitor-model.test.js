@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fullStamp, span, stamp } from "../monitor/time.js";
 import { FAILURES_READ, MONITOR_FILTERS, answering, bare, checkedText, consoleCell, deliveryText, emailState, endText, failsMost, failureStrip, failureText, findFailures, findRows, focusOf, headline, linkState, linkTip,
-  monitorRows, monitorSearch, monitorState, pingText, powerCell, powerRulesText, rowAt, rttText, serviceProblem, sinceOf, sortMonitorRows, stripText, stripsShown } from "../monitor/monitorModel.js";
+  monitorRows, monitorSearch, monitorState, pingText, placeCell, powerCell, powerRulesText, rowAt, rttText, serviceProblem, sinceOf, sortMonitorRows, stripText, stripsShown } from "../monitor/monitorModel.js";
 import { deviceProblems, matchesMonitorFilter, needsAttention } from "../monitorAttention.js";
 
 const ZONE = "Asia/Jerusalem", NOW = Date.parse("2026-12-28T07:00:00Z");      // 09:00 in the lab
@@ -169,6 +169,13 @@ test("a row's cells: since when, what else is wrong, the answer time, power and 
   assert.deepEqual([consoleCell({ target: null, server: null }, time).text, consoleCell({ target: null, server: null }, time).tone], ["No port", "dim"]);
   assert.equal(linkTip([{ ...link("pdu1", 9, "error"), checked_at: "2026-12-28T06:48:00Z" }], "pdu", time), "PDU1 outlet 9: Could not be read. timeout Checked 08:48.");
   assert.equal(linkTip([], "kvm", time), "No KVM port carries its name");
+});
+
+test("a row's place: the floor of its server; a monitor added by hand has the rack that was typed for it", () => {
+  const { targets, map } = lab(), rows = monitorRows({ targets, map });
+  assert.equal(placeCell(rows.find(r => r.id === "opt3")), "Rack-01, floor 2");
+  assert.equal(placeCell({ server: null, target: { rack: "Storage-Main" } }), "Main storage", "by its name, not its key");
+  assert.deepEqual([placeCell({ server: null, target: { rack: "" } }), placeCell({ server: null, target: null })], ["", ""], "no place is not invented");
 });
 
 test("a link's word: colour only for something to look at; a KVM without a live state is no fault", () => {

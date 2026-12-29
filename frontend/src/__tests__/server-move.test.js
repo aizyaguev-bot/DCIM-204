@@ -4,9 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  defaultFloor, devicesUnread, feedDefaults, firstFreeFloor, floorKvmPort, floorPorts, freeKvmPorts, kvmDefault, matchServers, moveBody,
+  defaultFloor, devicesUnread, feedDefaults, floorKvmPort, floorPorts, freeKvmPorts, kvmDefault, matchServers, moveBody,
   moveDataKey, moveError, moveRacks, moveServers, moveSummary, movedPlaces, occupants, ownPorts, pickable, rackKvms,
-  resultLines, serverPlaceText, switchChanges, switchLine, switchText, undoBody, whereText,
+  resultLines, switchChanges, switchLine, switchText, undoBody, whereText,
 } from "../server/moveModel.js";
 import { freeOutlets } from "../components/racks/serverMove.js";
 import { setStorageRacks } from "../components/racks/floors.js";
@@ -54,8 +54,6 @@ test("servers and floors come from /locations alone: drawn floors, removed serve
   assert.deepEqual(occupants(servers, "Rack-06", 1), [{ key: "opt61", name: "OPT61" }, { key: "opt62", name: "OPT62" }], "a shared floor");
   assert.deepEqual(occupants(servers, "Rack-01", 3, "opt11"), [{ key: "opt13", name: "OPT13" }]);
   assert.deepEqual(occupants(servers, "Rack-07", null), [], "a removed server is never drawn");
-  assert.equal(firstFreeFloor(servers, "Rack-05", "opt11"), 2);
-  assert.equal(firstFreeFloor(servers, "Rack-01", "opt11"), 1, "its own floor counts as free for itself");
   assert.equal(defaultFloor(servers, "Rack-05", record("opt11")), 2, "Move to… starts on the first free floor");
   assert.equal(defaultFloor(servers, "Rack-01", record("opt11")), 2, "never its own floor");
   const full = [1, 2, 3, 4].map(u => ({ key: `opt9${u}`, name: `OPT9${u}`, drawn: { rack: "Rack-09", u, auto: false }, removed: false }));
@@ -71,9 +69,6 @@ test("places read as floors and shelves", () => {
   assert.equal(whereText({ rack: "Rack-01", slot: 7 }), "Rack-01 · U 7");
   assert.equal(whereText({ rack: "Rack-02", slot: null }), "Rack-02");
   assert.equal(whereText(null), "not on a rack");
-  assert.equal(serverPlaceText(row("opt11")), "Rack-01 · floor 1");
-  assert.equal(serverPlaceText(row("opt90")), "Rack-02 · not drawn");
-  assert.equal(serverPlaceText(row("opt96")), "not on a rack");
 });
 
 test("the Swap with picker: exact name first, then names that start with it; never itself or a removed server", () => {
@@ -195,7 +190,9 @@ test("a refused save says so in one line", () => {
   assert.match(moveError({ status: 409, detail: "Changed since the preview. Preview again." }), /changed in another session meanwhile, so nothing was saved/);
   assert.equal(moveError({ status: 409, detail: "OPT74 was removed from the lab. Restore it first." }), "OPT74 was removed from the lab. Restore it first.");
   assert.match(moveError({ status: 403 }), /Operator or Admin/);
+  assert.equal(moveError({ status: 418 }), "The request failed (HTTP 418).");
   assert.match(moveError({}), /connection/);
+  assert.match(moveError(new TypeError("Failed to fetch")), /Check the connection/);
 });
 
 // ── the wiring ──
@@ -238,6 +235,7 @@ test("the dialogs: their own focus, above the window, named for tests; every sav
   assert.match(move, /const freeFloor = where => \{ const u = defaultFloor\(servers, where, record\); return occupants\(servers, where, u, record\.key\)\.length \? null : u; \};/, "in a full rack no floor is chosen, so Move never starts as a swap nobody asked for");
   assert.match(move, /Move the units on this floor with the server/);
   assert.match(move, /goAlong\.map\(m => <small key=\{m\.server\} data-moves-with=\{m\.server\}/, "it names the units that go along, server by server");
+  assert.match(move, /record\.floorShared\?\.length \? <>No unit goes along: the ones on its \{placeWord\(record\.drawn\?\.rack\)\} belong to <bdi>\{listWords\(record\.floorShared\)\}<\/bdi> as well/, "the units of a shared floor stay, and whose they are too is said");
   assert.match(move, /Outlet that feeds \$\{word\} \$\{floor\}/);
   assert.match(move, /Console port of \$\{word\} \$\{floor\}/);
   assert.match(move, /Without an outlet \{name\} is not drawn on the map/);

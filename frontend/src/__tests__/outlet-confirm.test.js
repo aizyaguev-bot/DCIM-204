@@ -38,6 +38,8 @@ test("one outlet: the question names the outlet as before, its state and the imp
   const cycle = outletQuestion({ device: pdu, shown, number: 1, action: "cycle" });
   assert.deepEqual([cycle.title, cycle.tone], ["Power cycle OPT11 (PDU 01 outlet 1)?", "danger"]);
   assert.match(cycle.impact, /switched off and on again/);
+  const again = { ...shown, outlets: shown.outlets.map(o => (o.number === 3 ? { ...o, state: "cycling" } : o)) };
+  assert.deepEqual(outletQuestion({ device: pdu, shown: again, number: 3, action: "off" }).targets, ["OPT13 (PDU 01 outlet 3), being power-cycled now"]);
 });
 
 test("one outlet: a changed label (another server) or state, or a missing outlet, refuses; the same reading passes", async () => {
@@ -160,7 +162,7 @@ for (const [file, call] of [["../map/DockDevice.jsx", (power, p, o, action) => p
     const press = async (action, { yes = true, result = { ok: true } } = {}) => {
       const seen = { asked: [], sent: [], said: [], busy: [] }, server = { key: "opt13", name: "OPT13" }, o = { n: 3, label: "OPT13", serverKey: "opt13" };
       const p = { id: pdu.id, name: pdu.name, device: pdu, status: shown }, busy = change => seen.busy.push(change);
-      const env = { outletQuestion, outletId, outletName, api: {}, data: { pduStatuses: { pdu1: shown } }, map: { byKey: new Map([["opt13", server]]) }, pdu: p, n: 3, o, server, setBusy: busy, setRunning: busy,
+      const env = { outletQuestion, sshNote: () => () => null, outletId, outletName, api: {}, data: { pduStatuses: { pdu1: shown } }, map: { byKey: new Map([["opt13", server]]) }, pdu: p, n: 3, o, server, setBusy: busy, setRunning: busy,
         confirm: async question => { seen.asked.push([question.title, typeof question.revalidate]); return yes; },
         act: { app: { outletAction: async (device, ...what) => { seen.sent.push([device.id, ...what]); return result; } }, toast: (text, { tone }) => seen.said.push([text, tone]) } };
       await call(fn(Object.keys(env), body, "power")(...Object.values(env)), p, o, action);

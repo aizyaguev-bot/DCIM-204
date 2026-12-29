@@ -28,8 +28,7 @@ export function labelWhere(rack, u, storage = false) {
 }
 
 // racks: [{ rack, storage, rows }], rows as map/ShelfLabels.jsx makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).
-// owners: the page's owner map (server id -> name, "item:<id>" -> a unit's owner; the saved map or the shown one,
-// withUnitOwners: a unit-only floor's units keep their own owners in both).
+// owners: the owner map (server id -> name, "item:<id>" -> a unit's own owner, used on a floor without a server).
 // -> [{ key, rack, u, storage, where, project, owner, server }] in rack order, then floor order, then slot order.
 export function buildShelfLabels(racks, owners = {}) {
   const out = [];

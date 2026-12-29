@@ -56,8 +56,6 @@ export function draftPayload(form) {
   };
 }
 
-export function PriorityBadge({ priority }) { return <>עדיפות {priorityLabel(priority)}</>; }
-
 const NO_ROLE = "נדרשת הרשאת Operator כדי לשמור";
 const STATES = {
   offered: { word: "הצעה", tone: "muted", note: "הצעה מהעוזר. עדיין לא נשמרה; אפשר לערוך כל שדה לפני השמירה." },

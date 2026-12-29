@@ -11,7 +11,7 @@ const MODES = ["auto", "manual", "off"];
 const COMPARE_STATES = ["in_sync", "differs", "unknown", "not_writable"];
 const SYNC_STATUSES = ["pending", "synced", "failed", "skipped"];
 
-export const COMPARE_TEXT = { in_sync: "In sync", differs: "Differs", unknown: "Unknown", not_writable: "Not writable" };
+export const COMPARE_TEXT = { in_sync: "The same", differs: "Differs", unknown: "Not read", not_writable: "Never written" };
 export const MODE_TEXT = {
   auto: "Saved names are written to the device automatically.",
   manual: "Manual mode: saved names are not sent automatically. Write them from here.",
@@ -19,6 +19,8 @@ export const MODE_TEXT = {
 };
 
 const str = value => (value == null ? "" : String(value));
+// Why a name was not written, in the server's words without its long dash ("Internal error: retry").
+const why = value => str(value).replaceAll(" — ", ": ");
 const nameOrNull = value => (value == null ? null : String(value));
 const portOrder = (a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b));
 
@@ -101,7 +103,7 @@ export function normalizeStatus(data, deviceId) {
       ports[String(port)] = {
         status: row.status,
         desired: str(row.desired),
-        reason: str(row.reason),
+        reason: why(row.reason),
         updated_at: row.updated_at ?? null,
         synced_at: row.synced_at ?? null,
       };
@@ -128,14 +130,21 @@ export function syncSummary(ports) {
 // nothing was queued (every name refused, or a KVM save) and is never shown as sent; a manual answer with a reason
 // (e.g. a save too large to push automatically) shows that reason. Reasons are fixed server texts, shown as given.
 export function saveNotice(deviceNames, reason) {
-  const why = str(reason).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  const said = why(reason).replace(/[\u0000-\u001f\u007f]/g, "").trim();
   switch (deviceNames) {
     case "queued": return { text: "Sent to device", tone: "ok" };
-    case "not_sent": return { text: why ? `Not sent to device: ${why}` : "Not sent to device", tone: "warn" };
-    case "manual": return why ? { text: `Not sent to device: ${why}`, tone: "warn" } : { text: "Not sent: manual mode", tone: "muted" };
+    case "not_sent": return { text: said ? `Not sent to device: ${said}` : "Not sent to device", tone: "warn" };
+    case "manual": return said ? { text: `Not sent to device: ${said}`, tone: "warn" } : { text: "Not sent: manual mode", tone: "muted" };
     case "off": return { text: "Not sent: device name sync is off", tone: "muted" };
     default: return null;
   }
+}
+
+// The same in a page's own message after a save: only a name that did not reach the device itself is worth a word; where
+// names are not sent at all, nothing is said.
+export function notSent(answer) {
+  const sent = saveNotice(answer?.device_names, answer?.device_names_reason);
+  return sent?.tone === "warn" ? ` ${sent.text}.` : "";
 }
 
 export const noticeDuration = notice => (notice?.tone === "warn" ? NOTICE_WARN_MS : NOTICE_MS);
@@ -153,7 +162,7 @@ export function normalizeResults(data) {
         port: String(r.port),
         status: known ? r.status : "failed",
         device: nameOrNull(r.device),
-        reason: str(r.reason) || (known ? "" : "No result was reported"),
+        reason: why(r.reason) || (known ? "" : "No result was reported"),
       };
     })
     .sort((a, b) => portOrder(a.port, b.port));

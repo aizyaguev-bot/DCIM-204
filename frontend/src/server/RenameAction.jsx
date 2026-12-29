@@ -4,7 +4,7 @@
 // (the preview's plan_revision). A name that is already a server (409 "… already exists") offers "Swap with <name>"
 // (act.openMove({ mode: "swap", swapWith })). After the rename the window reloads the lab data and moves to the new key
 // (act.rekey) in the same render, so it never shows "No longer in the lab". Export shape: window/CONTRACT.md.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage } from "../api/client.js";
 import { Btn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
@@ -23,7 +23,7 @@ function RenameDialog({ record, act, close }) {
   const [again, setAgain] = useState(0);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const inputRef = useRef(null);
+  const inputRef = useRef(null), nameId = useId();
   useEffect(() => { inputRef.current?.select(); }, []);
   const typed = name.trim(), checked = checkRename(record, name);
   const plan = typed && answer.name === typed ? answer.plan : null, shown = useLastPlan(plan);
@@ -80,10 +80,10 @@ function RenameDialog({ record, act, close }) {
     sub="Its outlets, its console port, its place, its ping monitor and its owner follow the new name."
     error={refusal.text ? <>{refusal.text}{refusal.exists && <p><Btn size="sm" icon="swap" data-action="swap-with" onClick={() => act.openMove({ mode: "swap", swapWith: refusal.exists.key })}>Swap with {refusal.exists.name}</Btn></p>}</> : null}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn type="submit" kind="go" data-action="apply-rename" disabled={busy || !plan}>{busy ? "Renaming" : "Rename"}</Btn></>}>
-    <label className="k-field"><span>New name</span>
-      <input ref={inputRef} className="k-in" dir="auto" value={name} maxLength={200} autoComplete="off" spellCheck={false} disabled={busy}
-        aria-invalid={problem || refusal.exists ? true : undefined} onChange={e => { setName(e.target.value); setRefusal({ text: "", exists: null }); }}/>
-      {problem && <small className="k-bad" role="alert" dir="auto">{problem}</small>}</label>
+    <div className="k-field"><label htmlFor={nameId}>New name</label>
+      <input id={nameId} ref={inputRef} className="k-in" dir="auto" value={name} maxLength={200} autoComplete="off" spellCheck={false} disabled={busy}
+        aria-invalid={problem || refusal.exists ? true : undefined} aria-describedby={problem ? `${nameId}-says` : undefined} onChange={e => { setName(e.target.value); setRefusal({ text: "", exists: null }); }}/>
+      {problem && <small id={`${nameId}-says`} className="k-bad" role="alert" dir="auto">{problem}</small>}</div>
     <div data-rename-preview="" aria-live="polite">
       {!same && !problem && (shown ? <NowAfter wide busy={!plan} only={record.key} groups={[{ key: record.key, name: from, rows: renameRows(shown) }]}/>
         : !refusal.text && <p className="k-dim pl-line" role="status">Checking what changes</p>)}

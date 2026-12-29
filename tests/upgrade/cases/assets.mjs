@@ -9,11 +9,11 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend, describeBuild } from '../lib/build.mjs';
 import { ROOT, waitFor } from '../lib/common.mjs';
+import { databaseOf, withDb } from '../lib/database.mjs';
 import { PREVIEW_PASSWORD, pythonPath, startPreview } from '../lib/preview.mjs';
 import { RELEASE_V2_47_1, extractRelease } from '../lib/release.mjs';
 import { account, shown } from '../lib/site.mjs';
@@ -53,16 +53,6 @@ function expectedType(uri, via) {
 const secure = port => `https://${EDGE_NAME}:${port}`;
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const gzip = { 'accept-encoding': 'gzip' };
-
-function withDb(file, fn) {
-  const db = new DatabaseSync(file);
-  try {
-    db.exec('PRAGMA busy_timeout = 10000');
-    return fn(db);
-  } finally {
-    db.close();
-  }
-}
 
 function decoded(response) {
   return response.headers['content-encoding'] === 'gzip' ? gunzipSync(response.body) : response.body;
@@ -132,7 +122,7 @@ export default async function (t) {
   const stub = await startStub(t, { port: STUB_PORT });
   const stubEdge = await startEdge(t, nginx, stubConf);
   let preview = await startPreview(t, { port: APP_PORT, accounts: true, dist: releaseA.dist, root: releaseA.root, label: 'preview-release-a' });
-  const dataDir = await waitFor(() => readFileSync(preview.logFile, 'utf8').match(/^ISOLATED_PREVIEW_DATA=(.+)$/m)?.[1].trim(), 15_000, 'no preview data folder');
+  const dbFile = await databaseOf(preview);
   const appEdge = await startEdge(t, nginx, appConf);
   validator.stub = validate(nginx, stubEdge).output;
   validator.app = validate(nginx, appEdge).output;
@@ -231,7 +221,7 @@ export default async function (t) {
     assert.equal(login.status, 200);
     assert.equal(login.headers['content-encoding'], undefined);
     const token = login.headers['set-cookie'][0].split(';')[0].split('=')[1];
-    withDb(path.join(dataDir, 'preview.db'), db => db.prepare('UPDATE user_sessions SET renewed_at = renewed_at - 7200 WHERE token_hash = ?').run(sha256(token)));
+    withDb(dbFile, db => db.prepare('UPDATE user_sessions SET renewed_at = renewed_at - 7200 WHERE token_hash = ?').run(sha256(token)));
     const status = await request(`${EDGE}/api/auth/status`, { ca, headers: { cookie: `dcim_session=${token}`, ...gzip } });
     assert.equal(status.status, 200);
     assert.ok(status.headers['set-cookie']?.some(cookie => cookie.startsWith('dcim_session=')), 'the session cookie was renewed');

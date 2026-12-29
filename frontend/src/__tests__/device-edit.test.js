@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countHint, countLabel, disabledText, editBody, editForm, editProblem, editQuestion, modelChoices, newDevice, newDeviceBody, newDeviceProblem, withKind } from "../devices/deviceEdit.js";
+import { countHint, countLabel, disabledText, editBody, editForm, editProblem, editQuestion, modelChoices, movedFields, movedText, newDevice, newDeviceBody, newDeviceProblem, withKind } from "../devices/deviceEdit.js";
 
 // Made-up names and documentation addresses only.
 const devices = [
@@ -55,6 +55,15 @@ test("an edit sends only what differs, and never the saved account", () => {
   assert.equal(editProblem(kvm, { ...start, name: "KVM-UNIT-1" }, devices), null, "its own name in other letters");
   assert.equal(field(editProblem(kvm, { ...start, ip: "192.0.2.1" }, devices)), "ip");
   assert.equal(field(editProblem(pdu, { ...editForm(pdu), port_count: "many" }, devices)), "port_count");
+});
+
+test("a field that another session saved too, while it is typed into here, is told; the others just follow", () => {
+  const was = { name: kvm.name, notes: "spare cable inside" }, now = { ...kvm, name: "KVM left", ip: "192.0.2.99", notes: "Fuse 12" };
+  assert.deepEqual(movedFields(kvm, { name: "KVM-A" }, was), {}, "nobody else saved it");
+  assert.deepEqual(movedFields(now, { name: "KVM-A", notes: "Fuse 12" }, was), { name: "KVM left" }, "the same text twice is no conflict, and the address was not touched here");
+  assert.deepEqual(movedFields({ ...kvm, enabled: false }, { password: "x", enabled: true }, { password: "", enabled: true }), { enabled: false }, "the account is never known here, so it is never told");
+  assert.deepEqual([movedText("name", "KVM left"), movedText("notes", ""), movedText("enabled", false)],
+    ["KVM left", "empty", "disabled"].map(value => `It was changed meanwhile: ${value} now. Saving replaces it.`));
 });
 
 test("a change that can cut Lab Manager off asks once more, and says what each part means", () => {

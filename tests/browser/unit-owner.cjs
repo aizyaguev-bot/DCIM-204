@@ -252,7 +252,7 @@ const only=text=>new RegExp(`^${text}$`);
   await closeUnit(page);
   await same();
   // The window of the storage names it too (on a rack's floor the server's line does, UO-1).
-  await page.goto(origin+'/?tab=lab&open=rack:Storage+shelf');
+  await page.goto(origin+'/?tab=lab&open=rack:Storage+shelf&sec=full');
   await page.locator('[data-window="rack"] .dv-things li',{hasText:BOX_NAME}).filter({hasText:BOX_NEW}).waitFor();
   await vp.goto(origin+`/?tab=lab&open=unit:${BOX}`);
   await own(vw).locator('[data-owner-value]',{hasText:only(BOX_NEW)}).waitFor();

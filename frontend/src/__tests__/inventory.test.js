@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { locationCode, parseLocationCode, rackCode, mainStorageCode, MAIN_STORAGE, labelCode, loadRackItems, saveRackItems,
-  normalizeMac, unitDetailChanges, detailText, UNIT_DETAILS, UNIT_DETAIL_FIELDS, duplicateField } from "../api/inventory.js";
+  normalizeMac, unitDetailChanges, detailText, UNIT_DETAILS, UNIT_DETAIL_FIELDS } from "../api/inventory.js";
+import { takenField } from "../units/unitDraft.js";
 
 test("every printed label value (shared by its barcode and QR code) scans back to the same location", () => {
   const shelf = { rack: "Rack:01 / בדיקה", u: 4, position: "Left: front / A" };
@@ -46,7 +47,7 @@ test("an equipment save rejected as stale reloads the list, explains it, and the
   const fresh = { "Rack-01": [{ id: "ci-1", name: "Switch 01", u: 2 }, { id: "ci-2", name: "Added elsewhere", u: 3 }] };
   const replies = [
     { body: { "Rack-01": [{ id: "ci-1", name: "Switch 01", u: 2 }] }, etag: '"v1"' },
-    { status: 409, body: { detail: "Equipment changed in another session. Refresh, review its location, and try again." } },
+    { status: 409, body: { detail: "Equipment changed in another session. Nothing was saved; check its place and try again." } },
     { body: fresh, etag: '"v2"' },
     { body: fresh, etag: '"v3"' },
   ];
@@ -129,13 +130,13 @@ test("a serial number or MAC address taken by another unit is reported as that, 
   assert.equal(mac.duplicate, true);
   assert.equal(mac.message, "This MAC address already belongs to another item.");
   assert.equal(mac.reloaded, undefined, "nothing changed elsewhere, so the list is not reloaded");
-  assert.equal(duplicateField(mac), "mac");
-  // The callers show the reason (the equipment panel at the field itself); the helper never alerts.
+  assert.equal(takenField(mac), "mac");
+  // The callers show the reason (the unit's window at the field itself); the helper never alerts.
   const serial = await saveRackItems({ "Rack-03": [list["Rack-03"][0], { ...list["Rack-03"][1], serial_number: "alpha-1" }] }, loaded).then(() => null, e => e);
-  assert.equal(duplicateField(serial), "serial_number");
+  assert.equal(takenField(serial), "serial_number");
   assert.match(serial.message, /barcode or serial number already belongs/);
   assert.deepEqual(alerts, []);
-  assert.equal(duplicateField(new Error("Equipment changed in another session.")), "");
+  assert.equal(takenField(new Error("Equipment changed in another session.")), "");
   // The revision is still current: the next save uses it.
   await saveRackItems(list, loaded);
   assert.deepEqual(requests, ["GET", 'PUT "v1"', 'PUT "v1"', 'PUT "v1"']);

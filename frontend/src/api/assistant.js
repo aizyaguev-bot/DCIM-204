@@ -6,7 +6,6 @@ const BASE = "/api/assistant";
 export const CHAT_TIMEOUT_MS = 100_000;   // the server's own budget is 90 s
 export const REQUEST_TIMEOUT_MS = 20_000;
 export const DEFAULT_MAX_CHARS = 2000;
-export const CONTEXT_ID_MAX = 64;
 
 // "Retry-After" is either seconds or an HTTP date; returns whole seconds (>= 1) or undefined.
 export function parseRetryAfter(value, now = Date.now()) {

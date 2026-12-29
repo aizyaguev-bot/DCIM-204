@@ -25,6 +25,11 @@ A menu shows only what your role can use. On a phone the bar has the search and 
   serves. **Table** shows the same servers as rows; click a heading to sort.
 - **The line above the map** counts what needs a look: no reply, check failed, no address, no power reading. A click
   shows only those. **More** has the rest: off, in maintenance, no owner, no console port, not monitored, not on a floor.
+- **Who uses a server** shows when an Admin has turned the check on (**Admin › SSH › SSH use**). Every server then says
+  **In use**, **Job** (a program was left running), **Idle**, **Free** or **?** (not known), the line above the map counts
+  them, and the table has the column **SSH use**. A server's details say who is connected, from which VM and what runs,
+  with **Check now**; an Operator gives an address a name with **Name it**. See
+  [SSH terminal, section 8a](ssh-terminal.md).
 - **Under each server** switches between its unit and its connections (console port, PDU outlet, switch port).
 - **Click a server, a floor, a PDU, a KVM or a rack** and its details open in the band at the bottom, with everything you
   can do there: Console, SSH, Power, Move, owner, address, switch port, units, history. **All details** in its More menu
@@ -38,6 +43,20 @@ A menu shows only what your role can use. On a phone the bar has the search and 
   step, **/** goes to the search.
 - **More** at the right end of the line: print shelf labels, save the table as a CSV file, cooling units, the lab display,
   and reading the devices again.
+
+## Equipment
+
+One list for every kind of record: servers, units, PDUs, KVMs, racks and cooling units. The search field in the bar
+filters it. The lists beside it show what needs work: what does not answer, no location, no owner, no console port, no
+outlet, free ports.
+
+- **A click on a line** opens its details. The owner and the address of a server can be changed in the line itself.
+- **Sort**: click a heading. In a window too narrow for headings the button **Sort** does it, on a phone the "..." menu.
+  **Rack by rack** is the order of the lab.
+- **A red word** in the column of a PDU is an alarm: a water leak, heat or a high load. **Offline** means that it does not
+  answer. **Not read yet** means that nobody knows, and is no fault.
+- **Tick several lines** to delete them together. It asks first, and they stay in **Deleted items** for 90 days.
+- **The "..." menu** saves the list as a CSV file and shows the earlier places of the cooling units.
 
 ## Consoles
 
@@ -96,7 +115,7 @@ Every page, and what is open on it, has an address that can be shared.
 
 | Address | Opens |
 |---|---|
-| `/?tab=lab` | The map. `&view=table`: the table. `&show=down`: only the servers with no reply. `&q=text`: a search |
+| `/?tab=lab` | The map. `&view=table`: the table. `&show=down`: only the servers with no reply. `&show=free`: only the servers nobody uses (also `inuse`, `job`, `idle`). `&q=text`: a search |
 | `/?tab=lab&srv=opt11` | A server. `&sec=activity`: its monitor and history. `&sec=units`: its units. `&sec=full`: the whole window |
 | `/?tab=lab&open=rack:Rack-05` | A rack |
 | `/?tab=lab&open=floor:Rack-05.2` | A floor of a rack, or a shelf |
@@ -105,6 +124,7 @@ Every page, and what is open on it, has an address that can be shared.
 | `/?tab=power`, `consoles`, `scan`, `monitoring`, `pxe` | Power, Consoles, Scan & Track, Ping monitor, Remote install |
 | `/?tab=consoles&q=free` | Consoles, only the free ports. `&q=in%20use`: only the ports in use now |
 | `/?tab=admin&section=users` | Admin. Also `engineers`, `ssh`, `assistant`, `help` |
+| `/?tab=admin&section=ssh&show=use` | Who uses the servers over SSH: the option, the last check and the names of the addresses |
 | `/?tab=display` | The lab display for the TV |
 
 `/?tab=dashboard`, `/?tab=racks` (also with `rack=` or `item=`) and `/?tab=manage` still work and open the page that

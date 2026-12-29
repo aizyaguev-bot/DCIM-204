@@ -2,7 +2,8 @@
 // Lab Manager signs in with, and whether it is enabled. The server previews the change first (PATCH /api/devices/{id},
 // api/devices.js), so what it refuses is said before anything is saved; a new address or account asks once more.
 // Its rack is only told: a PDU and a KVM never move.
-// Fields that were not touched follow the saved device while the dialog is open, and only the touched ones are sent.
+// Fields that were not touched follow the saved device while the dialog is open, and only the touched ones are sent. When
+// another session saves a field that is touched here, its value is said under the field, because Save replaces it.
 // Props: { device (as it is saved, live), onClose() }
 import { useEffect, useRef, useState } from "react";
 import { patchDevice } from "../api/devices.js";
@@ -11,21 +12,22 @@ import { rackLabel } from "../components/racks/floors.js";
 import { Btn, Seg } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import Dialog, { DialogField } from "./Dialog.jsx";
-import { countHint, countLabel, disabledText, editBody, editForm, editProblem, editQuestion, modelChoices, NOUN } from "./deviceEdit.js";
+import { countHint, countLabel, disabledText, editBody, editForm, editProblem, editQuestion, modelChoices, movedFields, movedText, NOUN } from "./deviceEdit.js";
 
 const CHANGED = /since the preview/;
 
 export default function DeviceEditDialog({ device, onClose }) {
   const { data, act } = useLabWindow();
   const confirm = useConfirm();
-  const [draft, setDraft] = useState({});
+  const [draft, setDraft] = useState({}), was = useRef({});       // was: what was saved when a field was first touched
   const [state, setState] = useState({ busy: false, field: "", error: "" });
   const busy = useRef(false), root = useRef(null), first = useRef(null), alive = useRef(true), live = useRef(device);
   live.current = device;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const noun = NOUN[device.kind], form = { ...editForm(device), ...draft }, body = editBody(device, form), changed = Object.keys(body).length;
-  const wrong = field => (state.field === field ? state.error : "");
-  const set = (field, value) => { setDraft(d => ({ ...d, [field]: value })); setState(s => (s.error ? { ...s, field: "", error: "" } : s)); };
+  const wrong = field => (state.field === field ? state.error : ""), moved = state.busy ? {} : movedFields(device, draft, was.current);
+  const says = field => ({ error: wrong(field), warn: field in moved ? movedText(field, moved[field]) : "" });
+  const set = (field, value) => { if (!(field in draft)) was.current[field] = editForm(device)[field]; setDraft(d => ({ ...d, [field]: value })); setState(s => (s.error ? { ...s, field: "", error: "" } : s)); };
   const input = (field, rest = {}) => ({ className: "k-in", name: field, value: form[field], disabled: state.busy, dir: "auto", autoComplete: "off", spellCheck: false,
     "aria-invalid": state.field === field ? true : undefined, onChange: e => set(field, e.target.value), ...rest });
   const running = on => { busy.current = on; if (alive.current) setState(s => ({ ...s, busy: on })); };
@@ -69,14 +71,14 @@ export default function DeviceEditDialog({ device, onClose }) {
     typed={changed ? `The changes to ${device.name} are not saved.` : ""}
     foot={<><p>{changed ? "" : "Nothing changed yet"}</p><Btn disabled={state.busy} onClick={onClose}>Cancel</Btn><Btn type="submit" kind="go" data-action="save-device" disabled={state.busy || !changed}>{state.busy ? "Saving" : "Save"}</Btn></>}>
     <div ref={root} className="dv-form">
-      <DialogField label="Name" error={wrong("name")}><input ref={first} {...input("name", { maxLength: 80 })}/></DialogField>
-      <DialogField label="Address" error={wrong("ip")}><input {...input("ip", { maxLength: 253, inputMode: "url" })}/></DialogField>
-      <DialogField label="Model"><select {...input("model")}>{!form.model && <option value="">Not set</option>}{modelChoices(device.kind, device.model).map(m => <option key={m} value={m}>{m}</option>)}</select></DialogField>
-      <DialogField label={countLabel(device.kind)} error={wrong("port_count")} hint={countHint(device.kind, form.port_count)}><input {...input("port_count", { inputMode: "numeric", maxLength: 3 })}/></DialogField>
-      <DialogField wide label="Notes" hint={device.kind === "pdu" ? "\"shared:Rack-07\" in the notes says that it feeds Rack-07 too" : null}><textarea rows={2} {...input("notes", { maxLength: 500 })}/></DialogField>
+      <DialogField label="Name" {...says("name")}><input ref={first} {...input("name", { maxLength: 80 })}/></DialogField>
+      <DialogField label="Address" {...says("ip")}><input {...input("ip", { maxLength: 253, inputMode: "url" })}/></DialogField>
+      <DialogField label="Model" {...says("model")}><select {...input("model")}>{!form.model && <option value="">Not set</option>}{modelChoices(device.kind, device.model).map(m => <option key={m} value={m}>{m}</option>)}</select></DialogField>
+      <DialogField label={countLabel(device.kind)} {...says("port_count")} hint={countHint(device.kind, form.port_count)}><input {...input("port_count", { inputMode: "numeric", maxLength: 3 })}/></DialogField>
+      <DialogField wide label="Notes" {...says("notes")} hint={device.kind === "pdu" ? "\"shared:Rack-07\" in the notes says that it feeds Rack-07 too" : null}><textarea rows={2} {...input("notes", { maxLength: 500 })}/></DialogField>
       <DialogField label="User name" hint="Empty keeps the saved one"><input {...input("username", { maxLength: 120, placeholder: "Saved, not shown" })}/></DialogField>
       <DialogField label="Password" hint="Empty keeps the saved one"><input {...input("password", { type: "password", autoComplete: "new-password", placeholder: "Saved, not shown" })}/></DialogField>
-      <DialogField as="div" wide label="State" hint={form.enabled ? null : disabledText(device.kind)}><Seg label="State" value={form.enabled ? "on" : "off"} options={[["on", "Enabled"], ["off", "Disabled"]]} onChange={value => { if (!busy.current) set("enabled", value === "on"); }}/></DialogField>
+      <DialogField as="div" wide label="State" {...says("enabled")} hint={form.enabled ? null : disabledText(device.kind)}><Seg label="State" value={form.enabled ? "on" : "off"} options={[["on", "Enabled"], ["off", "Disabled"]]} onChange={value => { if (!busy.current) set("enabled", value === "on"); }}/></DialogField>
     </div>
     {state.error && !state.field && <p role="alert" className="dlg-note" data-tone="bad" data-notice-for="device-edit" dir="auto">{state.error}</p>}
   </Dialog>;

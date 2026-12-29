@@ -29,6 +29,7 @@ test("what an outlet is now and what happens to it; a missing reading is not off
   assert.equal(feedChange({ ...A, state: "off" }, "on"), "Off, goes on");
   assert.equal(feedChange(A, "cycle"), "On, goes off and on again");
   assert.equal(feedChange({ ...A, state: "unknown" }, "off"), "No reading, goes off");
+  assert.equal(feedChange({ ...A, state: "cycling" }, "off"), "Cycling, goes off");
   assert.equal(feedStays({ ...A, state: "off" }), "Off already, stays");
 });
 
@@ -49,11 +50,13 @@ test("whom it cuts off, in one line: somebody on the console, the owner, both; n
 test("the power question knows both from the lab data, only when the server loses its power, and never calls one's own console somebody else's", () => {
   const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
   const hook = read("../server/useServerPower.js"), dialog = read("../components/racks/PowerConfirmDialog.jsx");
-  assert.match(hook, /const \{ kvm, owner \} = useServerRecord\(serverKey\);/);
+  assert.match(hook, /const \{ kvm, owner \} = useServerRecord\(serverKey\), \{ data \} = useLabWindow\(\);/);
   assert.match(hook, /inUse: !own && kvm\.some\(p => p\.inUse\), owners: \[\.\.\.new Set\(Object\.values\(owner\.perKey\)\)\]/);
   assert.match(hook, /own: !!dialog\.opener\?\.closest\?\.\("\[data-console-pane\]"\)/);
   assert.match(read("../console/ConsolePane.jsx"), /data-console-pane=""/, "the open console is found by this mark");
   assert.match(dialog, /notice = loses && noticeWords\(\{ inUse, owners \}\);/);
+  assert.match(hook, /createElement\(PowerConfirmDialog, \{ \.\.\.question, use: data\.use,/);
+  assert.match(dialog, /\{loses && <SshNotice use=\{use\} name=\{serverName\}\/>\}/, "and who is connected to it over SSH");
 });
 
 test("one feed of several: what keeps the server running, or that it is the last one with power", () => {
@@ -76,6 +79,7 @@ test("an outlet that is not what the question showed is not switched: another na
   assert.equal(changedMeanwhile(targets, read({ ...one, label: "" }, two)), "PDU-01 outlet 5 is without a name now, not OPT99 (PSU1): somebody changed it while this question was open.");
   assert.equal(changedMeanwhile(targets, read({ ...one, state: "off" }, two)), "PDU-01 outlet 5 is off now: it changed while this question was open.");
   assert.equal(changedMeanwhile(targets, read({ ...one, state: "unknown" }, two)), "PDU-01 outlet 5 is without a reading now: it changed while this question was open.");
+  assert.equal(changedMeanwhile(targets, read({ ...one, state: "cycling" }, two)), "PDU-01 outlet 5 is being power-cycled now: it changed while this question was open.");
   const silent = "PDU-02 outlet 7 gives no reading now, so it is not switched. Try again when the PDU answers.";
   assert.equal(changedMeanwhile(targets, read(one, two, { reachable: false })), silent, "a PDU that does not answer refuses all of them");
   assert.equal(changedMeanwhile(targets, { p1: read(one, two).p1 }), silent, "and so does one that was not read");

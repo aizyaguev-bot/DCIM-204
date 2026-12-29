@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useLabWindow } from "../window/labWindowContext.js";
+import { isServerLabel } from "../server/serverKey.js";
+import { SshNotices } from "../server/SshNotice.jsx";
 import { cx, IconBtn } from "../ui/kit.jsx";
 import { rackLabel } from "./racks/floors.js";
 import useDialogFocus from "./racks/useDialogFocus.js";
@@ -57,13 +59,15 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
   const plan = held || maintenancePlan({ mode, status, state, keep: (shutdown && data?.maintenance?.protected?.[device?.id]) || [] });
   const { named, drawing, quiet } = planGroups(plan.switching);
   const unnamed = shutdown ? quiet : [...drawing, ...quiet];
+  const cut = shutdown ? named.map(o => o.label).filter(isServerLabel) : [];
   const unavailable = passwordMode === "unavailable";
   // Without a reading nothing can be switched off, and the server would refuse anyway.
   const unreachable = shutdown && status?.reachable === false && !busy;
   const unprotected = shutdown && data?.maintenance?.protection === "invalid";
   // Somebody else shut it down or restored it while this was open.
   const late = !busy && !outcome && (shutdown ? !!state : !state);
-  const blocked = unavailable || unreachable || unprotected || late;
+  const disabled = shutdown && device?.enabled === false && !busy;      // an Admin disabled it meanwhile; Restore still works
+  const blocked = unavailable || unreachable || unprotected || late || disabled;
   const wrong = late ? "" : error;                  // the last try's error means nothing once somebody else did it
 
   function clearPassword() {
@@ -175,6 +179,7 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
               {late ? <p role="alert" className="dlg-note" data-tone="warn">{shutdown
                 ? `${name} is in maintenance already, since ${shortTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}. Close this and use Restore power.`
                 : `${name} is not in maintenance any more: its outlets were restored.`}</p>
+              : disabled ? <p role="alert" className="dlg-note" data-tone="warn">{name} is disabled in Lab Manager, so its outlets are not switched off. An Admin can enable it in its window.</p>
               : unreachable ? <p role="alert" className="dlg-note" data-tone="warn">This PDU does not answer, so its outlet states are unknown and no outlet can be switched off. Try again when it answers.</p>
               : unprotected ? <p role="alert" className="dlg-note" data-tone="warn">The server's list of protected outlets has an error in it, so no outlet can be switched off. Ask an administrator to correct it (POWER_PROTECTED_OUTLETS).</p>
               : shutdown && plan.total === 0 ? <p className="dlg-note" data-tone="warn">Outlet states are not loaded. The server reads them live and switches off only the outlets that are on.</p>
@@ -186,6 +191,7 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
                 <h3 className="dlg-h">{shutdown ? "These lose power" : "These get power again"}</h3>
                 <ul className="md-list">{named.map(o => <li key={o.number}><i>{o.number}</i><b dir="auto" className="k-cut" title={o.label}>{o.label}</b><span>{shutdown && o.watts != null ? `${Math.round(o.watts)} W` : ""}</span></li>)}</ul>
               </>}
+              {!late && !unreachable && cut.length > 0 && <SshNotices use={data?.use} names={cut}/>}
               {!late && !unreachable && shutdown && drawing.length > 0 && <p className="racks-dialog-note k-warn">{drawing.length === 1 ? "1 outlet without a name draws power and loses it too" : `${drawing.length} outlets without a name draw power and lose it too`}: {drawing.map(o => `${o.number} (${Math.round(o.watts)} W)`).join(", ")}.</p>}
               {!late && !unreachable && unnamed.length > 0 && <p className="racks-dialog-note k-dim">{count(unnamed.length)} without a name{shutdown ? " and without load" : ""} {unnamed.length === 1 ? "is" : "are"} switched as well.</p>}
             </div>

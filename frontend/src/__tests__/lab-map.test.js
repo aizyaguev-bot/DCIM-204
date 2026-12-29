@@ -8,7 +8,7 @@ import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, ta
 import { labSearch, parseLabState } from "../map/mapState.js";
 import { columnsFor, csvTable, groupRows, placeLong, placeText, sortRows } from "../map/tableModel.js";
 import { mergeServerFeeds } from "../labDisplay.js";
-import { unreadText } from "../window/unreadText.js";
+import { LISTS, unreadText } from "../window/unreadText.js";
 
 const STORE = "Storage-Main";
 const port = (id, name, n, label) => ({ device_id: id, device_name: name, port: String(n), label });
@@ -248,7 +248,7 @@ test("a device's trouble: maintenance, disabled, offline, an error, no reading; 
   assert.equal(say({ load: .95 }), "95 % load");
 });
 
-test("a KVM's ports: who is on it, IN USE, and the free ones; the racks it serves", () => {
+test("a KVM's ports: who is on it, which one is in use, and the free ones; the racks it serves", () => {
   const k1 = map.kvmById.get("k1");
   assert.deepEqual(k1.ports.map(p => [p.n, p.label, p.serverKey, p.inUse]), [[1, "OPT11", "opt11", true], [2, "OPT21", "opt21", false], [3, "", null, false], [4, "", null, false]]);
   assert.equal(k1.free, 2);
@@ -269,7 +269,8 @@ test("the bands under the racks: a cell as wide as the racks it serves, or a pla
 // ── finding ──
 
 test("the filters count what they show", () => {
-  for (const f of FILTERS) assert.equal(map.filters.find(x => x.key === f.key).n, findInMap(map, { show: f.key }).servers.length, f.key);
+  for (const f of map.filters) assert.equal(f.n, findInMap(map, { show: f.key }).servers.length, f.key);
+  assert.deepEqual(FILTERS.filter(f => !map.filters.some(x => x.key === f.key)).map(f => f.key), ["inuse", "job", "free", "idle", "nossh"], "the SSH use is an option: server-use.test.js");
   const shown = show => keys(findInMap(map, { show }).servers).sort();
   assert.deepEqual(shown("down"), ["opt21"], "a server that is switched off is not a server that does not answer");
   assert.deepEqual(shown("off"), ["opt12"]);
@@ -335,7 +336,7 @@ test("what needs a look: servers with a problem of their own, and each PDU or KV
   assert.equal(needLookText(3), "3 servers need a look");
   assert.equal(needLookText(1), "1 server needs a look");
   assert.equal(needLookText(0), "Every server is fine");
-  assert.deepEqual(devicesNeedLook(map), [{ id: "p2", name: "PDU-Rack-02/10", text: "Not reachable: Timed out", servers: 1, tone: "bad", mark: "down" }], "its failed check and its silence are one problem; a failed request of Lab Manager itself (KVM 2) is none");
+  assert.deepEqual(devicesNeedLook(map), [{ id: "p2", name: "PDU-Rack-02/10", text: "Does not answer: Timed out", servers: 1, tone: "bad", mark: "down" }], "its failed check and its silence are one problem; a failed request of Lab Manager itself (KVM 2) is none");
   const quiet = lab({ monitoring: { targets: [] } });
   const say = change => devicesNeedLook(buildMap({ ...quiet, ...change })).map(d => d.id);
   assert.deepEqual(say({}), ["p2"]);
@@ -346,9 +347,9 @@ test("what needs a look: servers with a problem of their own, and each PDU or KV
 
 test("what was not read is not an answer: no \"0 no reply\", no \"Every server is fine\", no \"No owner\", no \"0 free\"", () => {
   const n = (m, key) => m.filters.find(f => f.key === key).n;
-  assert.deepEqual(map.known, { monitoring: true, owners: true, units: true, power: true });
+  assert.deepEqual(map.known, { devices: true, monitoring: true, owners: true, units: true, power: true, use: null });
   const early = buildMap({ ...lab(), monitoring: null, owners: null });
-  assert.deepEqual(early.known, { monitoring: false, owners: false, units: true, power: true });
+  assert.deepEqual(early.known, { devices: true, monitoring: false, owners: false, units: true, power: true, use: null });
   const unread = buildMap({ ...lab(), pduStatuses: {} });
   assert.deepEqual([n(unread, "noreading"), n(unread, "off")], [null, null], "no PDU has answered yet");
   assert.deepEqual(["down", "error", "noaddr", "unmonitored", "noowner"].map(key => n(early, key)), [null, null, null, null, null]);
@@ -415,6 +416,8 @@ test("the note of a page names the lists that could not be read in words, only t
   assert.equal(unreadText({ rackItems: "HTTP 500", chillers: "HTTP 500" }), "Could not be read: units, cooling units (HTTP 500). What is shown of them may be old or missing.");
   assert.equal(unreadText({ rackItems: "HTTP 500", owners: "HTTP 502" }, ["owners"]), "Could not be read: owners (HTTP 502). What is shown of them may be old or missing.");
   assert.equal(unreadText({ twin: "HTTP 500" }), "", "what no page shows is not said");
+  assert.equal(unreadText({ use: "HTTP 500" }), "", "who uses a server is no list of the other pages");
+  assert.equal(unreadText({ use: "HTTP 500" }, Object.keys(LISTS)), "Could not be read: who uses the servers over SSH (HTTP 500). What is shown of them may be old or missing.");
 });
 
 // ── what is selected ──
@@ -432,6 +435,7 @@ test("the address's window is the selection: a server, a device with its outlet,
   assert.equal(selectedThing(map, { kind: "dev", id: "p1", port: 4 }).n, 4);
   assert.deepEqual(pick({ kind: "dev", id: "k1" }), ["kvm", "dev:k1"]);
   assert.deepEqual(pick({ kind: "rack", id: "Rack-02" }), ["rack", "rack:Rack-02"]);
+  assert.deepEqual(pick({ kind: "dev", id: "r1" }), ["rack", "rack:Rack-01"], "the record of a rack, as old links have it");
   assert.deepEqual(pick({ kind: "floor", id: "Rack-01.3" }), ["free", "floor:Rack-01.3"]);
   assert.deepEqual(pick({ kind: "floor", id: "Rack-01.1" }), ["server", "server:opt11"], "a floor that is taken is its server");
   assert.equal(selectedThing(map, floorTarget(floorAt(map, "Rack-01.3"), "p1:4")).outlet, "p1:4", "with the outlet that was chosen for a new server there");

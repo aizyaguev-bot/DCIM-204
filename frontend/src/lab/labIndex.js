@@ -1,6 +1,5 @@
-// The Manage index: one row per thing in the lab (servers, PDUs, KVMs, units, cooling units, racks and 3D-only
-// records), each opening its own window. Pure (no React, no DOM), so the Manage page, the header search and the tests
-// share it. WP-0 built the server rows; WP-M adds the other kinds through the same row shape.
+// The index of the lab: one row per thing in it (servers, PDUs, KVMs, units, cooling units, racks and 3D-only
+// records), each opening its own window. Pure (no React, no DOM), so the Equipment page and the tests share it.
 //
 // data: the window provider's data (see frontend/src/window/CONTRACT.md): locations, devices, pduStatuses, kvmStatuses,
 // maintenance, rackItems, owners, switches, monitoring, removed, hidden, chillers, twin ({ data, etag } or the document).
@@ -376,17 +375,3 @@ export function buildLabIndex(data = {}, role = "viewer", { now = Date.now(), tw
 export const mismatchShown = mismatch => !!mismatch && mismatch.total > 0 && mismatch.unlinked * 2 > mismatch.total;
 export const mismatchText = mismatch =>
   `lab-data.json PDU/KVM ids do not match Lab Manager (${mismatch.unlinked} of ${mismatch.total}) — these 3D records are listed as 3D only; check before deleting`;
-
-// The rows a Manage view shows: types (array; empty = all), one problem (a PROBLEMS id; "deleted" shows only deleted
-// rows, every other view hides them), q (search text) and rack.
-export function filterRows(rows, { types = [], problem = null, q = "", rack = null } = {}) {
-  const wanted = new Set(asArray(types));
-  const words = String(q || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return asArray(rows).filter(row => {
-    if (problem === "deleted" ? !row.problems.has("deleted") : row.problems.has("deleted")) return false;
-    if (problem && problem !== "deleted" && !row.problems.has(problem)) return false;
-    if (wanted.size && !wanted.has(row.type)) return false;
-    if (rack && row.rack !== rack) return false;
-    return words.every(word => row.searchText.includes(word) || String(row.name).toLowerCase().includes(word));
-  });
-}

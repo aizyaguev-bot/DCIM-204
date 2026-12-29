@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 import asyncio, uuid, json, logging, math, pathlib, re, unicodedata
 
-from .. import changes as change_feed, inventory_store, name_sync
+from .. import changes as change_feed, inventory_store, name_sync, server_use
 from ..database import get_db
 from ..models import Device, PduMaintenance
 from ..pdu_locks import maintenance_lock
@@ -47,6 +47,8 @@ async def _rename_monitor_and_owner(db, old_name, new_name, apply=True):
             raise HTTPException(409, "This server name already has an owner. Choose a different name.")
         if old[0] in owners:
             owner = {"name": owners[old[0]], "before": old[1], "after": new[1]}
+        if apply:
+            await server_use.renamed(db, old[0], new[0])
         assignment = await db.get(AssetOwner, old[0])
         if apply and (assignment or old[0] in owners):
             destination = await db.get(AssetOwner, new[0])
@@ -1435,11 +1437,11 @@ def _plan_move(body, devices, labels, unreadable, layouts, names, items=None, la
     return new_labels, new_layouts, {"ok": True, **plan}, items_after
 
 
-_UNIT_FLOORS = range(1, 43)   # the floors / shelves a unit can be on (serverMove.unitFloor: 0 is the rack level)
+_UNIT_FLOORS = range(1, 43)   # the floors / shelves a unit can be on (unitModel.js unitU: 0 is the rack level)
 
 
 def _unit_floor(item) -> int:
-    """A unit's floor as the Racks page reads it (serverMove.unitFloor): a whole number 0-42 (also as text), else 0."""
+    """A unit's floor as the site reads it (unitModel.js unitU): a whole number 0-42 (also as text), else 0."""
     value = item.get("u") if isinstance(item, dict) else None
     if isinstance(value, str):
         value = _js_number(value) if value.strip() else math.nan

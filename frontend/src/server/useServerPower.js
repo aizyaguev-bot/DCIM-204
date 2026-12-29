@@ -23,13 +23,14 @@ import { serverIdentity } from "../api/locations.js";
 import { conflictOf, placePowerBlock, withPlaceConflict } from "../api/shelves.js";
 import PowerConfirmDialog from "../components/racks/PowerConfirmDialog.jsx";
 import { planServerPower, sameTargets, serverDisplayName, serverPowerGroup } from "../components/racks/serverPower.js";
+import { useLabWindow } from "../window/labWindowContext.js";
 import { useServerRecord } from "./useServerRecord.js";
 
-// The question with what the lab data knows about the server now: somebody on its console, its owner. own: it is asked
+// The question with what the lab data knows about the server now: somebody on its console or connected over SSH, its owner. own: it is asked
 // from the open console of that server, so the mark on its port is this person's own.
 function PowerQuestion({ serverKey, own, ...question }) {
-  const { kvm, owner } = useServerRecord(serverKey);
-  return createElement(PowerConfirmDialog, { ...question, inUse: !own && kvm.some(p => p.inUse), owners: [...new Set(Object.values(owner.perKey))] });
+  const { kvm, owner } = useServerRecord(serverKey), { data } = useLabWindow();
+  return createElement(PowerConfirmDialog, { ...question, use: data.use, inUse: !own && kvm.some(p => p.inUse), owners: [...new Set(Object.values(owner.perKey))] });
 }
 
 // The toast after a power request: what was switched, or which outlets were not.

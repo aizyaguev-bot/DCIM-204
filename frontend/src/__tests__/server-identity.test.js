@@ -5,8 +5,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkRename, deletedEntry, existingServer, floorNotes, ownerChangedSince, ownerUndoPlan, partialOwnerText, perKeyText, renameFrom,
-  renameResult, sameSwitch, scanTarget, switchText, switchValue, writeEveryKey } from "../server/serverIdentity.js";
+import { checkRename, deletedEntry, existingServer, ownerChangedSince, ownerUndoPlan, partialOwnerText, perKeyText, renameFrom,
+  renameResult, sameSwitch, scanTarget, switchValue, writeEveryKey } from "../server/serverIdentity.js";
+import { perKeyWords, switchWords } from "../server/serverText.js";
 import { addUnit, daysSince, editUnit, findUnit, floorServer, moveUnit, rackChoices, unitOwner, unitPlace, unitTypeText, unitU } from "../units/unitModel.js";
 import { buildRecord } from "../server/serverRecord.js";
 import { ownerWriteKeys } from "../server/ownerKey.js";
@@ -96,29 +97,24 @@ test("owner Undo: puts back each key's owner; refused for a legacy owner; guarde
   assert.deepEqual(ownerChangedSince(["a"], "", { a: "Someone" }), ["a"]);
 });
 
-test("switch: trimmed fields, empty clears, limits, and the text shown", () => {
+test("switch: trimmed fields, empty clears, limits, and what each feed has", () => {
   assert.deepEqual(switchValue({ switch: " SW-05 ", port: " 7 " }), { switch: "SW-05", port: "7" });
   assert.equal(switchValue({ switch: " ", port: "" }), null);
   assert.throws(() => switchValue({ switch: "x".repeat(121), port: "" }), /at most 120/);
   assert.equal(sameSwitch({ switch: "SW", port: "1" }, { switch: "SW ", port: "1" }), true);
   assert.equal(sameSwitch(null, { switch: "", port: "" }), true);
-  assert.equal(switchText({ switch: "SW-05", port: "3" }), "SW-05 · port 3");
-  assert.equal(switchText(null), "None");
   const opt53 = buildRecord("opt53", data);
   assert.equal(opt53.switch.disagree, true);
-  assert.equal(perKeyText(opt53, opt53.switch.perKey, switchText), "OPT53 (PSU1) → SW-05 · port 3, OPT53 (PSU2) → SW-05 · port 4");
+  assert.equal(perKeyWords(opt53, opt53.switch.perKey, switchWords), "OPT53 (PSU1): SW-05, port 3, OPT53 (PSU2): SW-05, port 4");
 });
 
-test("units on this floor: Scan barcode only on a floor; the reason otherwise; the shared-floor and cooling notes", () => {
+test("units on this floor: Scan barcode only on a floor, the reason otherwise", () => {
   const opt53 = buildRecord("opt53", data);
   assert.deepEqual(opt53.units.map(u => u.id), ["u-tray53"]);
   assert.deepEqual(scanTarget(opt53), { target: { rack: "Rack-05", u: 3, position: "", label: "OPT53" } });
   assert.match(scanTarget(buildRecord("opt96", data)).why, /OPT96 is not drawn on a rack/);
   assert.match(scanTarget(buildRecord("opt90", data)).why, /only on a KVM port/);
   assert.match(scanTarget(buildRecord("opt77", data)).why, /at U 7, above the floors in Rack-07/);
-  assert.deepEqual(floorNotes(opt53, data), ["Cooling units and rack-level units never move with a server."]);
-  assert.deepEqual(floorNotes(buildRecord("opt61", data), data), ["Shares floor 1 with OPT62. These units stay when one server moves."]);
-  assert.deepEqual(floorNotes(buildRecord("opt96", data), data), []);
 });
 
 test("restore: a server in the Deleted list is restored from its batch; one removed before it by the old route", () => {
@@ -142,7 +138,7 @@ test("unit model: find, place, owner by the lab owner's rule (the server's on it
   assert.equal(unitPlace({ u: 0 }, "Storage-Main"), "Main storage");
   assert.equal(unitPlace({ u: 9 }, "Rack-05"), "Rack-05 · U 9");
   assert.equal(unitU({ u: "3" }), 3);
-  assert.equal(unitU({ u: "x" }), 0);
+  assert.deepEqual([{ u: "x" }, { u: 99 }, {}].map(unitU), [0, 0, 0], "no floor number: the rack level");
   // On OPT53's floor: OPT53's owner (its first feed's, as Racks shows it), not the unit's own saved owner.
   const tray = unitOwner(rackItems["Rack-05"][0], "Rack-05", data);
   assert.equal(tray.owner, "Alice Feed");

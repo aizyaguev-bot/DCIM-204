@@ -218,7 +218,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await (await open(op, 'power', 'opt53')).getByRole('button', { name: 'Move', exact: true }).click();
       let dlg = await titled(op, 'Move OPT53');
       assert.equal(await rackOf(dlg).inputValue(), 'Rack-05');
-      assert.deepEqual(await floors(dlg), ['1 OPT51', '2 Free', '3 Here now', '4 Free'], 'who stands on each floor');
+      assert.deepEqual(await floors(dlg), ['1 OPT51', '2 Free, 1 unit', '3 Here now', '4 Free'], 'who stands on each floor, and what lies on a free one');
       assert.equal(await floorBtn(dlg, 3).isDisabled(), true);
       assert.equal(await floorOf(dlg), '2', 'the first free floor');
       const feeds = feedSelects(dlg);

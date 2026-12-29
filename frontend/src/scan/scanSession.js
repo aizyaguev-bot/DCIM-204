@@ -253,8 +253,8 @@ export function createScanSession({ api = {}, operate = false, during = fn => fn
   // ── saving ──
   // One unit's place. A list that somebody changed meanwhile is read again once; the unit must still be where it was.
   async function savePlace(entry) {
-    const post = () => calls.updateInventory(`/${encodeURIComponent(entry.id)}/location`, entry.to, state.revision);
-    let saved;
+    let saved, seen;          // seen: when it was confirmed before this ("" = never); Undo gives that back
+    const post = () => { seen = itemOf(entry.id)?.last_seen_at || ""; return calls.updateInventory(`/${encodeURIComponent(entry.id)}/location`, entry.to, state.revision); };
     try { saved = await post(); }
     catch (e) {
       if (e.status !== 409) throw e;
@@ -264,7 +264,7 @@ export function createScanSession({ api = {}, operate = false, during = fn => fn
     }
     put(saved);
     const item = saved.data, moved = !samePlace(entry.was, placeOf(item));
-    const undo = { action: "moved", item, before: entry.before, after: storedPlace(item), filled: {} };
+    const undo = { action: "moved", item, before: entry.before, seen, after: storedPlace(item), filled: {} };
     const n = log(moved ? "moved" : "confirmed", { id: item.id, name: item.name, code: item.barcode || "", place: placeOf(item), from: moved ? entry.was : null, undo: moved && canUndo(undo) ? undo : null });
     set({ waiting: state.waiting.filter(w => w.id !== entry.id) });
     return { item, moved, from: entry.was, n, undoable: moved && canUndo(undo) };

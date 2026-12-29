@@ -4,6 +4,7 @@ import { KIND_TEXT, openEntries } from "../api/serversList.js";
 import { placeChanges } from "../components/racks/chillers.js";
 import { restoredText } from "../lab/deletePlan.js";
 import { hasWords, many, searchWords } from "../map/mapModel.js";
+import { windowKey } from "../server/serverKey.js";
 import { dayText, msOf } from "./equipmentModel.js";
 
 const asArray = value => (Array.isArray(value) ? value : []);
@@ -48,6 +49,14 @@ export function filterLegacy(servers, q) {
 }
 // "PDU-Rack-01 outlet 3, KVM-Unit-1 port 5"
 export const portsText = ports => asArray(ports).map(p => `${p.device_name || p.device_id} ${p.kind === "kvm" ? "port" : "outlet"} ${p.port}`).join(", ");
+
+// A removed server without a delete in the list: where its name still is and where it was. Its ports are those of the day
+// it was removed; since then one may have got another name, or its default name back. devices: as they are saved.
+export function removedNote(server, devices) {
+  const labelAt = p => asArray(devices).find(d => String(d.id) === String(p.device_id))?.labels?.[p.port];
+  const ports = asArray(server.ports), still = ports.filter(p => windowKey(labelAt(p)) === server.key), was = ports.filter(p => !still.includes(p));
+  return [server.active === false && "Shown again: its name is on a new port", still.length > 0 && `Its name is still on ${portsText(still)}`, was.length > 0 && `Its name was on ${portsText(was)}`, server.reason].filter(Boolean).join(". ");
+}
 
 // The backend's own sentences, in the page's words.
 const tidy = value => String(value || "").replace(/ — not restored$/, "").replace(/ · (outlet|port) /g, " $1 ").replace(/ · /g, ", ").replace(/^(.+) → (.+) \((.+) is gone\)$/, "$1 is in $2 now, because $3 is gone")
@@ -101,6 +110,6 @@ export function coolingVersions(versions, units) {
 export const outletCountsQuestion = list => ({
   title: `Save the outlet count of ${list.length === 1 ? list[0].name : many(list.length, "PDU")}?`, action: "Save", tone: "primary",
   targets: list.map(p => `${p.name}: ${many(p.count, "outlet")}`),
-  impact: "Lab Manager then counts their free outlets even while they do not answer. It may also start to write its outlet names to these PDUs: names are only sent to outlets inside the saved count.",
+  impact: "Add server then offers their free outlets even while they do not answer. Lab Manager may also start to write its outlet names to these PDUs: names are only sent to outlets inside the saved count.",
 });
 export const outletCountsText = lines => ({ tone: lines.some(l => l.error) ? "bad" : "ok", text: lines.map(l => (l.error ? `${l.name} was not saved: ${l.error}` : `${l.name} has ${many(l.count, "outlet")}`)).join(". ") });

@@ -21,6 +21,7 @@ test("an outlet's reading: a missing one is never 0 and never off", () => {
   assert.equal(feedWords({ state: "on", watts: 0 }), "On, 0 W");
   assert.equal(feedWords({ state: "on", watts: null }), "On");
   assert.equal(feedWords({ state: "off", watts: 0 }), "Off");
+  assert.equal(feedWords({ state: "cycling", watts: 0 }), "Cycling");
   assert.equal(feedWords({ state: "unknown" }), "No reading");
   assert.equal(feedWords(), "No reading");
 });
@@ -35,6 +36,7 @@ test("several feeds together: a sum only when every feed was read", () => {
   assert.equal(feedsWords([{ state: "off" }, { state: "off" }, on(40)]), "3 feeds, 2 are off");
   assert.equal(feedsWords([{ state: "unknown" }, {}]), "2 feeds, no reading");
   assert.equal(feedsWords([on(46), { state: "unknown" }]), "2 feeds, one without a reading");
+  assert.equal(feedsWords([on(46), { state: "cycling", watts: 0 }]), "2 feeds, one is cycling");
   assert.equal(feedsWords([on(46), on(null)]), "2 feeds", "no sum over a feed without watts");
   assert.equal(feedsWords(null), "");
 });
@@ -75,6 +77,7 @@ test("a moment inside a sentence: today, this year, another year, whatever form 
 
 test("why nothing is switched on an outlet: a sentence about its PDU, never the bare rule", () => {
   assert.equal(blockWords(BLOCK.unknown, "PDU-Rack-04"), "PDU-Rack-04 gave no reading for this outlet, so it is not switched.");
+  assert.equal(blockWords(BLOCK.cycling, "PDU-Rack-04"), "This outlet is being power-cycled now. It can be switched again when that has ended.");
   assert.equal(blockWords(BLOCK.offline, "PDU-Rack-04"), "PDU-Rack-04 does not answer, so nothing is switched there.");
   assert.equal(blockWords(BLOCK.noStatus, "PDU-Rack-04"), "Lab Manager could not read PDU-Rack-04, so nothing is switched there.");
   assert.equal(blockWords(BLOCK.disabled, "PDU-Rack-04"), BLOCK.disabled, "every other reason stays as it is");

@@ -83,7 +83,7 @@ async function verifyMode(t, mode, port) {
 export default async function health(t) {
   await t.check('Isolated health and accounts pytest suites pass without skips', async () => {
     const { args, options } = await fixture(t, 'pytest');
-    const result = spawnSync(pythonPath(), args, { ...options, encoding: 'utf8', timeout: 300_000 });
+    const result = spawnSync(pythonPath(), args, { ...options, encoding: 'utf8', timeout: 900_000 });   // a minute and a half on a quiet machine
     if (result.error) throw result.error;
     assert.equal(result.status, 0, result.stdout || result.stderr);
     assert.doesNotMatch(result.stdout, /\d+ (?:skipped|deselected|xfailed|xpassed)/);

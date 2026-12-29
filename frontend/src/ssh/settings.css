@@ -81,6 +81,16 @@ p.ss-text { display: block; }
 .ss-small td:not(.k-mono) { max-width: 90ch; } .ss-small th:first-child { width: 170px; } .ss-end { width: 1%; text-align: right; white-space: nowrap; }
 .ss-print { overflow-wrap: anywhere; } td.ss-print > span { display: block; }
 
+/* ── SSH use ── */
+.ss-every { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink-3); }
+.ss-round { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 28px; font-size: 14px; line-height: 20px; }
+.ss-tally { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.ss-t[data-table="from"] col[data-c="f-name"] { width: 29%; } .ss-t[data-table="from"] col[data-c="f-address"] { width: 13%; } .ss-t[data-table="from"] col[data-c="f-host"] { width: 21%; } .ss-t[data-table="from"] col[data-c="f-where"] { width: 25%; }
+.ss-t[data-table="from"] td.k-mono { white-space: normal; overflow-wrap: anywhere; }
+.ss-given { font-weight: 700; color: var(--ink); } .ss-guess { display: block; margin: -4px 0 2px; font-size: 12px; line-height: 17px; }
+.ss-naming { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-left: -8px; } .ss-naming > .k-in { flex: 1 1 90px; height: 28px; padding: 0 7px; border-color: var(--rim); border-radius: 4px; background: var(--hole); font-size: 13px; } .ss-naming > .ss-more { flex: 1 1 100%; padding-left: 8px; }
+.ss-where { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+
 /* ── sign-in keys ── */
 .ss-two { display: grid; grid-template-columns: minmax(0, 690px) minmax(300px, 460px); gap: 16px 48px; align-items: start; }
 .ss-source { display: grid; gap: 12px; max-width: 84ch; } .ss-source > p[role="status"]:first-child { font-size: 14px; line-height: 20px; }
@@ -102,7 +112,6 @@ p.ss-text { display: block; }
 .ss-bar > p, .ss-bar > ul { max-width: 130ch; overflow-wrap: anywhere; } .ss-lines { display: grid; gap: 3px; }
 
 /* What was just done stands above the bar, not on it. */
-html:has(.ss-bar) .lab-toasts.lab-toasts { bottom: 72px; } html:has(.ss-bar > [role="alert"]) .lab-toasts.lab-toasts { bottom: 104px; }
 
 /* ── its dialog ── */
 .ss-dlg.racks-dialog { width: min(520px, calc(100vw - 32px)); } .ss-pass { margin: 14px 0 2px; } .ss-prints dt { font-size: 12px; line-height: 17px; color: var(--ink-3); } .ss-prints dd { color: var(--ink); overflow-wrap: anywhere; } .ss-prints dd.k-dim { color: var(--ink-3); } .ss-prints dd + dt { margin-top: 8px; }
@@ -122,8 +131,14 @@ html:has(.ss-bar) .lab-toasts.lab-toasts { bottom: 72px; } html:has(.ss-bar > [r
   .ss-h .k-tg { margin-left: -10px; margin-right: 10px; } .ss-default { margin: 0; padding-top: 8px; border-top: 1px solid var(--line); } .ss-default .ss-ed { height: 44px; } .ss-tail { margin-left: 0; }
   .ss-miss { gap: 6px; } .ss-miss li { align-items: flex-start; flex-wrap: wrap; } .ss-miss li > .k-mark { margin-top: 3px; } .ss-miss p { flex: 1 1 calc(100% - 30px); } .ss-miss .k-btn { margin: 2px 0 4px 22px; }
   .ss-link { padding-block: 8px; } .ss-switch { min-height: 44px; } .ss-in.k-in { width: 170px; height: 44px; margin-left: 0; font-size: 16px; }
+  .ss-every { gap: 0 8px; } .ss-every .k-seg button { min-width: 42px; padding: 0 8px; } .ss-round { gap: 4px 14px; } .ss-tally { align-items: center; gap: 0 20px; margin-top: -8px; } .ss-tally .ss-link { display: block; padding-block: 12px; }
+  .ss-small .ss-name { min-height: 44px; margin-block: -8px -10px; font-size: 15px; } [data-table="unread"] .ss-link { display: inline-block; margin-bottom: -10px; padding-block: 13px; }
+  [data-row="from"] { row-gap: 0; } [data-row="from"] > h3 { flex: 1 1 100%; }
+  .ss-from > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 4px 0 6px; border-top: 1px solid var(--line); } .ss-from > li:first-child { border-top: 0; } .ss-from > li[data-on] { background: var(--accent-bg); box-shadow: 0 0 0 8px var(--accent-bg); }
+  .ss-from > li > :not(.ss-ed) { grid-column: 1 / -1; } .ss-from > li > .ss-ed { grid-area: 1 / 1; } .ss-from > li > .ss-ed ~ .ss-ck { grid-area: 1 / 2; }
+  .ss-from .ss-ed { width: auto; height: 44px; justify-content: flex-start; justify-self: start; max-width: 100%; margin-right: -7px; font-size: 15px; } .ss-from .ss-ed > .k-i { opacity: 1; } .ss-from .ss-guess { min-height: 44px; margin: -8px 0 0; font-size: 13px; justify-self: start; } .ss-from .ss-ck { min-height: 44px; } .ss-from .ss-ck input { width: 22px; height: 22px; } .ss-from .ss-ck input:checked::after { left: 7px; top: 3px; width: 6px; height: 11px; }
+  .ss-from .ss-naming { margin: 4px 0; } .ss-from .ss-naming > .k-in { flex: 1 1 100%; height: 44px; margin-bottom: 6px; font-size: 16px; } .ss-from :is(.ss-name, .ss-where > .k-lk) { min-height: 44px; }
   .ss-two { grid-template-columns: minmax(0, 1fr); } .ss-own { padding: 12px; } .ss-extra > ul { gap: 14px; padding-left: 0; } .ss-extra li { grid-template-columns: minmax(0, 1fr); } .ss-extra li > b { padding: 0; } .ss-extra li > .sc-copy { justify-self: start; } .ss summary { min-height: 44px; } .ss-radio label { padding-block: 12px; }
   .ss-small, .ss-small tbody, .ss-small tr { display: block; } .ss-small thead { display: none; } .ss-small tr { padding: 8px 12px; border-top: 1px solid var(--line); } .ss-small tr:first-child { border-top: 0; } .ss-small.k-table :is(tbody th, td) { display: block; width: auto; height: auto; padding: 1px 0; border: 0; } .ss-small .ss-end { text-align: left; } .ss-small .ss-end:empty { display: none; } .ss-small .ss-end .k-btn.quiet { margin: 0 0 -6px -10px; }
   .ss-bar { margin: 4px -12px -32px; border-radius: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); } .ss-bar > div { flex-wrap: wrap; } .ss-bar > div > p { flex: 1 1 100%; } .ss-bar .k-btn { flex: 1; }
-  html:has(.ss-bar) .lab-toasts.lab-toasts { bottom: 112px; } html:has(.ss-bar > [role="alert"]) .lab-toasts.lab-toasts { bottom: 176px; }
 }
