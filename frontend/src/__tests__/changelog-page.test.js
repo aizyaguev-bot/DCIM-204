@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { newRows, notesOf, openAtFirst, pieces, searchVersions, versionRows, wordsOf } from "../pages/changelogModel.js";
+import { newRows, notesOf, openAtFirst, pieces, searchVersions, siteVersion, versionRows, wordsOf } from "../pages/changelogModel.js";
 
 const TEXT = `# Lab Manager — Changelog
 
@@ -61,6 +61,11 @@ test("what is new since the last visit, and what is open at first", () => {
   assert.deepEqual(labels(newRows(rows, "v9.9.9")), ["Unreleased", "v2.48.0"], "an unknown version counts as a first visit");
   assert.deepEqual(openAtFirst(rows, "v2.0.0"), [rows[0].id, rows[1].id, rows[2].id]);
   assert.deepEqual(openAtFirst(rows, "v1.0.0"), [rows[0].id, rows[1].id], "after a long time only the newest is open");
+});
+
+test("a site that is named by its commit runs the newest version of its list", () => {
+  assert.deepEqual(["1a2b3c4", "f279ca4", "v2.47.2", "LOCAL COPY", "unknown", ""].map(version => siteVersion(rows, version)), ["v2.48.0", "v2.48.0", "v2.47.2", "LOCAL COPY", "unknown", ""]);
+  assert.equal(siteVersion([], "1a2b3c4"), "1a2b3c4", "a list that could not be read");
 });
 
 test("a search finds versions by number, title, day and text, with the points that say it", () => {

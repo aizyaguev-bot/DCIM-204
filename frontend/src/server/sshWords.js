@@ -1,20 +1,22 @@
 // What a question that cuts a server off (Power, PDU maintenance, Remote install) says about SSH: who is connected to the
 // server now, or what was left running on it (api/serverUse.js). An option: while it is off, nothing is said. Pure, so
-// node --test imports it (__tests__/ssh-words.test.js); server/SshNotice.jsx shows it.
+// node --test imports it (__tests__/ssh-words.test.js); server/SshNotice.jsx shows it. Times are the lab's: use.timeZone.
 import { serverDisplayName } from "../components/racks/serverPower.js";
 import { cellOf, factsOf, sentenceOf, useOf } from "../api/serverUse.js";
 import { toMillis } from "../api/ssh.js";
 
 const USED = ["in_use", "running", "idle"];
 
+const labTime = use => ({ timeZone: use?.timeZone });
+
 // One server: { text, used } or null. used: somebody loses something. One that could not be read is said to be unknown.
-export function sshLine(use, name, options) {
+export function sshLine(use, name, options = labTime(use)) {
   const own = name ? useOf(use, name) : null;
   return own && { text: own.state === "free" ? "Nobody is connected to it over SSH." : `${sentenceOf(own, options)}.`, used: USED.includes(own.state) };
 }
 
 // What is said behind that line when the server could not be asked again: how old it is.
-export function notAsked(use, name, options) {
+export function notAsked(use, name, options = labTime(use)) {
   const read = factsOf(useOf(use, name), options).read;
   return `${read ? `${read}, it` : "It"} could not be checked again now.`;
 }

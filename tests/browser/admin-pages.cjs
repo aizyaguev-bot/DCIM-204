@@ -328,7 +328,14 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123';
     assert.equal(await line(s.page).count(), 0);
     assert.equal(await seen(s.page), 'v9.2.0', 'looked at');
     await s.context.close();
-    pass('NEWS-1 one line after an update, until it is closed or What’s new is opened, which opens and marks what came since the last visit');
+    s = await visit('1a2b3c4');
+    await line(s.page).getByText('Updated to v9.2.0').waitFor();
+    await button(line(s.page), 'See what’s new').click();
+    await s.page.getByText('This site runs v9.2.0, build 1a2b3c4.').waitFor();
+    await s.page.getByRole('button', { name: /^v9\.2\.0/ }).getByText('Running now').waitFor();
+    assert.equal(await seen(s.page), '1a2b3c4');
+    await s.context.close();
+    pass('NEWS-1 one line after an update, until it is closed or What’s new is opened, which opens and marks what came since the last visit; an installation named by its commit runs the newest version');
 
     for (const [version, says] of [['unknown', /^Lab Manager unknown,/], ['', /^Lab Manager \(the version could not be read\),/], [null, /^Lab Manager \(the version could not be read\),/]]) {
       s = await visit(version);

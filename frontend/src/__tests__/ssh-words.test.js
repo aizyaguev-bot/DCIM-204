@@ -27,6 +27,13 @@ test("one server: who is on it or what runs, nobody, or that it is not known; no
   assert.deepEqual([sshLine(null, "OPT11"), sshLine(use(lab.servers, { enabled: false }), "OPT11"), sshLine(lab, ""), sshLine(lab, "Outlet 7")], [null, null, null, null]);
 });
 
+test("a time in a question is the lab's, on a computer in any time zone", () => {
+  const zoned = timeZone => ({ ...lab, timeZone }), said = timeZone => [sshLine(zoned(timeZone), "OPT12").text, notAsked(zoned(timeZone), "OPT13")].join(" ");
+  assert.match(said("Asia/Jerusalem"), /since (28 Dec )?15:40.*Read (on 28 Dec )?at 15:40/);
+  assert.match(said("Asia/Tokyo"), /since (28 Dec )?22:40.*Read (on 28 Dec )?at 22:40/);
+  assert.match(read("../window/LabWindowProvider.jsx"), /\{ \.\.\.stores\.use, timeZone: stores\.monitoring\?\.timezone \}/, "every question gets it with the reading");
+});
+
 test("several servers: each used one once, by its own name", () => {
   assert.deepEqual(sshLines(lab, ["OPT11 (PSU1)", "OPT13", "OPT11 (PSU2)", "OPT12", "OPT21", "OPT99"]), ["OPT11: in use, Dana Levi", "OPT12: running a job, stress.sh"]);
   assert.deepEqual([sshLines(null, ["OPT11"]), sshLines(lab, [])], [[], []]);

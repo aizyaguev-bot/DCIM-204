@@ -2,7 +2,7 @@
 // focus; and how the changelog's text is drawn (the What's new page uses it too). The words: pages/changelogModel.js.
 import { useEffect, useState } from "react";
 import { releaseNotesSince, SEEN_VERSION_KEY } from "../api/changelog";
-import { notesOf, pieces, rowOf, wordsOf } from "../pages/changelogModel.js";
+import { notesOf, pieces, rowOf, siteVersion, wordsOf } from "../pages/changelogModel.js";
 import { Btn } from "../ui/kit.jsx";
 
 const SEEN_EVENT = "dcim-version-seen";
@@ -71,7 +71,7 @@ export default function WhatsNew({ version, onOpenChangelog }) {
   if (!rows.length) return null;
   const released = rows.filter(row => row.version), newest = released[0] || rows[0];
   return <aside className="ac-news" aria-label="Update">
-    <p role="status"><b>Updated to {version}</b> <span>{newest.title}{released.length > 1 && ", and more since your last visit"}</span></p>
+    <p role="status"><b>Updated to {siteVersion(rows, version)}</b> <span>{newest.title}{released.length > 1 && ", and more since your last visit"}</span></p>
     <Btn size="sm" onClick={() => { markSeen(version); onOpenChangelog?.(); }}>See what’s new</Btn>
     <Btn size="sm" kind="quiet" onClick={() => markSeen(version)}>Got it</Btn>
   </aside>;

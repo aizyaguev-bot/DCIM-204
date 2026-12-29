@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Notes, SectionBody, seeVersion } from "../components/WhatsNew.jsx";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, Icon, Page } from "../ui/kit.jsx";
-import { newRows, openAtFirst, searchVersions, versionRows, wordsOf } from "./changelogModel.js";
+import { newRows, openAtFirst, searchVersions, siteVersion, versionRows, wordsOf } from "./changelogModel.js";
 
 const FEW = 4;                                                     // points of one version in a search; the rest with one click
 
@@ -21,7 +21,7 @@ export default function ChangelogPage({ version = "" }) {
   useEffect(load, []);
   useEffect(() => { setSince(seeVersion(version)); }, [version]);
   useEffect(() => { setWhole([]); }, [q]);
-  const rows = useMemo(() => versionRows(state.text), [state.text]);
+  const rows = useMemo(() => versionRows(state.text), [state.text]), runs = siteVersion(rows, version);
   const fresh = useMemo(() => new Set(since ? newRows(rows, since).map(row => row.id) : []), [rows, since]);
   const first = useMemo(() => new Set(openAtFirst(rows, since)), [rows, since]);
   const words = wordsOf(q), found = useMemo(() => (q.trim() ? searchVersions(rows, q) : null), [rows, q]);
@@ -29,10 +29,10 @@ export default function ChangelogPage({ version = "" }) {
 
   const line = (row, open, flip, inside) => <li key={row.id}>
     <h2><button type="button" className="ac-ver" aria-expanded={open} onClick={flip}><Icon name="chevron"/><b>{row.label}</b><span>{row.title}</span>
-      <small>{row.version && row.version === version ? <em>Running now</em> : fresh.has(row.id) && <em>New</em>}{row.date}</small></button></h2>
+      <small>{row.version && row.version === runs ? <em>Running now</em> : fresh.has(row.id) && <em>New</em>}{row.date}</small></button></h2>
     {inside && <div className="ac-notes">{inside}</div>}
   </li>;
-  return <Page title="What’s new" name="changelog" note={version ? `This site runs ${version}.` : null}>
+  return <Page title="What’s new" name="changelog" note={version && !state.loading ? `This site runs ${runs}${runs === version ? "" : `, build ${version}`}.` : null}>
     {state.error ? <div role="alert" className="k-note ac-failed" data-tone="bad"><p>The list of changes could not be read.</p><Btn size="sm" onClick={load}>Try again</Btn></div>
       : state.loading ? <p role="status">Reading the list of changes…</p>
       : !rows.length ? <p className="k-note">The server has no list of changes.</p>

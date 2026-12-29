@@ -38,6 +38,10 @@ export function rowOf(section, i) {
 }
 export const versionRows = text => splitSections(text).map(rowOf);
 
+// The version of this site as the list names it. An automatic installation is named by its commit ("1a2b3c4"): it runs
+// the newest version of the list that came with it.
+export const siteVersion = (rows, version) => (/^[0-9a-f]{7,40}$/.test(version) && rows.find(row => row.version)?.version) || version;
+
 // The rows that are new to a browser that last saw `seen`: everything above that version, or the newest version (with
 // unreleased notes over it) when it saw none, or one that the list does not have.
 export function newRows(rows, seen) {

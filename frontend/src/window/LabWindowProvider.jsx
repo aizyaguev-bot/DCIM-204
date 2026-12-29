@@ -291,7 +291,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     chillers: stores.chillers?.data ?? null,
     twin: stores.twin ?? null,
     shelves: stores.shelves ?? null,
-    use: mode === "accounts" ? stores.use ?? null : NO_USE,
+    use: mode === "accounts" ? (stores.use ? { ...stores.use, timeZone: stores.monitoring?.timezone } : null) : NO_USE,      // timeZone: the lab's, for "since 08:44" in a question
     removed: removed?.data ?? null,
     hidden: removed?.hidden ?? new Set(),
     engineers: directory?.engineers ?? null,
