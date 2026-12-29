@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ADD_SERVER_KIND, ADD_SERVER_PARAMS, PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, addServerSearch, addServerTarget, assistantDetail, isDocked, legacyViewTarget,
+import { ADD_SERVER_KIND, ADD_SERVER_PARAMS, WINDOW_DROP_PARAMS, addServerSearch, addServerTarget, assistantDetail, legacyViewTarget,
   parseAddServer, parseWindow, sameWindow, twinOpenRequest, windowHref, windowId, windowSearch, windowTarget } from "../window/windowUrl.js";
-import { LAB_PARAMS } from "../map/mapState.js";
 
 // The window part of the address (v2 §W.1): srv=<key> for servers, open=<kind>:<id> for every other kind, sec=.
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -42,49 +41,6 @@ test("windowSearch writes one window and keeps every other parameter", () => {
   for (const target of [{ kind: "server", id: "opt11", sec: "move" }, { kind: "dev", id: "a:b" }, { kind: "twin", id: "ITEM-0044" }]) {
     assert.deepEqual(parseWindow(windowSearch("?tab=dashboard", target)), target, `${windowId(target)} survives a round trip`);
   }
-});
-
-test("the Lab page's selection: a floor or a shelf, and a PDU or KVM with one outlet or port", () => {
-  assert.deepEqual(parseWindow("?tab=lab&open=floor:Rack-05.4"), { kind: "floor", id: "Rack-05.4" });
-  assert.deepEqual(parseWindow("?open=floor:Lab%202.1%20shelf.12&sec=move"), { kind: "floor", id: "Lab 2.1 shelf.12" }, "a rack name with a dot; a floor has no section");
-  for (const bad of ["floor:Rack-05", "floor:.4", "floor:Rack-05.123", "floor:"]) assert.equal(parseWindow(`?open=${bad}`), null, bad);
-  // A free floor with the outlet that was chosen for a new server there (Power, "Add a server on it").
-  const chosen = { kind: "floor", id: "Rack-05.4", outlet: "pdu-rack05:14" };
-  assert.equal(windowSearch("?tab=lab&open=rack:Rack-05", chosen), "?tab=lab&open=floor:Rack-05.4&outlet=pdu-rack05:14");
-  assert.deepEqual(parseWindow("?tab=lab&open=floor:Rack-05.4&outlet=pdu-rack05:14"), chosen);
-  assert.equal(windowSearch("?tab=lab&open=floor:Rack-05.4&outlet=pdu-rack05:14", { kind: "server", id: "opt11" }), "?tab=lab&srv=opt11", "it goes with the floor");
-  // Which of several units on a floor or a shelf, or on a server's floor, was found.
-  for (const [target, search] of [[{ kind: "floor", id: "Storage-Main.10", unit: "u3" }, "?tab=lab&open=floor:Storage-Main.10&unit=u3"], [{ kind: "server", id: "opt60", unit: "cooling:c1" }, "?tab=lab&srv=opt60&unit=cooling:c1"]]) {
-    assert.equal(windowSearch("?tab=lab&srv=opt11&unit=u9", target), search);
-    assert.deepEqual(parseWindow(search), target);
-  }
-  assert.equal(windowSearch("?tab=lab&srv=opt60&unit=u3", { kind: "server", id: "opt11" }), "?tab=lab&srv=opt11", "it goes with its place");
-  assert.deepEqual(parseWindow("?srv=opt60&sec=full&unit=u3"), { kind: "server", id: "opt60", sec: "full" }, "the whole window lists them all");
-  for (const bad of ["pdu-rack05", "pdu-rack05:0", ":14", "pdu-rack05:x"]) assert.deepEqual(parseWindow(`?open=floor:Rack-05.4&outlet=${bad}`), { kind: "floor", id: "Rack-05.4" }, bad);
-  assert.deepEqual(parseWindow("?open=dev:pdu5&port=13"), { kind: "dev", id: "pdu5", port: 13 });
-  for (const bad of ["0", "-1", "x", "1e3", "1000", ""]) assert.deepEqual(parseWindow(`?open=dev:pdu5&port=${bad}`), { kind: "dev", id: "pdu5" }, `port=${bad}`);
-  assert.deepEqual(parseWindow("?srv=opt11&port=3"), { kind: "server", id: "opt11" }, "a port belongs to a device");
-  assert.equal(windowSearch("?tab=lab&open=dev:pdu5&port=13", { kind: "server", id: "opt11" }), "?tab=lab&srv=opt11", "the outlet goes with its PDU");
-  for (const target of [{ kind: "floor", id: "Rack-05.4" }, { kind: "dev", id: "pdu5", port: 24 }]) {
-    assert.deepEqual(parseWindow(windowSearch("?tab=lab&view=table", target)), target, "a round trip");
-  }
-  assert.deepEqual(assistantDetail({ kind: "floor", id: "Rack-05.4" }), { kind: "rack", id: "Rack-05" });
-});
-
-test("the details band shows a server, a device, a rack and a floor; the parts that need room open the whole window", () => {
-  for (const target of [{ kind: "server", id: "opt11" }, { kind: "server", id: "opt11", sec: "move" }, { kind: "server", id: "opt11", sec: "delete" }, { kind: "dev", id: "pdu5" }, { kind: "rack", id: "Rack-05" }, { kind: "floor", id: "Rack-05.4" }]) {
-    assert.equal(isDocked(target), true, JSON.stringify(target));
-  }
-  for (const target of [{ kind: "server", id: "opt11", sec: "units" }, { kind: "server", id: "opt11", sec: "activity" }, { kind: "server", id: "opt11", sec: "full" }, { kind: "dev", id: "pdu5", sec: "full" }, { kind: "unit", id: "u1" }, { kind: "cooling", id: "c1" }, { kind: "twin", id: "ITEM-1" }, null]) {
-    assert.equal(isDocked(target), false, JSON.stringify(target));
-  }
-  const provider = read("../window/LabWindowProvider.jsx");
-  // Only the Lab page has the band: everywhere else the same address opens the window over the page.
-  assert.match(provider, /const docked = !!current && \(current\.kind === "floor" \|\| \(dock && isDocked\(current\)\)\);/);
-  assert.match(provider, /\{current && !docked && <WindowHost target=\{current\} onClose=\{close\}\/>\}/);
-  assert.match(app, /dock=\{lab\}/);
-  // Looking at one server after another is one step back, not a walk through all of them.
-  assert.match(provider, /if \(dockRef\.current && isDocked\(clean\) && isDocked\(currentRef\.current\)\) replace = true;/);
 });
 
 test("helpers: windowTarget, sameWindow, windowId and old PDU / KVM detail history entries", () => {
@@ -126,7 +82,7 @@ test("?add=server[&rack=R][&shelf=N] is the add-server request; it is no window"
   for (const none of ["", "?tab=racks&rack=Rack-05&shelf=2", "?add=unit", "?add=", "?open=add-server:Rack-05"]) assert.equal(parseAddServer(none), null, none);
   assert.equal(parseWindow("?tab=racks&add=server&rack=Rack-05&shelf=2"), null, "not a window");
   assert.deepEqual(parseWindow("?srv=opt11&add=server&shelf=2"), { kind: "server", id: "opt11" }, "the open window stays");
-  assert.deepEqual(WINDOW_DROP_PARAMS.filter(name => ADD_SERVER_PARAMS.includes(name)), [], "closing a window leaves an add-server request alone");
+  assert.deepEqual(WINDOW_DROP_PARAMS, ["srv", "open", "sec", "item", "focus"], "unchanged");
 });
 
 test("addServerTarget and addServerSearch: write the request, and drop add= and shelf= (rack= stays) when it closes", () => {
@@ -157,7 +113,6 @@ test("the twin's Add server here: twin:open with an add-server target (rack and 
   assert.match(app, /labWindowRef\.current\?\.open\(\{ \.\.\.request\.target/);
   // ?add=server is read on load, on Back / Forward and after every render, and dropped from the address on close.
   assert.match(provider, /window\.addEventListener\("popstate", readAddUrl\)/);
-  assert.match(provider, /if \(!asked\) \{ if \(addUrlSeen\.current\) setAdding\(null\);/, "Back from that address closes the dialog too");
   assert.match(provider, /addServerSearch\(window\.location\.search, null\)/);
 });
 
@@ -170,8 +125,7 @@ test("the assistant's context detail follows the open window", () => {
   assert.deepEqual(assistantDetail({ kind: "rack", id: "Rack-01" }, devices), { kind: "rack", id: "Rack-01" });
   assert.equal(assistantDetail({ kind: "twin", id: "ITEM-1" }, devices), null);
   assert.equal(assistantDetail(null, devices), null);
-  assert.match(app, /const onScreen = consoleKey \? \{ kind: "server", id: consoleKey \} : windowTarget;/);
-  assert.match(app, /detail: assistantDetail\(onScreen, devices\)/);
+  assert.match(app, /detail: assistantDetail\(windowTarget, devices\)/);
 });
 
 // App's navigate() and selectRack() run as written, with stubs (as app-shell.test.js does).
@@ -183,19 +137,23 @@ function slice(start, end) {
   return app.slice(from, to);
 }
 
-test("navigate() drops the window, a unit, a highlighted row and how the last page was looked at", () => {
-  assert.deepEqual(WINDOW_DROP_PARAMS, ["srv", "open", "sec", "port", "outlet", "unit", "item", "focus"]);
-  for (const name of [...LAB_PARAMS, "type"]) assert.ok(PAGE_DROP_PARAMS.includes(name), `${name} is the old page's own`);
+test("navigate() and selectRack() drop the window, a Racks unit and a highlighted row; the twin keeps them", () => {
+  assert.deepEqual(WINDOW_DROP_PARAMS, ["srv", "open", "sec", "item", "focus"]);
   const pushed = [];
   const history = { pushState: (state, title, url) => pushed.push(String(url)) };
-  const deps = { window: { location: { href: "https://lab.test/?tab=lab&view=table&under=connections&show=down&sort=-power&q=x&type=pdu&rack=Rack-01&section=ssh&srv=opt11&sec=units&item=ci-1&focus=opt11&open=dev:pdu1&port=3&outlet=pdu1:3&unit=u7&add=server&shelf=2#h" } },
-    history, setView: () => {}, setMainTab: () => {}, setAdminSection: () => {}, setVisit: () => {}, closeInlineConsole: () => {}, adminSection: "ssh", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
-  const navigate = new Function(...Object.keys(deps), `${slice("  function navigate(", "  function navigateAdmin(")}; return navigate;`)(...Object.values(deps));
-  navigate("power");
-  assert.equal(new URL(pushed[0]).search, "?tab=power");
-  assert.equal(new URL(pushed[0]).hash, "#h");
-  navigate("lab", { target: { kind: "dev", id: "pdu1", port: 3 }, params: { show: "", view: "table" } });
-  assert.equal(new URL(pushed[1]).search, "?tab=lab&view=table&open=dev:pdu1&port=3", "what the new page opens with; an empty parameter is not written");
+  const navigate = new Function("window", "history", "setView", "setMainTab", "setEditMode", "setAdminSection", "adminSection",
+    `${slice("  function navigate(", "  function navigateAdmin(")}; return navigate;`)(
+    { location: { href: "https://lab.test/?tab=dashboard&srv=opt11&sec=units&item=ci-1&focus=opt11&open=dev:pdu1" } }, history, () => {}, () => {}, () => {}, () => {}, "devices");
+  navigate("racks");
+  const q = new URL(pushed[0]).searchParams;
+  assert.deepEqual(WINDOW_DROP_PARAMS.filter(name => q.has(name)), []);
+  assert.equal(q.get("tab"), "racks");
+  const source = slice("  // navigate() plus the rack", "  useEffect(() => {\n    const onPop");
+  const { selectRack } = new Function("window", "history", "setRackParam", "rackParam", "adminSection", "navigate", "navigateAdmin", `${source}\nreturn { selectRack };`)(
+    { location: { href: "https://lab.test/?tab=racks&srv=opt11&open=unit:ci-1&item=ci-1" } }, history, () => {}, null, "devices", () => {}, () => {});
+  selectRack("Rack-02");
+  const r = new URL(pushed[1]).searchParams;
+  assert.deepEqual([r.get("rack"), r.has("srv"), r.has("open"), r.has("item")], ["Rack-02", false, false, false]);
   // The twin's own address change (?select=) replaces the entry and keeps the window (twinSelectedAddress keeps every
   // other parameter).
   assert.match(app, /const next = twinSelectedAddress\(window\.location\.href, ref\);/);
@@ -208,7 +166,8 @@ test("App mounts the window provider around the page; the twin's open message is
   const listener = slice("    const onTwinOpen = event => {", "    window.addEventListener(\"message\", onTwinOpen);");
   assert.match(listener, /event\.origin !== location\.origin \|\| !frame \|\| event\.source !== frame\.contentWindow/);
   assert.match(listener, /twinOpenRequest\(event\.data\)/);
-  // Equipment reads the same shared data as the Lab page and the windows (one copy of the lab for the whole page).
-  assert.match(app, /\{page\("inventory"\) && <EquipmentPage \/>\}/);
-  for (const file of ["../map/LabPage.jsx", "../equipment/EquipmentPage.jsx"]) assert.match(read(file), /useLabData\("all"\)/, file);
+  // Inventory is the Manage page (a stub over today's table until WP-M).
+  assert.match(app, /mainTab === "inventory" && \(\n\s*<ManageView /);
+  assert.doesNotMatch(app, /\["racks", "inventory", "power", "changelog"\]/);
+  assert.match(read("../pages/ManageView.jsx"), /export default function ManageView\(\{ editMode = false \}\) \{\r?\n\s*const lab = useLabData\("all"\);/);
 });

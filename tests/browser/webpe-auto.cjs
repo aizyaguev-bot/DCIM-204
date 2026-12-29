@@ -1,12 +1,11 @@
 // Automatic webpe lookup (tools/webpe-sync/sync.cjs --watch) end to end, with a local mock of webpe only:
 // Edge with remote debugging on two tabs (the fixture DCIM signed in as operator, the mock webpe), the watcher as a child
 // process. A unit added with a serial number and no P/N gets its P/N, model, name and type switch within seconds; a typed
-// name is kept; an unknown SN is not asked again every cycle; "Scan barcode" of a server on the Lab page says that the
-// part number and the name follow, or that they may be missing while the lookup does not run; a webpe sign-out is said
-// by the API and on Scan & Track, Serial numbers, and is retried after sign-in; there the status says that the lookup
-// runs, then that it does not run once the watcher stops. A check slowed by a backlog keeps reporting (stays active),
-// and a row DCIM refuses (an over-long P/N) does not stop the other units of the same check from being filled. The
-// watcher's output never shows the CSRF token.
+// name is kept; an unknown SN is not asked again every cycle; the scan dialog says the P/N will be filled; a webpe
+// sign-out shows "webpe sign-in needed" (API and Serial numbers panel) and is retried after sign-in; the status says
+// Active, then Not running once the watcher stops. A check slowed by a backlog keeps reporting (stays Active), and a
+// row DCIM refuses (an over-long P/N) does not stop the other units of the same check from being filled. The watcher's
+// output never shows the CSRF token.
 // Runs only against the isolated fixture (tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1); never real webpe.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
@@ -19,8 +18,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
 const cdpPort = Number(process.env.WEBPE_TEST_CDP_PORT || Number(new URL(origin).port) + 1);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const LAUNCHER = 'tools/webpe-sync/start-webpe-sync.cmd';
-const RUNS = /^The automatic webpe lookup runs: last check \d\d:\d\d, \d+ looked up today(, \d+ waiting)?\.$/;
-const STOPPED = seen => new RegExp(`^The automatic webpe lookup does not run${seen}\\. Start ${LAUNCHER.replace(/\./g, '\\.')} on the lab laptop\\.$`);
+const FILL_NOTE = 'P/N and name will be filled from webpe within a minute.';
 
 async function until(what, check, timeout = 15000, step = 250) {
   const end = Date.now() + timeout;
@@ -92,22 +90,12 @@ async function until(what, check, timeout = 15000, step = 250) {
     created.push(response.body.id);
     return Date.now();
   }
-  // What Scan & Track, Serial numbers says about the lookup.
+  const panelLine = page => page.locator('section [data-webpe-status]');
   async function panelText(page) {
-    await page.goto(origin + '/?tab=scan&view=serials');
-    await page.getByRole('heading', { name: /^\d+ serial numbers$/ }).waitFor();
-    const line = page.locator('[data-webpe-status]');
-    await line.waitFor();
-    return (await line.innerText()).trim();
-  }
-  // "Scan barcode" of a server, from its details on the Lab page.
-  async function scanDialog(page, key) {
-    await page.goto(`${origin}/?tab=lab&srv=${key}`);
-    await page.locator('.dock[data-dock="server"]').getByRole('button', { name: 'Scan barcode', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Scan units' });
-    await dialog.waitFor();
-    await page.waitForFunction(() => document.activeElement?.name === 'unit-barcode');
-    return dialog;
+    await page.goto(origin + '/?tab=scan');
+    await page.getByRole('heading', { name: /^Serial numbers · \d+$/ }).waitFor();
+    await panelLine(page).waitFor();
+    return panelLine(page).innerText();
   }
 
   try {
@@ -128,14 +116,8 @@ async function until(what, check, timeout = 15000, step = 250) {
     const view = await context.newPage();
     view.on('pageerror', error => errors.push('view: ' + error.message));
 
-    // Before the watcher runs: the panel says that it does not run and how to start it, and so does a scan of a new unit.
-    assert.match(await panelText(view), STOPPED('(, last seen [^.]+)?'));
-    const early = await scanDialog(view, 'opt22');
-    await view.keyboard.type(SN_S); await view.keyboard.press('Enter');
-    await early.locator('li[data-status="new"]').filter({ hasText: 'New, goes to Rack-02, floor 2' }).waitFor();
-    await early.locator('[data-webpe-status="stopped"]').filter({ hasText: 'Part numbers may be missing: the lookup on the lab laptop does not run.' }).waitFor();
-    assert.equal(await unit(SN_S), undefined, 'a scan saves nothing before Save');
-    checks.push('while the watcher does not run, Serial numbers names what to start and a scanned unit says that its part number may be missing');
+    // Before the watcher runs: the panel says it is not running and how to start it.
+    assert.match(await panelText(view), new RegExp(`^webpe auto lookup: Not running( \\(last seen [^)]+\\))? — start ${LAUNCHER} on the lab laptop$`));
 
     child = spawn(process.execPath, [path.join(__dirname, '..', '..', 'tools', 'webpe-sync', 'sync.cjs'), '--watch'], {
       env: { ...process.env, WEBPE_CDP: `http://127.0.0.1:${cdpPort}`, WEBPE_ORIGIN: webpeOrigin, DCIM_URL: origin, WEBPE_INTERVAL: '2', LOCALAPPDATA: appData },
@@ -173,31 +155,35 @@ async function until(what, check, timeout = 15000, step = 250) {
     assert.equal(st.last_error, null);
     assert.ok(st.looked_up_today >= 2, JSON.stringify(st));
     assert.equal(st.interval, 2);
-    assert.match(await panelText(view), RUNS);
-    checks.push(`GET webpe-status is active with ${st.looked_up_today} looked up today; the Serial numbers panel says that the lookup runs`);
+    assert.match(await panelText(view), /^webpe auto lookup: Active · last check \d\d:\d\d · \d+ looked up today$/);
+    checks.push(`GET webpe-status is active with ${st.looked_up_today} looked up today; the Serial numbers panel says Active`);
 
-    // A unit scanned onto a server's floor with a serial number and no P/N is promised to be filled, and it is.
-    const dialog = await scanDialog(view, 'opt22');
+    // The scan dialog: a scanned serial number with no P/N is promised to be filled, and it is.
+    await view.goto(origin + '/?tab=racks');
+    const opt = view.locator('[data-rack-id="Rack-02"] .server-cell[data-server="OPT22"]');
+    await opt.waitFor();
+    await view.locator('[data-rack-id="Rack-02"] button.server-open[aria-label="View OPT22"]').click();
+    await view.getByRole('dialog', { name: 'OPT22' }).getByRole('button', { name: 'Scan barcode' }).click();
+    const dialog = view.getByRole('dialog', { name: 'Scan unit barcode' });
+    await dialog.waitFor();
+    await dialog.locator('[data-webpe-status="active"]').filter({ hasText: /^webpe auto lookup: Active · / }).waitFor();
+    await view.waitForFunction(() => document.activeElement?.name === 'unit-barcode');
     await view.keyboard.type(SN_S); await view.keyboard.press('Enter');
-    await dialog.locator('li[data-status="new"]').waitFor();
-    assert.equal(await dialog.locator('[data-webpe-status]').count(), 0, 'no warning while the lookup runs');
-    await dialog.getByRole('button', { name: 'Save 1 unit', exact: true }).click();
-    await dialog.locator('li[data-status="saved"]').filter({ hasText: 'Added to Rack-02, floor 2. Its part number and name follow within a minute' }).waitFor();
-    created.push((await unit(SN_S)).id);
+    await dialog.locator('.scan-unit-log > li[data-action="created"]').filter({ hasText: FILL_NOTE }).waitFor();
     const scanned = await until('the scanned unit filled', async () => { const u = await unit(SN_S); return u?.part_number ? u : null; }, 15000);
+    created.push(scanned.id);
     assert.deepEqual([scanned.part_number, scanned.name, scanned.type], ['MSN2700-CS2F', 'SPECTRUM SN2700', 'switch']);
-    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-    await dialog.waitFor({ state: 'detached' });
-    checks.push('scan dialog: a new serial number "follows within a minute"; it was filled');
+    await view.keyboard.press('Escape');
+    checks.push('scan dialog: shows the lookup status and "P/N and name will be filled from webpe within a minute" for a new serial; it was filled');
 
     // Signed out of webpe: reported, nothing is marked as looked up, and it is filled after signing in again.
     mock.signedOut = true;
     await register(SN_L, 'Unit', 'other', 36);
     st = await until('webpe sign-in needed', async () => { const s = await status(); return /^webpe sign-in needed/.test(s.last_error || '') ? s : null; }, 15000);
     assert.equal(st.active, true);
-    assert.equal(await panelText(view), 'The automatic webpe lookup needs a sign-in on the lab laptop.');
+    assert.equal(await panelText(view), 'webpe sign-in needed on the lab laptop');
     assert.equal((await unit(SN_L)).part_number || '', '');
-    checks.push('webpe signed out (401): GET webpe-status and the Serial numbers panel say that a sign-in is needed; the watcher keeps running');
+    checks.push('webpe signed out (401): GET webpe-status and the Serial numbers panel say "webpe sign-in needed"; the watcher keeps running');
     mock.signedOut = false;
     const late = await until('the unit filled after sign-in', async () => { const u = await unit(SN_L); return u?.part_number ? u : null; }, 15000);
     assert.deepEqual([late.part_number, late.name], ['920-9B210-00FN-0D0', 'CHAMELEON-6S']);
@@ -225,7 +211,7 @@ async function until(what, check, timeout = 15000, step = 250) {
     const firstSlow = Math.min(...SLOW.map(sn => mock.times[sn][0])), lastSlow = Math.max(...SLOW.map(sn => mock.times[sn][1]));
     assert.ok(lastSlow - firstSlow >= 4000, `the slow lookups took ${lastSlow - firstSlow} ms`);
     assert.ok(seen.some(t => t > firstSlow && t < lastSlow), 'a status report arrived while the slow lookups were running');
-    checks.push(`a check slowed by webpe (${((lastSlow - firstSlow) / 1000).toFixed(1)} s of lookups, interval 2 s) reported its status while it ran, so the site goes on saying that it runs`);
+    checks.push(`a check slowed by webpe (${((lastSlow - firstSlow) / 1000).toFixed(1)} s of lookups, interval 2 s) reported its status while it ran, so the site stays Active`);
     const ok = await unit(SN_OK);
     assert.deepEqual([ok.part_number, ok.model, ok.name, ok.type], ['MQM8790-HS2F', 'QUANTUM', 'QUANTUM QM8790', 'switch']);
     assert.equal((await unit(SN_BAD)).part_number || '', '');
@@ -237,13 +223,13 @@ async function until(what, check, timeout = 15000, step = 250) {
     assert.equal((await status()).last_error, null);
     checks.push('a row DCIM refuses (P/N over 120 characters) is reported once and waits 6 h; the other units of the same check are filled');
 
-    // Stopped: it does not run, with the last time it was seen and how to start it.
+    // Stopped: Not running, with the last time it was seen and how to start it.
     child.kill();
     await new Promise(resolve => (child.exitCode !== null || child.signalCode ? resolve() : child.once('exit', resolve)));
     child = null;
-    st = await until('the lookup not active', async () => { const s = await status(); return s.active ? null : s; }, 15000);
-    assert.match(await panelText(view), STOPPED(', last seen \\d\\d:\\d\\d'));
-    checks.push('after the watcher stops the panel says that the lookup does not run, when it was last seen and what to start');
+    st = await until('Not running', async () => { const s = await status(); return s.active ? null : s; }, 15000);
+    assert.match(await panelText(view), new RegExp(`^webpe auto lookup: Not running \\(last seen \\d\\d:\\d\\d\\) — start ${LAUNCHER} on the lab laptop$`));
+    checks.push('after the watcher stops the status turns Not running (last seen HH:MM) with the launcher to start');
 
     assert.ok(!out.includes(csrf), 'the watcher never prints the CSRF token');
     assert.doesNotMatch(out, /csrf|cookie|password/i);

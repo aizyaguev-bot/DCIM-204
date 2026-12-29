@@ -24,6 +24,7 @@ from .prompts import clean_context
 log = logging.getLogger(__name__)
 
 DEMO_PREFIX = "מצב הדגמה (ללא מודל שפה):"
+DEMO_LABEL = "מצב הדגמה — ללא מודל שפה"
 DEMO_REASON_TEXT = {
     "llm_disabled": "מודל השפה כבוי בהגדרות השרת (ASSISTANT_LLM_ENABLED=false).",
     "no_api_key": "לא הוגדר בשרת מפתח API למודל השפה (ASSISTANT_ANTHROPIC_API_KEY).",
@@ -63,13 +64,8 @@ PROBLEM_HE = {
     "monitor_overdue": "סבב הניטור באיחור", "monitor_error": "שגיאה בשירות הניטור",
 }
 KIND_WORD = {"server": "שרת", "pdu": "PDU", "kvm": "KVM", "rack": "ארון", "item": "פריט", "switch": "מתג"}
-# What is counted, as a person says it: one of them, and the word after any other number.
-SERVERS, PROBLEMS = ("שרת אחד", "שרתים"), ("בעיה רשומה אחת", "בעיות רשומות")
-PDUS, KVMS, ITEMS = ("1 PDU", "PDU"), ("1 KVM", "KVM"), ("פריט ציוד אחד", "פריטי ציוד")
-EVENTS = {"ping_incident": ("אירוע ping אחד", "אירועי ping"),
-          "pdu_maintenance": ("פעולת תחזוקה אחת ב-PDU", "פעולות תחזוקה ב-PDU"),
-          "alert_email": ("התראת דוא\"ל אחת", "התראות דוא\"ל"), "rack_item_move": ("הזזה אחת של פריט", "הזזות של פריטים"),
-          "tracking": ("תנועה אחת של פריט", "תנועות של פריטים")}
+EVENT_HE = {"ping_incident": "אירוע ping", "pdu_maintenance": "פעולת תחזוקת PDU", "alert_email": "התראת דוא\"ל",
+            "rack_item_move": "הזזת פריט", "tracking": "תנועת פריט"}
 MAINTENANCE_ACTION_HE = {"shutdown": "כיבוי שקעים לתחזוקה", "restore": "החזרת שקעים מתחזוקה",
                          "denied": "בקשת תחזוקה שנדחתה"}
 DIMENSION_HE = {"space": "מקום", "power": "חשמל", "cooling": "קירור", "network": "רשת", "redundancy": "יתירות",
@@ -86,35 +82,24 @@ _RULES = (
     ("history", ("קרה בעבר", "קרתה בעבר", "קרו בעבר", "בעבר", "היסטורי", "history", "happened before",
                  "in the past", "previously")),
     ("work", ("טיוט", "תחזוק", "עבודה", "עבודות", "משימ", "maintenance", "draft", "work item", "task")),
-    ("capacity", ("קיבול", "להוסיף", "הוספת", "עומס", "עמוס", "מקום פנוי", "יש מקום", "מקום לשרת", "קומה פנויה",
-                  "קומות פנויות", "capacity", "add a ", "add server", "free shelf", "free floor", "room for",
-                  "power load")),
+    ("capacity", ("קיבול", "להוסיף", "הוספת", "עומס", "עמוס", "מקום פנוי", "capacity", "add a ", "add server",
+                  "free shelf", "power load")),
     # "מה המצב של <equipment>?" (the panel's first example for the viewed equipment) -> that equipment's status.
     ("entity_status", ("מה המצב של", "מה מצב ה", "מה מצבו", "מה מצבה", "מה קורה עם", "status of", "state of",
                        "how is ")),
     ("dependencies", ("מושפע", "תלוי", "תלות", "מתג", "switch", "depend", "impact", "affected")),
     ("server_status", ("לא זמין", "לא עונה", "לא מגיב", "למה", "סטטוס", "status", "unreachable", "not reachable",
                        "why ")),
-    ("problems", ("נפל", "תקל", "בעי", "התרא", "לבדוק קודם", "לא עובד", "לא תקין", "not working", "down", "outage", "problem", "fault", "alert",
+    ("problems", ("נפל", "תקל", "בעי", "התרא", "לבדוק קודם", "down", "outage", "problem", "fault", "alert",
                   "broken", "failing", "check first")),
     ("capacity", ("ארון", "rack")),
 )
 
-# Who uses a server over SSH, what runs on it, whether it is free: asked of servers, not of a free floor, outlet or port.
-_USE = re.compile(r"מי\s+(?:מחובר|מחוברת|משתמש|משתמשת)|משתמשים|בשימוש|תפוס|פנוי|מה\s+רץ|רץ\s+משהו|"
-                  r"who(?:'s|\s+is|\s+are)?\s+(?:on|using|connected|logged)|who\s+uses|\bin\s+use\b|\bfree\b|"
-                  r"what(?:'s|\s+is)?\s+run(?:s|ning)", re.IGNORECASE)
-_NOT_USE = re.compile(r"פורט|שקע|קומ(?:ה|ת|ות)|מקום|מדפ|מדף|קונסול|להוסיף|הוספ|בעבר|היסטורי|"
-                      r"\b(?:kvm|pdu|ports?|outlets?|floors?|shelf|shelves|consoles?|room|space|add|history|past)\b", re.IGNORECASE)
-_ALL_SERVERS = re.compile(r"שרתים|אילו|איזה\s+שרת|\b(?:servers|which)\b", re.IGNORECASE)
-
 
 def classify(question: str) -> str:
-    """Intent of a question: use, history, work, capacity, entity_status, dependencies, server_status, problems or
-    overview (`answer` turns an overview that names equipment into an answer about that equipment)."""
+    """Intent of a question: history, work, capacity, entity_status, dependencies, server_status, problems or
+    overview."""
     text = f" {str(question).casefold()} "
-    if _USE.search(text) and not _NOT_USE.search(text):
-        return "use"
     for intent, words in _RULES:
         if any(word in text for word in words):
             return intent
@@ -146,39 +131,6 @@ def _epoch(value) -> float | None:
             parsed = parsed.replace(tzinfo=_dt.timezone.utc)
         return parsed.timestamp()
     return None
-
-
-def _count(n: int, one: str, more: str) -> str:
-    """"שרת אחד" / "3 שרתים"."""
-    return one if n == 1 else f"{n} {more}"
-
-
-def _counts(*rows: tuple[int, tuple[str, str]]) -> str:
-    """"2 PDU, שרת אחד": what there is, without the zeros ("" when there is nothing)."""
-    return ", ".join(_count(n, *words) for n, words in rows if n)
-
-
-def _recorded(events: list[dict], label: str, days: int) -> str:
-    """What a history holds about one thing, counted by kind."""
-    kinds: dict[str, int] = {}
-    for event in events:
-        kinds[event.get("kind")] = kinds.get(event.get("kind"), 0) + 1
-    if not kinds:
-        return f"אין אירועים רשומים של {label} ב-{days} הימים האחרונים."
-    rows = [(n, EVENTS.get(kind) or (f"אירוע אחד ({_text(kind, 30)})", f"אירועים ({_text(kind, 30)})"))
-            for kind, n in kinds.items()]
-    return f"האירועים של {label} ב-{days} הימים האחרונים: {_counts(*rows)}."
-
-
-def _ago(seconds: float) -> str:
-    if seconds < 120:
-        return "לפני פחות משתי דקות"
-    if seconds < 5400:
-        return f"לפני {int(seconds // 60)} דקות"
-    hours, days = int(seconds // 3600), int(seconds // 86400)
-    if seconds < 172800:
-        return {1: "לפני שעה", 2: "לפני שעתיים"}.get(hours, f"לפני {hours} שעות")
-    return "לפני יומיים" if days == 2 else f"לפני {days} ימים"
 
 
 def _named(kind, name) -> str:
@@ -246,7 +198,7 @@ def event_text(event: dict) -> str:
     if kind == "rack_item_move":
         item = _text(event.get("item_id"), 60)
         return "הזזת פריט" + (f" {item}" if item else "") + (f". הערה: \"{detail.rstrip('.')}\"" if detail else "")
-    base = "תנועת פריט" if kind == "tracking" else f"אירוע ({_text(kind, 30)})"
+    base = EVENT_HE.get(kind) or f"אירוע ({_text(kind, 30)})"
     return base + (f". פירוט טכני: {detail}" if detail and detail not in _TEMPLATE_DETAILS else "")
 
 
@@ -295,13 +247,17 @@ class _Run:
             return "זמן לא ידוע"
         local = _dt.datetime.fromtimestamp(epoch, tz=_dt.timezone.utc).astimezone(self.tz)
         delta = self.ctx.now - epoch
-        return f"{local:%Y-%m-%d %H:%M}" + (f" ({_ago(delta)})" if delta >= 0 else "")
-
-    def recorded(self, problem: dict) -> str:
-        """"חומרה גבוהה, מאז 2026-12-28 14:46 (לפני 30 דקות), נצפה לאחרונה ...": what is known of a recorded problem."""
-        times = [f"{word} {self.when(problem[key])}" for key, word in (("since_iso", "מאז"), ("last_seen_iso", "נצפה לאחרונה"))
-                 if problem.get(key)]
-        return ", ".join([f"חומרה {SEVERITY_HE.get(problem.get('severity'), 'לא ידועה')}", *times]) + "."
+        if delta < 0:
+            ago = ""
+        elif delta < 120:
+            ago = " (לפני פחות משתי דקות)"
+        elif delta < 5400:
+            ago = f" (לפני {int(delta // 60)} דקות)"
+        elif delta < 172800:
+            ago = f" (לפני {int(delta // 3600)} שעות)"
+        else:
+            ago = f" (לפני {int(delta // 86400)} ימים)"
+        return f"{local:%Y-%m-%d %H:%M}{ago}"
 
 
 def _ids(result: ToolResult | None, *preferred: str) -> list[str]:
@@ -601,10 +557,9 @@ async def _propose_action(run: _Run, out: _Answer, request: dict) -> None:
         if type(changes) is not int and isinstance(impact.get("changes"), list):
             changes = len(impact["changes"])
         if type(changes) is int and changes >= 0:
+            scope = f"היקף ההצעה: {changes} שינויי תוויות של שקעים ויציאות"
             positions = counts.get("positions")
-            scope = _counts((changes, ("שינוי אחד של תווית", "שינויי תוויות של שקעים ויציאות")),
-                            (positions if type(positions) is int else 0, ("שינוי מיקום אחד בארון", "שינויי מיקום בארון")))
-            scope = f"היקף ההצעה: {scope or 'אין שינויים'}."
+            scope += f" ו-{positions} שינויי מיקום בארון." if type(positions) is int and positions > 0 else "."
             out.summary += " " + scope
             out.fact(scope, _ids(result))
         else:
@@ -614,17 +569,14 @@ async def _propose_action(run: _Run, out: _Answer, request: dict) -> None:
             out.summary += " שים לב: " + ", ".join(unplaced) + " יישאר בלי מיקום."
         return
     parts = []
-    for key, words in (("servers", SERVERS), ("pdus", PDUS), ("outlets", ("שקע אחד", "שקעים")),
-                       ("excluded", ("החרגה אחת", "החרגות"))):
+    for key, label in (("servers", "שרתים"), ("pdus", "PDU"), ("outlets", "שקעים"), ("excluded", "החרגות")):
         count = counts.get(key)
         if count is None and isinstance(impact.get(key if key != "outlets" else "targets"), list):
             count = len(impact[key if key != "outlets" else "targets"])
         if type(count) is int and count >= 0:
-            parts.append(_count(count, *words))
+            parts.append(f"{count} {label}")
     if request["kind"] == "open_console":
         out.summary = "הוכנה הצעה לפתיחת KVM. פתח את הקונסול בלחיצה על הכפתור בכרטיס."
-        if not counts.get("outlets"):
-            return   # it switches nothing: there is nothing to count
     else:
         out.summary = "הוכנה הצעת פעולה. כדי לבצע אותה, בדוק את ההשפעה ואשר בכרטיס באמצעות הסיסמה."
         if proposal.get("phrase"):
@@ -697,7 +649,7 @@ async def _problems(run: _Run, out: _Answer, question: str, target: dict, contex
     result = await run.call("list_current_problems")
     if result is None:
         out.summary = "לא ניתן היה לקרוא את רשימת הבעיות הנוכחיות, ולכן אין תשובה מבוססת נתונים."
-        out.check("בדוק בעמוד Ping monitor שהשירות פועל ונסה שוב.")
+        out.check("בדוק במסך הניטור באתר שהשירות פועל ונסה שוב.")
         return
     problems = [p for p in _list(result.data.get("problems")) if isinstance(p, dict)]
     total = result.data.get("total") if isinstance(result.data.get("total"), int) else len(problems)
@@ -705,21 +657,23 @@ async def _problems(run: _Run, out: _Answer, question: str, target: dict, contex
         out.summary = ("לא נמצאו בעיות רשומות כרגע בנתוני הניטור. אין בכך הוכחה שהמעבדה תקינה: חלק מהרכיבים "
                        "אינם מנוטרים וחלק מהנתונים עשויים להיות לא עדכניים.")
         out.fact("רשימת הבעיות הנוכחיות שהניטור רשם ריקה.", _ids(result))
-        out.check("ודא בעמוד Ping monitor שסבב הבדיקות האחרון הושלם לאחרונה.")
+        out.check("ודא במסך הניטור שסבב הבדיקות האחרון הושלם לאחרונה.")
         out.check("זכור שאין ניטור ל-UPS, לקירור ולמתגים; בדוק אותם ידנית אם יש חשד לתקלה.")
         return
     severity = {key: sum(1 for p in problems if p.get("severity") == key) for key in SEVERITY_HE}
-    parts = [f"{'אחת' if count == 1 else count} בחומרה {SEVERITY_HE[key]}" for key, count in severity.items() if count]
-    out.summary = (f"יש כרגע {total} בעיות רשומות: {', '.join(parts)}." if total != 1 else
-                   f"יש כרגע {PROBLEMS[0]}, בחומרה {SEVERITY_HE.get(problems[0].get('severity'), 'לא ידועה')}.")
+    parts = [f"{count} בחומרה {SEVERITY_HE[key]}" for key, count in severity.items() if count]
+    out.summary = f"נמצאו {total} בעיות רשומות כרגע ({', '.join(parts)})."
     if result.data.get("truncated"):
         out.missing(f"הרשימה קוצרה ל-{len(problems)} בעיות מתוך {total}.")
     for p in problems:
         entity = _dict(p.get("entity"))
         label = _text(entity.get("label") or entity.get("id"), 60)
         hebrew, quoted, technical = problem_text(p)
+        since = f", מאז {run.when(p.get('since_iso'))}" if p.get("since_iso") else ""
+        seen = f", נצפה לאחרונה {run.when(p.get('last_seen_iso'))}" if p.get("last_seen_iso") else ""
         ids = _ids(result, str(p.get("source_id") or ""), *[str(i) for i in _list(p.get("related_source_ids"))])
-        out.fact(f"{label}: {hebrew}. {run.recorded(p)}" + detail_suffix(quoted, technical), ids)
+        out.fact(f"{label}: {hebrew} (חומרה {SEVERITY_HE.get(p.get('severity'), 'לא ידועה')}{since}{seen})."
+                 + detail_suffix(quoted, technical), ids)
         out.ref(_ref(entity.get("kind"), entity.get("id"), entity.get("label")))
     order = sorted(problems, key=lambda p: ("high", "medium", "unknown", "low").index(p.get("severity"))
                    if p.get("severity") in ("high", "medium", "unknown", "low") else 9)
@@ -737,13 +691,13 @@ async def _problems(run: _Run, out: _Answer, question: str, target: dict, contex
 def _check_for(kind) -> str:
     return {
         "ping_down": "בדוק את מסך השרת בקונסולת KVM ואת שקע ה-PDU שמזין אותו",
-        "open_ping_incident": "בדוק את ציר הזמן של האירוע בעמוד Ping monitor",
+        "open_ping_incident": "בדוק את ציר הזמן של האירוע במסך הניטור",
         "device_unreachable": "בדוק שממשק הניהול של ההתקן מגיב ברשת ושפרטי הגישה תקינים",
         "outlet_off": "ברר מי כיבה את השקע ומדוע (יומן התחזוקה) לפני הדלקה",
         "active_maintenance": "ודא שהתחזוקה עדיין נדרשת וסיים אותה כשהעבודה הושלמה",
         "monitor_overdue": "ודא ששירות הניטור פועל",
         "monitor_error": "בדוק את שגיאת שירות הניטור",
-    }.get(kind, "אמת את המצב בפרטי הציוד באתר")
+    }.get(kind, "אמת את המצב במסך הציוד")
 
 
 async def _server_findings(run: _Run, out: _Answer, server: str, label: str, facts: bool = True) -> dict | None:
@@ -778,25 +732,25 @@ async def _server_findings(run: _Run, out: _Answer, server: str, label: str, fac
                  f"נבדק {run.when(icmp.get('checked_at'))}{last_up}.", icmp_ids)
         incident = _dict(data.get("open_incident"))
         if incident:
-            out.fact(f"קיים אירוע ping פתוח מאז {run.when(incident.get('first_failed_at'))}, "
-                     f"כישלון אחרון {run.when(incident.get('last_failed_at'))}.",
+            out.fact(f"קיים אירוע ping פתוח מאז {run.when(incident.get('first_failed_at'))} "
+                     f"(כישלון אחרון {run.when(incident.get('last_failed_at'))}).",
                      _ids(result, str(incident.get("source_id") or "ping_incidents")))
             out.ref(_ref("incident", incident.get("id"), f"אירוע ping {label}"))
         for p in pdus:
             out.fact(f"{label} מחובר ל-{_named('pdu', p.get('device_name') or p.get('device_id'))} בשקע "
-                     f"{_text(p.get('port'), 10)}: {STATUS_HE.get(p.get('status'), _text(p.get('status'), 30))}, "
-                     f"נבדק {run.when(p.get('checked_at'))}.",
+                     f"{_text(p.get('port'), 10)}: {STATUS_HE.get(p.get('status'), _text(p.get('status'), 30))} "
+                     f"(נבדק {run.when(p.get('checked_at'))}).",
                      _ids(result, str(p.get("source_id") or "monitor_device_snapshots")))
             out.ref(_ref("pdu", p.get("device_id"), p.get("device_name")))
         for k in kvms:
             out.fact(f"{label} מחובר ל-{_named('kvm', k.get('device_name') or k.get('device_id'))} בפורט "
-                     f"{_text(k.get('port'), 10)}: {STATUS_HE.get(k.get('status'), _text(k.get('status'), 30))}, "
-                     f"נבדק {run.when(k.get('checked_at'))}.",
+                     f"{_text(k.get('port'), 10)}: {STATUS_HE.get(k.get('status'), _text(k.get('status'), 30))} "
+                     f"(נבדק {run.when(k.get('checked_at'))}).",
                      _ids(result, str(k.get("source_id") or "monitor_device_snapshots")))
             out.ref(_ref("kvm", k.get("device_id"), k.get("device_name")))
         racks = [r for r in _list(data.get("rack_candidates")) if isinstance(r, dict) and r.get("rack")]
         if racks:
-            out.fact(f"מיקום רשום: {', '.join(_rack_names(data))}"
+            out.fact(f"מיקום רשום: {', '.join(_text(r.get('rack'), 30) for r in racks[:4])}"
                      + (" (המקורות סותרים זה את זה)" if data.get("rack_conflict") else "") + ".",
                      _ids(result, *[str(r.get("source_id") or "") for r in racks]))
             out.ref(_ref("rack", racks[0].get("rack"), racks[0].get("rack")))
@@ -819,8 +773,8 @@ async def _server_findings(run: _Run, out: _Answer, server: str, label: str, fac
             f"ייתכן שהשקע {_text(p.get('port'), 10)} ב-{_named('pdu', p.get('device_name') or p.get('device_id'))} "
             f"כבוי ולכן {label} אינו זמין.",
             [f"ניטור ICMP מדווח ש-{label} אינו זמין.",
-             f"ה-PDU מדווח שהשקע {_text(p.get('port'), 10)} במצב OFF, נבדק {run.when(p.get('checked_at'))}."],
-            "בדוק בעמוד Power שהשקע ב-PDU אכן כבוי, ברר ביומן התחזוקה מי כיבה אותו, ורק לאחר אישור הדלק אותו "
+             f"ה-PDU מדווח שהשקע {_text(p.get('port'), 10)} במצב OFF (נבדק {run.when(p.get('checked_at'))})."],
+            "בדוק במסך ה-PDU שהשקע אכן כבוי, ברר ביומן התחזוקה מי כיבה אותו, ורק לאחר אישור הדלק אותו "
             "וודא שה-ping חוזר.", icmp_ids + snapshot_ids)
         out.check(f"בדוק את שקע {_text(p.get('port'), 10)} ב-{_named('pdu', p.get('device_name') or p.get('device_id'))} "
                   "ואת יומן התחזוקה שלו.")
@@ -846,45 +800,6 @@ async def _server_findings(run: _Run, out: _Answer, server: str, label: str, fac
     if is_down and not (pdus or kvms or switches):
         out.check(f"בדוק פיזית את {label}: חשמל, כבל רשת ומסך.")
     return data
-
-
-# What a question asks about a server; the answer says it first and the facts below it hold the rest.
-_ASKED = {"owner": ("בעלים", "של מי", "שייך", "אחראי", "owner", "owns", "whose"),
-          "place": ("איפה", "היכן", "איזה ארון", "איזו קומה", "איזה מקום", "where", "which rack", "which floor"),
-          "outlet": ("שקע", "outlet"), "console": ("קונסול", "console", "kvm")}
-
-
-async def _asked(run: _Run, question: str, label: str, data: dict) -> str:
-    """The sentence that answers a question about a server's owner, place, outlet or console port ("" for any other)."""
-    text = str(question).casefold()
-    asked = {key for key, words in _ASKED.items() if any(word in text for word in words)}
-    said = []
-    if "owner" in asked:
-        owners = [_text(o, 40) for o in _list(data.get("owner_names")) if o]
-        said.append(f"הבעלים הרשום של {label}: {', '.join(owners)}." if owners else f"לא רשום בעלים לשרת {label}.")
-    if "place" in asked:
-        racks = _rack_names(data)
-        floor = ""
-        if len(racks) == 1 and run.has("get_rack_layout"):
-            layout = await run.call("get_rack_layout", rack=racks[0])
-            ident = str(_dict(data.get("server")).get("id") or label).casefold().removeprefix("server:")
-            row = next((s for s in _list(layout.data.get("servers")) if isinstance(s, dict)
-                        and ident in (str(s.get("id")).casefold(), _text(s.get("label"), 60).casefold())), {}) if layout else {}
-            if isinstance(row.get("u"), int):
-                floor = f", קומה {row['u']}" + (" (מיקום משוער, לא נשמר)" if row.get("auto_placed") else "")
-        said.append(f"{label} רשום ב-{' וגם ב-'.join(racks)}{floor}." if racks else f"לא רשום מקום לשרת {label}.")
-    for key, word, where in (("outlet", "pdu", "שקע"), ("console", "kvm", "פורט")):
-        if key in asked:
-            ports = [f"{_named(word, p.get('device_name') or p.get('device_id'))} {where} {_text(p.get('port'), 10)}"
-                     for p in _list(data.get(word)) if isinstance(p, dict)]
-            said.append(f"{label} מחובר ל-{' ול-'.join(ports)}." if ports else f"לא רשום {where} ל-{label}.")
-    return " ".join(said)
-
-
-def _rack_names(data: dict) -> list[str]:
-    """The racks the sources name for a server, each once, in their order of precedence."""
-    return list(dict.fromkeys(_text(r.get("rack"), 30) for r in _list(data.get("rack_candidates"))[:4]
-                              if isinstance(r, dict) and r.get("rack")))
 
 
 async def _server_status(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
@@ -917,17 +832,17 @@ async def _server_status(run: _Run, out: _Answer, question: str, target: dict, c
     icmp = _dict(data.get("icmp"))
     state = STATUS_HE.get(icmp.get("status"), _text(icmp.get("status"), 30))
     history = await run.call("get_history", server=server, since_hours=168)
+    events = [e for e in _list(history.data.get("items")) if isinstance(e, dict)] if history else []
+    incidents = [e for e in events if e.get("kind") == "ping_incident"]
     if history is not None:
-        events = [e for e in _list(history.data.get("items")) if isinstance(e, dict)]
-        out.fact(_recorded(events, label, 7), _ids(history, "ping_incidents"))
+        out.fact(f"ב-7 הימים האחרונים נרשמו {len(incidents)} אירועי ping ו-{len(events)} אירועים בסך הכול "
+                 f"הקשורים ל-{label}.", _ids(history, "ping_incidents"))
     why = ""
     if out.answer["hypotheses"]:
         why = " יש השערה אפשרית לסיבה (ראה השערות), אך היא אינה מאומתת."
     elif icmp.get("status") in ("down", "error"):
         why = " הנתונים אינם מצביעים על סיבה ודאית."
-    asked = await _asked(run, question, label, data)
-    out.summary = (f"{asked} לפי ניטור ה-ping, {label} במצב {state}, "
-                   f"נבדק {run.when(icmp.get('checked_at'))}.{why}").strip()
+    out.summary = f"לפי ניטור ה-ping, {label} במצב {state} (נבדק {run.when(icmp.get('checked_at'))}).{why}"
     out.check(f"בדוק בהיסטוריה אם {label} נפל בעבר באותה שעה או אחרי תחזוקה.")
 
 
@@ -940,7 +855,8 @@ async def _device_status(run: _Run, out: _Answer, kind: str, ident: str) -> None
                  and str(_dict(p.get("entity")).get("id")) == str(ident)]
         for p in found:
             hebrew, quoted, technical = problem_text(p)
-            out.fact(f"{label}: {hebrew}. {run.recorded(p)}" + detail_suffix(quoted, technical),
+            out.fact(f"{label}: {hebrew} (חומרה {SEVERITY_HE.get(p.get('severity'), 'לא ידועה')}, נצפה "
+                     f"{run.when(p.get('last_seen_iso'))})." + detail_suffix(quoted, technical),
                      _ids(problems, str(p.get("source_id") or "")))
         if not found:
             out.fact(f"לא נרשמה בעיה נוכחית עבור {label}.", _ids(problems))
@@ -949,10 +865,10 @@ async def _device_status(run: _Run, out: _Answer, kind: str, ident: str) -> None
         history = await run.call("get_history", device_id=ident, since_hours=168)
         if history is not None:
             events = [e for e in _list(history.data.get("items")) if isinstance(e, dict)]
-            out.fact(_recorded(events, label, 7), _ids(history))
-    out.summary = (f"{label}: יש כרגע {_count(len(found), *PROBLEMS)}." if found else
+            out.fact(f"ב-7 הימים האחרונים נרשמו {len(events)} אירועים הקשורים ל-{label}.", _ids(history))
+    out.summary = (f"נמצאו {len(found)} בעיות רשומות עבור {label}." if found else
                    f"לא נרשמה בעיה נוכחית עבור {label}; אין בכך הוכחה שהוא תקין.")
-    out.check(f"פתח את {label} באתר ובדוק את מועד הבדיקה האחרונה.")
+    out.check(f"פתח את מסך {label} באתר ובדוק את מועד הבדיקה האחרונה.")
 
 
 async def _dependencies(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
@@ -1002,8 +918,8 @@ async def _dependency_report(run: _Run, out: _Answer, kind: str, ident: str, lab
         names = ", ".join(_text(s.get("label") or s.get("id"), 30)
                           + (f" (פורט/שקע {_text(s.get('port'), 10)})" if s.get("port") not in (None, "") else "")
                           for s in servers[:15])
-        depend = _count(len(servers), "שרת אחד תלוי", "שרתים תלויים") if servers else "אין שרתים שתלויים"
-        out.summary = f"לפי הנתונים השמורים, {depend} ב-{named}. אלה שיוכים רשומים ולא בדיקה חיה."
+        out.summary = (f"לפי הנתונים השמורים, {len(servers)} שרתים תלויים ב-{named}."
+                       " אלה שיוכים רשומים ולא בדיקה חיה.")
         if servers:
             out.fact(f"שרתים המשויכים ל-{named}: {names}.", ids)
         for key, name in (("pdus", "PDU"), ("kvms", "KVM")):
@@ -1042,7 +958,7 @@ def _impact_text(result: ToolResult) -> str:
     names = [n for n in names if n]
     if not ranked:
         return "ניתוח ההשפעה לא מצא שרתים מושפעים בנתונים השמורים."
-    return (f"ניתוח השפעה (ציון עדיפות היוריסטי, לא מדידה): {_count(len(ranked), 'שרת אחד מושפע', 'שרתים מושפעים')}"
+    return (f"ניתוח השפעה (ציון עדיפות היוריסטי, לא מדידה): {len(ranked)} שרתים מושפעים"
             + (f"; בראש הרשימה: {', '.join(names)}" if names else "") + ".")
 
 
@@ -1101,11 +1017,11 @@ async def _list_switches(run: _Run, out: _Answer) -> None:
                            for s in servers[:10])
         switches[name] = [_text(s.get("label") or s.get("id"), 30) for s in servers]
         if result is not None:
-            out.fact(f"למתג {name} " + ("לא משויכים שרתים." if not servers else
-                     f"{'משויך' if len(servers) == 1 else 'משויכים'} {_count(len(servers), *SERVERS)}: {listed}."), _ids(result))
+            out.fact(f"מתג {name}: {len(servers)} שרתים משויכים" + (f" - {listed}" if listed else "") + ".",
+                     _ids(result))
             for s in servers[:10]:
                 out.ref(_ref("server", s.get("id"), s.get("label")))
-    summary_list = ", ".join(f"{name} ({_count(len(switches[name]), *SERVERS)})" for name in names[:_MAX_SWITCHES])
+    summary_list = ", ".join(f"{name} ({len(switches[name])} שרתים)" for name in names[:_MAX_SWITCHES])
     out.summary = (f"לא צוין מתג בשאלה, ולכן מוצגים המתגים שמופיעים בשיוכי השרתים: {summary_list}. "
                    "תקלה במתג עלולה להשפיע על השרתים המשויכים אליו; השיוכים הם טקסט חופשי ולא בדיקה חיה.")
     if len(names) > _MAX_SWITCHES:
@@ -1117,9 +1033,8 @@ async def _list_switches(run: _Run, out: _Answer) -> None:
     out.check("לפני עבודה על מתג, אמת פיזית אילו שרתים מחוברים אליו.")
 
 
-async def _entity_report(run: _Run, out: _Answer, kind: str, ident: str, label: str | None = None,
-                         question: str = "") -> None:
-    """Status of one known piece of equipment. question: what was asked, when a server's answer should say it first."""
+async def _entity_report(run: _Run, out: _Answer, kind: str, ident: str, label: str | None = None) -> None:
+    """Status of one known piece of equipment."""
     if kind in ("pdu", "kvm"):
         await _device_report(run, out, kind, ident, label)
     elif kind == "rack":
@@ -1127,7 +1042,7 @@ async def _entity_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
     elif kind == "switch":
         await _dependency_report(run, out, "switch", ident, label)
     elif kind == "server":
-        await _server_status(run, out, question, {"query": ident}, {})
+        await _server_status(run, out, "", {"query": ident}, {})
     else:
         await _device_status(run, out, kind, ident)
 
@@ -1154,8 +1069,8 @@ async def _device_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
                      else "אין תוצאת בדיקה")
             stale = " (הנתונים לא עדכניים)" if entry.get("snapshot_stale") else ""
             when = run.when(entry.get("checked_at"))
-            out.fact(f"{named}: בבדיקה המתוזמנת האחרונה, {when}, {reach}{stale}.", snapshot_ids)
-            bits.append(f"{reach}{stale} בבדיקה המתוזמנת האחרונה, {when}")
+            out.fact(f"{named}: בבדיקה המתוזמנת האחרונה ({when}) {reach}{stale}.", snapshot_ids)
+            bits.append(f"{reach} בבדיקה המתוזמנת האחרונה ({when}){stale}")
             outlets = [o for o in _list(entry.get("outlets")) if isinstance(o, dict)]
             off = [o for o in outlets if o.get("state") == "off" and not o.get("missing")]
             if outlets:
@@ -1163,11 +1078,10 @@ async def _device_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
                 other = len(outlets) - on - len(off)
                 listing = ", ".join(_text(o.get("number"), 6) + (f" ({_text(o.get('label'), 30)})" if o.get("label") else "")
                                     for o in off[:10])
-                states = _counts((on, ("אחד דולק (ON)", "דולקים (ON)")), (other, ("אחד במצב לא ידוע", "במצב לא ידוע")),
-                                 (len(off), ("אחד כבוי (OFF)", "כבויים (OFF)")))
-                out.fact(f"שקעים לפי הבדיקה האחרונה: {states}" + (f": {listing}" if off else "") + ".", snapshot_ids)
-                bits.append(_count(len(off), "שקע אחד כבוי (OFF)", "שקעים כבויים (OFF)") + f": {listing}" if off else
-                            "אין שקעים כבויים לפי הבדיקה")
+                out.fact(f"שקעים לפי הבדיקה האחרונה: {on} דולקים (ON), {len(off)} כבויים (OFF)"
+                         + (f", {other} במצב לא ידוע" if other else "") + (f". כבויים: {listing}" if off else "") + ".",
+                         snapshot_ids)
+                bits.append(f"{len(off)} שקעים כבויים (OFF): {listing}" if off else "אין שקעים כבויים לפי הבדיקה")
             watts = entry.get("total_watts")
             cache_ids = _ids(power, f"pdu_cache:{ident}")
             if isinstance(watts, (int, float)) and not entry.get("stale"):
@@ -1203,10 +1117,10 @@ async def _device_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
             when = run.when(view.get("checked_at"))
             detail = _text(view.get("detail"), 140)
             technical = detail if detail and detail != f"Device observation is {status}." else None
-            out.fact(f"{named}: לפי הבדיקה המתוזמנת האחרונה, {when}, המצב {STATUS_HE.get(status, _text(status, 30))}."
+            out.fact(f"{named}: לפי הבדיקה המתוזמנת האחרונה ({when}) המצב {STATUS_HE.get(status, _text(status, 30))}."
                      + detail_suffix(None, technical), _ids(overview, str(view.get("source_id") or ""),
                                                             "monitor_device_snapshots"))
-            bits.append(f"מצב {STATUS_HE.get(status, _text(status, 30))} בבדיקה המתוזמנת האחרונה, {when}")
+            bits.append(f"מצב {STATUS_HE.get(status, _text(status, 30))} בבדיקה המתוזמנת האחרונה ({when})")
         elif overview is not None:
             out.fact(f"לא נמצא {named} ברשימת ההתקנים המנוטרים.", _ids(overview))
     out.ref(_ref(kind, ident, label or named))
@@ -1217,7 +1131,8 @@ async def _device_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
     found = [p for p in all_problems if str(_dict(p.get("entity")).get("id")) == str(ident)]
     for p in found:
         hebrew, quoted, technical = problem_text(p)
-        out.fact(f"{named}: {hebrew}. {run.recorded(p)}" + detail_suffix(quoted, technical),
+        out.fact(f"{named}: {hebrew} (חומרה {SEVERITY_HE.get(p.get('severity'), 'לא ידועה')}, נצפה "
+                 f"{run.when(p.get('last_seen_iso'))})." + detail_suffix(quoted, technical),
                  _ids(problems, str(p.get("source_id") or "")))
     if problems is not None and not found:
         out.fact(f"לא נרשמה בעיה נוכחית עבור {named}.", _ids(problems))
@@ -1245,24 +1160,19 @@ async def _device_report(run: _Run, out: _Answer, kind: str, ident: str, label: 
     if history is not None:
         events = [e for e in _list(history.data.get("items")) if isinstance(e, dict)]
         maintenance = [e for e in events if e.get("kind") == "pdu_maintenance"]
-        out.fact(_recorded(events, named, 7), _ids(history))
+        out.fact(f"ב-7 הימים האחרונים נרשמו {len(events)} אירועים הקשורים ל-{named}"
+                 + (f", מהם {len(maintenance)} פעולות תחזוקה" if maintenance else "") + ".", _ids(history))
         for event in maintenance[:3]:
             out.fact(f"{run.when(event.get('at_iso'))}: {event_text(event)}.",
                      _ids(history, str(event.get("source_id") or "")))
-    bits.append(f"יש כרגע {_count(len(found), *PROBLEMS)}" if found else
-                "אין בעיה רשומה כרגע (אין בכך הוכחה שהוא תקין)")
+    bits.append(f"{len(found)} בעיות רשומות כרגע" if found else "אין בעיה רשומה כרגע (אין בכך הוכחה שהוא תקין)")
     out.summary = (f"{named}: " + "; ".join(bits) + ". הנתונים מהבדיקה המתוזמנת האחרונה ומהקריאות השמורות; "
                    "לא בוצעה עכשיו פנייה להתקן.")
     if off:
         numbers = ', '.join(_text(o.get('number'), 6) for o in off[:5])
         out.check(f"ברר ביומן התחזוקה מדוע שקע {numbers} כבוי לפני שמדליקים אותו." if len(off) == 1 else
                   f"ברר ביומן התחזוקה מדוע שקעים {numbers} כבויים לפני שמדליקים אותם.")
-    out.check(f"פתח את {named} באתר כדי לראות קריאה עדכנית.")
-
-
-def _holds(rack: str, pdus: list, kvms: list, servers: list, items: list) -> str:
-    held = _counts((len(pdus), PDUS), (len(kvms), KVMS), (len(servers), SERVERS), (len(items), ITEMS))
-    return f"הציוד הרשום בארון {rack}: {held}." if held else f"אין ציוד רשום בארון {rack}."
+    out.check(f"פתח את מסך {named} באתר כדי לראות קריאה עדכנית.")
 
 
 async def _rack_status(run: _Run, out: _Answer, rack: str) -> None:
@@ -1277,8 +1187,8 @@ async def _rack_status(run: _Run, out: _Answer, rack: str) -> None:
     kvms = [d for d in _list(data.get("kvms")) if isinstance(d, dict)]
     servers = [s for s in _list(data.get("servers")) if isinstance(s, dict)]
     items = [i for i in _list(data.get("items")) if isinstance(i, dict)]
-    holds = _holds(rack, pdus, kvms, servers, items)
-    out.fact(holds, _ids(deps))
+    out.fact(f"בארון {rack} רשומים {len(pdus)} PDU, {len(kvms)} KVM, {len(servers)} שרתים ו-{len(items)} פריטי ציוד.",
+             _ids(deps))
     for d in pdus + kvms:
         out.ref(_ref(d.get("kind") or ("pdu" if d in pdus else "kvm"), d.get("id"), d.get("name")))
     ids_in_rack = {str(d.get("id")) for d in pdus + kvms}
@@ -1298,8 +1208,9 @@ async def _rack_status(run: _Run, out: _Answer, rack: str) -> None:
                  _ids(problems, str(p.get("source_id") or "")))
     if problems is not None and not relevant:
         out.fact(f"לא נרשמו בעיות נוכחיות לרכיבים של ארון {rack}.", _ids(problems))
-    out.summary = holds + " " + (f"יש כרגע {_count(len(relevant), *PROBLEMS)}." if relevant else
-                                 "אין בעיות רשומות כרגע (אין בכך הוכחה שהכול תקין).")
+    out.summary = (f"ארון {rack}: {len(pdus)} PDU, {len(kvms)} KVM ו-{len(servers)} שרתים רשומים; "
+                   + (f"{len(relevant)} בעיות רשומות כרגע." if relevant else
+                      "אין בעיות רשומות כרגע (אין בכך הוכחה שהכול תקין)."))
     out.check(f"לבדיקת מקום וחשמל שאל: האם אפשר להוסיף שרת לארון {rack}?")
 
 
@@ -1358,16 +1269,6 @@ async def _entity_status(run: _Run, out: _Answer, question: str, target: dict, c
     await _overview(run, out, question, target, context)
 
 
-async def _about(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
-    """A question in any other words that names equipment ("מי הבעלים של opt40?", "איפה optn85?"): about that equipment."""
-    if not target.get("query"):
-        await _rack_status(run, out, target["rack"])
-        return
-    resolved = await _resolve(run, out, target["query"], ("server", "pdu", "kvm", "rack", "item"))
-    if resolved is not None:   # not found / ambiguous is already reported
-        await _entity_report(run, out, resolved["kind"], resolved["id"], resolved.get("label"), question)
-
-
 async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -> None:
     """"Where can I add a server?" without a rack: plan_capacity over the known racks, ranked by verdict."""
     racks, truncated = await known_racks(run)
@@ -1396,10 +1297,6 @@ async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -
         return (order.get(entry[1].data.get("overall"), 3), values.count("over"),
                 values.count("unknown") + values.count("tight"), _rack_key(entry[0]))
 
-    def free_floors(result):
-        listed = _list(_dict(_dict(result.data.get("dimensions")).get("space")).get("free_shelves"))
-        return f"; קומות פנויות: {', '.join(_text(u, 20) for u in listed)}" if listed else ""
-
     plans.sort(key=rank)
     for rack, result in plans:
         verdicts = _dict(result.data.get("verdicts"))
@@ -1407,7 +1304,7 @@ async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -
         over = [DIMENSION_HE.get(d, _text(d, 20)) for d, v in verdicts.items() if v == "over"]
         text = _text(result.data.get("overall_text") or result.data.get("overall") or "אין הערכה", 200)
         out.fact(f"ארון {rack}: {text}" + (f" (חריגה: {', '.join(over)})" if over else "")
-                 + (f" (לא ידוע: {', '.join(unknown)})" if unknown else "") + free_floors(result) + ".", _ids(result))
+                 + (f" (לא ידוע: {', '.join(unknown)})" if unknown else "") + ".", _ids(result))
         out.ref(_ref("rack", rack, rack))
     best_rack, best = plans[0]
     best_text = _text(best.data.get("overall_text") or best.data.get("overall") or "אין הערכה", 200)
@@ -1421,12 +1318,9 @@ async def _capacity_all(run: _Run, out: _Answer, question: str, request: dict) -
         missing_info=[_text(m, 160) for m in _list(best.data.get("missing_info")) if isinstance(m, str)][:8],
         ids=_ids(best), refs=[_ref("rack", best_rack, best_rack)])
     power_note = f" (הספק הציוד החדש לפי השאלה: {request['power_w']:g} W)" if "power_w" in request else ""
-    checked = "נבדק ארון ידוע אחד" if len(plans) == 1 else f"נבדקו {len(plans)} ארונות ידועים"
-    found = _counts((counts["yes"], ("אחד ללא הסתייגות", "ללא הסתייגות")), (counts["conditional"], ("אחד מותנה", "מותנים")),
-                    (counts["no"], ("אחד לא מומלץ", "לא מומלצים")))
-    out.summary = (f"לא צוין ארון, ולכן {checked}{power_note}" + (f": {found}" if found else "")
-                   + f". המועמד הראשון לפי הנתונים: ארון {best_rack}. {best_text}{free_floors(best)}. "
-                   "זה דירוג לפי הנתונים הקיימים ולא אישור סופי.")
+    out.summary = (f"לא צוין ארון, ולכן נבדקו {len(plans)} ארונות ידועים{power_note}: {counts['yes']} ללא הסתייגות, "
+                   f"{counts['conditional']} מותנים ו-{counts['no']} לא מומלצים. המועמד הראשון לפי הנתונים: ארון "
+                   f"{best_rack} - {best_text}. זה דירוג לפי הנתונים הקיימים ולא אישור סופי.")
     if truncated:
         out.missing(f"נבדקו {_MAX_RACKS} הארונות הראשונים בלבד.")
     out.check(f"שאל על הארון המועמד: האם אפשר להוסיף שרת לארון {best_rack}?")
@@ -1489,27 +1383,21 @@ async def _capacity(run: _Run, out: _Answer, question: str, target: dict, contex
         servers = [s for s in _list(data.get("servers")) if isinstance(s, dict)]
         items = [i for i in _list(data.get("items")) if isinstance(i, dict)]
         free = data.get("free_shelves")
-        by_twin = bool(data.get("twin_mappings"))   # else: the floors as the site's map draws them
         if isinstance(shelf_count, int):
-            shelves_text = (f"לפי התאום הדיגיטלי יש בארון {shelf_count} מדפים (ביטחון המיפוי: {confidence})" if by_twin
-                            else f"בארון {shelf_count} קומות")
-            out.fact(f"{shelves_text}.", _ids(layout, "twin" if by_twin else "devices"))
-        out.fact(_holds(rack, [], [], servers, items), _ids(layout, "rack_slots", "rack_items", "devices"))
+            shelves_text = f"לפי התאום הדיגיטלי יש בארון {shelf_count} מדפים (ביטחון המיפוי: {confidence})"
+            out.fact(f"{shelves_text}.", _ids(layout, "twin"))
+        out.fact(f"בארון {rack} רשומים {len(servers)} שרתים ו-{len(items)} פריטי ציוד.",
+                 _ids(layout, "rack_slots", "rack_items", "devices"))
         if isinstance(free, list):
-            listed = ", ".join(f"U{int(u):02d}" if by_twin else str(u) for u in free if isinstance(u, int)) or "אין"
-            if by_twin:
-                out.fact(f"מדפים פנויים לפי הנתונים: {listed} (ביטחון נמוך; U01 הוא המדף העליון).",
-                         _ids(layout, "rack_slots", "twin"))
-                shelves_text += f"; מדפים פנויים לפי הנתונים: {listed}"
-            else:
-                out.fact(f"קומות פנויות: {listed} (קומה 1 היא העליונה).", _ids(layout, "rack_slots"))
-                shelves_text += f"; קומות פנויות: {listed}"
+            listed = ", ".join(f"U{int(u):02d}" for u in free if isinstance(u, int)) or "אין"
+            out.fact(f"מדפים פנויים לפי הנתונים: {listed} (ביטחון נמוך; U01 הוא המדף העליון).",
+                     _ids(layout, "rack_slots", "twin"))
+            shelves_text += f"; מדפים פנויים לפי הנתונים: {listed}"
         else:
             out.missing("אי אפשר לקבוע מדפים פנויים: חסרים מקורות מיקום או מיפוי מדפים לארון.")
         auto = [s for s in servers if s.get("auto_placed")]
         if auto:
-            out.missing(_count(len(auto), "שרת אחד בארון מוקם", "שרתים בארון מוקמו")
-                        + " אוטומטית (ללא מיקום שמור), ולכן התפוסה אינה ודאית.")
+            out.missing(f"{len(auto)} שרתים בארון מוקמו אוטומטית (ללא מיקום שמור), ולכן התפוסה אינה ודאית.")
     power_text = "אין קריאת עומס חשמל ידועה"
     utilization = None
     if power is not None:
@@ -1528,8 +1416,8 @@ async def _capacity(run: _Run, out: _Answer, question: str, target: dict, contex
                 if isinstance(assumed, (int, float)) and assumed > 0:
                     ratio = watts / assumed
                     utilization = max(utilization or 0.0, ratio)
-                    out.fact(f"{name}: כ-{ratio:.0%} מ-{assumed:.0f} W. זו הנחה (16 A × 208 V), לא נתון מוגדר של ה-PDU.",
-                             ref_ids)
+                    out.fact(f"{name}: כ-{ratio:.0%} מ-{assumed:.0f} W - הנחה (קבוע ממשק: 16 A × 208 V), לא נתון "
+                             "מוגדר של ה-PDU.", ref_ids)
             else:
                 out.fact(f"{name}: אין קריאת עומס עדכנית (הקריאה חסרה, ישנה או לא אומתה).", ref_ids)
             out.ref(_ref("pdu", p.get("id"), p.get("name")))
@@ -1546,11 +1434,10 @@ async def _capacity(run: _Run, out: _Answer, question: str, target: dict, contex
             out.fact("ספי התראה מוגדרים בשרת לכניסות PDU: " + ", ".join(
                 f"{_text(t.get('metric'), 12)} {_text(t.get('side'), 6)} {_text(t.get('value'), 10)} {_text(t.get('unit'), 4)}"
                 for t in thresholds[:6]) + ".", _ids(power, "power_thresholds"))
-    missing_info = ["דירוג החשמל האמיתי של ה-PDU (16 A הוא הנחה)"]
-    if plan is None:      # the planning tool names the rest itself
-        missing_info += ["משקל ומידות השרת והמדף", "נתוני קירור וטמפרטורה בארון", "פורטים פנויים במתג"]
-        if "power_w" not in request:
-            missing_info.append("צריכת החשמל של השרת החדש")
+    missing_info = ["משקל ומידות השרת והמדף", "נתוני קירור וטמפרטורה בארון", "פורטים פנויים במתג",
+                    "דירוג החשמל האמיתי של ה-PDU (16 A הוא הנחה)"]
+    if "power_w" not in request:
+        missing_info.insert(1, "צריכת החשמל של השרת החדש")
     verdict = ""
     priority = "high" if utilization is not None and utilization >= 0.95 else "medium"
     if plan is not None:
@@ -1569,7 +1456,7 @@ async def _capacity(run: _Run, out: _Answer, question: str, target: dict, contex
         problem="לפני הוספת שרת יש לוודא מקום פיזי, עומס חשמל, חיבור רשת וקירור.",
         evidence=f"{shelves_text}; {power_text}." + (f" {verdict}." if verdict else ""),
         priority=priority,
-        next_step="ודא פיזית שהמדף פנוי, בדוק את העומס העדכני בעמוד Power ואת הפורטים הפנויים במתג לפני ההתקנה.",
+        next_step="ודא פיזית שהמדף פנוי, בדוק את העומס העדכני במסך ה-PDU ואת הפורטים הפנויים במתג לפני ההתקנה.",
         missing_info=list(dict.fromkeys(missing_info)),
         ids=_ids(layout) + _ids(power) + _ids(plan), refs=[_ref("rack", rack, rack)])
     if utilization is not None and utilization >= 0.8:
@@ -1581,7 +1468,7 @@ async def _capacity(run: _Run, out: _Answer, question: str, target: dict, contex
                    + (f" הערכה: {verdict}." if verdict else "")
                    + " אין בנתונים משקל, מידות, קירור או פורטים פנויים, ולכן אין כאן אישור סופי שאפשר להוסיף שרת.")
     out.check(f"ודא פיזית שיש מדף פנוי בארון {rack} ושהמשקל מתאים.")
-    out.check("בדוק בעמוד Power את העומס העדכני ואת השקעים הפנויים.")
+    out.check("בדוק במסך ה-PDU את העומס העדכני ואת השקעים הפנויים.")
     out.check("ודא שיש פורט פנוי במתג וכבל מתאים.")
     out.check("ודא שהקירור בארון מספיק לציוד נוסף.")
 
@@ -1615,19 +1502,25 @@ async def _history(run: _Run, out: _Answer, question: str, target: dict, context
         out.check("שאל שוב עם שם מלא או מזהה ייחודי.")
         return
     events = [e for e in _list(data.get("items")) if isinstance(e, dict)]
+    counts: dict[str, int] = {}
+    for e in events:
+        counts[e.get("kind")] = counts.get(e.get("kind"), 0) + 1
     days = round((data.get("since_hours") or 720) / 24)
-    recorded = _recorded(events, label, days)
     if events:
-        out.fact(recorded, _ids(result, *sorted({str(e.get("source_id")) for e in events if e.get("source_id")})))
+        parts = ", ".join(f"{n} × {EVENT_HE.get(k, _text(k, 30))}" for k, n in counts.items())
+        out.fact(f"ב-{days} הימים האחרונים נרשמו עבור {label} {len(events)} אירועים: {parts}.",
+                 _ids(result, *sorted({str(e.get("source_id")) for e in events if e.get("source_id")})))
         for e in events[:8]:
             overlap = " (חופף בזמן לאירוע אחר; אין בכך קשר סיבתי)" if _list(e.get("co_occurred_with")) else ""
             out.fact(f"{run.when(e.get('at_iso'))}: {event_text(e)}{overlap}.",
                      _ids(result, str(e.get("source_id") or "")))
-        out.summary = ("כן. " if any(e.get("kind") == "ping_incident" for e in events) else
-                       "לא נרשם אירוע ping. ") + recorded
+        pings = counts.get("ping_incident", 0)
+        out.summary = (f"כן: ב-{days} הימים האחרונים נרשמו {pings} אירועי ping עבור {label}." if pings else
+                       f"ב-{days} הימים האחרונים לא נרשמו אירועי ping עבור {label}, אך נרשמו {len(events)} אירועים אחרים.")
     else:
-        out.summary = recorded + " ייתכן שנפילות קצרות לא נקלטו (בלילה הבדיקה כל 30 דקות) ושהיסטוריה ישנה נמחקה."
-        out.fact(recorded, _ids(result))
+        out.summary = (f"לא נמצאו אירועים רשומים עבור {label} ב-{days} הימים האחרונים. ייתכן שנפילות קצרות לא "
+                       "נקלטו (בלילה הבדיקה כל 30 דקות) ושהיסטוריה ישנה נמחקה.")
+        out.fact(f"לא נמצאו אירועים רשומים עבור {label} ב-{days} הימים האחרונים.", _ids(result))
     if data.get("truncated"):
         out.missing("רשימת האירועים קוצרה.")
     out.check("השווה את זמני האירועים לפעולות תחזוקה ולשינויים שבוצעו באותו זמן (חפיפה בזמן אינה הוכחה לסיבה).")
@@ -1678,11 +1571,11 @@ async def _work(run: _Run, out: _Answer, question: str, target: dict, context: d
                 out.draft(title=title, description=why, refs=[], priority="low",
                           rationale="שיפור כיסוי הניטור; אין כרגע בעיות רשומות בחומרה גבוהה או בינונית.",
                           steps=["עדכן את ההגדרה בקובץ ה-.env של השרת", "הפעל מחדש את השירות",
-                                 "ודא בעמוד Ping monitor שהנתונים מתעדכנים"])
+                                 "ודא במסך הניטור שהנתונים מתעדכנים"])
     count = len(out.answer["work_item_drafts"])
     if count:
-        out.summary = (("הוכנה טיוטת עבודה אחת" if count == 1 else f"הוכנו {count} טיוטות עבודה") + " לעריכה. טיוטה "
-                       "אינה נשמרת ואינה מבוצעת עד שתאשר אותה; שמירה דורשת הרשאת Operator.")
+        out.summary = (f"הוכנו {count} טיוטות עבודה לעריכה. טיוטה אינה נשמרת ואינה מבוצעת עד שתאשר אותה; "
+                       "שמירה דורשת הרשאת Operator.")
     else:
         out.summary = ("לא נמצאו בעיות רשומות שמצדיקות טיוטת עבודה כרגע. אין בכך הוכחה שהמעבדה תקינה; "
                        "חלק מהרכיבים אינם מנוטרים.")
@@ -1694,153 +1587,11 @@ def _steps_for(kind) -> list[str]:
         "ping_down": ["בדוק את מסך השרת בקונסולת KVM", "בדוק את שקע ה-PDU שמזין את השרת",
                       "בדוק את כבל הרשת ואת פורט המתג", "תעד את הממצאים ועדכן את הרשומה"],
         "device_unreachable": ["בדוק שממשק הניהול של ההתקן מגיב ברשת", "ודא שפרטי הגישה בהגדרות ההתקן תקינים",
-                               "לחץ על Check all now בעמוד Ping monitor", "תעד את הממצאים"],
+                               "הרץ 'Check all' במסך הניטור", "תעד את הממצאים"],
         "outlet_off": ["ברר ביומן התחזוקה מי כיבה את השקע ומדוע", "החלט אם להדליק אותו מחדש",
                        "ודא שהשרת חוזר לענות ל-ping"],
         "open_ping_incident": ["בדוק את ציר הזמן של האירוע", "אמת את מצב השרת פיזית", "סגור את הטיפול לאחר התיקון"],
-    }.get(kind, ["אמת את הבעיה בפרטי הציוד באתר ופיזית", "תעד את הממצאים"])
-
-
-USE_REASON_HE = {
-    "waiting": "עוד לא נבדק", "unreachable": "לא ענה", "refused": "פורט ה-SSH שלו סגור",
-    "auth_failed": "לא קיבל את הכניסה של Lab Manager", "host_key_changed": "מפתח המארח שלו השתנה",
-    "connect_timeout": "לא ענה בזמן", "connection_failed": "חיבור ה-SSH נכשל", "not_allowed": "ה-SSH כבוי עבורו",
-    "outside": "מחוץ לרשתות המעבדה", "unresolved": "הכתובת שלו לא נמצאה", "no_answer": "התשובה שלו לא הובנה",
-    "late": "לא נקרא לאחרונה",
-}
-
-
-def _use_reason(entry: dict) -> str:
-    return USE_REASON_HE.get(entry.get("reason"), "לא היה אפשר לקרוא אותו")
-
-
-def _use_people(entry: dict) -> str:
-    """Who is connected to a server, with what runs there or how long ago a key was pressed."""
-    who = []
-    for person in [p for p in _list(entry.get("people")) if isinstance(p, dict)][:5]:
-        name = "מישהו בקונסולה של השרת עצמו" if person.get("kind") == "console" else _text(person.get("name"), 60) or "מישהו ללא שם"
-        runs = ", ".join(_text(r, 40) for r in _list(person.get("running"))[:3])
-        idle = person.get("idle_minutes")
-        said = f"מריץ {runs}" if runs else f"פעיל לאחרונה {_ago(idle * 60)}" if isinstance(idle, int) and idle >= 5 else ""
-        who.append(f"{name} ({said})" if said else name)
-    return ", ".join(who) or "מישהו מחובר"
-
-
-def _use_left(entry: dict) -> str:
-    """What was left running on a server and by whom; else that its processor is busy, and with what."""
-    jobs = [j for j in _list(entry.get("jobs")) if isinstance(j, dict)]
-    left = ", ".join(_text(j.get("name"), 40) + (f" (השאיר {_text(j.get('from'), 60)})" if j.get("from") else "") for j in jobs[:4])
-    busiest, total = ", ".join(_text(name, 40) for name in _list(entry.get("busiest"))[:3]), entry.get("jobs_total") or 0
-    return left or (_count(total, "תוכנית אחת", "תוכניות") if total else f"המעבד עמוס{f', בעיקר {busiest}' if busiest else ''}")
-
-
-def use_warning(entry: dict) -> str:
-    """One server that somebody uses, for the card of an action that cuts its power (actions/resolve.py)."""
-    label = _text(entry.get("label"), 60)
-    return f"{label} בשימוש דרך SSH: {_use_people(entry)}." if entry.get("state") == "in_use" else f"ב-{label} רצה עבודה: {_use_left(entry)}."
-
-
-def given_text(to, until="") -> str:
-    """Who a server was given to (app/assignments.py): "הוקצה ל-Eden Levi עד 2027-01-05"."""
-    return f"הוקצה ל-{_text(to, 60)}" + (f" עד {_text(until, 10)}" if until else "")
-
-
-def _given_list(entries: list[dict]) -> str:
-    """The servers that were given to somebody: "OPT14 (Eden Levi עד 2027-01-05), OPT15 (Dana)"."""
-    said = [(entry, _dict(entry.get("assigned")) or entry) for entry in entries]
-    return ", ".join(f"{_text(entry.get('label') or entry.get('id'), 40)} ({_text(given.get('to'), 60)}" + (f" עד {_text(given['until'], 10)}" if given.get("until") else "") + ")"
-                     for entry, given in said[:40])
-
-
-def _use_text(run: _Run, entry: dict) -> str:
-    """What is known of one server in a sentence: who is connected, what was left running, or that it is free. One that was
-    given to somebody is not free, whoever is connected to it."""
-    label, state, given = _text(entry.get("label"), 60), entry.get("state"), _dict(entry.get("assigned"))
-    since = f" מאז {run.when(entry['since'])}" if entry.get("since") else ""
-    held = given_text(given.get("to"), given.get("until")) if given else ""
-    also = f" השרת {held}." if held else ""
-    if state == "in_use":
-        return f"{label} בשימוש{since}: {_use_people(entry)}.{also}"
-    if state == "idle":
-        return f"חיבור לא פעיל ל-{label}{since}: {_use_people(entry)}.{also}"
-    if state == "running":
-        return f"אף אחד לא פעיל ב-{label}, אבל רצה בו עבודה{since}: {_use_left(entry)}.{also}"
-    if state == "free":
-        return (f"{label} {held}, ולכן הוא לא פנוי. אף אחד לא מחובר אליו ב-SSH ולא נשארה בו תוכנית שרצה." if held
-                else f"{label} פנוי: אף אחד לא מחובר אליו ב-SSH ולא נשארה בו תוכנית שרצה.")
-    return f"{label} {held}, ולכן הוא לא פנוי. לא ידוע אם מישהו מחובר אליו: {_use_reason(entry)}." if held else f"לא ידוע אם {label} פנוי: {_use_reason(entry)}."
-
-
-def _asked_servers(entries: list[dict], question: str, query: str) -> list[dict]:
-    """The servers a question names: whole names in it ("OPT15 Dana Levi" before "OPT15"), else the name that was found in it."""
-    text, query = question.casefold(), query.casefold()
-    names = [(entry, _text(entry.get("label"), 120).casefold()) for entry in entries]
-    said = [(entry, name) for entry, name in names if name and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text)]
-    if said:
-        return [entry for entry, name in said if not any(name != other and name in other for _, other in said)]
-    return ([entry for entry, name in names if query in (name, str(entry.get("id")).casefold())]
-            or [entry for entry, name in names if name.split(" ")[0] == query])
-
-
-async def _use(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
-    """Who uses the servers over SSH and which are free, or the same of the servers the question names."""
-    query = target.get("query")
-    if not query and target.get("from_context") and target.get("kind") == "server" and not _ALL_SERVERS.search(question):
-        query, out.context_used = target["id"], _named("server", target["id"])
-    result = await run.call("list_server_use")
-    if result is None or result.data.get("enabled") is None:
-        out.summary = "לא היה אפשר לקרוא מי משתמש בשרתים, ולכן לא ידוע אילו מהם פנויים."
-        return
-    if not result.data["enabled"]:
-        out.summary = "הבדיקה מי משתמש בשרתים דרך SSH כבויה, ולכן לא ידוע מי מחובר ואילו שרתים פנויים."
-        out.check("מנהל (Admin) מפעיל את הבדיקה בעמוד Admin, SSH, SSH use.")
-        if _list(result.data.get("assigned")):
-            out.fact(f"הוקצו למישהו, ולכן לא פנויים: {_given_list(result.data['assigned'])}.", _ids(result, "server_use"))
-        return
-    ids, entries = _ids(result, "server_use"), [e for e in _list(result.data.get("servers")) if isinstance(e, dict)]
-    checked = f"הבדיקה האחרונה הסתיימה {run.when(result.data['checked_at'])}." if result.data.get("checked_at") else ""
-    if query:
-        asked = _asked_servers(entries, question, query)
-        if not asked:
-            resolved = await _resolve(run, out, query, ("server",))
-            if resolved is None:
-                return
-            if resolved.get("kind") != "server":
-                await _entity_report(run, out, resolved["kind"], resolved["id"], resolved.get("label"))
-                return
-            label = _text(resolved.get("label") or resolved["id"], 60)
-            asked = _asked_servers(entries, "", resolved["id"]) or _asked_servers(entries, "", label)
-            if not asked:
-                out.summary = f"{label} אינו נבדק: אין לו באתר כתובת שאפשר להתחבר אליה ב-SSH, ולכן לא ידוע אם הוא פנוי."
-                return
-        out.summary = " ".join(_use_text(run, entry) for entry in asked[:5])
-        for entry in asked[:5]:
-            last = _dict(entry.get("last_used"))
-            if last.get("at"):
-                out.fact(f"שימוש אחרון ב-{_text(entry.get('label'), 60)}: {run.when(last['at'])}" + (f", {_text(last.get('by'), 60)}" if last.get("by") else "") + ".", ids)
-            out.ref(_ref("server", entry.get("id"), entry.get("label")))
-        out.fact(checked or out.summary, ids)
-        return
-    by = {state: [e for e in entries if e.get("state") == state] for state in ("free", "in_use", "running", "idle", "unknown")}
-    given, held = [e for e in entries if e.get("assigned")], [e for e in by["free"] if e.get("assigned")]       # given to somebody: not free
-    by["free"] = [e for e in by["free"] if not e.get("assigned")]
-    out.summary = (_counts((len(by["free"]), ("שרת אחד פנוי", "שרתים פנויים")), (len(by["in_use"]), ("שרת אחד בשימוש", "בשימוש")),
-                           (len(by["running"]), ("באחד רצה עבודה", "שרצה בהם עבודה")), (len(by["idle"]), ("חיבור לא פעיל אחד", "חיבורים לא פעילים")),
-                           (len(held), ("אחד הוקצה ואינו בשימוש", "הוקצו ואינם בשימוש")),
-                           (len(by["unknown"]), ("אחד לא ידוע", "לא ידועים"))) or "אין שרתים שנבדקים") + "."
-    if by["free"]:
-        out.fact(f"פנויים: {', '.join(_text(e.get('label'), 40) for e in by['free'][:60])}.", ids)
-    if given:
-        out.fact(f"הוקצו למישהו, ולכן לא פנויים: {_given_list(given)}.", ids)
-    used = [*by["in_use"], *by["running"], *by["idle"]]
-    for entry in used[:_MAX_FACTS - 4]:
-        out.fact(_use_text(run, entry), ids)
-    if checked:
-        out.fact(checked, ids)
-    if by["unknown"]:
-        out.missing("לא ידוע אם הם פנויים: " + ", ".join(f"{_text(e.get('label'), 40)} ({_use_reason(e)})" for e in by["unknown"][:40]) + ".")
-    for entry in used if re.search(r"מי\s|בשימוש|תפוס|\bwho\b|in\s+use", question, re.IGNORECASE) else by["free"]:
-        out.ref(_ref("server", entry.get("id"), entry.get("label")))
+    }.get(kind, ["אמת את הבעיה במסך הציוד ופיזית", "תעד את הממצאים"])
 
 
 async def _overview(run: _Run, out: _Answer, question: str, target: dict, context: dict) -> None:
@@ -1861,31 +1612,30 @@ async def _overview(run: _Run, out: _Answer, question: str, target: dict, contex
         out.fact(f"יעדי ping ({data.get('target_total', sum(v for v in counts.values() if isinstance(v, int)))}): "
                  f"{parts or 'אין'}.", _ids(result, "ping_targets"))
     if isinstance(data.get("open_incidents"), int):
-        out.fact(f"אירועי ping פתוחים: {data['open_incidents'] or 'אין'}.", _ids(result, "ping_incidents"))
+        out.fact(f"אירועי ping פתוחים: {data['open_incidents']}.", _ids(result, "ping_incidents"))
     if devices:
         tally: dict[str, int] = {}
         for d in devices:
             tally[d.get("status")] = tally.get(d.get("status"), 0) + 1
         out.fact("התקני PDU/KVM: " + ", ".join(f"{STATUS_HE.get(k, _text(k, 20))}: {v}" for k, v in tally.items()) + ".",
                  _ids(result, "monitor_device_snapshots"))
-    out.fact(f"תחזוקות PDU פעילות: {len(maintenance) or 'אין'}.", _ids(result, "pdu_maintenance"))
+    out.fact(f"תחזוקות PDU פעילות: {len(maintenance)}.", _ids(result, "pdu_maintenance"))
     enabled = _dict(data.get("enabled_sources"))
     off = [name for name, on in enabled.items() if not on]
     if off:
         names = {"ping_monitor": "ניטור ping", "email_alerts": "התראות דוא\"ל", "pxe": "התקנות PXE",
                  "accounts": "חשבונות משתמשים"}
         out.missing("מקורות שאינם פעילים: " + ", ".join(names.get(n, _text(n, 30)) for n in off) + ".")
-    words = {"up": ("אחד זמין", "זמינים"), "down": ("אחד לא זמין", "לא זמינים"), "stale": ("אחד לא עדכני", "לא עדכניים"),
-             "unknown": ("אחד במצב לא ידוע", "במצב לא ידוע")}
-    states = _counts(*[(counts[key], said) for key, said in words.items() if isinstance(counts.get(key), int)])
-    out.summary = (f"סקירת מצב, יעדי ping: {states or 'אין'}. "
+    down = counts.get("down", 0) if isinstance(counts.get("down"), int) else 0
+    out.summary = (f"סקירת מצב: {counts.get('up', 0)} יעדי ping זמינים, {down} לא זמינים, "
+                   f"{counts.get('stale', 0)} לא עדכניים ו-{counts.get('unknown', 0)} במצב לא ידוע. "
                    "אין בכך הוכחה לתקינות מלאה: UPS, קירור ומתגים אינם מנוטרים.")
     out.check("שאל \"מה נפל במעבדה?\" כדי לראות את הבעיות הנוכחיות לפי חומרה.")
 
 
 _HANDLERS = {"problems": _problems, "server_status": _server_status, "dependencies": _dependencies,
-             "entity_status": _entity_status, "about": _about,
-             "capacity": _capacity, "history": _history, "work": _work, "overview": _overview, "use": _use}
+             "entity_status": _entity_status,
+             "capacity": _capacity, "history": _history, "work": _work, "overview": _overview}
 
 
 async def answer(*, question: str, history: list[dict] | None, context: dict | None, ctx: ToolContext,
@@ -1896,8 +1646,6 @@ async def answer(*, question: str, history: list[dict] | None, context: dict | N
     context = clean_context(context)
     intent = classify(question)
     target = _target(question, context)
-    if intent == "overview" and (target.get("query") or (target.get("rack") and not target.get("rack_from_context"))):
-        intent = "about"   # equipment is named: an answer about it, not the general overview
     action, clarification = _location_request(question)
     guidance = _LOCATION_GUIDANCE
     if action is None and clarification is None:

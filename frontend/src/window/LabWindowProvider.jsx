@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { useAccounts } from "../accounts.jsx";
 import { useRemovedServers } from "../removedServers.jsx";
@@ -6,8 +6,6 @@ import { useEngineers } from "../engineers.jsx";
 import { api, errorMessage } from "../api/client.js";
 import { loadLayout } from "../api/layout.js";
 import { loadTwinData } from "../api/twinData.js";
-import { serverUseApi } from "../api/serverUse.js";
-import { assignmentsApi } from "../api/assignments.js";
 import { loadShelves, placeConflicts, shelvesAvailable, unavailableShelves } from "../api/shelves.js";
 import { useLiveReload } from "../api/useLiveReload.js";
 import { setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
@@ -21,14 +19,29 @@ import UnitWindow from "../units/UnitWindow.jsx";
 import CoolingWindow from "../units/CoolingWindow.jsx";
 import TwinItemWindow from "../lab/TwinItemWindow.jsx";
 import DeleteDialog from "../lab/DeleteDialog.jsx";
-import AddServerDialog from "../server/lazyAddServerDialog.js";
-import { LabWindowContext, useLabData, useLabWindow } from "./labWindowContext.js";
-import { answerOrder } from "./answerOrder.js";
-import { ADD_SERVER_KIND, addServerSearch, addServerTarget, isDocked, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
+import { LabWindowContext, useLabData, useLabWindow, useServerWindow } from "./labWindowContext.js";
+import { ADD_SERVER_KIND, addServerSearch, addServerTarget, legacyViewTarget, parseAddServer, parseWindow, sameWindow, windowHref, windowId,
   windowTarget } from "./windowUrl.js";
 import "./window.css";
 
-export { useLabData, useLabWindow };
+export { useLabData, useLabWindow, useServerWindow };
+
+// The add-server dialog (v3 spec §7.1; server/AddServerDialog.jsx, WP-5S), loaded when it is first opened. The glob
+// keeps the build working while that file does not exist (no match: a dialog that says so).
+const ADD_SERVER_MODULES = import.meta.glob("../server/AddServerDialog.jsx");
+function AddServerMissing({ onClose }) {
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose?.(); }}>
+    <section role="dialog" aria-modal="true" aria-label="Add server" className="racks-dialog" data-dialog="add-server">
+      <h2 className="racks-dialog-title">Add server</h2>
+      <p className="racks-dialog-note">Adding a server is not available in this version.</p>
+      <div className="racks-dialog-actions"><button type="button" className="racks-btn" onClick={onClose}>Close</button></div>
+    </section>
+  </div>;
+}
+const AddServerDialog = lazy(() => {
+  const load = Object.values(ADD_SERVER_MODULES)[0];
+  return load ? load() : Promise.resolve({ default: AddServerMissing });
+});
 
 // The stores the windows read, the change-feed domains that reload each, and how each is read (all Viewer reads).
 // Layout-file stores keep { data, etag } (the ETag is a later save's If-Match).
@@ -37,7 +50,6 @@ const STORES = {
   rackItems: { domains: ["inventory"], load: () => loadLayout("/api/rack-items") },
   owners: { domains: ["owners"], load: async () => (await loadLayout("/api/opt-owners")).data },
   switches: { domains: ["layout"], load: () => loadLayout("/api/switch-assignments") },
-  rackOrder: { domains: ["layout"], load: async () => (await loadLayout("/api/rack-positions")).data },      // of two servers on one floor, the first here stands for it
   monitoring: { domains: ["monitoring"], load: async () => (await loadLayout("/api/monitoring")).data },
   chillers: { domains: ["inventory"], load: () => loadLayout("/api/chillers") },
   twin: { domains: ["twin"], load: () => loadTwinData() },
@@ -45,19 +57,12 @@ const STORES = {
   // older backend never gets the request; without it: unavailableShelves(). Before /locations: not yet (undefined).
   shelves: { domains: ["devices", "layout"], load: ({ locations }) => (locations == null ? Promise.resolve(undefined)
     : shelvesAvailable(locations) ? loadShelves() : Promise.resolve(unavailableShelves())) },
-  // Who uses the servers over SSH, an option that is off until an Admin turns it on. The list follows the servers and their
-  // addresses.
-  use: { domains: ["use", "devices", "removed", "monitoring"], load: () => serverUseApi.get() },
-  assigned: { domains: ["owners", "devices", "removed"], load: () => assignmentsApi.get() },      // which servers were given to an engineer
 };
 const ALL = Object.keys(STORES);
-const LEGACY = ALL.filter(name => name !== "use"), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts nobody is asked who uses a server
 const SERVERS_ONLY = ["locations"];
 const SHELVES_ONLY = ["locations", "shelves"];
-const LIVE_DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "use"];
-const UNDO_MS = 15000, NOTE_MS = 7000;       // how long a message with an Undo stays, and a plain confirmation; an error stays until it is dismissed
-const AGAIN_MS = 15000;                      // a list that could not be read is asked for again
-const USE_MS = 5 * 60000;
+const LIVE_DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"];
+const TOAST_MS = 15000;
 
 // The window an address and its history entry name: an old PDU / KVM detail entry ({ view: { kind: "pdu", id } }),
 // else ?srv= / ?open=.
@@ -67,16 +72,13 @@ const withoutConsole = state => { const { kvmConsole, labWindow, ...rest } = sta
 // The one place every lab window lives (v2 §I). Mounted once by App around the page; it renders the open window, the
 // dialogs it opens (power, delete), and the toasts. Props from App:
 //   devices, pduStatuses, kvmStatuses, maintenance   App's own data (one copy for the whole page)
-//   devicesRead   the list of PDUs, KVMs and racks was read once; until then an empty list says nothing
 //   app      { goTo(tab, target), outletAction(device, n, action, confirmed), turnOnAll(device, numbers),
 //              openMaintenance(mode, pduId), saveLabels(id, labels, revision), markKvmFree(id),
-//              openConsole(deviceId, port), switchFeeds(targets, action, opts), refresh() }
-//   apiRef   App's handle: apiRef.current = { open, openServer, close, current, openAddServer, toast }
+//              openConsole(deviceId, port), deleteDevice(id), switchFeeds(targets, action, opts), refresh() }
+//   apiRef   App's handle: apiRef.current = { open, openServer, close, current }
 //   onWindowChange(target | null)   App's assistant context
-//   dock     the Lab page is shown: a server, a PDU or KVM, a rack and a floor are its selection (the details band shows
-//            them, windowUrl.js isDocked), not a window over the page. value.docked says so for the open target.
-export function LabWindowProvider({ children, devices = [], devicesRead = true, pduStatuses = {}, kvmStatuses = {}, maintenance = null, app = {}, apiRef = null, onWindowChange = null, dock = false }) {
-  const { canOperate, canAdmin, mode } = useAccounts();
+export function LabWindowProvider({ children, devices = [], pduStatuses = {}, kvmStatuses = {}, maintenance = null, app = {}, apiRef = null, onWindowChange = null }) {
+  const { canOperate, canAdmin } = useAccounts();
   const removed = useRemovedServers();
   const directory = useEngineers();
   const appRef = useRef(app);
@@ -88,19 +90,12 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const [current, setCurrent] = useState(locationTarget);
   const currentRef = useRef(current);
   currentRef.current = current;
+  const pushed = useRef(new Set());          // history entries this page pushed for a window (their labWindow token)
   const seq = useRef(0);
   const lastSearch = useRef(window.location.search);
   const openAddServerRef = useRef(null);       // act.openAddServer, for open() (declared below)
-  // A Back that close() started and that has not arrived yet: { next } (what open() was asked for meanwhile, or null).
-  // A second history.back() in that time would leave the page, or the site.
-  const leaving = useRef(null);
-  const dockRef = useRef(dock);
-  dockRef.current = dock;
   const adopt = useCallback(next => {
-    const prev = currentRef.current;
-    if (prev && next && sameWindow(prev, next) && prev.sec === next.sec && prev.port === next.port && prev.unit === next.unit && prev.outlet === next.outlet) return;
-    currentRef.current = next;
-    setCurrent(next);
+    setCurrent(prev => (prev && next && sameWindow(prev, next) && prev.sec === next.sec ? prev : next));
   }, []);
   const sync = useCallback(() => {
     const legacy = legacyViewTarget(window.history.state);
@@ -114,14 +109,8 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   }, [adopt]);
   useEffect(() => {
     if (legacyViewTarget(window.history.state)) sync();
-    const onPop = () => {
-      const next = leaving.current?.next;
-      leaving.current = null;
-      sync();
-      if (next) openRef.current(...next);
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
   }, [sync]);
   // navigate() and selectRack() change the address with pushState (no event): read it after every render of the page.
   useEffect(() => { if (window.location.search !== lastSearch.current) sync(); });
@@ -129,12 +118,8 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const open = useCallback((target, { replace = false } = {}) => {
     // The twin's "Add server here" ({ kind: "add-server", rack, shelf }, twinOpenRequest) is the add-server dialog.
     if (target?.kind === ADD_SERVER_KIND) { openAddServerRef.current?.(target); return; }
-    const clean = windowTarget(target?.kind, target?.id, target?.sec, target?.port, target?.outlet, target?.unit);
+    const clean = windowTarget(target?.kind, target?.id, target?.sec);
     if (!clean) return;
-    if (leaving.current) { leaving.current.next = [target, { replace }]; return; }      // opened when the Back has arrived
-    // On the Lab page the first selection is a history step and the next ones replace it, so Back clears the selection
-    // (or leaves the page) instead of walking through every server that was looked at.
-    if (dockRef.current && isDocked(clean) && isDocked(currentRef.current)) replace = true;
     const full = { ...clean, ...(target.moveTo ? { moveTo: target.moveTo } : {}), ...(target.swapWith ? { swapWith: target.swapWith } : {}) };
     const href = windowHref(window.location.href, clean);
     const state = withoutConsole(window.history.state);
@@ -146,40 +131,27 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
       window.history.replaceState(state, "", href);
     } else {
       const token = `${windowId(clean)}#${++seq.current}`;
+      pushed.current.add(token);
       window.history.pushState({ ...state, labWindow: token }, "", href);
     }
     lastSearch.current = window.location.search;
-    // At once, not with the next render: a scanner's Enter selects and types on in the same moment.
-    currentRef.current = full;
     setCurrent(full);
   }, []);
-  const openRef = useRef(open);
-  openRef.current = open;
   const openServer = useCallback((key, { sec, moveTo, swapWith, replace } = {}) => open({ kind: "server", id: key, sec, moveTo, swapWith }, { replace }), [open]);
-  // -> "back" (the history step of the window is left; popstate → sync) or "replaced" (it had none of its own).
   const close = useCallback(() => {
-    if (leaving.current) { leaving.current.next = null; return "back"; }
     const token = window.history.state?.labWindow;
-    if (token) {           // the step of this window, also after the page was loaded again
-      const mine = leaving.current = { next: null };
-      setTimeout(() => { if (leaving.current === mine) leaving.current = null; }, 3000);   // a Back that never arrives must not block the page
-      window.history.back();
-      return "back";
-    }
+    if (token && pushed.current.has(token)) { window.history.back(); return; }   // popstate → sync
     const { labWindow, ...state } = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
     window.history.replaceState(state, "", windowHref(window.location.href, null));
     lastSearch.current = window.location.search;
-    currentRef.current = null;
     setCurrent(null);
-    return "replaced";
   }, []);
-  // Show on the map: the Lab page with the place selected. target: what to select ({ kind: "floor", id } for a unit);
-  // without one, the window that is open now (a server becomes the selection), else the rack.
-  const showOnRacks = useCallback((rack, target = null) => {
-    const shown = target || (currentRef.current && isDocked({ kind: currentRef.current.kind }) ? { kind: currentRef.current.kind, id: currentRef.current.id } : null)
-      || (rack ? { kind: "rack", id: rack } : null);
-    appRef.current.goTo?.("lab", shown ? { target: shown } : undefined);
-  }, []);
+  // Show on Racks keeps the window: the Racks tab with ?rack= and the window's own parameter, one history entry.
+  const showOnRacks = useCallback(rack => {
+    const target = currentRef.current;
+    appRef.current.goTo?.("racks", rack || undefined);
+    if (target) open(target, { replace: true });
+  }, [open]);
 
   useEffect(() => { changeRef.current?.(current); }, [current]);
 
@@ -197,7 +169,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const readAddUrl = useCallback(() => {
     const search = window.location.search;
     const asked = parseAddServer(search);
-    if (!asked) { if (addUrlSeen.current) setAdding(null); addUrlSeen.current = null; return; }      // Back from the address that opened it
+    if (!asked) { addUrlSeen.current = null; return; }
     if (addUrlSeen.current === search) return;
     addUrlSeen.current = search;
     openAddServer(asked);
@@ -226,8 +198,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     setInterest(i => ({ ...i, [k]: i[k] + 1 }));
     return () => setInterest(i => ({ ...i, [k]: i[k] - 1 }));
   }, []);
-  const all = mode === "accounts" ? ALL : LEGACY;
-  const wanted = current || interest.all > 0 ? all
+  const wanted = current || interest.all > 0 ? ALL
     : interest.shelves > 0 || adding ? SHELVES_ONLY
     : interest.servers > 0 ? SERVERS_ONLY : [];
   const wantedRef = useRef(wanted);
@@ -236,29 +207,20 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const storesRef = useRef(stores);
   storesRef.current = stores;
   const [errors, setErrors] = useState({});
-  const refused = useRef({});                  // { [list]: true } where the server said no (4xx), not that it could not answer
-  const [order] = useState(answerOrder);
+  const seqs = useRef({});
   const loadStore = useCallback(async name => {
-    const turn = order.ask(name);
+    const turn = (seqs.current[name] || 0) + 1;
+    seqs.current[name] = turn;
     try {
       const value = await STORES[name].load({ locations: storesRef.current.locations ?? null });
+      if (seqs.current[name] !== turn) return;
       if (value === undefined) return;   // shelves before /locations: read again once it has loaded (below)
-      if (!order.take(name, turn)) return;
       setStores(s => ({ ...s, [name]: value }));
       setErrors(e => { if (!(name in e)) return e; const next = { ...e }; delete next[name]; return next; });
     } catch (e) {
-      if (!order.latest(name, turn)) return;
-      refused.current = { ...refused.current, [name]: e?.status >= 400 && e.status < 500 };
-      setErrors(er => ({ ...er, [name]: errorMessage(e) }));
+      if (seqs.current[name] === turn) setErrors(er => ({ ...er, [name]: errorMessage(e) }));
     }
   }, []);
-  // What could not be read is asked for again by itself while the page is in sight; what was refused is not.
-  const failed = Object.keys(errors).filter(name => !refused.current[name]).join(",");
-  useEffect(() => {
-    if (!failed) return undefined;
-    const timer = setInterval(() => { if (!document.hidden) for (const name of failed.split(",")) if (wantedRef.current.includes(name)) loadStore(name); }, AGAIN_MS);
-    return () => clearInterval(timer);
-  }, [failed, loadStore]);
   const wantedKey = wanted.join(",");
   useEffect(() => { for (const name of wanted) if (name !== "shelves") loadStore(name); }, [wantedKey, loadStore]);
   // The shelf map follows /locations: read once /locations has loaded, and again when it starts or stops naming
@@ -267,42 +229,31 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const shelvesWanted = wanted.includes("shelves");
   useEffect(() => { if (shelvesWanted && shelvesSupport !== "unknown") loadStore("shelves"); }, [wantedKey, shelvesWanted, shelvesSupport, loadStore]);
   const reload = useCallback(async (domains = null) => {
-    const useOff = storesRef.current.use?.enabled === false;      // then only the option itself can change it, not each new ping
-    const names = wantedRef.current.filter(name => !domains || (name === "use" && useOff ? ["use"] : STORES[name].domains).some(d => domains.includes(d)));
+    const names = wantedRef.current.filter(name => !domains || STORES[name].domains.some(d => domains.includes(d)));
     await Promise.all(names.map(loadStore));
   }, [loadStore]);
   const live = useLiveReload(LIVE_DOMAINS, domains => reload(domains));
-  // A reading of the SSH use gets old while nothing changes, which the change feed does not tell: it is asked for again.
-  const useOn = wanted.includes("use") && stores.use?.enabled === true;
-  useEffect(() => {
-    if (!useOn) return undefined;
-    const timer = setInterval(() => { if (!document.hidden) loadStore("use"); }, USE_MS);
-    return () => clearInterval(timer);
-  }, [useOn, loadStore]);
   // Storage racks (16 shelves) by the rack's type, also when Racks was never opened (floors.js).
   useEffect(() => { setStorageRacks(storageRacksFromDevices(devices)); }, [devices]);
 
   const data = useMemo(() => ({
-    devices, devicesRead, pduStatuses, kvmStatuses, maintenance,
+    devices, pduStatuses, kvmStatuses, maintenance,
     locations: stores.locations ?? null,
     rackItems: stores.rackItems?.data ?? null,
     owners: stores.owners ?? null,
-    assigned: stores.assigned ?? null,
     switches: stores.switches?.data ?? null,
-    rackOrder: stores.rackOrder ?? null,
     monitoring: stores.monitoring ?? null,
     chillers: stores.chillers?.data ?? null,
     twin: stores.twin ?? null,
     shelves: stores.shelves ?? null,
-    use: mode === "accounts" ? (stores.use ? { ...stores.use, timeZone: stores.monitoring?.timezone } : null) : NO_USE,      // timeZone: the lab's, for "since 08:44" in a question
     removed: removed?.data ?? null,
     hidden: removed?.hidden ?? new Set(),
     engineers: directory?.engineers ?? null,
     etags: { rackItems: stores.rackItems?.etag ?? null, switches: stores.switches?.etag ?? null, chillers: stores.chillers?.etag ?? null,
       twin: stores.twin?.etag ?? null, removed: removed?.etag ?? null },
-  }), [devices, devicesRead, pduStatuses, kvmStatuses, maintenance, stores, mode, removed?.data, removed?.hidden, removed?.etag, directory?.engineers]);
+  }), [devices, pduStatuses, kvmStatuses, maintenance, stores, removed?.data, removed?.hidden, removed?.etag, directory?.engineers]);
   const role = canAdmin ? "admin" : canOperate ? "operator" : "viewer";
-  const full = wanted === all;
+  const full = wanted === ALL;
   const index = useMemo(() => (full ? buildLabIndex(data, role, { twin: TWIN_ENABLED }) : null), [full, data, role]);
   const servers = useMemo(() => serverList(stores.locations, { hidden: removed?.hidden, admin: !!canAdmin }), [stores.locations, removed?.hidden, canAdmin]);
   const can = useMemo(() => ({ operate: !!canOperate, admin: !!canAdmin }), [canOperate, canAdmin]);
@@ -310,13 +261,10 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   // ── toasts and the "Last change" panel: kept here so a result outlives its window ──
   const [toasts, setToasts] = useState([]);
   const toastSeq = useRef(0);
-  // which: its id, or what it is about ("delete:<batch>") when that was undone somewhere else and its Undo has nothing left to do.
-  const dismissToast = useCallback(which => setToasts(list => list.filter(t => t.id !== which && t.about !== which)), []);
-  // A plain confirmation makes room for the next message; one with an Undo stays until its time is over, an error until it
-  // is dismissed: somebody who looked away still sees that the switch failed.
-  const toast = useCallback((text, { undo = null, tone = "ok", about = "", timeout = tone === "error" ? 0 : undo ? UNDO_MS : NOTE_MS } = {}) => {
+  const dismissToast = useCallback(id => setToasts(list => list.filter(t => t.id !== id)), []);
+  const toast = useCallback((text, { undo = null, tone = "ok", timeout = TOAST_MS } = {}) => {
     const id = ++toastSeq.current;
-    setToasts(list => [...list.filter(t => t.undo || t.tone === "error").slice(-2), { id, text, undo, tone, about }]);
+    setToasts(list => [...list.slice(-2), { id, text, undo, tone }]);
     if (timeout) setTimeout(() => dismissToast(id), timeout);
     return id;
   }, [dismissToast]);
@@ -326,13 +274,10 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const dismissLastChange = useCallback(key => setChanges(c => { const next = { ...c }; delete next[key]; return next; }), []);
 
   // ── dialogs a window opens: its own (act.openDialog) and the shared delete and power dialogs ──
-  // A dialog belongs to the window it was opened in (at; open() may have been asked for that one a moment ago). It goes with
-  // that window, and Back does not bring it up again over another one.
-  const [asked, setAsked] = useState(null), shownId = windowId(current);
-  const openDialog = useCallback((type, props = {}) => setAsked({ type, ...props, at: windowId(leaving.current?.next?.[0] || currentRef.current) }), []);
-  const closeDialog = useCallback(() => setAsked(null), []);
-  useEffect(() => { setAsked(d => (d && d.at !== shownId ? null : d)); }, [shownId]);
-  const dialog = asked?.at === shownId ? asked : null;
+  const [dialog, setDialog] = useState(null);
+  const openDialog = useCallback((type, props = {}) => setDialog({ type, ...props }), []);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  useEffect(() => { if (!current) setDialog(null); }, [current]);
   const [deleting, setDeleting] = useState(null);
   const openDelete = useCallback((targets, { options = null, onDone = null } = {}) => {
     const list = (Array.isArray(targets) ? targets : [targets]).filter(t => t && t.kind && t.id != null);
@@ -346,7 +291,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     [power.enabled, power.groupFor, power.pending, power.request, power.blocked]);
 
   const act = useMemo(() => ({
-    open, openServer, close, openDelete, openDialog, closeDialog, toast, dismissToast, showResult, showOnRacks, openAddServer,
+    open, openServer, close, openDelete, openDialog, closeDialog, toast, showResult, showOnRacks, openAddServer,
     during: live.during, reload,
     goTo: (tab, target) => appRef.current.goTo?.(tab, target),
     showIn3d: ref => appRef.current.goTo?.("twin", { ref }),
@@ -358,31 +303,34 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
       saveLabels: (...a) => appRef.current.saveLabels?.(...a),
       markKvmFree: (...a) => appRef.current.markKvmFree?.(...a),
       openConsole: (...a) => appRef.current.openConsole?.(...a),
+      deleteDevice: (...a) => appRef.current.deleteDevice?.(...a),
       switchFeeds: (...a) => appRef.current.switchFeeds?.(...a),
       refresh: (...a) => appRef.current.refresh?.(...a),
     },
-  }), [open, openServer, close, openDelete, openDialog, closeDialog, toast, dismissToast, showResult, showOnRacks, openAddServer, live.during, reload, powerApi]);
+  }), [open, openServer, close, openDelete, openDialog, closeDialog, toast, showResult, showOnRacks, openAddServer, live.during, reload, powerApi]);
 
-  if (apiRef) apiRef.current = { open, openServer, close, current, openAddServer, toast };
+  if (apiRef) apiRef.current = { open, openServer, close, current, openAddServer };
 
-  const docked = !!current && (current.kind === "floor" || (dock && isDocked(current)));
   const value = useMemo(() => ({
-    open, openServer, close, current, docked, index, twin: stores.twin ?? null, servers, data, ready: data.locations != null, errors,
+    open, openServer, close, current, index, twin: stores.twin ?? null, servers, data, ready: data.locations != null, errors,
     reload, act, can, want, lastChange, dismissLastChange, dialog, closeDialog, mounted: true, openAddServer, adding,
-  }), [open, openServer, close, current, docked, index, stores.twin, servers, data, errors, reload, act, can, want, lastChange, dismissLastChange, dialog, closeDialog,
+  }), [open, openServer, close, current, index, stores.twin, servers, data, errors, reload, act, can, want, lastChange, dismissLastChange, dialog, closeDialog,
     openAddServer, adding]);
 
   return <LabWindowContext.Provider value={value}>
     {children}
-    {current && !docked && <WindowHost target={current} onClose={close}/>}
+    {current && <WindowHost target={current} onClose={close}/>}
     {power.element}
     {deleting && <DeleteDialog targets={deleting.targets} options={deleting.options}
       onClose={() => setDeleting(null)}
       onDone={result => { const done = deleting.onDone; setDeleting(null); done?.(result); reload(); }}/>}
-    {adding && can.operate && <AddServerDialog key={adding.seq} rack={adding.rack} u={adding.shelf} name={adding.name ?? ""} onClose={closeAddServer}
-        onAdded={result => { const added = adding.onAdded; added?.(result); reload(["devices", "layout"]); }}/>}
+    {adding && can.operate && <Suspense fallback={null}>
+      <AddServerDialog key={adding.seq} rack={adding.rack} shelf={adding.shelf} seat={adding.seat ?? null} name={adding.name ?? ""}
+        u={adding.shelf} onClose={closeAddServer}
+        onAdded={result => { const added = adding.onAdded; added?.(result); reload(["devices", "layout"]); }}/>
+    </Suspense>}
     {toasts.length > 0 && <div className="lab-toasts" role="status" aria-live="polite">
-      {toasts.map(t => <div key={t.id} className="lab-toast" data-tone={t.tone} role={t.tone === "error" ? "alert" : undefined}>
+      {toasts.map(t => <div key={t.id} className="lab-toast" data-tone={t.tone}>
         <span dir="auto">{t.text}</span>
         {t.undo && <button type="button" className="lab-window-btn" onClick={() => { dismissToast(t.id); t.undo(); }}>Undo</button>}
         <button type="button" className="lab-window-btn" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>×</button>
@@ -399,10 +347,9 @@ function WindowHost({ target, onClose }) {
 }
 
 // The page behind a window: hidden from assistive technology and not focusable while a window is open (the header
-// stays outside it, so a tab change still works). The Lab page's selection is part of the page, not a window.
-// display: contents keeps the page's own layout.
+// stays outside it, so a tab change still works). display: contents keeps the page's own layout.
 export function WindowBackdrop({ children }) {
-  const { current, docked } = useLabWindow();
-  const open = !!current && !docked;
+  const { current } = useLabWindow();
+  const open = !!current;
   return <div style={{ display: "contents" }} data-window-backdrop="" inert={open ? "" : undefined} aria-hidden={open ? "true" : undefined}>{children}</div>;
 }

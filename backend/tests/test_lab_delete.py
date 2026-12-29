@@ -227,7 +227,7 @@ async def test_a_preview_writes_nothing_counts_nothing_and_lists_every_group(lab
     assert {r["key"] for r in plan["consequences"]["servers_deleted"]} == {"opt31", "opt32"}
     assert texts(plan, "twin_deleted") == ["PDU-C (ITEM-PC): 3D record of PDU-C"]
     assert [r["title"] for r in plan["consequences"]["alerts_closed"]] == ["PDU-C: PDU API availability"]
-    assert plan["screens"] == ["Lab", "Equipment", "Power", "Lab display (TV)", "3D twin", "Ping monitor"]
+    assert plan["screens"] == ["Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin", "Ping Monitor"]
     assert set(plan) >= {"plan_revision", "targets", "items", "consequences", "blockers", "screens", "options"}
 
 
@@ -579,7 +579,7 @@ async def test_rack_options_delete_units_and_keep_the_frame(lab):
 async def test_an_operator_deletes_and_restores_a_unit_with_its_history_and_owner(lab):
     async with signed_in(lab, "operator") as c:
         plan = await preview(c, [{"kind": "unit", "id": "u-pc"}])
-        assert texts(plan, "notes") == ["OPT300 stays in the Ping monitor; an Admin can delete it"]
+        assert texts(plan, "notes") == ["OPT300 stays in Ping Monitor; an Admin can delete it"]
         done = await delete(c, [{"kind": "unit", "id": "u3"}])
         assert texts(done, "twin_deleted") == ["Tray 3 (ITEM-T3): 3D record of Tray 3"]
         assert texts(done, "owners") == ["Tray 3: owner Tray owner removed"]

@@ -21,7 +21,7 @@
 import { serverIdentity } from "../api/locations.js";
 import { conflictBannerText, conflictOf, conflictPowerReason, hasShelfMap, normalizePlace, placeConflicts, placeText as shelfPlaceText,
   portPlace, serverSeat, withPlaceConflict } from "../api/shelves.js";
-import { isStorageRack, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
+import { isStorageRack, placeWord, validFloor } from "../components/racks/floors.js";
 import { serverDisplayName, serverPowerGroup } from "../components/racks/serverPower.js";
 import { productName } from "../shelfLabels.js";
 import { windowKey } from "./serverKey.js";
@@ -30,7 +30,7 @@ import { ownerOf, switchOf } from "./ownerKey.js";
 const asArray = value => (Array.isArray(value) ? value : []);
 const text = value => (value == null ? "" : String(value));
 
-// A unit's floor as the map draws it (units/unitModel.js unitU, which imports this file): a whole number 0-42, else 0.
+// A unit's floor as Racks draws it (components/racks/serverMove.js unitFloor): a whole number 0-42, else 0.
 function unitFloor(item) {
   const n = typeof item?.u === "string" && item.u.trim() ? Number(item.u) : item?.u;
   return Number.isInteger(n) && n >= 0 && n <= 42 ? n : 0;
@@ -48,8 +48,8 @@ export function dcimIdsOf(row) {
   return ids.length ? ids : [text(row?.name).trim().toLowerCase()].filter(Boolean);
 }
 
-// Where the map draws the server: the backend's drawn field when it sends one (null: not drawn), else, for an older
-// backend, its rack and saved U when a PDU outlet names it (a server is drawn by its PDU outlets only).
+// Where Racks draws the server: WP-B's drawn field when the backend sends it (null: not drawn), else, for an older
+// backend, its rack and saved U when a PDU outlet names it (Racks draws servers from PDU outlets only).
 export function drawnOf(row) {
   if (!row) return null;
   if (row.drawn !== undefined) {
@@ -148,8 +148,7 @@ export function buildRecord(key, data = {}) {
   return record;
 }
 
-// "Rack-01 · floor 3", "Main storage · shelf 3", "Rack-01 · U 7, above the floors", "Rack-01 · no floor" (also for a number
-// above the floors that is only counted on: nobody saved it), "Not on a rack".
+// "Rack-01 · floor 3", "Storage-Main · shelf 3", "Rack-01 · U 7, above the floors", "Not on a rack".
 // v3 shelves: a server whose outlets are on one seat reads that seat ("Rack-06 · floor 1 · B" for a second seat), and a
 // server drawn on a shelf whose outlets are not assigned to it there reads "Rack-01 · floor 2 · outlets not assigned to
 // this floor" (spec §8.3; the rack's word until the WP-8 sweep; never on a storage rack, whose shelves have no outlets).
@@ -167,19 +166,11 @@ export function placeText(record) {
     return `${d.rack} · ${placeWord(d.rack)} ${d.u} · outlets not assigned to this ${placeWord(d.rack)}`;
   }
   if (d?.rack) {
-    const name = rackLabel(d.rack);
-    if (d.u == null || d.auto && d.u !== 0 && !validFloor(d.u, d.rack)) return `${name} · no ${placeWord(d.rack)}`;
-    if (validFloor(d.u, d.rack)) return `${name} · ${placeWord(d.rack)} ${d.u}`;
-    return d.u === 0 ? `${name} · rack level` : `${name} · U ${d.u}, above the floors`;
+    if (d.u == null) return `${d.rack} · no floor`;
+    if (validFloor(d.u, d.rack)) return `${d.rack} · ${placeWord(d.rack)} ${d.u}`;
+    return d.u === 0 ? `${d.rack} · rack level` : `${d.rack} · U ${d.u}, above the floors`;
   }
-  return record?.rack ? `${rackLabel(record.rack)} · not drawn` : "Not on a rack";
-}
-
-// The server that a ping monitor names now, when it is another one than `key`: a renamed server keeps its monitor, so this
-// is its new name: { key, name } | null. monitorId: the monitor the server had when it was shown last.
-export function renamedTo(monitorId, key, targets) {
-  const hit = monitorId ? asArray(targets).find(t => t && t.id === monitorId && t.server_key && t.server_key !== key) : null;
-  return hit ? { key: hit.server_key, name: text(hit.name) || hit.server_key } : null;
+  return record?.rack ? `${record.rack} · not drawn` : "Not on a rack";
 }
 
 // The light list for pickers and search: [{ key, name, rack, removed }], removed servers only for Admins.

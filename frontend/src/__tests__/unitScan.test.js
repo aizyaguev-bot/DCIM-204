@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseUnitBarcode } from "../api/scanParse.js";
-import { placeScannedUnit, undoScannedUnit, canUndo, scanDetails, identityConflict, claimsFor, LOOKUP_ATTEMPTS } from "../api/unitScan.js";
+import { placeScannedUnit, undoScannedUnit, canUndo, placeText, floorText, scanDetails, identityConflict, claimsFor, LOOKUP_ATTEMPTS } from "../api/unitScan.js";
 
 // A small stand-in for backend/app/routers/inventory.py and PUT /api/rack-items: revisions (If-Match), exact
 // case-insensitive matches on id / serial / barcode / MAC, the 409 for a code that already belongs to another unit, and
@@ -22,7 +22,7 @@ function fakeServer(t, initial) {
     const body = options.body ? JSON.parse(options.body) : null;
     state.requests.push(`${method} ${path}${query.get("code") ? `?${query.get("code")}` : ""}`);
     await state.before?.(method, path);
-    if (method !== "GET" && options.headers?.["If-Match"] !== etag()) return reply({ detail: "Equipment changed in another session. Nothing was saved; check its place and try again." }, 409);
+    if (method !== "GET" && options.headers?.["If-Match"] !== etag()) return reply({ detail: "Equipment changed in another session. Refresh, review its location, and try again." }, 409);
     if (path === "/api/inventory" && method === "GET") {
       const key = (query.get("code") || "").toLowerCase();
       return reply({ items: all(), matches: key ? all().filter(i => ids(i).includes(key)) : [], racks: [...Object.keys(state.data), "Storage-Main"] });
@@ -100,17 +100,6 @@ test("a unit that already has the code (as barcode or serial) is moved to the fl
   assert.equal(state.data["Rack-05"][0].shelf_position, "L");
 });
 
-test("Undo of a move says when the unit was confirmed before it: nobody saw it where it goes back to", async t => {
-  for (const seen of ["2026-12-20T08:00:00+00:00", undefined]) {
-    const state = fakeServer(t, { "Rack-01": [], "Rack-05": [{ id: "ci-5", name: "Switch 05", serial_number: "TEST-005", u: 3, shelf_position: "", ...(seen && { last_seen_at: seen }) }] });
-    const result = await placeScannedUnit(parseUnitBarcode("TEST-005"), shelf2), bodies = [], real = globalThis.fetch;
-    globalThis.fetch = (url, options = {}) => { if (options.method === "POST") bodies.push(JSON.parse(options.body)); return real(url, options); };
-    await undoScannedUnit(result);
-    assert.deepEqual(bodies, [{ rack: "Rack-05", u: 3, position: "", seen: seen || "" }]);
-    assert.equal(state.data["Rack-05"][0].u, 3);
-  }
-});
-
 test("Undo removes a unit the scan added, unless it changed since", async t => {
   const state = fakeServer(t, { "Rack-01": [] });
   const result = await placeScannedUnit(parseUnitBarcode("NEW-1"), shelf2);
@@ -162,6 +151,18 @@ test("an unknown rack is refused before anything is written", async t => {
   const state = fakeServer(t, { "Rack-01": [] });
   await assert.rejects(placeScannedUnit(parseUnitBarcode("X-1"), { rack: "Rack-99", u: 1 }), /not in the inventory/);
   assert.equal(state.requests.filter(r => r.startsWith("POST")).length, 0);
+});
+
+test("place text names the server and its floor", () => {
+  assert.equal(placeText({ rack: "Rack-01", u: 2 }, "OPT12"), "OPT12 · floor 2");
+  assert.equal(placeText({ rack: "Rack-01", u: 0 }), "Rack-01 · rack level");
+  assert.equal(placeText({ rack: "Rack-01", u: 7 }), "Rack-01 · U7");
+  assert.equal(placeText({ rack: "Storage-Main", u: 0 }, "x"), "Main storage");
+  assert.equal(placeText({ rack: "Storage-Main", u: 7 }, "x"), "Main storage · shelf 7");
+  assert.equal(floorText(4), "floor 4");
+  assert.equal(floorText(7, "Storage-Main"), "shelf 7");
+  assert.equal(floorText(0, "Storage-Main"), "whole storage");
+  assert.equal(floorText(7, "Rack-01"), "U7");
 });
 
 const LABEL = "SN: MT2614X09999; PN: MQM8790-HS2F; Model: QM8790; MAC: b8-ce-f6-00-11-22";

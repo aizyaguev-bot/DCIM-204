@@ -117,8 +117,6 @@ CONVERSATION = "0123456789abcdef" * 2
 PUBLIC = "Public"
 ROUTE_ROLES = {
     "GET /api/version": PUBLIC, "GET /api/auth/status": PUBLIC, "POST /api/auth/login": PUBLIC, "POST /api/auth/register": PUBLIC,
-    # Liveness probe: only the literal GET (accounts.is_health_read), before any session handling.
-    "GET /api/health": PUBLIC,
     # Own account: every signed-in role.
     "POST /api/auth/logout": "Viewer", "GET /api/me": "Viewer", "PUT /api/me": "Viewer", "PUT /api/me/password": "Viewer",
     "PUT /api/me/preferences": "Viewer",
@@ -144,7 +142,6 @@ ROUTE_ROLES = {
     "GET /api/twin-data": "Viewer", "PUT /api/twin-data": "Operator",
     "GET /api/opt-owners": "Viewer", "PUT /api/opt-owners": "Admin", "PUT /api/opt-owners/{asset_key:path}": "Operator",
     "GET /api/engineers": "Viewer", "POST /api/engineers": "Admin", "PUT /api/engineers/{engineer_id}": "Admin",
-    "GET /api/assignments": "Viewer", "PUT /api/assignments/{key:path}": "Operator", "DELETE /api/assignments/{key:path}": "Operator",
     # Removed servers: every page reads the list to hide them; removing and restoring a server are Admin only.
     "GET /api/removed-servers": "Viewer", "POST /api/removed-servers": "Admin", "POST /api/removed-servers/restore": "Admin",
     # Delete and restore (v2 spec D.1): Operator routes (the handlers ask for an Admin for servers, PDUs, KVMs, racks and
@@ -201,10 +198,6 @@ ROUTE_ROLES = {
     "GET /api/ssh/status": "Viewer", "GET /api/ssh/key": "Operator", "WEBSOCKET /api/ssh/{key}/terminal": "Operator",
     "POST /api/ssh/key": "Admin", "GET /api/ssh/config": "Admin", "PUT /api/ssh/config": "Admin",
     "GET /api/ssh/sessions": "Admin", "POST /api/ssh/sessions/end": "Admin", "POST /api/ssh/hosts/{key}/accept": "Admin",
-    # Who uses a server over SSH: everyone reads (a Viewer without addresses and programs), an Operator asks for a check and
-    # names an address; the option itself, and which address counts, are an Admin's.
-    "GET /api/ssh/use": "Viewer", "PUT /api/ssh/use": "Admin", "POST /api/ssh/use/check": "Operator", "POST /api/ssh/use/{key}/check": "Operator",
-    "GET /api/ssh/use/addresses": "Operator", "PUT /api/ssh/use/addresses": "Operator",
 }
 ROLE_USER = {"Viewer": "viewer", "Operator": "operator", "Admin": "initial-admin"}
 
@@ -229,8 +222,7 @@ def main_api_routes():
 def test_every_api_route_in_main_has_its_reviewed_role():
     def effective(method, template):
         path = concrete(template).rstrip("/")   # as the middleware sees it
-        probe = {"type": "http", "method": method, "path": path, "raw_path": path.encode()}
-        if path in accounts.PUBLIC or (method == "GET" and path == "/api/version") or accounts.is_health_read(probe):
+        if path in accounts.PUBLIC or (method == "GET" and path == "/api/version"):
             return PUBLIC
         return accounts.required_role(path, "GET" if method == "WEBSOCKET" else method)
 

@@ -3,12 +3,12 @@
 // backend/app/lab_trash.py classify_twin; backend/tests/fixtures/twin_classify.json pins all three.
 //
 // twin: the lab-data.json document ({ items, storage, setups, shelves, dcim }).
-// live: what Lab Manager knows (the rows of the Equipment page):
+// live: what Lab Manager knows (the Manage page's rows):
 //   servers    [{ key, name }]                 GET /api/devices/locations servers
 //   devices    [{ id, kind, name }]            GET /api/devices/ (kind pdu | kvm | rack)
 //   rackItems  { rack: [{ id, name, u }] }     GET /api/rack-items
 //   chillers   [{ id, rack }]                  GET /api/chillers units
-//   racks      [rack name]                     the rack rows of the Equipment page
+//   racks      [rack name]                     the Manage page's rack rows
 // Returns { linked: Map<twin id, Lab Manager uid>, only: [{ id, type, name, reason }] }.
 // uids: "server:<key>", "dev:<device id>", "unit:<rack item id>", "cooling:<unit id>", "rack:<rack name>".
 //

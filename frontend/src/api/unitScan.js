@@ -6,7 +6,8 @@
 // The serial number, part number, model and MAC the barcode carries are saved as the unit's own fields: on a new unit
 // all of them, on a known unit only those it does not have yet (a stored value is never overwritten). A label whose
 // serial number or MAC address contradicts the unit it found is refused, like a code that matches two units.
-import { loadInventory, updateInventory, loadRackItems, saveRackItems, UNIT_DETAIL_FIELDS, UNIT_DETAIL_LIMITS, normalizeMac, detailText } from "./inventory.js";
+import { MAIN_STORAGE, loadInventory, updateInventory, loadRackItems, saveRackItems, UNIT_DETAIL_FIELDS, UNIT_DETAIL_LIMITS, normalizeMac, detailText } from "./inventory.js";
+import { floorsFor, rackHasFloors } from "../components/racks/floors.js";
 import { GENERIC_UNIT_NAME, isGenericUnit, serialUnitType, unitTypeLabel } from "./scanParse.js";
 
 export function placeOf(item) {
@@ -15,6 +16,22 @@ export function placeOf(item) {
 
 export function samePlace(a, b) {
   return !!a && !!b && a.rack === b.rack && a.u === b.u && (a.position || "") === (b.position || "");
+}
+
+// "floor 2", "rack level", "U7" in a rack (no rack given: a rack); "shelf 7" or "whole storage" in a storage rack.
+export function floorText(u, rack = null) {
+  if (!rackHasFloors(rack)) return Number.isInteger(u) && u > 0 ? `shelf ${u}` : "whole storage";
+  if (!Number.isInteger(u) || u === 0) return "rack level";
+  return u <= floorsFor(rack) ? `floor ${u}` : `U${u}`;
+}
+
+// "OPT12 · floor 2", "Rack-01 · rack level"; Main storage: "Main storage · shelf 7", or "Main storage" (the whole unit);
+// another storage rack: "Storage shelf · shelf 7", or "Storage shelf · whole storage".
+export function placeText(place, label = "") {
+  if (!place?.rack) return "no rack";
+  if (place.rack === MAIN_STORAGE) return Number.isInteger(place.u) && place.u > 0 ? `Main storage · ${floorText(place.u, place.rack)}` : "Main storage";
+  if (!rackHasFloors(place.rack)) return `${place.rack} · ${floorText(place.u, place.rack)}`;
+  return `${label || place.rack} · ${floorText(place.u)}`;
 }
 
 function failure(message, extra = {}) {
@@ -62,7 +79,7 @@ async function markAsSwitch(before, after, filled) {
     if (!current || !isGenericUnit({ ...current, serial_number: "" }) || current.serial_number !== filled.serial_number) return { item: after };
     const renamed = String(current.name || "").trim().toLowerCase() === GENERIC_UNIT_NAME.toLowerCase();
     const next = { ...current, type: "switch", ...(renamed ? { name: unitTypeLabel("switch") } : {}) };
-    const saved = await saveRackItems({ ...items, [rack]: items[rack].map(i => (i.id === current.id ? next : i)) }, items);
+    const saved = await saveRackItems({ ...items, [rack]: items[rack].map(i => (i.id === current.id ? next : i)) }, items, { alert: false, alertDuplicates: false });
     const stored = saved?.[rack]?.find(i => i.id === current.id);
     return stored ? { item: { ...stored, rack }, retyped: { type: current.type || "other", name: current.name } } : { item: after };
   } catch {
@@ -126,7 +143,7 @@ export function identityConflict(item, scanned) {
 
 async function placeOnce(parsed, target) {
   const { matches, revision, racks } = await lookUp(parsed);
-  if (!racks.includes(target.rack)) throw failure("This rack is not in the inventory. Add the rack first.");
+  if (!racks.includes(target.rack)) throw failure("This rack is not in the inventory. Add it in DCIM first.");
   if (matches.length > 1) {
     throw failure(`This barcode matches ${matches.length} units, so nothing was changed. Open each unit and fix its barcode or serial number.`, { matches, ambiguous: true });
   }
@@ -137,15 +154,14 @@ async function placeOnce(parsed, target) {
     const before = placeOf(item);
     if (samePlace(before, target)) return { action: "confirmed", before, after: target, ...await fillMissing(item, parsed, revision) };
     const saved = await updateInventory(`/${encodeURIComponent(item.id)}/location`, target, revision);
-    return { action: "moved", before, seen: item.last_seen_at || "", after: target, ...await fillMissing(saved.data, parsed, saved.revision) };
+    return { action: "moved", before, after: target, ...await fillMissing(saved.data, parsed, saved.revision) };
   }
   const saved = await updateInventory("", { code: parsed.code, name: parsed.name, type: parsed.type, ...scanDetails(parsed), ...target }, revision);
   return { action: "created", item: saved.data, before: null, after: target, filled: {} };
 }
 
-// target: { rack, u, position }. Resolves to { action: "created" | "moved" | "confirmed", item, before, seen?, after, filled,
-// fillError? }; filled: the fields this scan added to a known unit ({} for a new unit, which got them on create); seen: when
-// a moved unit was confirmed before ("" = never): Undo gives that back, because nobody saw it where it goes back to.
+// target: { rack, u, position }. Resolves to { action: "created" | "moved" | "confirmed", item, before, after, filled,
+// fillError? }; filled: the fields this scan added to a known unit ({} for a new unit, which got them on create).
 export async function placeScannedUnit(parsed, target) {
   const place = { rack: target.rack, u: target.u, position: target.position || "" };
   try {
@@ -187,7 +203,7 @@ function findIn(items, id) {
   return rack ? { rack, item: items[rack].find(i => i.id === id) } : null;
 }
 
-// Resolves to the saved equipment list when it removed a created unit (the page keeps it as its new revision), else null.
+// Resolves to the saved equipment list when it removed a created unit (DCIM keeps it as its new revision), else null.
 export async function undoScannedUnit(result) {
   if (!canUndo(result)) throw failure("This scan cannot be undone.");
   const id = result.item.id;
@@ -199,7 +215,7 @@ export async function undoScannedUnit(result) {
     const history = item.tracking_history || [];
     const untouched = untouchedSinceScan(item, rack, result) && history.length === 1 && history[0].action === "registered";
     if (!untouched) throw failure(CHANGED);
-    return saveRackItems({ ...items, [rack]: items[rack].filter(i => i.id !== id) }, items);
+    return saveRackItems({ ...items, [rack]: items[rack].filter(i => i.id !== id) }, items, { alert: false });
   }
   const filled = filledFields(result);
   if (filled.length) {
@@ -218,12 +234,12 @@ export async function undoScannedUnit(result) {
       next[rack] = items[rack].filter(i => i.id !== id);
       next[result.before.rack] = [...(items[result.before.rack] || []), restored];
     }
-    return saveRackItems(next, items);
+    return saveRackItems(next, items, { alert: false });
   }
   const { data, revision } = await loadInventory(id);
   const current = data.matches.find(m => m.id === id);
   if (!current) throw failure("The unit no longer exists. Nothing was undone.");
   if (!untouchedSinceScan(current, current.rack, result)) throw failure(CHANGED);
-  await updateInventory(`/${encodeURIComponent(id)}/location`, { ...result.before, ...(result.seen == null ? {} : { seen: result.seen }) }, revision);
+  await updateInventory(`/${encodeURIComponent(id)}/location`, result.before, revision);
   return null;
 }

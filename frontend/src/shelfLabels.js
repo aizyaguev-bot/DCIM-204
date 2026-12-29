@@ -1,5 +1,5 @@
 // Shelf labels: the three-line label the lab sticks on each floor of a rack (and each storage shelf). Pure (no DOM, no
-// React), so the pages and the unit tests share it.
+// React), so the Racks page and the unit tests share it.
 //
 //   project: Portia tray        the product on that floor: the first unit (rack item) in slot order, by its name, else
 //                               its model, else its part number; nothing on the floor: "—"
@@ -10,7 +10,7 @@
 // One label per server (a floor with two servers gets two); a floor with no server and no unit gets none. Only a rack's
 // floors 1-RACK_FLOORS and a storage rack's shelves 1-STORAGE_SHELVES get labels (never the rack level or old data above
 // them). Cooling units are not products and never name a label.
-import { RACK_FLOORS, rackLabel, STORAGE_SHELVES } from "./components/racks/floors.js";
+import { RACK_FLOORS, STORAGE_SHELVES } from "./components/racks/floors.js";
 import { ownerOfUnit } from "./unitOwner.js";
 
 export const LABEL_NONE = "—";
@@ -22,13 +22,14 @@ export function productName(item) {
   return clean(item?.name) || clean(item?.model) || clean(item?.part_number);
 }
 
-// "Rack-01, floor 2" / "Main storage, shelf 3".
+// "Rack-01 · Floor 2" / "Storage-Main · Shelf 3".
 export function labelWhere(rack, u, storage = false) {
-  return `${rackLabel(rack)}, ${storage ? "shelf" : "floor"} ${u}`;
+  return `${rack} · ${storage ? "Shelf" : "Floor"} ${u}`;
 }
 
-// racks: [{ rack, storage, rows }], rows as map/ShelfLabels.jsx makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).
-// owners: the owner map (server id -> name, "item:<id>" -> a unit's own owner, used on a floor without a server).
+// racks: [{ rack, storage, rows }], rows as buildRackRows makes them ([{ u, items: [{ kind: "server"|"custom", data }] }]).
+// owners: the page's owner map (server id -> name, "item:<id>" -> a unit's owner; the saved map or the shown one,
+// withUnitOwners: a unit-only floor's units keep their own owners in both).
 // -> [{ key, rack, u, storage, where, project, owner, server }] in rack order, then floor order, then slot order.
 export function buildShelfLabels(racks, owners = {}) {
   const out = [];

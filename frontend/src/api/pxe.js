@@ -48,7 +48,7 @@ export const pxeApi = {
 // Why a computer cannot get a new job, by GET /computers blocker code.
 export const BLOCKER_LABELS = {
   active_job: "Another job is active",
-  needs_acknowledge: "An Admin has to acknowledge its last job",
+  needs_acknowledge: "Waiting for Admin acknowledge",
   not_allowlisted: "Not enabled for remote install",
   kvm_port_busy: "KVM port in use",
   driver_unavailable: "Remote install driver unavailable",
@@ -58,6 +58,20 @@ export const BLOCKER_LABELS = {
 export function blockerText(code) {
   if (typeof code === "string") return BLOCKER_LABELS[code] || code;
   return code && typeof code === "object" ? String(code.message || code.detail || code.code || "") : String(code ?? "");
+}
+
+// The warning in a failed job's box once an install may have started; "" when nothing may have started.
+// install_sent_at tells a sent install command apart from a GRUB entry that may have booted on its own,
+// needs_acknowledge tells a held computer apart from one an Admin already released.
+export function blockedNotice(jobData) {
+  if (!jobData?.install_may_have_started) return "";
+  const first = jobData.install_sent_at != null
+    ? "The install command may already have been sent."
+    : "No install command was sent, but the GRUB menu may have booted an entry on its own.";
+  const last = jobData.needs_acknowledge === false
+    ? "An Admin acknowledged this job — the computer is released for new installs."
+    : "A new job for this computer needs Admin acknowledgement.";
+  return `${first} Do not retry automatically — check the console. ${last}`;
 }
 
 // Job ids are 32-character hex strings; screens show the first 8 (full id in a tooltip).
@@ -73,29 +87,58 @@ export function isTerminal(state) {
   return TERMINAL_STATES.includes(state);
 }
 
-// A state in a word or two. The page is in English; the server's own labels (state_label) are Hebrew and are not used.
+// Fallback only; the UI prefers job.state_label from the API.
 export const STATE_LABELS = {
-  draft: "Not started",
-  rebooting: "Restarting",
-  waiting_for_menu: "Opening the boot menu",
-  waiting_for_choice: "Waiting for the boot entry",
-  waiting_for_grub: "Starting from the network",
-  waiting_for_grub_choice: "Waiting for the install profile",
-  updating_urls: "Changing the addresses",
-  ready_to_install: "Ready to install",
-  installing: "Starting the installer",
-  install_started: "Installing",
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  manual_takeover: "Taken over by hand",
+  draft: "טיוטה",
+  rebooting: "מאתחל",
+  waiting_for_menu: "ממתין לתפריט",
+  waiting_for_choice: "ממתין לבחירה",
+  waiting_for_grub: "ממתין לתפריט",
+  waiting_for_grub_choice: "ממתין לבחירה",
+  updating_urls: "מעדכן כתובות",
+  ready_to_install: "מוכן להתקנה",
+  installing: "מתקין",
+  install_started: "מתקין",
+  completed: "ההתקנה הושלמה",
+  failed: "נכשל",
+  cancelled: "בוטל",
+  manual_takeover: "השתלטות ידנית",
 };
-// A state this page does not know is shown as it is.
-export const stateWord = state => STATE_LABELS[state] || String(state ?? "");
-// The state of a job inside a sentence.
-export function stateLabel(jobData) {
-  const word = stateWord(jobData?.state);
-  return word.charAt(0).toLowerCase() + word.slice(1);
+
+export function stateLabel(jobOrState) {
+  if (jobOrState && typeof jobOrState === "object") return jobOrState.state_label || STATE_LABELS[jobOrState.state] || jobOrState.state || "";
+  return STATE_LABELS[jobOrState] || jobOrState || "";
+}
+
+export const STEPS = ["מאתחל", "ממתין לתפריט", "ממתין לבחירה", "מעדכן כתובות", "מתקין"];
+
+const STEP_OF = {
+  draft: -1,
+  rebooting: 0,
+  waiting_for_menu: 1,
+  waiting_for_choice: 2,
+  waiting_for_grub: 1,
+  waiting_for_grub_choice: 2,
+  updating_urls: 3,
+  ready_to_install: 3,
+  installing: 4,
+  install_started: 4,
+  completed: STEPS.length,
+};
+
+// Step index in STEPS for a state; -1 before start, STEPS.length when all done, null if unknown.
+// Terminal failures use failed_step when the API provides it.
+export function stepIndex(state, failedStep) {
+  if (state in STEP_OF) return STEP_OF[state];
+  if (failedStep && failedStep in STEP_OF) return Math.max(0, Math.min(STEP_OF[failedStep], STEPS.length - 1));
+  return null;
+}
+
+// Which menu the two menu steps refer to.
+export function menuPhase(state) {
+  if (["waiting_for_menu", "waiting_for_choice"].includes(state)) return "boot";
+  if (["waiting_for_grub", "waiting_for_grub_choice", "updating_urls", "ready_to_install"].includes(state)) return "grub";
+  return null;
 }
 
 const CAN_KEYS = ["start", "choose_boot", "choose_grub", "install", "cancel", "takeover", "complete", "acknowledge", "refresh_screenshot"];
@@ -135,9 +178,9 @@ export function choiceKind(state) {
 }
 
 export const REBOOT_METHOD_LABELS = {
-  manual: "Manual, I restart the computer myself",
+  manual: "Manual — I restart the computer myself",
   kvm_cad: "Ctrl+Alt+Del via KVM",
-  pdu_cycle: "PDU power cycle, cuts power",
+  pdu_cycle: "PDU power cycle — cuts power",
 };
 
 export function rebootMethods(config) {
@@ -177,17 +220,6 @@ export function isExpired(deadline, now = Date.now()) {
 
 export function isSimulated(jobData, takeoverResult) {
   return jobData?.driver === "simulated" || takeoverResult?.simulated === true || takeoverResult?.job?.driver === "simulated";
-}
-
-// A confirmation about a job (Cancel job, Acknowledge, manual takeover) against the job read again when it is answered:
-// a refusal text, or null while the job still offers the action (can[flag]) and is still the same kind of job.
-export function jobActionChange(shown, fresh, flag) {
-  if (!fresh || String(fresh.id) !== String(shown.id)) return "This job is no longer available. Nothing was sent.";
-  if (!canFlags(fresh)[flag]) {
-    return `The job for ${shown.computer_name} is ${stateLabel(fresh)} now; this is no longer possible. Nothing was sent; close this and look at the job again.`;
-  }
-  if (isSimulated(fresh) !== isSimulated(shown)) return "The job changed meanwhile. Nothing was sent; close this and look at the job again.";
-  return null;
 }
 
 // Decides which real KVM console may be opened for a job; a simulated job never opens one.
@@ -265,4 +297,12 @@ export function errorText(err) {
   if (err?.detail) return err.detail;
   if (err?.status && FALLBACK_ERRORS[err.status]) return FALLBACK_ERRORS[err.status];
   return err?.status ? `Request failed (HTTP ${err.status}).` : "The request failed. Check the connection and try again.";
+}
+
+export function formatWhen(value) {
+  if (!value) return "—";
+  const ms = toMillis(value);
+  if (!Number.isFinite(ms)) return String(value);
+  const d = new Date(ms);
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }

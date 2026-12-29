@@ -1,17 +1,15 @@
 // node --test src/__tests__/gap-views.test.js
-// Regression tests for pure helpers that no other test covered: the names of outlets and ports, the PDU maintenance
-// column and dialog, What's New text, and the assistant work-item helpers; and that drawing the lab leaves its data
-// alone. Most helpers live in .jsx modules, so their plain-JS source is sliced out and evaluated without React,
-// a JSX loader or a bundler. Nothing here touches the network.
+// Regression tests for pure helpers that pages and components already export but no runnable test covered:
+// DcimView (rack rows, outlet-label classification), ConnectionsView (rack options, filters), the PDU maintenance
+// column and dialog, What's New text, and the assistant work-item helpers.
+// The helpers live in .jsx modules, so (like rack-rows.test.js and connections.test.js) their plain-JS source is
+// sliced out and evaluated without React, a JSX loader or a bundler. Nothing here touches the network.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { MAIN_STORAGE } from "../api/inventory.js";
+import { STORAGE_SHELVES, rackHasFloors } from "../components/racks/floors.js";
 import { normalizeDraft, PRIORITIES } from "../api/assistant.js";
-import { equipmentRows } from "../equipment/equipmentModel.js";
-import { buildLabIndex } from "../lab/labIndex.js";
-import { buildMap, isDefaultName } from "../map/mapModel.js";
-import { isDefaultPort } from "../map/portName.js";
-import { isServerLabel } from "../server/serverKey.js";
 
 // Evaluate the source between two markers of a product file and return its exported helpers by name.
 function loadHelpers(file, from, to, deps = {}) {
@@ -26,59 +24,205 @@ function loadHelpers(file, from, to, deps = {}) {
   return new Function(...Object.keys(deps), `"use strict";\n${code}\nreturn { ${names.join(", ")} };`)(...Object.values(deps));
 }
 
+// Strict expected failure: the test passes while the bug is present and fails once the product code is fixed,
+// so the marker cannot silently outlive the bug.
+function knownBug(name, reason, fn) {
+  test(`${name} [xfail] ${reason}`, () => {
+    let failed = false;
+    try { fn(); } catch (error) { if (!(error instanceof assert.AssertionError)) throw error; failed = true; }
+    assert.ok(failed, `Expected failure passed: the bug looks fixed, turn this back into a normal test (${reason})`);
+  });
+}
+
+const { isDefaultOutletLabel, buildRackRows, storageShelfOptions } =
+  loadHelpers("../pages/DcimView.jsx", "export function isDefaultOutletLabel(", "// ─── primitives", { MAIN_STORAGE, STORAGE_SHELVES, rackHasFloors });
+const { connectionRacks, filterConnections } =
+  loadHelpers("../pages/ConnectionsView.jsx", "export function connectionRacks(", "\nfunction ConnectionList");
 const { formatMaintenanceTime, maintenanceStateFor } =
   loadHelpers("../components/MaintenanceColumn.jsx", "export function formatMaintenanceTime(", "export default function");
 const { isNamedOutlet, passwordLabel } =
   loadHelpers("../components/MaintenanceDialog.jsx", "export const isNamedOutlet", "// The password is read");
 const { plain } = loadHelpers("../components/WhatsNew.jsx", "export function plain(", "export function SectionBody(");
 const { draftPayload } = loadHelpers("../components/assistant/DraftEditor.jsx", "export const LIMITS",
-  "const NO_ROLE =", { normalizeDraft, PRIORITIES });
+  "export function PriorityBadge(", { normalizeDraft, PRIORITIES });
 const { normalizeItems } = loadHelpers("../components/assistant/WorkItemsList.jsx", "const STATUS = {",
   "export default function WorkItemsList(", { normalizeDraft });
 
-// ─── names of outlets and ports ───────────────────────────────────────────────────────────────
-test("default outlet/port labels are recognised with or without spaces and padding, the same on every page; real names are not", () => {
-  // the map and the windows (mapModel.js), the name field of the details band (portName.js), the server windows (serverKey.js)
-  const rules = [isDefaultName, isDefaultPort, label => !isServerLabel(label)];
-  for (const label of [undefined, null, "", "Outlet12", "  port 7 ", "PORT\t3", "outlet   4", "\n"]) {
-    assert.deepEqual(rules.map(rule => rule(label)), [true, true, true], JSON.stringify(label));
+// ─── DcimView.buildRackRows ─────────────────────────────────────────────────────────────────────────────────
+const srv = (id, name = id.toUpperCase()) => ({ id, name });
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const used = rows => rows.filter(r => r.items.length).map(r => [r.u, r.items.map(i => i.data.name)]);
+
+test("a rack is at least 8 U tall and keeps 2 free U above its highest occupied shelf", () => {
+  const empty = buildRackRows([], "Rack-01", {}, {}, {});
+  assert.deepEqual(empty.rows.map(r => r.u), range(1, 8));
+  assert.ok(empty.rows.every(r => Array.isArray(r.items) && r.items.length === 0));
+
+  const seven = ["a", "b", "c", "d", "e", "f", "g"].map(id => srv(id));
+  assert.deepEqual(buildRackRows(seven, "Rack-01", {}, {}, {}).rows.map(r => r.u), range(1, 9));
+
+  const high = buildRackRows([srv("a")], "Rack-01", {}, { "Rack-01": { a: 20 } }, {});
+  assert.deepEqual(high.rows.map(r => r.u), range(1, 22));
+  assert.deepEqual(used(high.rows), [[20, ["A"]]]);
+});
+
+test("rack equipment sits on its recorded U, beside a server on the same U, and can extend the rack", () => {
+  const custom = { "Rack-01": [{ id: "sw1", name: "Switch", type: "switch", u: 2 }, { id: "pp", name: "Patch", type: "patchpanel", u: "12" }] };
+  const { rows } = buildRackRows([srv("opt1"), srv("opt2")], "Rack-01", {}, {}, custom);
+  assert.deepEqual(rows.map(r => r.u), range(1, 14));
+  assert.deepEqual(rows[1].items.map(i => [i.kind, i.data.name]), [["server", "OPT2"], ["custom", "Switch"]]);
+  assert.deepEqual(rows[11].items.map(i => [i.kind, i.data.id]), [["custom", "pp"]]);
+  assert.deepEqual(used(rows), [[1, ["OPT1"]], [2, ["OPT2", "Switch"]], [12, ["Patch"]]]);
+});
+
+test("equipment without a usable U is listed once, in a whole-rack row after the numbered shelves", () => {
+  const items = [{ id: "a", name: "A", u: "" }, { id: "b", name: "B", u: null }, { id: "c", name: "C" },
+    { id: "d", name: "D", u: "abc" }, { id: "e", name: "E", u: 0 }, { id: "f", name: "F", u: 3 }];
+  const { rows } = buildRackRows([], "Rack-02", {}, {}, { "Rack-02": items });
+  assert.deepEqual(rows.map(r => r.u), [...range(1, 8), 0]);
+  assert.deepEqual(rows.at(-1).items.map(i => i.data.id), ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(rows[2].items.map(i => i.data.id), ["f"]);
+  assert.equal(rows.filter(r => r.u === 0).length, 1);
+});
+
+test("main storage has shelves 1-16 (always drawn) and a whole-unit row for its u 0 equipment", () => {
+  const stored = [{ id: "x", name: "Spare PSU", u: 0 }, { id: "y", name: "Cables", u: 0 }];
+  const { rows } = buildRackRows([], MAIN_STORAGE, {}, {}, { [MAIN_STORAGE]: stored });
+  assert.deepEqual(rows.map(r => r.u), [...range(1, 16), 0]);
+  assert.deepEqual(rows.at(-1), { u: 0, items: [{ kind: "custom", data: stored[0] }, { kind: "custom", data: stored[1] }], auto: false });
+  assert.ok(rows.slice(0, 16).every(r => r.items.length === 0));
+  assert.deepEqual(buildRackRows([], MAIN_STORAGE, {}, {}, {}).rows.map(r => r.u), range(1, 16));
+  // Same equipment in a normal rack still gets the 8 numbered shelves.
+  assert.equal(buildRackRows([], "Rack-01", {}, {}, { "Rack-01": stored }).rows.length, 9);
+});
+
+test("storageShelfOptions: the whole unit, shelves 1-16, and a saved place outside them kept as its own choice", () => {
+  const options = storageShelfOptions("0");
+  assert.deepEqual(options.map(o => o.value), ["0", ...range(1, 16).map(String)]);
+  assert.equal(options[0].label, "Whole storage unit (no shelf)");
+  assert.equal(options[7].label, "Shelf 7");
+  assert.equal(storageShelfOptions("7").length, 17);
+  assert.deepEqual(storageShelfOptions("20").at(-1), { value: "20", label: "Shelf 20 · saved, not one of shelves 1–16" });
+  assert.equal(storageShelfOptions("x").at(-1).label, '"x" · saved, not one of shelves 1–16');
+});
+
+test("auto-placed servers fill the free U around explicit rack_slots, lowest first", () => {
+  const servers = ["a", "b", "c", "d", "e"].map(id => srv(id));
+  const { uMap, rows } = buildRackRows(servers, "Rack-01", {}, { "Rack-01": { b: 1, d: 3 } }, {});
+  assert.deepEqual(uMap, { a: 2, b: 1, c: 4, d: 3, e: 5 });
+  assert.deepEqual(used(rows), [[1, ["B"]], [2, ["A"]], [3, ["D"]], [4, ["C"]], [5, ["E"]]]);
+});
+
+test("two servers saved on the same U share that row instead of one being hidden, and auto-fill skips it", () => {
+  const servers = [srv("a"), srv("b"), srv("c")];
+  const { uMap, rows } = buildRackRows(servers, "Rack-01", {}, { "Rack-01": { a: 1, b: 1 } }, {});
+  assert.deepEqual(uMap, { a: 1, b: 1, c: 2 });
+  assert.deepEqual(used(rows), [[1, ["A", "B"]], [2, ["C"]]]);
+});
+
+test("rack_slots values stored as JSON strings behave like numbers", () => {
+  const { uMap, rows } = buildRackRows([srv("a"), srv("b")], "Rack-01", {}, { "Rack-01": { a: "1", b: "3" } }, {});
+  assert.deepEqual(uMap, { a: 1, b: 3 });
+  assert.equal(typeof uMap.a, "number");
+  assert.deepEqual(used(rows), [[1, ["A"]], [3, ["B"]]]);
+  // A string slot still blocks that U for auto-placed servers.
+  const mixed = buildRackRows([srv("a"), srv("b")], "Rack-01", {}, { "Rack-01": { b: "1" } }, {});
+  assert.deepEqual(mixed.uMap, { a: 2, b: 1 });
+});
+
+test("only the rack's own saved order counts: listed servers first, unlisted after, stale ids ignored", () => {
+  const servers = [srv("a"), srv("b"), srv("c"), srv("d")];
+  const order = { "Rack-01": ["gone", "d", "b", "also-gone"], "Rack-02": ["a", "c"] };
+  const slots = { "Rack-02": { c: 1 } };
+  const { sorted, uMap } = buildRackRows(servers, "Rack-01", order, slots, {});
+  assert.deepEqual(sorted.map(s => s.id), ["d", "b", "a", "c"]);
+  assert.deepEqual(uMap, { d: 1, b: 2, a: 3, c: 4 });
+});
+
+test("servers without a saved order are placed alphabetically regardless of letter case", () => {
+  const servers = [srv("g", "gamma"), srv("b", "Beta"), srv("a", "alpha"), srv("d", "Delta")];
+  const { sorted, uMap } = buildRackRows(servers, "Rack-01", {}, {}, {});
+  assert.deepEqual(sorted.map(s => s.name), ["alpha", "Beta", "Delta", "gamma"]);
+  assert.deepEqual(uMap, { a: 1, b: 2, d: 3, g: 4 });
+});
+
+test("building rows never reorders or edits the caller's servers, order or slot data", () => {
+  const servers = [srv("c"), srv("empty", "empty"), srv("a"), srv("b")];
+  const order = { "Rack-01": ["b"] }, slots = { "Rack-01": { a: 5 } }, custom = { "Rack-01": [{ id: "x", u: 2 }] };
+  const before = structuredClone({ servers, order, slots, custom });
+  const result = buildRackRows(servers, "Rack-01", order, slots, custom);
+  assert.deepEqual({ servers, order, slots, custom }, before);
+  assert.notEqual(result.sorted, servers);
+});
+
+test("non-server labels are matched as whole words after trimming, never as part of a server name", () => {
+  const skipped = ["Kvm-Power", "KVM  power", "  EMPTY  ", "N/A", "---", "Pdu", "free"];
+  const kept = ["pdu2", "empty1", "free-opt", "n/a box", "-opt-", "kvm power 2", "spares"];
+  const servers = [...skipped, ...kept].map((name, i) => srv(`s${i}`, name));
+  const { sorted } = buildRackRows(servers, "Rack-01", {}, {}, {});
+  assert.deepEqual(sorted.map(s => s.name).sort(), [...kept].sort());
+  assert.equal(Object.keys(buildRackRows(servers, "Rack-01", {}, {}, {}).uMap).length, kept.length);
+});
+
+test("one malformed rack_slots value must not hide the other servers of the rack",
+  () => {
+    const { rows } = buildRackRows([srv("opt1"), srv("opt2"), srv("opt3")], "Rack-01", {}, { "Rack-01": { opt2: "U3" } }, {});
+    // Whatever a fix does with the bad slot, the rack keeps its numbered shelves and the valid servers on them.
+    const shown = rows.filter(r => r.u >= 1).flatMap(r => r.items.map(i => i.data.name));
+    assert.ok(rows.length >= 8, `rack rendered ${rows.length} rows`);
+    assert.deepEqual(["OPT1", "OPT3"].filter(name => shown.includes(name)), ["OPT1", "OPT3"]);
+  });
+
+test("a server whose saved U is not a whole number is listed at rack level; uMap keeps the saved value for the Twin", () => {
+  for (const bad of ["U3", 2.5, -1]) {
+    const { rows, uMap } = buildRackRows([srv("opt1"), srv("opt2"), srv("opt3")], "Rack-01", {}, { "Rack-01": { opt2: bad } }, {});
+    assert.deepEqual(used(rows), [[1, ["OPT1"]], [2, ["OPT3"]], [0, ["OPT2"]]], JSON.stringify(bad));
+    assert.deepEqual(rows.map(r => r.u), [...range(1, 8), 0]);
+    assert.ok(Object.is(uMap.opt2, Number(bad)), JSON.stringify(bad));
+  }
+});
+
+// ─── DcimView.isDefaultOutletLabel ──────────────────────────────────────────────────────────────────────────
+test("default outlet/port labels are recognised with or without spaces and padding; real names are not", () => {
+  for (const label of [undefined, "Outlet12", "  port 7 ", "PORT\t3", "outlet   4", "\n"]) {
+    assert.equal(isDefaultOutletLabel(label), true, JSON.stringify(label));
   }
   for (const label of ["Outlet 1A", "Outlets 1", "Port", "Outlet", "Opt 1", "port 7 spare", "1"]) {
-    assert.deepEqual(rules.map(rule => rule(label)), [false, false, false], JSON.stringify(label));
+    assert.equal(isDefaultOutletLabel(label), false, JSON.stringify(label));
   }
 });
 
-test("a KVM or PDU that cannot be read shows the names saved for it; one that answers shows its own, and a saved one only where it says nothing", () => {
-  const names = (kind, labels, status, count = 4) => {
-    const map = buildMap({ devices: [{ id: "d", kind, name: "D", rack: "Rack-01", port_count: count, labels }], pduStatuses: { d: status }, kvmStatuses: { d: status }, maintenance: { pdus: {}, protected: {} },
-      locations: { servers: [], empty_ports: { pdu: [], kvm: [] }, racks: [] }, rackItems: {}, chillers: { units: [] }, owners: {}, switches: {}, engineers: [], removed: { servers: [] }, hidden: new Set(), monitoring: { targets: [] } }, { operate: true });
-    return (kind === "pdu" ? map.pduById.get("d").outlets : map.kvmById.get("d").ports).map(p => [p.n, p.label]);
-  };
-  const saved = { 1: "OPT11", 3: "Port 3", 4: "OPT14", 7: "OPT17" };
-  for (const [kind, list] of [["kvm", "ports"], ["pdu", "outlets"]]) {
-    for (const status of [undefined, { reachable: false, [list]: [], error: "Timeout" }, { requestFailed: true, [list]: [], error: "HTTP 502" }]) {
-      assert.deepEqual(names(kind, saved, status), [[1, "OPT11"], [2, ""], [3, ""], [4, "OPT14"], [7, "OPT17"]], `${kind}: every port, the saved one beyond its count too`);
-    }
-    // The answer of a device already carries the saved names, and it is read again and again: it is the newer one.
-    const live = { reachable: true, [list]: ["OPT11", "OPT12", "OPT99"].map((label, i) => ({ number: i + 1, label, state: "on", watts: 1 })) };
-    assert.deepEqual(names(kind, saved, live), [[1, "OPT11"], [2, "OPT12"], [3, "OPT99"], [4, "OPT14"], [7, "OPT17"]], kind);
-    assert.deepEqual(names(kind, {}, { reachable: false, [list]: [] }, 0), [], `${kind}: nothing saved, nothing to show`);
-  }
+// ─── ConnectionsView ────────────────────────────────────────────────────────────────────────────────────────
+const conn = (key, rack, pdu = [], kvm = [], extra = {}) => ({ key, name: key.toUpperCase(), rack, pdu, kvm, ...extra });
+const keys = rows => rows.map(row => row.key);
+
+test("rack options sort naturally and ignore letter case, like the backend's natural_key", () => {
+  const servers = [conn("a", "rack-10"), conn("b", "Rack-2"), conn("c", "rack-1-10"), conn("d", "", [{ rack: "rack-1-9" }]),
+    conn("e", null, [{ rack: null }, { rack: "Rack-2" }]), { key: "f", name: "F" }];
+  assert.deepEqual(connectionRacks(servers), ["rack-1-9", "rack-1-10", "Rack-2", "rack-10"]);
 });
 
-// ─── the lab's data ───────────────────────────────────────────────────────────────────────────
-test("drawing the lab never reorders or edits its data", () => {
-  const row = (name, rack, u, pdu = []) => ({ key: name.toLowerCase(), name, rack, slot: u, pdu, kvm: [], drawn: { rack, u, auto: false }, dcim_ids: [name.toLowerCase()], removed: false });
-  const data = {
-    devices: [{ id: "p2", kind: "pdu", name: "PDU-Rack-02", rack: "Rack-02", labels: {} }, { id: "p1", kind: "pdu", name: "PDU-Rack-01", rack: "Rack-01", labels: { 1: "OPT11", 2: "empty" } }],
-    pduStatuses: { p1: { reachable: true, outlets: [{ number: 2, label: "empty", state: "off", watts: 0 }, { number: 1, label: "OPT11", state: "on", watts: 90 }] } }, kvmStatuses: {}, maintenance: { pdus: {}, protected: {} },
-    locations: { servers: [row("OPT21", "Rack-02", 1), row("OPT13", "Rack-01", "U3"), row("OPT12", "Rack-01", 9), row("OPT11", "Rack-01", 1, [{ device_id: "p1", device_name: "PDU-Rack-01", port: "1", label: "OPT11" }])], empty_ports: { pdu: [], kvm: [] }, racks: [] },
-    rackItems: { "Rack-02": [{ id: "x", name: "Later", u: "3" }, { id: "y", name: "Sooner", u: 1 }], "Rack-01": [{ id: "z", name: "Nowhere", u: 99 }] }, chillers: { units: [{ id: "c", name: "Pump", rack: "Rack-01", u: 1 }] },
-    owners: { opt21: "Dana Levi" }, switches: {}, engineers: [], removed: { servers: [] }, hidden: new Set(["opt74"]), monitoring: { targets: [{ id: "t", server_key: "opt11", name: "opt11", status: "down", pdu: [], kvm: [] }] },
-  };
-  const before = structuredClone(data);
-  assert.ok(equipmentRows(buildLabIndex(data, "admin", { twin: false }), buildMap(data, { operate: true }), data).length > 0);
-  assert.deepEqual(data, before);
+test("an unknown coverage filter value keeps every server instead of hiding them", () => {
+  const servers = [conn("a", "R1", [{ rack: "R1" }]), conn("b", "R1", [], [{ port: 1 }])];
+  assert.deepEqual(keys(filterConnections(servers, { connection: "bogus" })), ["a", "b"]);
+  assert.deepEqual(keys(filterConnections(servers, {})), ["a", "b"]);
+});
+
+test("the rack filter is an exact match on the server rack or one of its PDU outlets' racks", () => {
+  const servers = [conn("a", "Rack-1"), conn("b", "Rack-10"), conn("c", "rack-1"), conn("d", "Rack-1A"),
+    conn("e", "", [{ rack: "Rack-1" }]), conn("f", "", [], [{ rack: "Rack-1", port: 3 }])];
+  assert.deepEqual(keys(filterConnections(servers, { rack: "Rack-1" })), ["a", "e"]);
+});
+
+test("search finds outlet power state, ping status and non-numeric port names", () => {
+  const servers = [
+    conn("a", "R1", [{ device_name: "PDU-A", port: 3, state: "off" }], [], { ping_status: "up" }),
+    conn("b", "R1", [{ device_name: "PDU-B", port: 4, state: "on" }], [{ device_name: "KVM-1", port: "A1" }], { ping_status: "down" }),
+  ];
+  assert.deepEqual(keys(filterConnections(servers, { search: "off" })), ["a"]);
+  assert.deepEqual(keys(filterConnections(servers, { search: "DOWN" })), ["b"]);
+  assert.deepEqual(keys(filterConnections(servers, { search: "#a1" })), ["b"]);
+  assert.deepEqual(keys(filterConnections(servers, { search: "#3" })), ["a"]);
 });
 
 // ─── PDU maintenance column and dialog ──────────────────────────────────────────────────────────────────────

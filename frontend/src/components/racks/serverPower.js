@@ -1,4 +1,4 @@
-// Power for one server: every PDU outlet ("feed") that carries the server's name, which actions each
+// Power for one server on the Racks page: every PDU outlet ("feed") that carries the server's name, which actions each
 // feed allows, and the plan for one request. Pure; the switching itself is App's onSwitchFeeds.
 // The backend (routers/pdus.py outlet_power) enforces role, CSRF, disabled, maintenance and protected outlets anyway;
 // these rules only explain up front why a button does nothing.
@@ -8,9 +8,7 @@ import { serverIdentity } from "../../api/locations.js";
 export const BLOCK = {
   offline: "PDU is unreachable; outlet power actions are unavailable",
   noStatus: "Outlet states are not available",
-  waiting: "Waiting for the first PDU reading",
   unknown: "Outlet state is unknown",
-  cycling: "The outlet is being power-cycled now",
   disabled: "This PDU is disabled; an Admin can enable it in the PDU window (Edit details).",
   maintenance: "PDU is in maintenance mode; restore it first",
   protected: "This outlet is protected (POWER_PROTECTED_OUTLETS); it cannot be switched off here",
@@ -18,7 +16,7 @@ export const BLOCK = {
   busy: "A power request is in progress",
 };
 
-// Same text as server/serverKey.js NON_SERVER_LABEL and DEFAULT_PORT_LABEL (racks-power.test.js keeps them equal).
+// Same text as DcimView.jsx NON_SERVER_LABEL and isDefaultOutletLabel (racks-power.test.js keeps them equal).
 const NON_SERVER_LABEL = /^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$/i;
 const DEFAULT_OUTLET_LABEL = /^(outlet\s*\d+|port\s*\d+|\s*)$/i;
 function isServerLabel(label) {
@@ -33,11 +31,11 @@ function protectedOutlets(maintenance, pduId) {
 function feedBlocks({ device, status, state, inMaintenance, isProtected, protection }) {
   const all = reason => ({ on: reason, off: reason, cycle: reason });
   if (device?.enabled === false) return all(BLOCK.disabled);
-  if (!status) return all(BLOCK.waiting);
+  if (!status) return all(BLOCK.noStatus);
   const reach = deviceState(status);
   if (reach === "offline") return all(BLOCK.offline);
   if (reach === "unavailable") return all(BLOCK.noStatus);
-  if (state !== "on" && state !== "off") return all(state === "cycling" ? BLOCK.cycling : BLOCK.unknown);
+  if (state !== "on" && state !== "off") return all(BLOCK.unknown);
   const offBlock = protection === "invalid" ? BLOCK.protectionInvalid : isProtected ? BLOCK.protected : null;
   return {
     on: inMaintenance ? BLOCK.maintenance : null,
@@ -47,7 +45,7 @@ function feedBlocks({ device, status, state, inMaintenance, isProtected, protect
 }
 
 // All feeds of the server named `name` (an OPT with PSU1/PSU2 labels is one server). Saved labels count unless the
-// PDU is reachable and reports that outlet (its live label wins).
+// PDU is reachable and reports that outlet (its live label wins), the same rule as the Racks `servers` list.
 export function serverPowerGroup(name, { devices, pduStatuses, maintenance }) {
   const key = serverIdentity(name);
   if (!key) return null;
@@ -69,7 +67,7 @@ export function serverPowerGroup(name, { devices, pduStatuses, maintenance }) {
         blocked: feedBlocks({ device, status, state, inMaintenance, isProtected, protection }) });
     };
     Object.entries(device.labels || {}).forEach(([num, label]) => { if (!liveByN.has(num)) add(num, label, "unknown"); });
-    live.forEach(o => add(o.number, o.label, ["on", "off", "cycling"].includes(o.state) ? o.state : "unknown"));
+    live.forEach(o => add(o.number, o.label, o.state === "on" || o.state === "off" ? o.state : "unknown"));
   }
   if (!feeds.length) return null;
   feeds.sort((a, b) => a.label.localeCompare(b.label) || String(a.pduName).localeCompare(String(b.pduName)) || a.outlet - b.outlet);
@@ -113,6 +111,11 @@ export function serverDisplayName(name) {
 export function otherFeeds(group, feedId) {
   const others = (group?.feeds || []).filter(f => f.id !== feedId);
   return { others, powered: others.filter(f => f.state === "on"), unpowered: others.filter(f => f.state !== "on") };
+}
+
+// The control's own reason for a blocked action (null when it may be requested).
+export function actionBlock(group, action) {
+  return planServerPower(group, action, "server").disabledReason;
 }
 
 export function sameTargets(a, b) {

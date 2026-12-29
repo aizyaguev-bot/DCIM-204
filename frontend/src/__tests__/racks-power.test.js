@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BLOCK, serverPowerGroup, planServerPower, sameTargets, powerErrorText, serverDisplayName, otherFeeds } from "../components/racks/serverPower.js";
+import { BLOCK, serverPowerGroup, planServerPower, sameTargets, powerErrorText, actionBlock, serverDisplayName, otherFeeds } from "../components/racks/serverPower.js";
 
 const pdu = (id, rack, labels = {}, extra = {}) => ({ id, kind: "pdu", name: `PDU ${id.slice(3)}`, rack, labels, ...extra });
 const status = (outlets, reachable = true) => ({ reachable, outlets: outlets.map(([number, label, state]) => ({ number, label, state, watts: 10 })) });
@@ -51,7 +51,7 @@ test("every block reason", () => {
   const w2 = world();
   delete w2.pduStatuses.pdu1;
   w2.devices[0].labels = { 1: "OPT11" };
-  assert.equal(serverPowerGroup("OPT11", w2).feeds[0].blocked.on, BLOCK.waiting, "nothing was read yet: no fault of the PDU");
+  assert.equal(serverPowerGroup("OPT11", w2).feeds[0].blocked.on, BLOCK.noStatus);
   w2.pduStatuses.pdu1 = { requestFailed: true, outlets: [] };
   assert.equal(serverPowerGroup("OPT11", w2).feeds[0].blocked.on, BLOCK.noStatus);
   w2.pduStatuses.pdu1 = { reachable: false, outlets: [] };
@@ -59,9 +59,6 @@ test("every block reason", () => {
   const w3 = world();
   w3.pduStatuses.pdu1.outlets[0].state = "unknown";
   assert.deepEqual(serverPowerGroup("OPT11", w3).feeds[0].blocked, { on: BLOCK.unknown, off: BLOCK.unknown, cycle: BLOCK.unknown });
-  w3.pduStatuses.pdu1.outlets[0].state = "cycling";
-  const again = serverPowerGroup("OPT11", w3).feeds[0];
-  assert.deepEqual([again.state, again.blocked], ["cycling", { on: BLOCK.cycling, off: BLOCK.cycling, cycle: BLOCK.cycling }], "it is on its way, which is no missing reading");
   // maintenance: On and Cycle blocked, Off allowed
   const w4 = world();
   w4.maintenance = { pdus: { pdu1: { since: "now" } } };
@@ -92,7 +89,7 @@ test("plans: skipped feeds, no partial execution, cycle on one feed", () => {
   w.maintenance = { pdus: { pdu2: {} } };
   const blocked = planServerPower(serverPowerGroup("OPT99", w), "on", "server");
   assert.equal(blocked.disabledReason, `PDU 2 outlet 3: ${BLOCK.maintenance}`);
-  assert.equal(planServerPower(serverPowerGroup("OPT11", world()), "on").disabledReason, "OPT11 is already on");
+  assert.equal(actionBlock(serverPowerGroup("OPT11", world()), "on"), "OPT11 is already on");
   assert.equal(planServerPower(null, "on").disabledReason, "This server has no PDU outlet");
 });
 
@@ -112,12 +109,12 @@ test("powerErrorText", () => {
   assert.equal(powerErrorText(new Error("Viewer account: read only")), "Viewer account: read only");
 });
 
-test("the non-server label rule is the same text as the rest of the site's (serverKey.js)", () => {
-  const site = readFileSync(new URL("../server/serverKey.js", import.meta.url), "utf8");
+test("the non-server label rule is the same text as DcimView's", () => {
+  const dcim = readFileSync(new URL("../pages/DcimView.jsx", import.meta.url), "utf8");
   const power = readFileSync(new URL("../components/racks/serverPower.js", import.meta.url), "utf8");
   const rule = src => /const NON_SERVER_LABEL = (\/.*\/i);/.exec(src)[1];
-  assert.equal(rule(power), rule(site));
-  assert.match(site, /const DEFAULT_PORT_LABEL = \/\^\(\(outlet\|port\)\\s\*\\d\+\)\?\$\/i;/);
+  assert.equal(rule(power), rule(dcim));
+  assert.match(dcim, /\/\^\(outlet\\s\*\\d\+\|port\\s\*\\d\+\|\\s\*\)\$\/i/);
   assert.match(power, /\/\^\(outlet\\s\*\\d\+\|port\\s\*\\d\+\|\\s\*\)\$\/i/);
 });
 

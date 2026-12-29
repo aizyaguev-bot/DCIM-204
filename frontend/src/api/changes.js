@@ -18,14 +18,14 @@
 //   monitoring ping-monitor targets
 //   twin       twin-data (lab-data.json)
 //   power      outlet power actions, PDU maintenance
-//   use        who uses the servers over SSH
 //   other      anything else
 export const POLL_MS = 2000;
-export const DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "use", "other"];
+export const DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "other"];
 export const EVENT = "dcim-data-changed";
 
 let started = false;
 let last = null;          // { rev, domains } of the last answer
+let timer = null;
 let inFlight = null;
 let again = false;
 
@@ -88,8 +88,11 @@ export function startChangeFeed() {
     return res;
   };
   const tick = () => { if (!document.hidden) pollChanges(); };
-  setInterval(tick, POLL_MS);
+  timer = setInterval(tick, POLL_MS);
   document.addEventListener("visibilitychange", tick);
   window.addEventListener("focus", tick);
   pollChanges();
 }
+
+// Tests only.
+export function _resetChangeFeed() { started = false; last = null; inFlight = null; again = false; if (timer) clearInterval(timer); timer = null; }
