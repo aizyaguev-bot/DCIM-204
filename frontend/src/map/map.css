@@ -121,7 +121,7 @@
 .map-ports { display: grid; grid-template-columns: repeat(var(--ports), minmax(0, 1fr)); gap: 3px; margin-top: 8px; }
 .map-port { display: block; height: 17px; border-radius: 2px; background: var(--hole); color: var(--ink-3); font-size: 11px; line-height: 17px; font-style: normal; text-align: center; }
 @container (max-width: 250px) { .map-ports.is-many { gap: 2px; } .map-ports.is-many .map-port { font-size: 0; } }
-.map-port.is-used { background: var(--key); color: var(--ink-2); } .map-port.is-busy { box-shadow: inset 0 -2px var(--warn); }
+.map-port::before { content: attr(data-o); } .map-port.is-used { background: var(--key); color: var(--ink-2); } .map-port.is-busy { box-shadow: inset 0 -2px var(--warn); }
 /* Green: what the selection uses. White: what the pointer is on, or the one outlet or port chosen on a device. */
 .map-o.is-lit, .map-port.is-lit { background: var(--accent); box-shadow: none; color: var(--on-accent); font-weight: 700; }
 .map-o.is-peek, .map-port.is-peek { background: var(--ink); box-shadow: none; color: var(--bg); font-weight: 700; }

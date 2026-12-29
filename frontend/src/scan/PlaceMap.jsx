@@ -61,7 +61,7 @@ function Map({ groups, place, at, onChoose }) {
     const said = (r.storage ? [f.n, where, f.server?.name, units || "empty"] : [[f.server?.name || (groups.known ? "Free" : "Server not read yet"), units].filter(Boolean).join(" "), where, groups.known && !units && "empty"]).filter(Boolean).join(", ");
     return <button key={f.key} type="button" data-place={f.key} className={cx("sc-cell", r.storage && "is-shelf")} data-has={f.units.length ? "" : undefined} data-at={now ? "" : undefined} aria-pressed={chosen}
       tabIndex={stop(r.name, f.n)} aria-label={said} title={[f.server?.name, ...f.units.map(u => u.name)].filter(Boolean).join("\n") || undefined} onClick={() => onChoose({ rack: r.name, u: f.n, position: "" })}>
-      {r.storage ? f.n : <><TileName name={f.server?.name} none={groups.known ? "Free" : "–"}/><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
+      {r.storage ? f.n : <><TileName name={f.server?.name} none={groups.known ? "Free" : "–"}/>{" "}<small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
   };
   const head = r => <button type="button" data-place={`${r.name}.0`} className="sc-rk" aria-pressed={is(r.name, 0)} data-at={at && at.rack === r.name && !at.u ? "" : undefined} tabIndex={stop(r.name, 0)}
     aria-label={`${rackLabel(r.name)}, ${r.storage ? "whole storage" : "whole rack"}`} title={r.storage ? "The whole storage, no shelf" : "The whole rack, no floor"} onClick={() => onChoose({ rack: r.name, u: 0, position: "" })}>{rackLabel(r.name)}</button>;

@@ -336,6 +336,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const vp = viewer.page, vw = await open(vp, 'tab=power&open=unit:u-tray53', 'unit', 'Tray 53');
     await vw.getByText('Read only. Changes need the Operator role.', { exact: true }).waitFor();
     await vw.locator('[data-unit-form]').getByText('TRAY-053', { exact: true }).waitFor();
+    await vw.locator('[data-unit-owner="derived"]').waitFor();   // the servers and the owners may be read after the units
     const controls = async scope => (await scope.locator('button, a, input, select, textarea').evaluateAll(els => els.map(e => (e.getAttribute('aria-label') || e.innerText).trim())));
     assert.deepEqual(await controls(vw), ['Close', 'More for Tray 53', 'Show on the map', 'OPT53'], 'nothing that changes the unit');
     await vw.getByRole('button', { name: 'More for Tray 53', exact: true }).click();

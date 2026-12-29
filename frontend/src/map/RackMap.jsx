@@ -206,11 +206,11 @@ const PduStrip = memo(function PduStrip({ pdu, map, hits, selected, at, lit, sof
 
 const KvmStrip = memo(function KvmStrip({ kvm, map, hits, selected, at, lit, soft, onDevice }) {
   const own = lit?.ports.get(kvm.id), say = oneOf(own, lit);
-  const trouble = say ? null : deviceTrouble(kvm), free = kvm.free ? `${kvm.free} free` : "no free port";
+  const trouble = say ? null : deviceTrouble(kvm), free = trouble?.word === "Reading" ? "" : kvm.free ? `${kvm.free} free` : "no free port";   // one word while it is read, as beside a PDU
   return <button type="button" className={cx("map-dev map-kvm", selected && "is-sel", hits?.has(kvm.id) && "is-found")} data-device={kvm.id} aria-pressed={selected} onClick={e => onDevice({ kind: "dev", id: kvm.id, port: numberAt(e) })} style={{ "--ports": Math.max(1, kvm.ports.length) }}
     aria-label={said([kvm.name, trouble?.word, say ? `port ${say}` : free], say && free)}>
     <span className="map-cap"><b className="k-cut">{kvm.name}</b> {trouble && <Trouble of={kvm} say={trouble}/>} <span className={cx("map-free", say && "is-hot", say && soft && "is-soft")} title={`${kvm.ports.length - kvm.free} of ${kvm.ports.length} ports have a server`}>{say ? `port ${say}` : free}</span></span>
     <span className={cx("map-ports", kvm.ports.length > 8 && "is-many")} aria-hidden="true">{kvm.ports.map(p => <i key={p.n} className={cx("map-port", p.label && "is-used", p.inUse && "is-busy", own?.has(p.n) && (soft ? "is-peek" : "is-lit"), at === p.n && "is-at", hits && (hits.has(p.serverKey) || hits.has(`${kvm.id}:${p.n}`)) && "is-hit")} data-o={p.n} data-key={p.serverKey || undefined}
-      title={`Port ${p.n}: ${map.byKey.get(p.serverKey)?.name || p.label || "free"}${p.inUse ? ", its console is in use" : ""}`}>{p.n}</i>)}</span>
+      title={`Port ${p.n}: ${map.byKey.get(p.serverKey)?.name || p.label || "free"}${p.inUse ? ", its console is in use" : ""}`}/>)}</span>
   </button>;
 });
