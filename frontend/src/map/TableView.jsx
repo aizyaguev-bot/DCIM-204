@@ -46,7 +46,7 @@ export default function TableView({ map, lab, thing, rows, sort: asked, onSort, 
     </Fragment>)}
   </section>;
   return <section className="lab-table" ref={root} aria-label="Table of the servers" onKeyDown={onKeyDown}>
-    <table className="tb" data-grouped={sort.key ? undefined : ""} data-use={map.known.use ? "" : undefined}>
+    <table className="tb" data-grouped={sort.key ? undefined : ""} data-use={map.known.use ? "" : undefined} data-given={given ? "" : undefined}>
       <colgroup>{columns.map(c => <col key={c.key} data-c={c.key}/>)}{can.operate && <col data-c="do"/>}</colgroup>
       <thead><tr>{columns.map(c => <th key={c.key} scope="col" data-c={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}>
         <button type="button" onClick={() => flip(c.key)}>{c.label}{sort.key === c.key && <Icon name={sort.dir === 1 ? "up" : "down"} size={13}/>}</button></th>)}
