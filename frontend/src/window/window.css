@@ -1,19 +1,17 @@
 /* The lab's windows (window/WindowShell.jsx): one at a time, a sheet at the right of the page it was opened from.
    - From 1280 px (1440 px while the assistant is open at the left) it stands beside the page, under the bar, 620 px wide.
    - Narrower, the page behind it is dimmed; at 640 px and below it is the whole screen.
-   - data-size="wide" (a PDU's or a KVM's own page): up to 1200 px, the page behind it dimmed.
    The name, the state and the actions stay in sight; only the body scrolls. Colours and controls: ui/kit.css. */
 .lab-window-layer { position: fixed; inset: 0; z-index: 55; display: flex; justify-content: flex-end; background: rgb(5 7 5 / .64); }
 .lab-window { --w-pad: 20px; --w-label: 112px; position: relative; display: flex; flex-direction: column; width: 620px; max-width: 100%; height: 100%; overflow: hidden; border-left: 1px solid var(--line-2);
   background: var(--sheet); color: var(--ink-2); font: 400 13px/20px var(--sans); outline: none; }
-.lab-window[data-size="wide"] { width: min(1200px, 100%); }
 @media (min-width: 1280px) {
-  body:not(:has([data-assistant-panel])) .lab-window-layer:not([data-size="wide"]) { top: var(--bar); background: none; pointer-events: none; }
-  body:not(:has([data-assistant-panel])) .lab-window-layer:not([data-size="wide"]) .lab-window { pointer-events: auto; }
+  body:not(:has([data-assistant-panel])) .lab-window-layer { top: var(--bar); background: none; pointer-events: none; }
+  body:not(:has([data-assistant-panel])) .lab-window { pointer-events: auto; }
 }
 @media (min-width: 1440px) {
-  .lab-window-layer:not([data-size="wide"]) { top: var(--bar); background: none; pointer-events: none; }
-  .lab-window-layer:not([data-size="wide"]) .lab-window { pointer-events: auto; }
+  .lab-window-layer { top: var(--bar); background: none; pointer-events: none; }
+  .lab-window { pointer-events: auto; }
 }
 
 /* The head: the name with its mark, one line about it, the actions. */
@@ -55,8 +53,6 @@
 .lab-window-section-body { min-width: 0; overflow-wrap: anywhere; }
 .lab-window-banner { margin: 14px 0; padding: 10px 12px; border-radius: 6px; background: var(--bad-bg); color: var(--bad-ink); overflow-wrap: anywhere; }
 .lab-window-banner[data-tone="warn"] { background: var(--warn-bg); color: var(--warn-ink); }
-.lab-window-link { min-height: 24px; padding: 2px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: #5f695b; text-underline-offset: 3px; cursor: pointer; }
-.lab-window-link:hover { text-decoration-color: currentColor; }
 
 @media (max-width: 1000px) {
   .lab-window-btn { min-height: 44px; } .lab-window-section > summary { min-height: 44px; margin: -8px 0; }

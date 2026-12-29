@@ -1,6 +1,9 @@
 # Lab Manager v2.48.0: change plan
 
-Status: prepared, not deployed. Without deployment approval the VM stays as it is (v2.47.1, `f279ca474d2661d679de2a7d24b00a8bb33df542`, plain HTTP on port 8000). This plan, the reviewed commits and their verification are ready. Nothing in this document was run against the VM, the production site, lab devices or real accounts. Everything marked "rehearsed" ran in the isolated loopback fixture (section 10).
+**Part A was never installed alone: v2.48.0 goes to the VM inside v3.0.0, see [upgrade-v3.0.0.md](upgrade-v3.0.0.md).** What is written here about
+part A stays as the record of what it holds. Part B, the HTTPS cutover, is still ahead and follows this plan.
+
+Status when it was written: prepared, not deployed. Without deployment approval the VM stays as it is (v2.47.1, `f279ca474d2661d679de2a7d24b00a8bb33df542`, plain HTTP on port 8000). This plan, the reviewed commits and their verification are ready. Nothing in this document was run against the VM, the production site, lab devices or real accounts. Everything marked "rehearsed" ran in the isolated loopback fixture (section 10).
 
 Two changes, each in its own agreed window:
 

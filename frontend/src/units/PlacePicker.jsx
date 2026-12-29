@@ -46,7 +46,7 @@ export default function PlacePicker({ data, place, at = null, cooling = false, b
         aria-invalid={error ? true : undefined} aria-describedby={error ? id : undefined} onChange={() => setError("")}
         onKeyDown={e => { if (e.key !== "Enter" || e.nativeEvent.isComposing) return; e.preventDefault(); scan(e.currentTarget); }}/></label>
     {error && <p id={id} role="alert" className="k-bad">{error}</p>}
-    {failed && <p role="alert" className="k-warn">The servers could not be read, so every floor looks free here.</p>}
+    {failed && <p role="alert" className="k-warn">The servers could not be read, so this does not show which floors are free.</p>}
     {read || failed ? <PlaceMap groups={groups} racks={racks} place={place} at={at} busy={busy} onChoose={next => { setError(""); onChoose(next); }} onClear={() => onChoose(null)}/>
       : <p role="status" className="k-dim">Reading the racks</p>}
   </div>;

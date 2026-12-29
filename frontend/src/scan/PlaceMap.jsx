@@ -9,7 +9,7 @@ import { atPlace, placeName, samePlace, unitNames, validPlace } from "./places.j
 
 const many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // A name in a tile: its first word. On a phone it may break before its number, whose last digit tells two servers apart.
-const TileName = ({ name }) => { const [, letters, rest] = /^(\D*)(\S*)/.exec(String(name || "").trim().split(/\s+/)[0] || "Free"); return <b>{letters}{rest && <><wbr/>{rest}</>}</b>; };
+const TileName = ({ name, none }) => { const [, letters, rest] = /^(\D*)(\S*)/.exec(String(name || "").trim().split(/\s+/)[0] || none); return <b>{letters}{rest && <><wbr/>{rest}</>}</b>; };
 
 export default function PlaceMap({ groups, racks, place, at, onChoose, onClear, busy }) {
   const [other, setOther] = useState(false);
@@ -17,7 +17,7 @@ export default function PlaceMap({ groups, racks, place, at, onChoose, onClear, 
   return <div className="sc-place">
     <header>
       <div><h2 dir="auto">{place ? placeName(place, { whole: true }) : "Choose a place"}</h2>
-        <p>{!place ? "Scan its label or tap it here." : here.server ? <><b dir="auto">{here.server.name}</b>, <span dir="auto">{here.server.owner || "no owner"}</span>. </> : here.rack?.storage || !place.u ? null : "No server here. "}
+        <p>{!place ? "Scan its label or tap it here." : here.server ? <><b dir="auto">{here.server.name}</b>, <span dir="auto">{here.server.owner || "no owner"}</span>. </> : here.rack?.storage || !place.u ? null : groups.known ? "No server here. " : "The servers are not read yet. "}
           {place && (here.units.length ? <>Recorded here: <span dir="auto">{unitNames(here.units)}</span>.</> : "No unit is recorded here.")}</p></div>
       {place && <Btn size="sm" onClick={onClear}>Clear</Btn>}
     </header>
@@ -58,10 +58,10 @@ function Map({ groups, place, at, onChoose }) {
     const chosen = is(r.name, f.n), now = !!at && samePlace({ ...at, position: "" }, { rack: r.name, u: f.n });
     // What stands on the button comes first: "OPT12 1 unit, Rack-01, floor 2", "15, Storage shelf, shelf 15, empty".
     const units = f.units.length ? many(f.units.length, "unit") : "", where = placeName({ rack: r.name, u: f.n });
-    const said = (r.storage ? [f.n, where, f.server?.name, units || "empty"] : [[f.server?.name || "Free", units].filter(Boolean).join(" "), where, !units && "empty"]).filter(Boolean).join(", ");
+    const said = (r.storage ? [f.n, where, f.server?.name, units || "empty"] : [[f.server?.name || (groups.known ? "Free" : "Server not read yet"), units].filter(Boolean).join(" "), where, groups.known && !units && "empty"]).filter(Boolean).join(", ");
     return <button key={f.key} type="button" data-place={f.key} className={cx("sc-cell", r.storage && "is-shelf")} data-has={f.units.length ? "" : undefined} data-at={now ? "" : undefined} aria-pressed={chosen}
       tabIndex={stop(r.name, f.n)} aria-label={said} title={[f.server?.name, ...f.units.map(u => u.name)].filter(Boolean).join("\n") || undefined} onClick={() => onChoose({ rack: r.name, u: f.n, position: "" })}>
-      {r.storage ? f.n : <><TileName name={f.server?.name}/><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
+      {r.storage ? f.n : <><TileName name={f.server?.name} none={groups.known ? "Free" : "–"}/><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
   };
   const head = r => <button type="button" data-place={`${r.name}.0`} className="sc-rk" aria-pressed={is(r.name, 0)} data-at={at && at.rack === r.name && !at.u ? "" : undefined} tabIndex={stop(r.name, 0)}
     aria-label={`${rackLabel(r.name)}, ${r.storage ? "whole storage" : "whole rack"}`} title={r.storage ? "The whole storage, no shelf" : "The whole rack, no floor"} onClick={() => onChoose({ rack: r.name, u: 0, position: "" })}>{rackLabel(r.name)}</button>;

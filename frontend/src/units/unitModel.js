@@ -12,7 +12,7 @@ import { windowKey } from "../server/serverKey.js";
 const asArray = value => (Array.isArray(value) ? value : []);
 const text = value => (value == null ? "" : String(value).trim());
 
-// The unit types (DcimView ITEM_TYPES, in its order): [value, label].
+// The unit types, in the order they are offered: [value, label].
 export const UNIT_TYPES = [["switch", "Switch"], ["computer", "Computer"], ["patchpanel", "Patch Panel"], ["cable", "Cable Mgmt"],
   ["pdu", "PDU"], ["kvm", "KVM"], ["ups", "UPS"], ["blank", "Blank Panel"], ["other", "Other"]];
 export const unitTypeText = type => (UNIT_TYPES.find(([value]) => value === type) || UNIT_TYPES[UNIT_TYPES.length - 1])[1];

@@ -93,6 +93,8 @@ test("the small map holds every rack of the inventory, with the units recorded t
   assert.deepEqual(atPlace(groups, { rack: "Rack-01", u: 2 }).units.map(u => u.id), ["a"]);
   assert.deepEqual(atPlace(groups, { rack: "Rack-01", u: 0 }).units, []);
   assert.equal(atPlace(groups, null).rack, null);
+  const known = map => placeGroups({ racks: RACKS, items: [], map }).known;
+  assert.deepEqual([known(null), known({ ready: false, racks: [], storages: [] }), known({ ready: true, racks: [], storages: [] })], [false, false, true], "no floor is called free before the servers are read");
 });
 
 test("a place label, then known units: they wait in a list, a second place starts the next group, one Save saves all", async () => {

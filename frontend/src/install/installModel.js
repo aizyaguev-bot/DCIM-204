@@ -227,7 +227,7 @@ export const kvmKey = k => `${k.device_id}:${k.port}`;
 export function computerRows(computers, map, { isRemoved = () => false, now = Date.now() } = {}) {
   return asArray(computers).filter(c => c?.key && !isRemoved(c.name)).map(c => {
     const server = map?.byKey?.get(c.key) || null;
-    const row = { key: c.key, name: text(c.name) || c.key, computer: c, server, place: (server && placeText(server)) || text(c.rack), owner: text(server?.owner),
+    const row = { key: c.key, name: text(c.name) || c.key, computer: c, server, place: server ? placeText(server) || text(c.rack) : map?.ready ? text(c.rack) : "", owner: text(server?.owner),
       address: text(server?.address), seen: map?.ready ? lastSeen(server, now) : "", mark: server?.status?.mark || "none",
       ports: asArray(c.kvm).map(portText), outlets: asArray(c.pdu).map(outletText), state: computerState(c), blocked: asArray(c.blockers).map(blockerText).filter(Boolean).join(", ") };
     row.text = [row.name, row.key, row.place, row.owner, row.address, ...row.ports, ...row.outlets, row.state.word, row.blocked].join(" ").toLowerCase();

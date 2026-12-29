@@ -83,8 +83,9 @@ const words = text => text.replace(/\s+/g, ' ').trim();
   // A message about what was just done (window/window.css) stays up to 15 s: it must not lie on what is pressed next.
   const uncovered = async (page, css, what) => {
     const under = await page.evaluate(sel => {
-      const box = document.querySelector('.lab-toast')?.getBoundingClientRect();
-      return box ? [...document.querySelectorAll(sel)].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top; }).map(e => { const at = r => `${Math.round(r.top)} to ${Math.round(r.bottom)}`; return `${(e.innerText.trim() || e.id || e.tagName).split(/\s/)[0]} at ${at(e.getBoundingClientRect())}, the message at ${at(box)}, scrolled ${Math.round(window.scrollY)} of ${document.documentElement.scrollHeight - window.innerHeight}`; }) : null;
+      const box = document.querySelector('.lab-toast')?.getBoundingClientRect(), bar = document.querySelector('.sh-bar')?.getBoundingClientRect().bottom ?? 0;
+      const top = (e, r) => (e.closest('[aria-modal="true"], [data-window]') ? r.top : Math.max(r.top, bar));      // what is scrolled behind the bar cannot be pressed anyway
+      return box ? [...document.querySelectorAll(sel)].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.left < box.right && r.right > box.left && top(e, r) < Math.min(box.bottom, r.bottom) && r.bottom > box.top; }).map(e => { const at = r => `${Math.round(r.top)} to ${Math.round(r.bottom)}`; return `${(e.innerText.trim() || e.id || e.tagName).split(/\s/)[0]} at ${at(e.getBoundingClientRect())}, the message at ${at(box)}, scrolled ${Math.round(window.scrollY)} of ${document.documentElement.scrollHeight - window.innerHeight}`; }) : null;
     }, css);
     if (under === null) notes.push(`the message was gone before ${what} was looked at`); else assert.deepEqual(under, [], `a message lies on ${what}`);
   };

@@ -510,6 +510,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123';
 
     await lab();
     const counts = page.locator('.lab-filters');
+    await page.waitForFunction(() => /^\d/.test(document.querySelector('.lab-filters')?.innerText.trim() || ''));      // "–" until the ping monitors are read
     assert.match((await counts.innerText()).replace(/\s+/g, ' '), /^4 no reply 0 check failed /);
     await counts.locator('[data-filter="down"]').click();
     await map.locator('.map-floor.is-hit').first().waitFor();

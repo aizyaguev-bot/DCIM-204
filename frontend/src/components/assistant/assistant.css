@@ -151,7 +151,7 @@
   .sh-app:has(> #assistant-panel) .map-key { gap: 2px 9px; } .sh-app:has(> #assistant-panel) .map-key span { gap: 4px; } .sh-app:has(> #assistant-panel) .map-key .map-o { width: 11px; }
   .sh-app:has(> #assistant-panel) .map-o { height: 11px; } .sh-app:has(> #assistant-panel) .map-pdu .map-o::after { content: none; }          /* an outlet is 11 px wide here, its number is 13 */
 }
-@media (min-width: 1440px) { :root:has(#assistant-panel) .lab-window-layer:not([data-size="wide"]) { right: var(--as-w); } }
+@media (min-width: 1440px) { :root:has(#assistant-panel) .lab-window-layer { right: var(--as-w); } }
 @media (min-width: 1001px) { :root:has(#assistant-panel) .cn { right: var(--as-w); } }
 @media (min-width: 641px) and (min-height: 501px), (min-width: 1001px) {
 }

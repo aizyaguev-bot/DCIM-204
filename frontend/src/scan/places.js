@@ -27,7 +27,8 @@ export function unitNames(units, most = 3) {
   return units.length > most ? `${names.join(", ")} and ${units.length - most} more` : names.join(", ");
 }
 
-// Every place of the inventory for the small map: { racks, storages }, each [{ name, storage, floors, loose, units }].
+// Every place of the inventory for the small map: { racks, storages }, each [{ name, storage, floors, loose, units }], and
+// known: the servers were read (until then no floor is called free).
 //   floors  [{ key, rack, n, server, units }]: the server drawn there (the map's), the units recorded there (the inventory's)
 //   loose   units recorded in the rack without one of its floors
 // racks: the inventory's own list, so a rack the map does not draw can still be chosen.
@@ -47,7 +48,7 @@ export function placeGroups({ racks = [], items = [], map = null } = {}) {
     return { name, storage: isStorageRack(name), floors, units, loose: units.filter(u => !(Number(u.u) >= 1 && Number(u.u) <= count)) };
   };
   const names = [...new Set(racks)].sort(natural);
-  return { racks: names.filter(n => !isStorageRack(n)).map(group), storages: names.filter(isStorageRack).map(group) };
+  return { racks: names.filter(n => !isStorageRack(n)).map(group), storages: names.filter(isStorageRack).map(group), known: map?.ready === true };
 }
 
 // What a chosen place holds: its server and the units recorded there (a whole rack: the ones without a floor).

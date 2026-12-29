@@ -137,7 +137,8 @@ test("the rows of the computers: what the lab knows is joined, a removed server 
   assert.deepEqual(filterRows(rows, "outlet 18 zzz"), []);
   assert.equal(filterRows(rows, "  ").length, 2);
   assert.deepEqual(computerRows(null, map), []);
-  assert.equal(computerRows([c("opt94", "Opt94")], { ready: false, byKey: new Map() })[0].seen, "", "before the lab was read nothing is claimed");
+  const early = computerRows([c("opt94", "Opt94")], { ready: false, byKey: new Map() })[0];
+  assert.deepEqual([early.seen, early.place], ["", ""], "before the lab was read nothing is claimed, not even the rack of its KVM");
 });
 
 test("when a computer was last seen; unknown is never a claim", () => {

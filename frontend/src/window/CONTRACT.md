@@ -18,22 +18,22 @@ This file is the contract that the wave 1 and wave 2 packages build on. It cover
 | `window/WindowShell.jsx` | the frame of every window, `WindowSection` | WP-0 (done) |
 | `window/useWindowFocus.js` | keys and focus of a window | WP-0 (done) |
 | `window/window.css` | width bands, shell styles, toasts | WP-0 (done) |
-| `window/format.js`, `window/StubDialog.jsx` | small helpers | WP-0 (done) |
+| `window/format.js` | small helpers | WP-0 (done) |
 | `server/serverKey.js`, `ownerKey.js`, `serverRecord.js`, `useServerRecord.js`, `useServerPower.js` | server foundation | WP-0 (done) |
-| `server/ServerWindow.jsx`, `server/ServerLink.jsx` | server window composition, the link | WP-0 (done) |
+| `server/ServerWindow.jsx` | server window composition | WP-0 (done) |
 | `server/PlaceActions.jsx`, `server/sections/PlaceBlock.jsx` | stubs | WP-1 |
 | `server/RenameAction.jsx`, `server/RemoveAction.jsx`, `server/sections/OwnerNetworkBlock.jsx`, `server/sections/UnitsSection.jsx` | stubs | WP-2 |
 | `server/PowerAction.jsx`, `server/HeaderTools.jsx`, `server/sections/PowerBlock.jsx`, `server/sections/ActivitySection.jsx` | stubs | WP-3 |
 | `devices/DeviceWindow.jsx` | dispatcher (done) | WP-DW may change |
-| `devices/PduWindow.jsx`, `KvmWindow.jsx`, `RackWindow.jsx`, `AddDeviceDialog.jsx`, `DeviceEditDialog.jsx`, `CorrectRackDialog.jsx` | stubs | WP-DW |
+| `devices/PduWindow.jsx`, `KvmWindow.jsx`, `RackWindow.jsx`, `AddDeviceDialog.jsx`, `DeviceEditDialog.jsx` | stubs | WP-DW |
 | `units/UnitWindow.jsx`, `CoolingWindow.jsx`, `AddUnitDialog.jsx` | stubs | WP-2 |
 | `lab/TwinItemWindow.jsx` | stub | WP-DW |
-| `lab/DeleteDialog.jsx` | stub: a server target uses `RemoveServerDialog` | WP-D |
+| `lab/DeleteDialog.jsx` | the one Delete dialog, servers too | WP-D (done) |
 | `lab/twinRecords.js` | `classifyTwin` (full) | WP-0 (done) |
 | `lab/labIndex.js` | the contract plus server rows | WP-M (other kinds) |
 | `api/twinData.js` | `loadTwinData` (full) | WP-0 (done) |
 | `api/shelves.js` | v3 shelves: pure helpers and the `/api/shelves` requests (section 11) | lead (done) |
-| `pages/ManageView.jsx` | stub: today's table via `DcimView section="inventory"` | WP-M |
+| `equipment/EquipmentPage.jsx` | the Equipment page (`?tab=inventory`), once the Manage page | new layout |
 | `backend/tests/fixtures/twin_classify.json` | the link rule's cases | WP-0 (WP-7 and WP-D read it) |
 
 The tests are:
@@ -112,7 +112,7 @@ App mounts the provider once, around the page:
   app={{ goTo, outletAction(device, n, action, confirmed), turnOnAll(device, numbers), openMaintenance(mode, pduId),
          saveLabels(id, labels, revision), markKvmFree(id), openConsole(deviceId, port),
          switchFeeds(targets, action, opts), refresh() }}>   ← deleteDevice is gone (R1, 12.3): use act.openDelete
-  <Header/>                      ← stays clickable while a window is open (a tab change closes it)
+  <TopBar/>                      ← stays clickable while a window is open (a tab change closes it)
   <WindowBackdrop> …page… </WindowBackdrop>   ← aria-hidden + inert while a window is open
   …App's own dialogs (console z-[65], maintenance, What's new, assistant, footer)…
 </LabWindowProvider>
@@ -147,7 +147,7 @@ App reaches the provider only through `apiRef.current = { open, openServer, clos
 - `"shelves"`: that and `GET /api/shelves` (v3, section 11);
 - `"all"`: every store in 3.2.
 
-A component that shows lab data outside a window (the Manage page, a `ServerLink`, a search box) calls it. A window does not need it.
+A component that shows lab data outside a window (a page, the bar's search, a dialog) calls it. A window does not need it.
 
 ### 3.2 `data`
 
@@ -227,7 +227,7 @@ showOnRacks(rack?)       // default the record's rack
 
 `server/serverKey.js` provides:
 
-- `NON_SERVER_LABEL`: byte for byte the regex in `DcimView.jsx`, `backend/app/ping_monitor.py` and `lab-twin/app.js`. A test keeps them equal.
+- `NON_SERVER_LABEL`: byte for byte the regex in `backend/app/ping_monitor.py`, `backend/app/routers/devices.py` and `lab-twin/app.js`. Tests keep them equal.
 - `isServerLabel(label)`
 - `windowKey(label)`: returns `null` for `""`, `Outlet 3`, `Port 3` and placeholders. Otherwise it returns `serverIdentity(label)`, so `"OPTN45 (PSU2)"` gives `"optn45"`.
 
@@ -290,7 +290,7 @@ The window is composed of the following parts:
 - **Delete…**:
   - `WindowShell` places it from `deleteTarget={{kind:"server", id:key}}` and `deleteRole="admin"`;
   - it goes in the bar when the server has no PDU or KVM port ("maybe gone"); otherwise it is last in More, in red;
-  - it calls `act.openDelete`. Until WP-D, `DeleteDialog` uses `RemoveServerDialog` for one server.
+  - it calls `act.openDelete`.
 - **Section links**:
   - `sec=move` opens `act.openMove({ mode, moveTo, swapWith })` once, for Operators;
   - `sec=delete` opens `act.openDelete` once, for Admins.
@@ -320,14 +320,6 @@ The window's own dialogs:
 - Full-screen overlays that still use `z-50` (MaintenanceDialog) are lifted to 60 while a window is open (`window.css`).
 - The KVM console layers are `z-[65]`.
 
-### 5.4 ServerLink
-
-`<ServerLink label="OPT23 (PSU1)"/>` or `<ServerLink serverKey="opt23">OPT23</ServerLink>`. React keeps the `key` prop for itself, so pass the key as `serverKey`.
-
-- It is a button only for a server the provider knows (`windowKey` in `servers`). Otherwise it renders the text as it is.
-- `sec` picks the part of the window to open on.
-- Clicks stop propagation.
-
 ## 6. WindowShell (`window/WindowShell.jsx`)
 
 ```jsx
@@ -345,7 +337,6 @@ The window's own dialogs:
 | `bar` | rendered only when `can.operate`; otherwise the line says `readOnlyText` (default "Viewer · read only"), followed by Delete… when `deleteTarget` is set and the role may delete (12.3) |
 | `more` | `[MenuItem]` |
 | `deleteRole` | `"operator"` (units, 3D-only records) or `"admin"` (servers, devices, racks, cooling units) |
-| `size` | `"normal"` or `"wide"` (the PDU / KVM detail stubs: a centred sheet up to 1200 px at every width) |
 
 **Element**
 
@@ -383,9 +374,8 @@ Dialog stubs and their props:
 
 | Dialog | Props |
 |---|---|
-| `AddDeviceDialog` | `{ kind?, rack?, racks, onClose, onAdded(device) }` (today: `AddDeviceModal`) |
+| `AddDeviceDialog` | `{ kind?, rack?, racks, onClose, onAdded(device) }` |
 | `DeviceEditDialog` | `{ device, onClose, onSaved }` |
-| `CorrectRackDialog` | `{ device, onClose, onSaved }` |
 | `AddUnitDialog` | `{ rack?, u?, onClose, onAdded(unit) }` |
 | `DeleteDialog` | `{ targets: [{ kind, id }], options?, onClose, onDone(result) }`, `data-dialog="delete"` |
 
@@ -478,8 +468,8 @@ The users are `viewer`, `operator` and `admin`, with the password `test-password
 1. **Fixture flags.** The new fixture states sit behind `DCIM_FIXTURE_ONE_PLACE=1`. The v1 Accept requires `racks-ui.cjs` and the others to pass unchanged, and `racks-ui.cjs` asserts 9 racks, while v2 §F adds Rack-08 and Rack-09.
 2. **Focus hook.** The shell uses `useWindowFocus`, not `useDialogFocus`. `useDialogFocus` stops Escape for every dialog on its stack, which would close the window under the inline console and the maintenance dialog, which handle Escape themselves. The dialogs a window opens still use `useDialogFocus`.
 3. **The page behind a window is `aria-hidden` and `inert`.** The header stays outside, so a tab change still closes the window.
-4. **Device details are windows.** The PDU / KVM detail pages render inside the shell (`size="wide"`) until WP-DW. Browser tests now scope the detail selectors to `[data-window]` (`pdu-kvm-detail.cjs`, `kvm-launch.cjs`).
-5. **v1 to v2 names.** v1's `server/ServerWindowProvider.jsx`, `serverWindowUrl.js` and `server-window.css` are `window/LabWindowProvider.jsx`, `windowUrl.js` and `window.css` (v2 §I). v1's `pages/InventoryView.jsx` stub is `pages/ManageView.jsx`.
+4. **Device details are windows.** Browser tests scope the detail selectors to `[data-window]` (`pdu-kvm-detail.cjs`, `kvm-launch.cjs`).
+5. **v1 to v2 names.** v1's `server/ServerWindowProvider.jsx`, `serverWindowUrl.js` and `server-window.css` are `window/LabWindowProvider.jsx`, `windowUrl.js` and `window.css` (v2 §I). v1's `pages/InventoryView.jsx` stub became the Manage page and is `equipment/EquipmentPage.jsx` now.
 
 ## 11. Shelves (v3)
 
@@ -685,8 +675,8 @@ are kept.
 | `?tab=admin&section=locations`, `?tab=locations` | `?tab=inventory&type=server&show=no-location` |
 | `?tab=admin&section=connections`, `?tab=connections` | `?tab=inventory&type=server` |
 
-- The page files (`pages/SyncView.jsx`, `LocationsView.jsx`, `ConnectionsView.jsx`, `RemovedServersView.jsx`) stay in
-  the tree until WP-8 deletes them. App no longer imports them.
+- The files of these pages, and of the old Dashboard, Racks and Manage pages, are deleted. `docs/layout.md` says where
+  things are now.
 - `tests/browser/sync.cjs`, `locations.cjs` and `connections.cjs` drove those pages; they are retired.
 - `navigate()` and `onPop` know only `assistant` as an Admin tab with its own `?tab=`.
 

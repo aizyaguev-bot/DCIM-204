@@ -27,7 +27,6 @@ import { draftText, WindowDraftContext } from "./windowDraft.js";
 //             that may delete.
 // banner      a notice under the header (removed, deleted, gone)
 // can         { operate, admin }
-// size        "normal" | "wide"
 // busyRef     closing is refused while busyRef.current is true
 // readOnlyText  the bar's text for a role without can.operate
 const MARKS = { ok: "up", warn: "error", bad: "down", off: "off" };
@@ -37,7 +36,7 @@ export const READ_ONLY = "Read only. Changes need the Operator role.";
 
 export default function WindowShell({ kind, name, state = null, mark = null, badges = [], tools = null, facts = [], bar = null, more = [],
   deleteTarget = null, deleteRole = "admin", maybeGone = false, banner = null, can = { operate: false, admin: false },
-  size = "normal", busyRef = null, readOnlyText = READ_ONLY, onClose, children }) {
+  busyRef = null, readOnlyText = READ_ONLY, onClose, children }) {
   const { act } = useLabWindow();
   const confirm = useConfirm();
   const panelRef = useRef(null);
@@ -92,9 +91,9 @@ export default function WindowShell({ kind, name, state = null, mark = null, bad
   const shownFacts = (facts || []).filter(f => f != null && f !== false && f !== "");
   const hasMenu = items.length > 0 || (!!deleteTarget && can.operate && !maybeGone);
 
-  return <div ref={layerRef} className="lab-window-layer z-[55]" data-size={size}>
+  return <div ref={layerRef} className="lab-window-layer z-[55]">
     <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="lab-window" onFocus={e => { inside.current = e.target; }}
-      data-window={kind} data-size={size}>
+      data-window={kind}>
       <div className="lab-window-head">
         <div className="lab-window-top">
           <Mark kind={mark || MARKS[state?.tone] || "none"} size={18}/>
