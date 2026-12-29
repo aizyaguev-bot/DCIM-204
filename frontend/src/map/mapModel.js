@@ -10,6 +10,7 @@ import { rackNames, deviceReach } from "../lab/labIndex.js";
 import { MAIN_STORAGE } from "../api/inventory.js";
 import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
+import { assignedOf } from "../api/assignments.js";
 import { foundUse, sentenceOf, STATES, useOf, wordsOf } from "../api/serverUse.js";
 import { placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
@@ -178,7 +179,7 @@ export function bandCells(devices, racks) {
   return cells.sort((a, b) => a.from - b.from);
 }
 
-const EMPTY = { ready: false, known: { devices: false, monitoring: false, owners: false, units: false, power: false, use: null }, racks: [], storages: [], pdus: [], kvms: [], servers: [], byKey: new Map(), pduById: new Map(), kvmById: new Map(), rackIds: new Map(),
+const EMPTY = { ready: false, known: { devices: false, monitoring: false, owners: false, assigned: false, units: false, power: false, use: null }, racks: [], storages: [], pdus: [], kvms: [], servers: [], byKey: new Map(), pduById: new Map(), kvmById: new Map(), rackIds: new Map(),
   unplaced: [], looseCooling: [], loads: [], deviceProblems: [], filters: [], bands: { pdus: [], kvms: [] },
   totals: { watts: null, partial: true, servers: 0, on: 0, problems: 0, freeFloors: 0, freeOutlets: 0, freePorts: 0, loadsWatts: null } };
 
@@ -197,9 +198,10 @@ export const FILTERS = [
   { key: "noaddr", word: "no address", tone: "warn", mark: "noaddr", main: true, needs: "monitoring", test: s => s.status.key === "noaddr" },
   { key: "noreading", word: "no power reading", main: true, needs: "power", test: s => s.power.state === "unknown" },
   { key: "off", word: "off", mark: "off", some: true, needs: "power", test: s => s.power.state === "off" || s.power.off > 0 },
+  { key: "assigned", word: "assigned", some: true, needs: "assigned", test: s => !!s.assigned },
   used("inuse", "in_use", { some: true }),
   used("job", "running", { some: true, brief: n => (n === 1 ? "job" : "jobs") }),
-  used("free", "free", { some: true, one: "free server", brief: () => "free" }),
+  used("free", "free", { some: true, one: "free server", brief: () => "free", test: s => seenUse(s)?.state === "free" && !s.assigned }),
   { key: "maint", word: "in maintenance", test: s => s.maintenance },
   { key: "noowner", word: "no owner", needs: "owners", test: s => s.noOwner },
   { key: "nokvm", word: "no console port", test: s => !s.ports.length },
@@ -220,7 +222,7 @@ export function buildMap(data, { operate = false } = {}) {
   const storageNames = storageRacksFromDevices(devices);
   setStorageRacks(storageNames);              // floors.js answers by rack type from here on
   const hidden = data.hidden;
-  const known = { devices: data.devicesRead !== false, monitoring: data.monitoring != null, owners: data.owners != null, units: data.rackItems != null, power: false, use: data.use == null ? null : data.use.enabled === true };
+  const known = { devices: data.devicesRead !== false, monitoring: data.monitoring != null, owners: data.owners != null, assigned: data.assigned != null, units: data.rackItems != null, power: false, use: data.use == null ? null : data.use.enabled === true };
   const timeZone = text(data.monitoring?.timezone) || undefined;
   const pduStatuses = withoutRemovedStatuses(data.pduStatuses || {}, hidden) || {};
   const kvmStatuses = withoutRemovedStatuses(data.kvmStatuses || {}, hidden) || {};
@@ -236,9 +238,9 @@ export function buildMap(data, { operate = false } = {}) {
     const feeds = record.pdu.map(p => ({ pduId: p.device_id, pduName: p.device_name, n: Number(p.port), label: p.label, state: p.state, watts: p.watts }));
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
-    const sw = record.switch?.value, use = useOf(data.use, record.name, !!monitor?.host);
+    const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned);
     const server = {
-      key, name: record.name, record, owner: text(record.owner?.value), rack: drawn?.rack || record.rack || null,
+      key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
       feeds, ports, power, monitor, status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
@@ -367,7 +369,7 @@ export function buildMap(data, { operate = false } = {}) {
 // Main storage is found by its name and by its key, "Storage-Main".
 const rackWords = rack => (rackLabel(rack) === rack ? rack : `${rackLabel(rack)} ${rack}`);
 const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac, entry.item?.notes];
-export const serverText = s => [s.name, s.key, s.address, s.owner, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word, ...(seenUse(s) ? [s.use.word, ...wordsOf(s.use)] : []),
+export const serverText = s => [s.name, s.key, s.address, s.owner, s.assigned && `assigned to ${s.assigned.name} ${s.assigned.note}`, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word, ...(seenUse(s) ? [s.use.word, ...wordsOf(s.use)] : []),
   ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`, f.label]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`, p.label]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
 // The words of a search text, all of which must be found. "floor 2", "outlet 1" and "port 5" are one thing each, not two

@@ -144,6 +144,7 @@ ROUTE_ROLES = {
     "GET /api/twin-data": "Viewer", "PUT /api/twin-data": "Operator",
     "GET /api/opt-owners": "Viewer", "PUT /api/opt-owners": "Admin", "PUT /api/opt-owners/{asset_key:path}": "Operator",
     "GET /api/engineers": "Viewer", "POST /api/engineers": "Admin", "PUT /api/engineers/{engineer_id}": "Admin",
+    "GET /api/assignments": "Viewer", "PUT /api/assignments/{key:path}": "Operator", "DELETE /api/assignments/{key:path}": "Operator",
     # Removed servers: every page reads the list to hide them; removing and restoring a server are Admin only.
     "GET /api/removed-servers": "Viewer", "POST /api/removed-servers": "Admin", "POST /api/removed-servers/restore": "Admin",
     # Delete and restore (v2 spec D.1): Operator routes (the handlers ask for an Admin for servers, PDUs, KVMs, racks and

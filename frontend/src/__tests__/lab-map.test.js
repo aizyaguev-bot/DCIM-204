@@ -49,7 +49,7 @@ function lab(change = {}) {
       [STORE]: [{ id: "s5", name: "Spare CX7", type: "nic", u: 5, part_number: "MCX755", barcode: "BC-77" }],
     },
     chillers: { units: [{ id: "c1", name: "Water pump", rack: "Rack-02", u: 2 }, { id: "c2", name: "Loose pump", rack: null }] },
-    owners: { opt11: "Dana Levi" }, switches: { opt11: { switch: "SW-1", port: "7" } }, engineers: [], removed: { servers: [] }, hidden: new Set(["opt74"]),
+    owners: { opt11: "Dana Levi" }, assigned: {}, switches: { opt11: { switch: "SW-1", port: "7" } }, engineers: [], removed: { servers: [] }, hidden: new Set(["opt74"]),
     monitoring: { targets: [monitor("opt11", "up", { rtt_ms: 0.4 }), monitor("opt12", "down", { pdu: [{ device_id: "p1", device_name: "PDU-Rack-01", port: "2", status: "off" }] }),
       monitor("opt21", "down", { pdu: [{ device_id: "p2", device_name: "PDU-Rack-02/10", port: "1", status: "error", detail: "Timed out" }] }), monitor("opt101", "unconfigured", { host: "" }), monitor("opt55", "paused")] },
     ...change,
@@ -347,9 +347,9 @@ test("what needs a look: servers with a problem of their own, and each PDU or KV
 
 test("what was not read is not an answer: no \"0 no reply\", no \"Every server is fine\", no \"No owner\", no \"0 free\"", () => {
   const n = (m, key) => m.filters.find(f => f.key === key).n;
-  assert.deepEqual(map.known, { devices: true, monitoring: true, owners: true, units: true, power: true, use: null });
+  assert.deepEqual(map.known, { devices: true, monitoring: true, owners: true, assigned: true, units: true, power: true, use: null });
   const early = buildMap({ ...lab(), monitoring: null, owners: null });
-  assert.deepEqual(early.known, { devices: true, monitoring: false, owners: false, units: true, power: true, use: null });
+  assert.deepEqual(early.known, { devices: true, monitoring: false, owners: false, assigned: true, units: true, power: true, use: null });
   const unread = buildMap({ ...lab(), pduStatuses: {} });
   assert.deepEqual([n(unread, "noreading"), n(unread, "off")], [null, null], "no PDU has answered yet");
   assert.deepEqual(["down", "error", "noaddr", "unmonitored", "noowner"].map(key => n(early, key)), [null, null, null, null, null]);

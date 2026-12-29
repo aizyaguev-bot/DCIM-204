@@ -6,6 +6,7 @@ import { useAccounts } from "../accounts.jsx";
 import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
+import { AssignBtn, Given } from "../server/AssignAction.jsx";
 import { powerItems } from "../server/PowerAction.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
 import { UseFacts, UseOff } from "../server/sections/UseBlock.jsx";
@@ -24,7 +25,7 @@ import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
 import { ActBtn, Column, Links, Lk, shortTime, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
 import { floorOf } from "./selection.js";
 
-const ICONS = { pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
+const ICONS = { assign: "user", pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
 const plain = label => label.replace(/…$/, "");
 const PENDING = { on: "Switching on", off: "Switching off", cycle: "Cycling" };
 
@@ -59,7 +60,7 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
   const rail = <Rail {...ctx} onMove={onMove} onLabels={onLabels} remoteInstall={remoteInstall} brief={!folded && !phone}/>;
   const dialogs = <ServerDialogs id={key} record={record} can={can} act={act}/>;
   if (folded) return <>
-    <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span></h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
+    <div className="d-strip"><h2><Mark kind={server.status.mark} size={15}/><span className="k-cut" dir="auto">{server.name}</span>{server.assigned && <Given of={server.assigned} className="d-flag"/>}</h2><Status server={server}/><p>{place}</p><p className="k-cut" dir="auto">{server.owner}</p>
       <div className="d-rail">{rail}</div></div>
     {dialogs}
   </>;
@@ -70,11 +71,12 @@ export default function DockServer({ server, map, lab, phone, folded, remoteInst
   const extra = server.reasons.filter(r => /^KVM port/.test(r));
   return <>
     <Who mark={<Mark kind={server.status.mark} size={18}/>} name={server.name} rail={rail}
-      flag={server.ports.some(p => p.inUse) ? <span className="d-flag" title="Its console port is in use: someone may be working on it">Console in use</span> : null}>
+      flag={<>{server.assigned && <Given of={server.assigned} className="d-flag"/>}{server.ports.some(p => p.inUse) && <span className="d-flag" title="Its console port is in use: someone may be working on it">Console in use</span>}</>}>
       <Status server={server}/>
       <p title={server.auto ? `It is there only because that is the next free ${word}; pin it in More` : undefined}>{place}{server.auto && <span className="k-dim"> (automatic)</span>}</p>
       {extra.map(text => <p key={text} className="k-warn">{text}</p>)}
       {server.maintenance && <p className="k-warn">Its PDU is in maintenance</p>}
+      {server.assigned?.note && <p dir="auto">{server.assigned.note}</p>}
       {server.use ? <UseFacts server={server} full={phone} most={phone ? undefined : 3} onMore={() => lab.open({ kind: "server", id: key, sec: "full" })}/> : <UseOff/>}
       {label && <p className="k-dim">On its outlet it is <span dir="auto">{label}</span></p>}
       {others.length > 0 && <p>Shares the {word} with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => onSelect({ kind: "server", id: s.id })}/></p>}
@@ -101,7 +103,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
   const power = () => items.flatMap(i => [i.separator && "-", { id: i.id, label: plain(i.label), icon: i.action === "cycle" ? "cycle" : "power", note: i.note || undefined, disabled: !!i.note,
     onSelect: () => act.power.request(i.action, powerRef.current, { scope: i.scope, feedId: i.feedId }) }]);
   const more = () => {
-    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).filter(i => !brief || !["choose-ports", "monitor-settings"].includes(i.id)).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
+    const own = PACKAGES.flatMap(p => p.more?.({ record, can, act }) || []).filter(i => !brief || !["assign", "choose-ports", "monitor-settings"].includes(i.id)).map(i => ({ id: i.id, label: plain(i.label), icon: ICONS[i.id], disabled: i.disabled, note: i.disabled ? i.title : undefined,
       onSelect: i.id === "monitor-settings" ? () => open("activity") : i.onSelect }));
     const place = own.filter(i => !["monitor-settings", "ssh-settings"].includes(i.id)), settings = own.filter(i => ["monitor-settings", "ssh-settings"].includes(i.id));
     return [
@@ -132,6 +134,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
       <MenuBtn ref={powerRef} icon="power" caret={false} items={power} data-action="power" disabled={!items.length || !!pending} title={items.length ? undefined : "No PDU outlet carries this server's name"}
         menuLabel={`Power of ${server.name}`}>{pending ? PENDING[pending] || "Switching" : "Power"}</MenuBtn>
       <Btn icon="move" className="d-move" data-action="move" onClick={() => onMove(server.key)}>Move</Btn>
+      <AssignBtn server={server} act={act}/>
     </> : <p className="k-dim">Read only</p>}
     <MenuBtn icon="more" square className="d-more" label={`More for ${server.name}`} items={more}/>
   </>;

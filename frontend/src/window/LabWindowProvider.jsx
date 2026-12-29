@@ -7,6 +7,7 @@ import { api, errorMessage } from "../api/client.js";
 import { loadLayout } from "../api/layout.js";
 import { loadTwinData } from "../api/twinData.js";
 import { serverUseApi } from "../api/serverUse.js";
+import { assignmentsApi } from "../api/assignments.js";
 import { loadShelves, placeConflicts, shelvesAvailable, unavailableShelves } from "../api/shelves.js";
 import { useLiveReload } from "../api/useLiveReload.js";
 import { setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
@@ -47,6 +48,7 @@ const STORES = {
   // Who uses the servers over SSH, an option that is off until an Admin turns it on. The list follows the servers and their
   // addresses.
   use: { domains: ["use", "devices", "removed", "monitoring"], load: () => serverUseApi.get() },
+  assigned: { domains: ["owners", "devices", "removed"], load: () => assignmentsApi.get() },      // which servers were given to an engineer
 };
 const ALL = Object.keys(STORES);
 const LEGACY = ALL.filter(name => name !== "use"), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts nobody is asked who uses a server
@@ -285,6 +287,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     locations: stores.locations ?? null,
     rackItems: stores.rackItems?.data ?? null,
     owners: stores.owners ?? null,
+    assigned: stores.assigned ?? null,
     switches: stores.switches?.data ?? null,
     rackOrder: stores.rackOrder ?? null,
     monitoring: stores.monitoring ?? null,

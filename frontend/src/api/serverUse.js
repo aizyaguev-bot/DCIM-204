@@ -4,16 +4,18 @@
 import { serverKey, toMillis } from "./ssh.js";
 import { span, stamp } from "../monitor/time.js";
 
-async function req(method, path, body) {
+// Requests under one address (also api/assignments.js): the answer, or an error with the server's own words.
+export const requester = base => async (method, path, body) => {
   let res;
   try {
-    res = await fetch(`/api/ssh/use${path}`, { method, cache: "no-store", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    res = await fetch(`${base}${path}`, { method, cache: "no-store", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   } catch { throw Object.assign(new Error("Lab Manager did not answer. Check the connection and try again."), { network: true }); }
   const data = await res.json().catch(() => null);
   if (res.ok) return data;
   const detail = typeof data?.detail === "string" ? data.detail : Array.isArray(data?.detail) ? data.detail.map(e => e?.msg).filter(Boolean).join("; ") : "";
   throw Object.assign(new Error(detail || `The request failed (${res.status}).`), { status: res.status, ...(detail ? { detail } : {}) });
-}
+};
+const req = requester("/api/ssh/use");
 
 // The answers as the server sends them.
 export const serverUseApi = {
@@ -65,13 +67,14 @@ const upperFirst = value => value.slice(0, 1).toUpperCase() + value.slice(1);
 // the server's own entry under the key its requests take, with the words of its state, and people and jobs that are lists.
 // A name with a space or a dot has another key there: the name in its entry finds it. A server without an entry is not
 // checked, or (hasAddress) it is newer than this answer. why: this VM cannot check anything now.
-export function useOf(use, name, hasAddress = false) {
+// given: it was given to an engineer (api/assignments.js): with nobody connected it is not in use, but it is not free either.
+export function useOf(use, name, hasAddress = false, given = false) {
   const own = use?.enabled === true && use.servers ? serverKey(name) : null;
   if (!own) return null;
   const key = Object.hasOwn(use.servers, own) ? own : Object.keys(use.servers).find(k => serverKey(use.servers[k]?.name) === own) || own;
   const entry = use.servers[key] || { state: "unknown", reason: hasAddress ? "waiting" : "no_address" };
   const state = Object.hasOwn(STATES, entry.state) ? entry.state : "unknown";
-  return { ...entry, ...STATES[state], key, state, why: use.can_check === false ? text(use.why_not).replace(/\.$/, "") : "", people: asArray(entry.people), jobs: asArray(entry.jobs), busiest: asArray(entry.busiest) };
+  return { ...entry, ...STATES[state], ...(given && state === "free" && { word: "Not in use", short: "", given: true }), key, state, why: use.can_check === false ? text(use.why_not).replace(/\.$/, "") : "", people: asArray(entry.people), jobs: asArray(entry.jobs), busiest: asArray(entry.busiest) };
 }
 
 // Two that have no name of their own, by their kind and by what the server calls them where it gives no kind.
@@ -122,7 +125,7 @@ export function sentenceOf(use, options) {
     case "running": return jobs.length ? joined([joined(["Running", listText(jobs.map(job => job.name)), sinceText(oldest(jobs), options)], " "), from && `left by ${from}`])
       : joined([joined(["Running a job", sinceText(use.since, options)], " "), use.busy && busyText(use)], ": ");
     case "idle": return joined([joined(["Idle", ssh && "SSH", "session", who && `of ${who}`], " "), idle.length > 0 && `last active ${ago(Math.min(...idle) * 60)}`]);
-    case "free": return `Free, ${lastUsed(use, options) || "not seen in use yet"}`;
+    case "free": return `${use.given ? "No SSH session" : "Free"}, ${lastUsed(use, options) || "not seen in use yet"}`;
     default: return `SSH use not known: ${inside(whyText(use))}`;
   }
 }
@@ -135,7 +138,7 @@ export const checkedText = entry => `Checked just now: ${["free", "idle", "runni
 // room; unnamed: the address, when nobody has given it a name yet
 export function factsOf(use, options) {
   const { state, people, jobs, jobs_total: total = 0 } = use, since = sinceText(use.since, options), ssh = bySsh(people), last = lastUsed(use, options), read = atText(use.checked_at, options);
-  const head = { in_use: ["In use", ssh && "over SSH", since], running: ["Running a job", since], idle: ["Idle", ssh && "SSH", "session", since], free: ["Free, no SSH session"], unknown: ["SSH use not known"] }[state];
+  const head = { in_use: ["In use", ssh && "over SSH", since], running: ["Running a job", since], idle: ["Idle", ssh && "SSH", "session", since], free: [use.given ? "No SSH session" : "Free, no SSH session"], unknown: ["SSH use not known"] }[state];
   return {
     head: joined(head, " "), people: people.map((p, i) => personLine(p, i, options)), jobs: jobs.map((job, i) => jobLine(job, i, options)),
     notes: [state === "unknown" && whyText(use), total > 0 && !jobs.length && `${total} ${total === 1 ? "program was" : "programs were"} left running`,      // a Viewer is told how many, not which

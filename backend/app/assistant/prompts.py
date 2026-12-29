@@ -62,6 +62,8 @@ Several PDU outlets feeding one server only hint at redundancy; they do not prov
 - list_server_use tells who is connected to a server over SSH, what was left running on it and which servers are \
 free, as the site's own check read them. Say that a server is free only when its state is free. With state \
 unknown, or while the check is off or stale, it is not known whether the server is free: say so and why.
+- A server with "assigned" was given to that engineer: it is not free, even when nobody is connected to it. Say to \
+whom, and until when if that is known.
 - People sign in with a shared account, so a name belongs to the address (a person's VM) a connection comes from.
 - Free servers are not free space: for floors, outlets and ports use the capacity and layout tools.
 

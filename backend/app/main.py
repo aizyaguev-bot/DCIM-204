@@ -23,7 +23,7 @@ from .accounts import AccountAccess, bootstrap_admin, is_health_read, router as 
 from .assistant.router import router as assistant_router
 from .assistant.actions import runner as action_runner
 from .assistant.actions.router import router as assistant_actions_router
-from . import changes, confirm, inventory_store, name_sync
+from . import assignments, changes, confirm, inventory_store, name_sync
 from .config import get_settings, twin_enabled
 from sqlalchemy import select
 
@@ -189,6 +189,7 @@ app.include_router(assistant_actions_router)
 app.include_router(accounts_router)
 from . import engineers
 app.include_router(engineers.router)
+app.include_router(assignments.router)
 app.include_router(changes.router)
 
 

@@ -33,7 +33,8 @@ DOMAIN TABLE (RULES; the first matching rule wins; the path without its trailing
   inventory  PUT /api/rack-items; POST /api/inventory, /api/inventory/{id}/barcode|location|details (Scan & Track),
              POST /api/inventory/serial-details (webpe / serial lookup; a dry run counts nothing);
              PUT /api/chillers, POST /api/chillers/restore
-  owners     PUT /api/opt-owners, PUT /api/opt-owners/{asset_key}, POST /api/engineers, PUT /api/engineers/{id}
+  owners     PUT /api/opt-owners, PUT /api/opt-owners/{asset_key}, POST /api/engineers, PUT /api/engineers/{id};
+             PUT|DELETE /api/assignments/{key} (a server given to an engineer, and that it came back)
   devices    POST /api/devices/rename-opt -> devices + layout + owners + monitoring (the name, rack ids, owner and
                   monitor follow the server; a dry run counts nothing)
              POST /api/devices/move-server -> devices + layout + monitoring (a dry run counts nothing; + inventory
@@ -90,7 +91,7 @@ RULES = tuple((re.compile(pattern), domains) for pattern, domains in (
     (r"/api/(auth(/.*)?|changes|inventory/webpe-status|version|kvms/[^/]+/proxy(/.*)?)", ()),
     (r"/api/(rack-slots|rack-positions|rack-overrides|switch-assignments|rack-layout)", ("layout",)),
     (r"/api/(rack-items|inventory(/.*)?|chillers(/.*)?)", ("inventory",)),
-    (r"/api/(opt-owners|engineers)(/.*)?", ("owners",)),
+    (r"/api/(opt-owners|engineers|assignments)(/.*)?", ("owners",)),
     (r"/api/devices/rename-opt", ("devices", "layout", "owners", "monitoring")),
     (r"/api/devices/move-server", ("devices", "layout", "monitoring")),
     (r"/api/devices(/.*)?", ("devices", "monitoring")),

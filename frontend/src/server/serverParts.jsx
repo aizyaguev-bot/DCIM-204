@@ -5,12 +5,13 @@ import { useMemo } from "react";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { serverRef } from "../twinLinks.js";
 import PlaceActions from "./PlaceActions.jsx";
+import AssignAction from "./AssignAction.jsx";
 import RenameAction from "./RenameAction.jsx";
 import PowerAction from "./PowerAction.jsx";
 import RemoveAction from "./RemoveAction.jsx";
 
 // Their order is the order in the window's bar and in More.
-export const PACKAGES = [PlaceActions, RenameAction, PowerAction, RemoveAction];
+export const PACKAGES = [AssignAction, PlaceActions, RenameAction, PowerAction, RemoveAction];
 
 export function useServerAct(record, key) {
   const lab = useLabWindow();

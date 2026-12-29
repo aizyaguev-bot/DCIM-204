@@ -17,7 +17,7 @@ export default function TableView({ map, lab, thing, rows, sort: asked, onSort, 
   const { can, act } = lab;
   const [folded, setFolded] = useState(() => new Set());
   const root = useRef(null);
-  const columns = columnsFor(can.operate, map.known.use), sums = columns.findIndex(c => c.key === "power");
+  const given = map.servers.some(s => s.assigned), columns = columnsFor(can.operate, map.known.use, given), sums = columns.findIndex(c => c.key === "power");
   const sort = columns.some(c => c.key === asked.key) ? asked : ORDER;      // a column that is gone orders nothing
   const groups = useMemo(() => groupRows(rows, sort), [rows, sort]);
   const max = useMemo(() => Math.max(1, ...map.servers.map(s => s.power.watts || 0)), [map]);
@@ -52,7 +52,7 @@ export default function TableView({ map, lab, thing, rows, sort: asked, onSort, 
         {g.title && <tr className="tb-g"><th scope="rowgroup" colSpan={sums}>
           <button type="button" aria-expanded={!folded.has(g.key)} onClick={() => fold(g.key)}><Icon name="down" size={14}/><b>{g.title}</b>{many(g.rows.length, "server")}{g.problems > 0 && <span className="k-bad">{g.problems} to look at</span>}</button></th>
           <td className="tb-n" title={g.missing ? `At least: ${many(g.missing, "server")} gave no reading, or only a part of it` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - sums - (can.operate ? 0 : 1)}/></tr>}
-        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} use={map.known.use} onPick={() => pick(s)}/>)}
+        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} use={map.known.use} given={given} onPick={() => pick(s)}/>)}
       </tbody>)}
     </table>
   </section>;
@@ -61,7 +61,7 @@ export default function TableView({ map, lab, thing, rows, sort: asked, onSort, 
 // On a phone, after the status: ", in use". Nothing is said when it is not known.
 const Used = ({ of }) => of && of.state !== "unknown" && <>, <span className="use-word" data-use={of.state}>{of.word.toLowerCase()}</span></>;
 
-function Line({ server: s, selected, grouped, max, can, act, use: uses, onPick }) {
+function Line({ server: s, selected, grouped, max, can, act, use: uses, given, onPick }) {
   const use = seenUse(s);
   const unit = s.units[0], port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone), feeds = feedWords(s), where = placeText(s);
   return <tr data-row={s.key} data-tone={bad ? s.status.tone : undefined} aria-selected={selected} onClick={e => { if (!e.target.closest("[data-own]")) onPick(); }}>
@@ -69,6 +69,7 @@ function Line({ server: s, selected, grouped, max, can, act, use: uses, onPick }
     <td title={s.problem ? whyFound(s).text : s.status.detail} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>
     {uses && <td dir="auto" title={use?.text}>{use ? <><span className="use-word" data-use={use.state}>{["running", "idle"].includes(use.state) ? <><span className="lab-whole">{use.word}</span><span className="lab-brief">{use.short}</span></> : use.word}</span>{cellOf(use).slice(use.word.length)}</> : <span className="k-dim">–</span>}</td>}
     <td dir="auto" title={s.owner || undefined}>{s.owner || (s.noOwner && <span className="k-dim">No owner</span>)}</td>
+    {given && <td dir="auto">{s.assigned ? <span className="use-given" title={[s.assigned.text, s.assigned.note].filter(Boolean).join("\n")}>{s.assigned.name}{s.assigned.late && ", late"}</span> : <span className="k-dim">–</span>}</td>}
     <td title={placeLong(s) || undefined}>{grouped && s.floor ? <>{placeWord(s.rack) === "shelf" ? "Shelf" : "Floor"} {s.floor}{s.auto && <span className="k-dim">, auto</span>}</> : grouped ? <span className="k-dim">–</span> : where || <span className="k-dim">Not on a rack</span>}</td>
     <td className="tb-n"><span className="tb-bar">{s.power.watts > 0 && <i style={{ width: `${(s.power.watts / max) * 100}%` }}/>}</span><span title={s.power.off ? wattsText(s) : undefined} className={s.power.off ? "k-warn" : s.power.state === "on" && s.power.watts != null ? undefined : "k-dim"}>{s.power.off ? `${s.power.off} of ${s.feeds.length} off` : wattsText(s)}</span></td>
     <td className={feeds.away ? "k-warn" : undefined} title={s.feeds.map(f => `${f.pduName} outlet ${f.n}${f.away ? `, a PDU that does not serve ${rackLabel(s.rack) || "its place"}` : ""}`).join("; ") || undefined}>{feeds.text || <span className="k-dim">–</span>}</td>
