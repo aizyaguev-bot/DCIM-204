@@ -1,36 +1,44 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACTION_STATUSES, FINAL_STATUSES, isFinalStatus, statusLabel, statusTone, statusChip, TONE_CLASSES, kindSwitch, progressUnit,
-  progressInfo, executingLine, executingNote, currentPdu, resultRows, summarizeResult, abortText, notIncludedCount,
-  parseConsoleTarget, consoleTargets, CONSOLE_NOTES, errorCodeOf, classifyPollError, historyErrorText, historyRetryable,
+  kindSwitch, progressInfo, executingLine, executingNote, currentPdu, resultRows, rangesText, summarizeResult, abortText,
+  parseConsoleTarget, consoleTargets, errorCodeOf, classifyPollError, historyErrorText, historyRetryable,
   restoreErrorText, nextPollDelay, pollStopReason, acceptUpdate, acceptPolled, sameProposal, proposalSignature, pollNotice, createActionPoller,
   actionPoller, normalizeHistory, mergeHistory, pickNewer, historyRow, POLL_INTERVAL_MS, POLL_HIDDEN_INTERVAL_MS,
-  POLL_BACKOFF_MS, POLL_MAX_MS, OFFLINE_ALERT_MS, STATUS_EXPLANATIONS,
+  POLL_BACKOFF_MS, POLL_MAX_MS, OFFLINE_ALERT_MS,
 } from "../api/assistantActionProgress.js";
+import { normalizeProposal, STATUS_LINES } from "../api/assistantActions.js";
 
 // --- fixtures: public proposal JSON as store.to_public returns it ------------------------------------------------
 const ID = "a".repeat(32);
-const LAB_PDUS = ["p1", "p2", "p3"];
-const labTargets = [
-  { pdu_id: "p1", pdu_name: "PDU 01", rack: "Rack-01", outlet: 1, label: "OPT11 PSU1", server: "OPT11", state: "on" },
-  { pdu_id: "p2", pdu_name: "PDU 02", rack: "Rack-02", outlet: 4, label: "OPT12", server: "OPT12", state: "on" },
-  { pdu_id: "p3", pdu_name: "PDU 03", rack: "Rack-03", outlet: 2, label: "OPT13", server: "OPT13", state: "on" },
-];
+const NAMES = { p1: "PDU 01", p2: "PDU 02", p3: "PDU 03" };
+
+// plan({ p1: [1, 2], p2: [4] }): the impact of a proposal for these outlets of these PDUs
+function plan(outlets) {
+  const pdus = Object.keys(outlets), server = i => `OPT1${i + 1}`;
+  const targets = pdus.flatMap((id, i) => outlets[id].map(outlet => ({ pdu_id: id, pdu_name: NAMES[id], rack: `Rack-0${i + 1}`, outlet, label: server(i), server: server(i), state: "on" })));
+  return { targets, excluded: [], pdus, servers: pdus.map((_, i) => server(i)), consoles: [], warnings_he: [],
+    counts: { outlets: targets.length, pdus: pdus.length, servers: pdus.length, excluded: 0 } };
+}
 
 function lab(over = {}) {
   return {
     id: ID, kind: "lab_shutdown", scope: "lab", title_he: "כיבוי חשמל לכל המעבדה", status: "executing",
     created_at: "2026-10-20T10:00:00+00:00", expires_at: "2026-10-20T10:05:00+00:00", created_by: "admin1",
     required_role: "Admin", needs_password: true, phrase: "LAB OFF", background: true, request: { kind: "lab_shutdown" },
-    impact: { targets: labTargets, excluded: [], pdus: LAB_PDUS, servers: ["OPT11", "OPT12", "OPT13"], consoles: [], warnings_he: [],
-      counts: { outlets: 3, pdus: 3, servers: 3, excluded: 0 } },
+    impact: plan({ p1: [1], p2: [4], p3: [2] }),
     progress: { done: 1, total: 3 }, result: null, restore_of: null, can_restore: false, can_execute: false,
     ...over,
   };
 }
 
 const pduResult = (id, name, ok, switched = [], failed = [], error = "", extra = {}) => ({ pdu_id: id, pdu_name: name, ok, switched, failed, error, ...extra });
+// ran(outlets, status, the results of the PDUs it got to, more of the result)
+const ran = (outlets, status, pdus, more = {}, over = {}) => lab({ status, impact: plan(outlets), progress: { done: pdus.length, total: Object.keys(outlets).length },
+  result: { targets: [], consoles: [], pdus, ...more }, ...over });
+const FIVE = { p1: [1], p2: [3, 4, 5], p3: [2] };       // 5 outlets of 3 PDUs
+const first = pduResult("p1", "PDU 01", true, [1]), third = pduResult("p3", "PDU 03", true, [2]);
+const states = p => resultRows(p).map(r => [r.pduName, r.state, r.text]);
 
 function cycle(over = {}) {
   return {
@@ -41,207 +49,211 @@ function cycle(over = {}) {
       { pdu_id: "p2", pdu_name: "PDU 02", rack: "Rack-01", outlet: 7, label: "OPT11 PSU2", server: "OPT11", state: "on" },
     ], excluded: [], pdus: ["p1", "p2"], servers: ["OPT11"], consoles: [] },
     progress: { done: 2, total: 2 },
-    result: { targets: [
-      { pdu_id: "p1", outlet: 1, ok: true, state_after: "on", error: "" },
-      { pdu_id: "p2", outlet: 7, ok: true, state_after: "on", error: "" },
-    ], pdus: [], consoles: [{ kvm_id: "kvm1", kvm_name: "KVM 01", port: 3, label: "OPT11", console_url: "/api/kvms/kvm1/autologin?port=3" }],
-    summary_he: "הפעולה הושלמה בהצלחה." },
+    result: { targets: [target("p1", 1, true, "on"), target("p2", 7, true, "on")], pdus: [],
+      consoles: [{ kvm_id: "kvm1", kvm_name: "KVM 01", port: 3, label: "OPT11", console_url: "/api/kvms/kvm1/autologin?port=3" }],
+      summary_he: "הפעולה הושלמה בהצלחה." },
     can_restore: false,
     ...over,
   };
 }
+const target = (pdu_id, outlet, ok, state_after, error = "") => ({ pdu_id, outlet, ok, state_after, error });
+// The same two outlets of OPT11, for another kind or another end
+const server = (kind, status, targets, more = {}) => cycle({ kind, status, result: { pdus: [], consoles: [], targets, ...more } });
 
-// --- statuses ------------------------------------------------------------------------------------------------------
-test("every contract status has a Hebrew label and a tone; unknown statuses are safe", () => {
-  for (const s of ACTION_STATUSES) {
-    assert.match(statusLabel(s), /[֐-׿]/, s);
-    assert.ok(TONE_CLASSES[statusTone(s)], s);
-  }
-  assert.equal(statusLabel("succeeded"), "בוצע");
-  assert.equal(statusLabel("partial"), "בוצע חלקית");
-  assert.equal(statusLabel("failed"), "נכשל");
-  assert.equal(statusLabel("refused"), "נדחתה — המצב השתנה");
-  assert.equal(statusLabel("interrupted"), "נקטעה");
-  assert.equal(statusLabel("expired"), "פג תוקף");
-  assert.equal(statusTone("executing"), "running");
-  assert.equal(statusTone("failed"), "error");
-  assert.equal(statusTone("partial"), "warn");
-  assert.equal(statusTone("succeeded"), "ok");
-  assert.equal(statusLabel("weird"), "מצב לא ידוע");
-  assert.equal(statusTone(undefined), "muted");
-  assert.deepEqual(statusChip("failed"), { label: "נכשל", tone: "error", className: TONE_CLASSES.error });
-  assert.ok(FINAL_STATUSES.every(isFinalStatus));
-  assert.equal(isFinalStatus("executing"), false);
-  assert.equal(isFinalStatus("pending"), false);
-});
-
-test("kinds map to their switch and progress unit", () => {
+// --- progress ------------------------------------------------------------------------------------------------------
+test("kinds map to what they do to the power", () => {
   assert.equal(kindSwitch("lab_shutdown"), "maintenance_off");
   assert.equal(kindSwitch("batch_restore"), "maintenance_on");
   assert.equal(kindSwitch("server_cycle"), "cycle");
-  assert.equal(kindSwitch("nope"), "none");
-  assert.equal(progressUnit("rack_shutdown"), "PDU");
-  assert.equal(progressUnit("server_off"), "שקעים");
+  for (const kind of ["open_console", "server_swap", "nope", undefined]) assert.equal(kindSwitch(kind), "none", String(kind));
 });
 
-// --- progress ------------------------------------------------------------------------------------------------------
 test("progress text, live line, note and the current PDU while executing", () => {
   const p = lab();
-  assert.deepEqual(progressInfo(p), { done: 1, total: 3, unit: "PDU", percent: 33, text: "1 מתוך 3 PDU", short: "1/3 PDU" });
+  assert.deepEqual(progressInfo(p), { done: 1, total: 3, percent: 33, text: "1 מתוך 3 PDU" });
   assert.equal(executingLine(p), "מכבה חשמל: 1 מתוך 3 PDU");
   assert.equal(executingNote(p), "אי אפשר לעצור באמצע. בסיום אפשר להחזיר חשמל.");
   assert.deepEqual(currentPdu(p), { id: "p2", name: "PDU 02", rack: "Rack-02" });
-  assert.equal(executingLine(lab({ progress: { done: 0, total: 0 } })), "מכבה חשמל…");
+  assert.equal(executingLine(lab({ progress: { done: 0, total: 0 } })), "מכבה חשמל");
+  assert.equal(executingLine(lab({ impact: plan({ p1: [1, 2] }), progress: { done: 0, total: 1 } })), "מכבה חשמל", "0 of 1 says nothing");
   assert.equal(executingLine(lab({ kind: "batch_restore", progress: { done: 2, total: 3 } })), "מחזיר חשמל: 2 מתוך 3 PDU");
+  assert.equal(executingLine(cycle({ status: "executing", progress: { done: 1, total: 2 } })), "מבצע ריסט: 1 מתוך 2 שקעים");
   assert.equal(executingNote(cycle()), "אי אפשר לעצור באמצע. החשמל יוחזר אוטומטית בסוף הריסט.");
   // Bad numbers never produce NaN or done > total.
-  assert.deepEqual(progressInfo(lab({ progress: { done: 9, total: 3 } })).done, 3);
-  assert.deepEqual(progressInfo(lab({ progress: { done: "x", total: -1 } })), { done: 0, total: 0, unit: "PDU", percent: 0, text: "", short: "" });
+  assert.equal(progressInfo(lab({ progress: { done: 9, total: 3 } })).done, 3);
+  assert.deepEqual(progressInfo(lab({ progress: { done: "x", total: -1 } })), { done: 0, total: 0, percent: 0, text: "" });
   assert.equal(currentPdu(lab({ status: "succeeded" })), null);
   assert.equal(currentPdu(cycle({ status: "executing" })), null);
 });
 
-test("executing rows mark processed, current and waiting PDUs in plan order", () => {
-  const rows = resultRows(lab());
-  assert.deepEqual(rows.map(r => [r.pduName, r.state, r.text]), [
-    ["PDU 01", "processed", "טופל"], ["PDU 02", "current", "בביצוע…"], ["PDU 03", "pending", "ממתין"],
-  ]);
-  assert.equal(rows[1].rack, "Rack-02");
+test("while it runs: a row per PDU in the order of the plan, and one that failed says so at once", () => {
+  const running = pdus => ran(FIVE, "executing", pdus);
+  assert.deepEqual(states(running([first])), [["PDU 01", "ok", "כובה שקע אחד"], ["PDU 02", "current", "בביצוע"], ["PDU 03", "pending", "ממתין"]]);
+  const failed = running([first, pduResult("p2", "PDU 02", false, [3], [4, 5], "Outlet did not switch off")]);
+  assert.deepEqual(states(failed), [["PDU 01", "ok", "כובה שקע אחד"], ["PDU 02", "failed", "כובה 1 מתוך 3"], ["PDU 03", "current", "בביצוע"]]);
+  assert.equal(resultRows(failed)[1].tone, "error");
+  assert.equal(resultRows(failed)[1].rack, "Rack-02");
+  assert.deepEqual(resultRows(lab({ impact: plan({ p1: [1, 2] }), progress: { done: 0, total: 1 } })), [], "one PDU: the bar says it all");
 });
 
 // --- results and summaries -----------------------------------------------------------------------------------------
-test("lab off succeeded: every PDU verified, summary counts PDUs and outlets", () => {
-  const p = lab({ status: "succeeded", progress: { done: 3, total: 3 }, can_restore: true, result: {
-    targets: [], consoles: [], summary_he: "x",
-    pdus: [pduResult("p1", "PDU 01", true, [1, 2]), pduResult("p2", "PDU 02", true, [4]), pduResult("p3", "PDU 03", true, [2])] } });
-  const s = summarizeResult(p);
-  assert.equal(s.text, "החשמל כובה ב־3 מתוך 3 PDU (4 שקעים). כל השקעים אומתו ככבויים.");
-  assert.equal(s.tone, "ok");
-  assert.equal(s.alert, false);
-  assert.deepEqual(resultRows(p).map(r => r.text), ["2/2 כובו ואומתו", "1/1 כובו ואומתו", "1/1 כובו ואומתו"]);
+test("outlet numbers are written as ranges", () => {
+  assert.equal(rangesText([5]), "5");
+  assert.equal(rangesText([4, 5]), "4, 5");
+  assert.equal(rangesText([7, 3, 4, 2, 5, 4]), "2 עד 5, 7");
+  assert.equal(rangesText([]), "");
 });
 
-test("partial lab off lists the PDUs that were NOT switched first, with failed outlets and the error", () => {
-  const p = lab({ status: "partial", progress: { done: 3, total: 3 }, result: { targets: [], consoles: [], pdus: [
-    pduResult("p1", "PDU 01", true, [1]),
-    pduResult("p2", "PDU 02", false, [3], [4, 5], "Device is unreachable"),
-    pduResult("p3", "PDU 03", true, [2]),
-  ] } });
-  const s = summarizeResult(p);
-  assert.equal(s.text, "בוצע חלקית: 2 מתוך 3 PDU כובו. PDU אחד נכשל, וייתכן שהציוד שלו עדיין דולק.");
-  assert.equal(s.alert, true);
-  const rows = resultRows(p);
-  assert.deepEqual(rows.map(r => [r.pduName, r.state]), [["PDU 02", "failed"], ["PDU 01", "ok"], ["PDU 03", "ok"]]);
-  assert.equal(rows[0].text, "נכשל");
-  assert.equal(rows[0].detail, "Device is unreachable");
-  assert.deepEqual(rows[0].notes, ["כובו: 3", "שקעים שלא כובו: 4, 5"]);
-  assert.equal(rows[0].mark, "✕");
+test("lab off succeeded: the outlets that were switched off and verified are counted", () => {
+  const p = ran({ p1: [1, 2], p2: [4], p3: [2] }, "succeeded", [pduResult("p1", "PDU 01", true, [1, 2]), pduResult("p2", "PDU 02", true, [4]), third], { summary_he: "x" });
+  assert.deepEqual(summarizeResult(p), { text: "כובו 4 שקעים ב־3 PDU, וכולם אומתו ככבויים.", tone: "ok", alert: false, lines: [] });
+  assert.deepEqual(resultRows(p).map(r => r.text), ["כובו 2 שקעים", "כובה שקע אחד", "כובה שקע אחד"]);
+  // Nothing was on in them: they still went into maintenance.
+  const empty = ran({ p1: [], p2: [] }, "succeeded", [pduResult("p1", "PDU 01", true), pduResult("p2", "PDU 02", true)]);
+  assert.equal(summarizeResult(empty).text, "2 PDU הוכנסו לתחזוקה. לא היו שקעים דולקים לכיבוי.");
+  assert.equal(resultRows(empty)[0].text, "לא היה מה לכבות");
 });
 
-test("an aborted job explains why in Hebrew and lists the untouched PDUs before the done ones", () => {
-  const p = lab({ status: "partial", progress: { done: 2, total: 3 }, result: { targets: [], consoles: [],
-    pdus: [pduResult("p1", "PDU 01", true, [1]), pduResult("p2", "PDU 02", false, [], [], "Device is unreachable")],
-    aborted: { reason: "unreachable", pdu_id: "p2" } } });
-  assert.equal(abortText(p), "PDU 02 לא היה זמין, ולכן הפעולה נעצרה. ה-PDU שאחריו לא טופלו.");
-  const s = summarizeResult(p);
-  assert.match(s.text, /^בוצע חלקית: 1 מתוך 3 PDU כובו\. PDU אחד נכשל, וייתכן שהציוד שלו עדיין דולק\./);
-  assert.match(s.text, / PDU אחד לא טופל ונשאר כפי שהיה\.$/);
-  assert.deepEqual(s.lines, [abortText(p)]);
-  assert.deepEqual(resultRows(p).map(r => [r.pduName, r.state, r.text]),
-    [["PDU 02", "failed", "נכשל"], ["PDU 03", "skipped", "לא טופל"], ["PDU 01", "ok", "1/1 כובו ואומתו"]]);
-  assert.equal(abortText(lab({ result: { aborted: "disabled" } })), "ביצוע פעולות מהעוזר כובה בהגדרות השרת באמצע הריצה, ולכן הפעולה נעצרה. ה-PDU שאחריו לא טופלו.");
-  assert.equal(abortText(lab({ result: { abort_reason: "unreachable" } })), "אחד ה-PDU לא היה זמין, ולכן הפעולה נעצרה. ה-PDU שאחריו לא טופלו.");
-  assert.equal(abortText(lab({ result: { aborted: { reason: "something_new" } } })), "הפעולה נעצרה באמצע. ה-PDU שאחריו לא טופלו.");
-  assert.equal(abortText(lab({ result: { aborted: { reason: "maintenance", pdu_name: "PDU 03" } } })),
-    "PDU 03 הוכנס לתחזוקה על ידי מישהו אחר באמצע הריצה, ולכן הפעולה נעצרה. ה-PDU שאחריו לא טופלו.");
-  assert.equal(abortText(lab({ result: { aborted: { reason: "unreachable", text_he: "נעצר: ה-PDU לא ענה" } } })), "נעצר: ה-PDU לא ענה");
+test("23 of the 24 outlets of one PDU: what was switched off is counted, and the one that stayed on is named", () => {
+  const outlets = Array.from({ length: 24 }, (_, i) => i + 1);
+  const p = ran({ p1: outlets }, "partial", [pduResult("p1", "PDU 01", false, outlets.filter(n => n !== 5), [5], "Outlet did not switch off")], {}, { kind: "pdu_shutdown" });
+  assert.deepEqual(summarizeResult(p), { text: "בוצע חלקית: כובו 23 מתוך 24 שקעים. לא כובה: PDU 01 שקע 5.", tone: "warn", alert: true, lines: [] });
+  const [row] = resultRows(p);
+  assert.equal(row.text, "כובו 23 מתוך 24");
+  assert.deepEqual(row.notes, ["לא כובה: שקע 5"]);
+  assert.equal(row.detail, "Outlet did not switch off");
+  assert.equal(historyRow(p).progress, "23 מתוך 24 שקעים");
+});
+
+test("partial lab off: the PDU with outlets that stayed on comes first, with their numbers", () => {
+  const p = ran(FIVE, "partial", [first, pduResult("p2", "PDU 02", false, [3], [4, 5], "Outlet did not switch off"), third]);
+  assert.equal(summarizeResult(p).text, "בוצע חלקית: כובו 3 מתוך 5 שקעים. לא כובו: PDU 02 שקעים 4, 5.");
+  assert.equal(summarizeResult(p).alert, true);
+  assert.deepEqual(states(p), [["PDU 02", "failed", "כובה 1 מתוך 3"], ["PDU 01", "ok", "כובה שקע אחד"], ["PDU 03", "ok", "כובה שקע אחד"]]);
+  assert.deepEqual(resultRows(p)[0].notes, ["לא כובו: שקעים 4, 5"]);
+});
+
+test("a PDU that got no command is 'not handled', with the reason in Hebrew; one that lost its connection is 'not known'", () => {
+  // Nothing was sent to PDU 02: somebody put it into maintenance meanwhile.
+  const refused = ran(FIVE, "partial", [first, pduResult("p2", "PDU 02", false, [], [], "PDU maintenance conflict"), third]);
+  assert.equal(summarizeResult(refused).text, "בוצע חלקית: כובו 2 מתוך 5 שקעים. לא טופל: PDU 02.");
+  assert.deepEqual(states(refused)[0], ["PDU 02", "skipped", "לא טופל"]);
+  assert.deepEqual(resultRows(refused)[0].notes, ["ה-PDU הוכנס לתחזוקה או הוצא ממנה בינתיים"]);
+  assert.equal(resultRows(refused)[0].detail, "", "not said twice");
+  // The command was sent and nobody saw what came of it: never "nothing was switched".
+  const lost = ran(FIVE, "partial", [first, pduResult("p2", "PDU 02", false, [], [3, 4, 5], "Device is unreachable")], { aborted: { reason: "unreachable", pdu_id: "p2" } });
+  assert.equal(summarizeResult(lost).text, "בוצע חלקית: כובה שקע אחד מתוך 5. לא ידוע אם כובו: PDU 02 שקעים 3 עד 5. בדוק בעמוד Power. לא טופל: PDU 03.");
+  assert.deepEqual(states(lost).slice(0, 2), [["PDU 02", "unknown", "לא ידוע"], ["PDU 03", "skipped", "לא טופל"]]);
+  const crashed = ran(FIVE, "partial", [first, pduResult("p2", "PDU 02", false, [], [], "Action execution failed")], { aborted: { reason: "error", pdu_id: "p2" } });
+  assert.match(summarizeResult(crashed).text, /לא ידוע אם כובו: PDU 02 שקעים 3 עד 5\. בדוק בעמוד Power\./);
+});
+
+test("an action that stopped early says why, and names the PDUs it never got to", () => {
+  const p = ran(FIVE, "partial", [first, pduResult("p2", "PDU 02", false)], { aborted: { reason: "unreachable", pdu_id: "p2" } });
+  assert.deepEqual(summarizeResult(p), { text: "בוצע חלקית: כובה שקע אחד מתוך 5. לא טופלו: PDU 02, PDU 03.", tone: "warn", alert: true,
+    lines: ["PDU 02 לא היה זמין, ולכן הפעולה נעצרה."] });
+  assert.deepEqual(states(p), [["PDU 02", "skipped", "לא טופל"], ["PDU 03", "skipped", "לא טופל"], ["PDU 01", "ok", "כובה שקע אחד"]]);
+  const why = aborted => abortText(lab({ result: { aborted } }));
+  assert.equal(why({ reason: "drift", pdu_id: "p2" }), "המצב של PDU 02 השתנה מאז ההצעה, ולכן הפעולה נעצרה.");
+  assert.equal(why({ reason: "flag_off" }), "פעולות העוזר כובו בהגדרות השרת באמצע הביצוע, ולכן הפעולה נעצרה.");
+  assert.equal(why({ reason: "error", pdu_id: "p3" }), "הפעולה נעצרה בגלל שגיאה ב־PDU 03.");
+  assert.equal(why({ reason: "something_new" }), "הפעולה נעצרה בגלל שגיאה.");
+  assert.equal(why("unreachable"), "אחד ה-PDU לא היה זמין, ולכן הפעולה נעצרה.");
+  assert.equal(abortText(lab({ result: { abort_reason: "unreachable" } })), why("unreachable"));
+  assert.equal(why({ reason: "unreachable", text_he: "נעצר: ה-PDU לא ענה" }), "נעצר: ה-PDU לא ענה");
   assert.equal(abortText(lab({ result: { targets: [] } })), null);
-  // A single PDU left on gets a singular sentence.
-  const one = lab({ status: "succeeded", progress: { done: 3, total: 3 }, result: { targets: [], consoles: [], pdus: [
-    pduResult("p1", "PDU 01", true, [1], [], "", { not_included: [7] }), pduResult("p2", "PDU 02", true, [4]), pduResult("p3", "PDU 03", true, [2])] } });
-  assert.deepEqual(summarizeResult(one).lines, ["שקע אחד שדלק ולא הוצג בהצעה נשאר דולק."]);
+  // More PDUs than a sentence can hold: four names and a count (the table has them all).
+  const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`q${i + 1}`, [1]]));
+  const early = ran(many, "partial", [pduResult("q1", "PDU 11", true, [1])], { aborted: { reason: "flag_off" } });
+  assert.match(summarizeResult(early).text, /לא טופלו: q2, q3, q4, q5 ועוד 4 PDU\.$/);
+  assert.equal(resultRows(early).length, 9);
 });
 
 test("outlets left on because they were not in the proposal are reported, never hidden", () => {
-  const p = lab({ status: "succeeded", progress: { done: 3, total: 3 }, result: { targets: [], consoles: [], pdus: [
-    pduResult("p1", "PDU 01", true, [1], [], "", { not_included: [7, 9] }), pduResult("p2", "PDU 02", true, [4]), pduResult("p3", "PDU 03", true, [2]),
-  ] } });
-  assert.equal(notIncludedCount(p), 2);
-  assert.deepEqual(summarizeResult(p).lines, ["2 שקעים שדלקו ולא הוצגו בהצעה נשארו דולקים."]);
-  const rows = resultRows(p);
+  const p = ran(FIVE, "succeeded", [{ ...first, not_included: [7, 9] }, pduResult("p2", "PDU 02", true, [3, 4, 5]), third]);
+  assert.deepEqual(summarizeResult(p).lines, ["דלקו ולא היו בהצעה, ולכן נשארו דולקים: PDU 01 שקעים 7, 9."]);
   // The PDU with outlets left on sorts before the plain successful ones.
-  assert.deepEqual(rows.map(r => [r.pduName, r.state]), [["PDU 01", "left"], ["PDU 02", "ok"], ["PDU 03", "ok"]]);
-  assert.equal(rows[0].text, "1/1 כובו ואומתו");
-  assert.deepEqual(rows[0].notes, ["דלקו ולא הוצגו בהצעה, ולכן נשארו דולקים: 7, 9"]);
+  assert.deepEqual(states(p), [["PDU 01", "extra", "כובה שקע אחד"], ["PDU 02", "ok", "כובו 3 שקעים"], ["PDU 03", "ok", "כובה שקע אחד"]]);
+  assert.deepEqual(resultRows(p)[0].notes, ["דלקו ולא היו בהצעה, ולכן נשארו דולקים: 7, 9"]);
+  const one = ran({ p1: [1] }, "succeeded", [{ ...first, not_included: [7] }]);
+  assert.deepEqual(summarizeResult(one).lines, ["דלק ולא היה בהצעה, ולכן נשאר דולק: PDU 01 שקע 7."]);
 });
 
 test("failed lab off never claims nothing was switched when some outlets were", () => {
-  const none = lab({ status: "failed", progress: { done: 3, total: 3 }, result: { targets: [], consoles: [], pdus: LAB_PDUS.map(id => pduResult(id, id, false, [], [1], "Login failed")) } });
+  const none = ran(FIVE, "failed", [["p1", [1]], ["p2", [3, 4, 5]], ["p3", [2]]].map(([id, outlets]) => pduResult(id, NAMES[id], false, [], outlets, "Login failed")));
   assert.equal(summarizeResult(none).text, "הפעולה נכשלה. לא כובה אף שקע.");
-  const some = lab({ status: "failed", progress: { done: 1, total: 3 }, result: { targets: [], consoles: [], pdus: [pduResult("p1", "PDU 01", false, [1], [2])] } });
-  assert.equal(summarizeResult(some).text, "הפעולה נכשלה. מצב חלק מהשקעים לא ידוע — בדוק בעמוד ה-PDU.");
-  const midway = lab({ status: "failed", progress: { done: 2, total: 3 }, result: { targets: [], consoles: [], pdus: [pduResult("p1", "PDU 01", true, [1]), pduResult("p2", "PDU 02", false, [], [], "Action execution failed")] } });
-  assert.equal(summarizeResult(midway).text, "הפעולה נכשלה באמצע: 1 מתוך 3 PDU כובו לפני התקלה. בדוק את השאר בעמוד ה-PDU.");
+  assert.equal(summarizeResult(none).tone, "error");
+  assert.equal(historyRow(none).progress, "0 מתוך 5 שקעים");
+  const some = ran({ p1: [1, 2], p2: [4] }, "failed", [pduResult("p1", "PDU 01", false, [1], [2])]);
+  assert.equal(summarizeResult(some).text, "הפעולה נכשלה באמצע: כובה שקע אחד מתוך 3. לא כובה: PDU 01 שקע 2. לא טופל: PDU 02.");
 });
 
-test("batch restore summaries say power came back, partial ones warn the equipment may still be off", () => {
-  const ok = lab({ kind: "batch_restore", status: "succeeded", progress: { done: 2, total: 2 }, impact: { ...lab().impact, pdus: ["p1", "p2"] },
-    result: { targets: [], consoles: [], pdus: [pduResult("p1", "PDU 01", true, [1, 2]), pduResult("p2", "PDU 02", true, [4])] } });
-  assert.equal(summarizeResult(ok).text, "החשמל הוחזר ב־2 מתוך 2 PDU (3 שקעים הודלקו ואומתו).");
-  assert.deepEqual(resultRows(ok).map(r => r.text), ["2 הודלקו ואומתו", "1 הודלקו ואומתו"]);
-  const part = { ...ok, status: "partial", result: { ...ok.result, pdus: [pduResult("p1", "PDU 01", true, [1]), pduResult("p2", "PDU 02", false, [], [4], "Timeout")] } };
-  assert.equal(summarizeResult(part).text, "בוצע חלקית: החשמל הוחזר ב־1 מתוך 2 PDU. PDU אחד נכשל, וייתכן שהציוד שלו עדיין כבוי.");
-  assert.deepEqual(resultRows(part)[0].notes, ["שקעים שלא הודלקו: 4"]);
+test("batch restore says power came back, and names the outlets that are still off", () => {
+  const outlets = { p1: [1, 2], p2: [4] }, on = pduResult("p1", "PDU 01", true, [1, 2]);
+  const ok = ran(outlets, "succeeded", [on, pduResult("p2", "PDU 02", true, [4])], {}, { kind: "batch_restore" });
+  assert.equal(summarizeResult(ok).text, "הודלקו 3 שקעים ב־2 PDU, וכולם אומתו כדולקים.");
+  assert.deepEqual(resultRows(ok).map(r => r.text), ["הודלקו 2 שקעים", "הודלק שקע אחד"]);
+  const part = ran(outlets, "partial", [on, pduResult("p2", "PDU 02", false, [], [4], "Timeout")], {}, { kind: "batch_restore" });
+  assert.equal(summarizeResult(part).text, "בוצע חלקית: הודלקו 2 מתוך 3 שקעים. לא הודלק: PDU 02 שקע 4.");
+  assert.deepEqual(resultRows(part)[0].notes, ["לא הודלק: שקע 4"]);
 });
 
-test("server cycle: success names the server, a feed left off is an alert listing PDU and outlet", () => {
-  assert.equal(summarizeResult(cycle()).text, "OPT11 אותחל: החשמל נותק והוחזר בכל השקעים שלו (2).");
+test("server reset: success names the server, a feed left off is an alert with its PDU and outlet", () => {
+  assert.equal(summarizeResult(cycle()).text, "OPT11 אותחל: החשמל נותק והוחזר ב־2 שקעים.");
   assert.deepEqual(resultRows(cycle()).map(r => [r.pduName, r.outlet, r.who, r.text]),
     [["PDU 01", 1, "OPT11", "אותחל ואומת"], ["PDU 02", 7, "OPT11", "אותחל ואומת"]]);
-  const left = cycle({ status: "partial", result: { ...cycle().result, consoles: [], targets: [
-    { pdu_id: "p1", outlet: 1, ok: true, state_after: "on", error: "" },
-    { pdu_id: "p2", outlet: 7, ok: false, state_after: "off", error: "Outlet did not switch on" },
-  ] } });
-  const s = summarizeResult(left);
-  assert.equal(s.text, "החשמל לא הוחזר ל־OPT11! שקעים כבויים: PDU 02 · 7. הדלק אותם מעמוד ה-PDU.");
-  assert.equal(s.tone, "error");
-  assert.equal(s.alert, true);
-  const rows = resultRows(left);
-  assert.deepEqual(rows.map(r => [r.pduName, r.state, r.text]), [["PDU 02", "off", "נשאר כבוי"], ["PDU 01", "ok", "אותחל ואומת"]]);
-  assert.equal(rows[0].detail, "Outlet did not switch on");
+  const left = server("server_cycle", "partial", [target("p1", 1, true, "on"), target("p2", 7, false, "off", "Outlet did not switch on")]);
+  assert.deepEqual(summarizeResult(left), { text: "החשמל לא הוחזר ל־OPT11. נשאר כבוי: PDU 02 שקע 7. הדלק אותו בעמוד Power.", tone: "error", alert: true, lines: [] });
+  assert.deepEqual(states(left), [["PDU 02", "off", "נשאר כבוי"], ["PDU 01", "ok", "אותחל ואומת"]]);
+  assert.equal(resultRows(left)[0].detail, "Outlet did not switch on");
+  // It never went off: the reset failed, and every outlet was read back as on.
+  const stayed = server("server_cycle", "failed", [target("p1", 1, false, "on", "Outlet did not switch off"), target("p2", 7, false, "on", "Outlet did not switch off")]);
+  assert.equal(summarizeResult(stayed).text, "הריסט נכשל. כל השקעים דולקים עכשיו.");
 });
 
 test("server off: unverified outlets are not reported as switched", () => {
-  const p = cycle({ kind: "server_off", status: "partial", result: { pdus: [], consoles: [], targets: [
-    { pdu_id: "p1", outlet: 1, ok: true, state_after: "off", error: "" },
-    { pdu_id: "p2", outlet: 7, ok: false, state_after: "unknown", error: "Outlet state could not be verified" },
-  ] } });
-  assert.equal(summarizeResult(p).text, "בוצע חלקית: 1 מתוך 2 שקעים כובו ואומתו. מצב שקע אחד לא אומת — בדוק בעמוד ה-PDU.");
-  assert.deepEqual(resultRows(p).map(r => [r.state, r.mark, r.text]), [["unknown", "?", "לא אומת — ייתכן שהמצב השתנה"], ["ok", "✓", "כבוי ואומת"]]);
-  const all = cycle({ kind: "server_off", result: { pdus: [], consoles: [], targets: [
-    { pdu_id: "p1", outlet: 1, ok: true, state_after: "off" }, { pdu_id: "p2", outlet: 7, ok: true, state_after: "off" }] } });
-  assert.equal(summarizeResult(all).text, "החשמל כובה ואומת ב־2 שקעים של OPT11.");
-  const missing = cycle({ kind: "server_on", status: "failed", result: { pdus: [], consoles: [], targets: [] } });
-  assert.equal(summarizeResult(missing).text, "הפעולה נכשלה. מצב חלק מהשקעים לא ידוע — בדוק בעמוד ה-PDU.");
+  const p = server("server_off", "partial", [target("p1", 1, true, "off"), target("p2", 7, false, "unknown", "Outlet state could not be verified")]);
+  assert.equal(summarizeResult(p).text, "בוצע חלקית: כובה שקע אחד מתוך 2. לא ידוע אם כובה: PDU 02 שקע 7. בדוק בעמוד Power.");
+  assert.deepEqual(resultRows(p).map(r => [r.state, r.text, r.notes]), [["unknown", "לא אומת", ["ייתכן שהמצב השתנה"]], ["ok", "כבוי ואומת", []]]);
+  const all = server("server_off", "succeeded", [target("p1", 1, true, "off"), target("p2", 7, true, "off")]);
+  assert.equal(summarizeResult(all).text, "כובו 2 שקעים של OPT11, וכולם אומתו ככבויים.");
+  const nothing = server("server_on", "failed", []);
+  assert.equal(summarizeResult(nothing).text, "הפעולה נכשלה. לא ידוע אם הודלקו: PDU 01 שקע 1; PDU 02 שקע 7. בדוק בעמוד Power.");
+  // The server refused before anything was sent: "maybe the state changed" would be wrong.
+  const refused = server("server_off", "failed", [target("p1", 1, false, "unknown", "Outlet is protected"), target("p2", 7, false, "on", "PDU is in maintenance mode")]);
+  assert.equal(summarizeResult(refused).text, "הפעולה נכשלה. לא כובה אף שקע.");
+  assert.deepEqual(resultRows(refused).map(r => [r.state, r.text, r.notes]), [["skipped", "לא טופל", ["השקע מוגן"]], ["skipped", "לא טופל", ["ה-PDU בתחזוקה"]]]);
 });
 
-test("refused, expired, cancelled and interrupted are explained in Hebrew", () => {
-  const refused = summarizeResult(lab({ status: "refused", result: { summary_he: "לא ניתן היה לאמת את ההשפעה מחדש." } }));
-  assert.equal(refused.text, STATUS_EXPLANATIONS.refused);
-  assert.deepEqual(refused.lines, ["לא ניתן היה לאמת את ההשפעה מחדש."]);
+test("refused, expired and cancelled proposals: one sentence, and the reasons of a refusal once", () => {
+  const refused = summarizeResult(lab({ status: "refused", result: { summary_he: "המצב השתנה; יש לבקש הצעה חדשה.", details: ["השקע 4 ב-PDU 02 כבר כבוי", "English"] } }));
+  assert.equal(refused.text, STATUS_LINES.refused);
+  assert.deepEqual(refused.lines, ["השקע 4 ב-PDU 02 כבר כבוי"]);
   assert.equal(summarizeResult(lab({ status: "expired" })).text, "ההצעה פגה ולא בוצעה.");
   assert.equal(summarizeResult(lab({ status: "cancelled" })).text, "ההצעה בוטלה. לא בוצעה שום פעולה.");
-  const intr = summarizeResult(lab({ status: "interrupted", can_restore: true, progress: { done: 2, total: 3 },
-    result: { targets: [], pdus: [], consoles: [], summary_he: "x" } }));
-  assert.equal(intr.text, "השרת הופעל מחדש באמצע הביצוע, ולכן הפעולה נקטעה. הושלמו 2 מתוך 3 PDU לפני ההפסקה. ה-PDU שכבר כובו נשארו בתחזוקה, ואפשר להחזיר להם חשמל.");
-  assert.equal(intr.alert, true);
-  // Rows for an interrupted lab job: PDUs that may have run are unknown, later ones were never reached.
-  assert.deepEqual(resultRows(lab({ status: "interrupted", progress: { done: 1, total: 3 }, result: { targets: [], pdus: [], consoles: [] } }))
-    .map(r => [r.pduName, r.state]), [["PDU 01", "unknown"], ["PDU 02", "unknown"], ["PDU 03", "skipped"]]);
-  const cyc = summarizeResult(cycle({ status: "interrupted", result: null }));
-  assert.match(cyc.text, /מצב השקעים לא ידוע — בדוק בעמוד ה-PDU\.$/);
   assert.equal(summarizeResult(lab({ status: "executing" })), null);
   assert.equal(summarizeResult(lab({ status: "pending" })), null);
+});
+
+test("Lab Manager was started again in the middle: the PDU it was at is not known, the later ones were not touched", () => {
+  const p = ran(FIVE, "interrupted", [first], {}, { can_restore: true });
+  assert.equal(summarizeResult(p).text, "Lab Manager הופעל מחדש באמצע הביצוע, ולכן הפעולה נקטעה. כובה שקע אחד מתוך 5. לא ידוע אם כובו: PDU 02 שקעים 3 עד 5. בדוק בעמוד Power. "
+    + "לא טופל: PDU 03. PDU שכובה נשאר בתחזוקה.");
+  assert.equal(summarizeResult(p).alert, true);
+  assert.deepEqual(states(p), [["PDU 02", "unknown", "לא ידוע"], ["PDU 03", "skipped", "לא טופל"], ["PDU 01", "ok", "כובה שקע אחד"]]);
+  assert.match(summarizeResult(cycle({ status: "interrupted", result: null })).text, /לא ידוע אם דולקים: PDU 01 שקע 1; PDU 02 שקע 7\. בדוק בעמוד Power\.$/);
+});
+
+test("a reset cut by a restart: Lab Manager gives the power back when it runs again, and the page says what came of it", () => {
+  const cut = more => server("server_cycle", "interrupted", [], more);
+  const back = cut({ recovery_targets: [target("p1", 1, true, "on"), target("p2", 7, true, "on")], pending_on: [] });
+  assert.match(summarizeResult(back).text, /כל השקעים דולקים עכשיו\.$/);
+  assert.deepEqual(states(back), [["PDU 01", "ok", "דולק שוב"], ["PDU 02", "ok", "דולק שוב"]]);
+  const off = cut({ recovery_targets: [target("p1", 1, true, "on"), target("p2", 7, false, "off", "Outlet did not switch on")], pending_on: [{ pdu_id: "p2", outlet: 7 }] });
+  assert.match(summarizeResult(off).text, /נשאר כבוי: PDU 02 שקע 7\. הדלק אותו בעמוד Power\.$/);
+  assert.equal(summarizeResult(off).tone, "error");
+  // The card holds the page's copy of the proposal, the history the server's own: both say the same.
+  for (const p of [back, off]) assert.deepEqual(summarizeResult(normalizeProposal(p)), summarizeResult(p));
 });
 
 // --- consoles ------------------------------------------------------------------------------------------------------
@@ -265,7 +277,6 @@ test("console buttons need a final status, the exact URL form, a matching kvm id
   assert.deepEqual(consoleTargets(spoofed, devices), { buttons: [], invalid: 1, unknown: 0 });
   const wrongPort = cycle({ result: { ...cycle().result, consoles: [{ kvm_id: "kvm1", port: 4, console_url: "/api/kvms/kvm1/autologin?port=3" }] } });
   assert.equal(consoleTargets(wrongPort, devices).invalid, 1);
-  assert.equal(CONSOLE_NOTES.inline, "הדפדפן חסם חלון חדש, ולכן הקונסול נפתח בתוך האתר.");
 });
 
 // --- errors --------------------------------------------------------------------------------------------------------
@@ -349,14 +360,14 @@ test("poll notices: short reconnect note, an alert after a minute offline, stop 
   assert.equal(pollNotice({ stopReason: "final", failures: 0 }), null);
   assert.equal(pollNotice({ stopReason: null, failures: 0 }), null);
   const short = pollNotice({ stopReason: null, failures: 2, offlineSince: 0 }, 10_000);
-  assert.equal(short.text, "החיבור לשרת נקטע. הפעולה ממשיכה לרוץ בשרת; מתחבר מחדש…");
+  assert.equal(short.text, "החיבור לשרת נקטע. הפעולה ממשיכה לרוץ בשרת, והחיבור מתחדש מעצמו.");
   assert.equal(short.alert, false);
   const long = pollNotice({ stopReason: null, failures: 6, offlineSince: 0 }, OFFLINE_ALERT_MS);
-  assert.equal(long.text, "אין חיבור כבר דקה. מצב הפעולה לא ידוע כאן — בדוק בעמוד ה-PDU.");
+  assert.equal(long.text, "אין חיבור כבר דקה. מצב הפעולה לא ידוע כאן. בדוק בעמוד Power.");
   assert.equal(long.alert, true);
   assert.equal(long.action, "retry");
   assert.equal(pollNotice({ stopReason: "timeout" }).action, "check");
-  assert.equal(pollNotice({ stopReason: "gone" }).text, "ההצעה כבר לא קיימת בשרת. מצב הפעולה לא ידוע כאן — בדוק בעמוד ה-PDU.");
+  assert.equal(pollNotice({ stopReason: "gone" }).text, "ההצעה כבר לא קיימת בשרת. מצב הפעולה לא ידוע כאן. בדוק בעמוד Power.");
   assert.match(pollNotice({ stopReason: "session" }).text, /^ההתחברות לאתר פגה/);
 });
 
@@ -587,17 +598,18 @@ test("history: a list read before a poll answer never overwrites the newer copy"
   assert.equal(pickNewer(null, older), older);
 });
 
-test("history row: title, chip, who, time and short progress", () => {
-  assert.deepEqual(historyRow(lab({ status: "succeeded", progress: { done: 3, total: 3 } })), {
-    id: ID, title: "כיבוי חשמל לכל המעבדה", status: "succeeded", chip: statusChip("succeeded"), by: "admin1",
-    createdAt: "2026-10-20T10:00:00+00:00", running: false, progress: "3/3 PDU",
-  });
+test("history row: title, status, who, when, and how far it is or how much was switched", () => {
+  const done = ran(FIVE, "succeeded", [first, pduResult("p2", "PDU 02", true, [3, 4, 5]), third]);
+  assert.deepEqual(historyRow(done), { id: ID, title: "כיבוי חשמל לכל המעבדה", status: "succeeded", label: "בוצע", by: "admin1",
+    createdAt: "2026-10-20T10:00:00+00:00", running: false, progress: "5 שקעים" });
   const running = historyRow(lab());
   assert.equal(running.running, true);
-  assert.equal(running.progress, "1/3 PDU");
+  assert.equal(running.progress, "1 מתוך 3 PDU");
   assert.equal(historyRow(lab({ status: "pending" })).progress, "");
-  assert.equal(historyRow(lab({ status: "refused" })).progress, "");    // nothing ran: no "1/3" next to it
-  assert.equal(historyRow(lab({ status: "interrupted" })).progress, "1/3 PDU");
+  assert.equal(historyRow(lab({ status: "refused" })).progress, "", "nothing ran");
+  assert.equal(historyRow(ran(FIVE, "interrupted", [first])).progress, "1 מתוך 5 שקעים");
+  assert.equal(historyRow(server("server_cycle", "interrupted", [])).progress, "", "nobody knows");
+  assert.equal(historyRow(ran({ p1: [1] }, "succeeded", [first])).progress, "", "one outlet: the title says it");
   assert.equal(historyRow({ id: "x" }).title, "פעולה מהעוזר");
   assert.equal(historyRow({ id: "x" }).by, "לא ידוע");
   assert.equal(historyRow({ id: "x" }).status, "unknown");

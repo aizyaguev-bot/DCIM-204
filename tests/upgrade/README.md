@@ -14,7 +14,9 @@ python -m venv .venv
 .venv/Scripts/python tests/upgrade/edge/provision.py   # nginx for the transport case (below)
 ```
 
-`VERIFY_PYTHON` may point at another virtualenv with the same pinned requirements.
+`VERIFY_PYTHON` may point at another virtualenv with the same pinned requirements, and `NODE_PATH` at another
+`node_modules` with the packages of `tests/upgrade/package.json` (not for Lighthouse). A package or a browser that is
+missing is a missing fixture: the checks that need it fail and say so, the others still run.
 
 ## Edge fixture (transport case)
 
@@ -69,42 +71,44 @@ node tests/upgrade/lighthouse.mjs run --label after --dist <after-dist>
 node tests/upgrade/lighthouse.mjs compare <before-summary.json> <after-summary.json>
 ```
 
-Defaults: three cold mobile runs each for the main operational tabs `dashboard,racks,inventory,power,consoles,monitoring`
-(`inventory` is Manage). For a smoke test add `--runs 1 --tabs dashboard,racks`. Each `run` starts its own guarded
+Defaults: three cold mobile runs each for the main pages `lab,inventory,power,consoles,monitoring` (`inventory` is
+Equipment). For a smoke test add `--runs 1 --tabs lab,power`. A build with the old tabs at the top (up to v2.48.0) is
+recognized by its code and measured on the page that did the same: `lab` is its Dashboard, `inventory` its Manage page;
+its Racks page has no counterpart. The report names the address that was opened. Each `run` starts its own guarded
 accounts preview on `--port 47830` (47830–47839). For an isolated edge test, point `--target-origin` at a loopback
 listener forwarding to that preview. The runner signs in the fake admin directly on the preview (`remember=false`),
-checks the session through the target, and verifies the signed-in tab and network destinations on each load. An
-alert fails the sample, except on Ping Monitor the exact "Monitoring is turned off …" alert both releases show,
-because the isolated preview never runs monitoring.
+checks the session through the target, and verifies the signed-in page and network destinations on each load. An
+alert fails the sample, except on the Ping monitor the one that says why no checks run ("Monitoring is switched off
+…", in the old layout "Monitoring is turned off …"), because the isolated preview never runs monitoring.
 
-### v2.48.0: today's VM (before) and the release behind the edge (after)
+### Today's VM (before) and this release behind the edge (after)
 
 ```powershell
 # BEFORE: what the VM serves today. v2.47.1's own backend and committed frontend/dist, the preview answered directly
 # (no edge, no compression). --release extracts that commit byte for byte (lib/release.mjs) and runs its backend.
-node tests/upgrade/lighthouse.mjs run --label before --release f279ca474d2661d679de2a7d24b00a8bb33df542 --runs 1 --tabs dashboard --port 47830
+node tests/upgrade/lighthouse.mjs run --label before --release f279ca474d2661d679de2a7d24b00a8bb33df542 --runs 1 --tabs lab --port 47830
 
 # AFTER: this checkout, built from source into a temporary folder, through the fixture-only measurement listener
 # (production asset, header and proxy snippets). measure.mjs starts the edge in front of port 47830, then runs
 # lighthouse.mjs, which starts its own preview there, and stops the edge when Lighthouse ends.
 npm --prefix frontend run build -- --outDir $env:TEMP\lighthouse-after --emptyOutDir
-node tests/upgrade/edge/measure.mjs --upstream-port 47830 --minutes 30 -- node tests/upgrade/lighthouse.mjs run --label after --dist $env:TEMP\lighthouse-after --runs 1 --tabs dashboard --port 47830 --target-origin http://127.0.0.1:47939
+node tests/upgrade/edge/measure.mjs --upstream-port 47830 --minutes 30 -- node tests/upgrade/lighthouse.mjs run --label after --dist $env:TEMP\lighthouse-after --runs 1 --tabs lab --port 47830 --target-origin http://127.0.0.1:47939
 
 node tests/upgrade/lighthouse.mjs compare <before summary.json> <after summary.json>
 ```
 
-Drop `--runs 1 --tabs dashboard` for the full evidence (three runs, every main tab). Why BEFORE uses `--release` and
+Drop `--runs 1 --tabs lab` for the full evidence (three runs, every main page). Why BEFORE uses `--release` and
 not `--dist`: with `--dist` the bundle is served by this checkout's backend, which answers `/favicon.ico` with 404
 when the bundle has no favicon (v2.47.1's backend answers it), so the old bundle alone does not reproduce today's VM.
 Lighthouse sends credentials only to the preview it started; the measurement listener forwards to that same preview, so
 the session check through `--target-origin` sees the same database. The listener serves `/assets/` through the app
 fallback (gzip level 6 on the fly); with retention configured the edge serves level-9 `.gz` files, slightly smaller.
-Trial on 2026-12-21 (one run, dashboard; not final): before 53 performance, 1,322,503 B initial JS, LCP 8645 ms;
-after 96, 56,998 B, LCP 2712 ms.
+Trial on 2026-12-21 (one run, Dashboard; not final): before 53 performance, 1,322,503 B initial JS, LCP 8645 ms; after
+96, 56,998 B, LCP 2712 ms. That "after" was v2.48.0 with the old pages; the new layout has to be measured again.
 
 Use the same installed Windows Microsoft Edge and pinned Lighthouse for both builds. Each sample gets a fresh
 headless profile, loopback isolation, a four-minute deadline, the session cookie and only `dcim.seenVersion` seeded
-to the fixture version before app code runs (no What's new). Each navigation uses a new incognito context (no
+to the fixture version before app code runs (no line about an update). Each navigation uses a new incognito context (no
 disk cache) and evicts its in-memory HTTP cache by toggling CDP `Network.setCacheDisabled` on then off before
 loading. Lighthouse uses default simulated mobile throttling and skips the unscored back/forward diagnostic
 that would navigate again.
@@ -113,6 +117,26 @@ or `--out <dir>`. Initial JS counts transferred bytes of scripts requested befor
 Inline zero-byte `data:` entries are not network requests. Scores are on a 0–100 scale.
 Compare on a quiet machine: require lower median initial JS and investigate every flagged regression in transfer,
 LCP, performance or accessibility. A smoke test or unchanged transfer is not improvement evidence.
+
+## Retired checks
+
+The layout of v3.0.0 took the place of the pages that some checks compared with an earlier build. The comparison is gone,
+what it protected is checked on the new pages alone:
+
+- `styles` compared every pixel and every computed style with the frontend from before the style sheets were tidied up
+  for v2.48.0. It also asked for the same JavaScript, the same number of `!important` and every old selector, and followed
+  single rules (`.app-tabs`, `.equipment-serial`, the colour tokens). The look is new on purpose and those rules are gone.
+  What it checks now: one style sheet in one order, every page looks the same opened cold and after all the others (on a
+  phone and on a wide screen), what has to be on top is on top, and the table of layers in `index.css`. It builds one
+  frontend and needs no `pixelmatch` or `pngjs`.
+- `accessibility` compared the findings of axe with those of the build of 7d145e0. Now a page, a band or a window may have
+  no serious or critical finding at all, and what axe leaves open is measured: contrast, the words on a button against
+  its name, one name for the buttons of different lines, what does not fit the screen.
+- Checks of a control that is gone were written for what replaced it: the Dashboard cards and the Racks page are the map
+  with its bands, Edit mode is the buttons of the windows and bands, the footer's version stands beside What's new and on
+  Help & About, the What's new dialog is one line about the update.
+
+A line `// FINDING: …` in a case marks what the site does not do yet, or does wrong, where the check would be.
 
 ## Writing a case
 
@@ -123,5 +147,7 @@ export default async function (t) {
 ```
 
 `t.fixture(path)` fails on a missing file; `t.measure()`, `t.note()`, `t.artifact(name)`, `t.defer(cleanup)`,
-`t.tmp` (per case) and `t.shared` (per run) are available. Helpers: `launchIsolated` (lib/browser.mjs),
-`startPreview` (lib/preview.mjs), `buildFrontend` (lib/build.mjs).
+`t.tmp` (per case) and `t.shared` (per run) are available. Helpers: `launchIsolated` and `pinned`, a package of
+`package.json` (lib/browser.mjs), `startPreview` (lib/preview.mjs), `buildFrontend` (lib/build.mjs). Where things are on
+the site is in lib/site.mjs, once for all cases: the pages with their address, heading and link in the bar, the bands and
+windows of the lab, the menus, signing in and out. A page that moves is changed there.

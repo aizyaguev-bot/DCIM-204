@@ -39,13 +39,14 @@ export function OwnerCell({ server, owners = [], act, data, can, open, onOpen })
   const button = useRef(null);
   const feeds = perFeed(server.record, server.record.owner), split = feeds && `Its feeds have different owners. ${feeds}`;
   const shown = server.owner ? <First list={[server.owner, ...owners.slice(1)]}/> : <span className="k-dim">{server.noOwner ? "No owner" : "–"}</span>;
+  const says = busy ? "Saving" : server.owner ? `${server.owner}${owners.length > 1 ? ` +${owners.length - 1}` : ""}` : server.noOwner ? "No owner" : UNREAD;
   if (!can.operate) return <span title={split || server.owner || (server.noOwner ? undefined : UNREAD)}>{shown}</span>;
   async function choose(id) {
     setBusy(true);
     try { await save(id); } catch (e) { refused(server, act, e); } finally { setBusy(false); }
   }
   return <>
-    <button ref={button} type="button" className="eq-ed" data-own="" data-action="owner" aria-haspopup="menu" aria-expanded={open} aria-busy={busy || undefined} disabled={!mayOwn(data)} aria-label={`Owner of ${server.name}: ${server.owner || (server.noOwner ? "none" : "not read yet")}`}
+    <button ref={button} type="button" className="eq-ed" data-own="" data-action="owner" aria-haspopup="menu" aria-expanded={open} aria-busy={busy || undefined} disabled={!mayOwn(data)} aria-label={`${says}. Change the owner of ${server.name}`}
       title={split || (mayOwn(data) ? `${server.owner || "No owner"}. Click to change it` : UNREAD)} onClick={() => { if (!busy) onOpen(!open); }}
       onKeyDown={e => { if (e.key === "ArrowDown" && !open && !busy) { e.preventDefault(); e.stopPropagation(); onOpen(true); } }}>{busy ? <span className="k-dim">Saving</span> : shown}<Icon name="down" size={13}/></button>
     {open && <Menu anchor={button.current} label={`Owner of ${server.name}`} items={ownerItems(data, server, choose)} onClose={back => { onOpen(false); if (back) button.current?.focus({ preventScroll: true }); }}/>}
@@ -59,6 +60,7 @@ export const mayAddress = (can, data) => can.operate && data.monitoring != null;
 export function AddressForm({ server, act, onClose }) {
   const [host, setHost] = useState(() => server.address || defaultMonitorHost(server.record));
   const [state, setState] = useState({ busy: false, error: "" });
+  const from = useRef(server.monitor || null);      // the monitor the form opened with: an address saved since then is told, not replaced
   const input = useRef(null);
   useEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.select(); }, []);
   async function save(e) {
@@ -68,11 +70,15 @@ export function AddressForm({ server, act, onClose }) {
     if (next && next === server.address) { onClose(); return; }
     setState({ busy: true, error: "" });
     try {
-      await act.during(() => saveMonitorAddress({ key: server.key, name: server.name, rack: server.rack || "", host: next }));
+      await act.during(() => saveMonitorAddress({ key: server.key, name: server.name, rack: server.rack || "", host: next, from: from.current }));
       await act.reload(["monitoring"]);
       act.toast(`${server.name} is checked at ${next} now.`);
       onClose();
-    } catch (err) { setState({ busy: false, error: err.message || String(err) }); input.current?.focus({ preventScroll: true }); }
+    } catch (err) {
+      if (err.now) { from.current = err.now; act.reload(["monitoring"]); }
+      setState({ busy: false, error: err.message || String(err) });
+      input.current?.focus({ preventScroll: true });
+    }
   }
   return <div className="eq-pop" data-own="" onKeyDown={e => { if (e.key === "Escape" && !state.busy) { e.preventDefault(); e.stopPropagation(); onClose(); } else if (e.key !== "Tab") e.stopPropagation(); }}>
     <form noValidate onSubmit={save}>
@@ -92,7 +98,7 @@ export function AddressCell({ server, note, act, data, can, editing, onEdit }) {
   const shown = server.address ? <span className={cx("k-cut k-mono", same && "eq-same")}>{server.address}</span> : <span className={server.status.key === "noaddr" ? "k-warn" : "k-dim"}>No address</span>;
   if (!mayAddress(can, data)) return <span title={about}>{shown}</span>;
   return <>
-    <button ref={button} type="button" className="eq-ed" data-own="" data-action="address" aria-label={`Address of ${server.name}: ${server.address || "none"}`} title={`${about}. Click to change it`} onClick={() => onEdit(true)}>{shown}<Icon name="edit" size={13}/></button>
+    <button ref={button} type="button" className="eq-ed" data-own="" data-action="address" aria-label={`${server.address || "No address"}. Change the address of ${server.name}`} title={`${about}. Click to change it`} onClick={() => onEdit(true)}>{shown}<Icon name="edit" size={13}/></button>
     {editing && <AddressForm server={server} act={act} onClose={() => { onEdit(false); button.current?.focus({ preventScroll: true }); }}/>}
   </>;
 }

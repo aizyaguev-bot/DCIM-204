@@ -132,10 +132,10 @@ export default function useAssistantFrame({ open, onOpenChange, tab, panelRef, i
     };
   }, [isShown, sheet]);
   useEffect(() => { if (!sheet) setUnder(false); }, [sheet]);
-  // Back in front, after the console over it was closed.
-  const wasUnder = useRef(false);
+  // Back in front, after the console over it was closed: the focus goes to the button that opened it.
+  const wasUnder = useRef(false), opener = useRef(null);
   useEffect(() => {
-    if (wasUnder.current && !under && isShown && !panelRef.current?.contains(document.activeElement)) panelRef.current?.focus({ preventScroll: true });
+    if (wasUnder.current && !under && isShown && !panelRef.current?.contains(document.activeElement)) (opener.current?.isConnected ? opener.current : panelRef.current)?.focus({ preventScroll: true });
     wasUnder.current = under;
   }, [under, isShown, panelRef]);
 
@@ -148,7 +148,10 @@ export default function useAssistantFrame({ open, onOpenChange, tab, panelRef, i
     window.addEventListener("popstate", next);
     onOpenChange(false);
   }
-  const coverBy = outcome => { if (outcome === "inline" && now.current.sheet && now.current.open) setUnder(true); return outcome; };
+  const coverBy = outcome => {
+    if (outcome === "inline" && now.current.sheet && now.current.open) { opener.current = panelRef.current?.contains(document.activeElement) ? document.activeElement : null; setUnder(true); }
+    return outcome;
+  };
 
   return { shown: isShown, sheet, under, escapes: escapes.current, focusIn, rest, leaveTo, coverBy };
 }

@@ -1,8 +1,20 @@
-// Add server (one-place WP-5, server/AddServerDialog.jsx): the owner could not find where to add a new server. Racks has a
-// visible "+ Add server" in its toolbar (Operator and up, Edit mode or not) and a "+ Add server" on every free floor in
-// Edit mode; both open one dialog: rack -> floor -> a free PDU outlet from a list -> name (an existing one is refused,
-// with Open) -> optional KVM port. Save pins the floor, writes the outlet's label (the same PATCH as Racks' old + OPT)
-// and opens the new server's window; another context's Dashboard shows the label within 5 s. A Viewer has no Add server.
+// Add server, for an Operator and up. On the Lab page every floor without a server has the button "Add server", and the
+// one in the line over the map opens the first free floor of a rack with a PDU; both show the fields of a new server in
+// the details band (map/DockPlace.jsx). A phone, every other page and a link (?add=server&rack=Rack-05) ask the same in
+// a dialog (server/AddServerDialog.jsx). Both save through server/addServerSave.js.
+//  AS-1 The button stands on every free floor, never on a floor with a server or on a shelf. The one in the line opens
+//       Rack-05, floor 2 with the cursor in Name; only an outlet that names no server is offered (PDU 05 outlet 2,
+//       chosen by its number); no console port is free there. Without a name nothing is sent.
+//  AS-2 "Spare", a server that exists and one that was removed are refused with the reason; the button and Enter send
+//       nothing. "Show it" selects the first, "Open it" opens the record of the second.
+//  AS-3 Another session names the outlet meanwhile: nothing is added, the floor's pin is taken back, the other session's
+//       name and the typed one stay. Then it is added: the floor first, then the outlet's name (the PDU's saved labels,
+//       If-Match). The new server is selected; another account's Power page and map show it within 5 s.
+//  AS-4 The same name again is refused; its floor has no button any more; floor 4 says why no server fits there now.
+//  AS-5 A 390 px phone: the dialog fits, lists only free places and says why the other racks have none; the outlet is
+//       asked for, never guessed; a console port and an owner go along; the new server's window opens.
+//  AS-6 A Viewer can add a server nowhere: not on the Lab page, in a rack, in the menu, in Equipment or by a link, and
+//       the API answers 403.
 // Fixture: tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1 DCIM_FIXTURE_ONE_PLACE=1 (Rack-05: PDU 05 outlet 2
 // "Spare", floors 2 and 4 free). Everything it changes is put back and checked. Only fixture data; no hardware.
 const { chromium } = require('playwright');
@@ -10,182 +22,241 @@ const assert = require('node:assert/strict');
 const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9800';
 const PASSWORD = 'test-password-123';
 const LIVE_MS = Number(process.env.LIVE_MS || 5000);
-const NAME = 'OPT52', KEY = 'opt52';
+const NAME = 'OPT52', KEY = 'opt52', OWNER = 'Adam Cohen';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
   assert.equal(new URL(origin).hostname, '127.0.0.1', 'Use the isolated local fixture only');
   const browser = await chromium.launch({ headless: true, channel: 'msedge' });
-  const errors = [], passed = [], cleanups = [];
+  const errors = [], passed = [];
+  let putBack = null;
   async function session(username, viewport = { width: 1440, height: 1000 }) {
     const c = await browser.newContext({ viewport });
+    c.setDefaultTimeout(20000);
     await c.addInitScript(() => { try { localStorage.setItem('dcim.seenVersion', 'LOCAL PREVIEW - TEST DATA'); } catch {} });
     await c.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
     const login = await c.request.post(origin + '/api/auth/login', { data: { username, password: PASSWORD } });
-    assert.equal(login.status(), 200, `${username} login`);
-    return { c, csrf: (await login.json()).csrf_token, username };
+    assert.equal(login.status(), 200, `${username} signs in`);
+    const headers = { 'X-DCIM-CSRF': (await login.json()).csrf_token }, page = await c.newPage(), writes = [];
+    page.on('pageerror', e => errors.push(`${username}: ${e.message}`));
+    page.on('dialog', d => { errors.push(`${username} native dialog: ${d.message()}`); d.dismiss().catch(() => {}); });
+    page.on('request', r => { if (!['GET', 'HEAD'].includes(r.method()) && r.url().startsWith(origin + '/api/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+    return { c, headers, page, writes };
   }
-  async function page(s, url) {
-    const p = await s.c.newPage();
-    p.on('pageerror', e => errors.push(`${s.username}: ${e.message}`));
-    p.on('dialog', d => { errors.push(`${s.username} native dialog: ${d.message()}`); d.dismiss().catch(() => {}); });
-    await p.goto(origin + url);
-    return p;
-  }
+  const words = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
+  const param = (page, name) => new URL(page.url()).searchParams.get(name);
+  // The Lab page, once the lab and the units were read.
+  const settled = page => page.waitForFunction(() => document.querySelector('.lab[data-view] [data-floor]') && !document.querySelector('[title="The units are not read yet"]'), null, { timeout: 30000 });
+  const lab = async page => { await page.goto(origin + '/?tab=lab'); await settled(page); };
+  const window_ = page => page.locator('[data-window="server"]');
   try {
     const admin = await session('admin'), operator = await session('operator'), viewer = await session('viewer');
-    assert.equal((await (await admin.c.request.get(origin + '/api/version')).json()).version, 'LOCAL PREVIEW - TEST DATA', 'fixture marker');
-    const H = (s, etag) => ({ ...(etag ? { 'If-Match': etag } : {}), 'X-DCIM-CSRF': s.csrf });
-    const get = async path => { const r = await admin.c.request.get(origin + path); assert.equal(r.status(), 200, path); return { data: await r.json(), etag: r.headers()['etag'] }; };
+    const get = async address => { const r = await admin.c.request.get(origin + address); assert.equal(r.status(), 200, address); return { data: await r.json(), etag: r.headers().etag }; };
+    assert.equal((await get('/api/version')).data.version, 'LOCAL PREVIEW - TEST DATA', 'fixture marker');
     const device = async id => (await get('/api/devices/')).data.find(d => d.id === id);
-    const pdu5 = await device('pdu5');
-    assert.equal(pdu5?.labels?.['2'], 'Spare', 'start the fixture with DCIM_FIXTURE_ONE_PLACE=1 (PDU 05 outlet 2 "Spare")');
-    const slots0 = (await get('/api/rack-slots')).data;
-    assert.equal(slots0['Rack-05']?.[KEY], undefined, `${NAME} is not on Rack-05 yet`);
-    assert.equal((await get('/api/devices/locations')).data.servers.some(s => s.key === KEY), false, `no server ${NAME} yet`);
-    cleanups.push(async () => {
-      const now = await device('pdu5');
-      if (JSON.stringify(now.labels) !== JSON.stringify(pdu5.labels)) {
-        const r = await admin.c.request.patch(origin + '/api/devices/pdu5/labels', { data: pdu5.labels, headers: H(admin) });
-        assert.equal(r.status(), 200, await r.text());
-      }
+    const slots = async () => (await get('/api/rack-slots')).data, owners = async () => (await get('/api/opt-owners')).data;
+    async function putLabels(id, labels) {
+      const r = await admin.c.request.patch(`${origin}/api/devices/${id}/labels`, { data: labels, headers: admin.headers });
+      assert.equal(r.status(), 200, await r.text());
+    }
+    // The names on a device; "Port 4" on port 4 is none (a name that is taken off is saved like that).
+    const names = async id => Object.fromEntries(Object.entries((await device(id)).labels).filter(([n, text]) => !new RegExp(`^(Outlet|Port) ${n}$`).test(text)));
+    const now = async () => ({ pdu5: await names('pdu5'), kvm3: await names('kvm3'), slots: await slots(), owners: await owners() }), start = await now();
+    putBack = async () => {
+      for (const id of ['pdu5', 'kvm3']) if (JSON.stringify(await names(id)) !== JSON.stringify(start[id])) await putLabels(id, start[id]);
       const { data, etag } = await get('/api/rack-slots');
-      if (JSON.stringify(data) !== JSON.stringify(slots0)) {
-        const r = await admin.c.request.put(origin + '/api/rack-slots', { data: slots0, headers: H(admin, etag) });
+      if (JSON.stringify(data) !== JSON.stringify(start.slots)) {
+        const r = await admin.c.request.put(origin + '/api/rack-slots', { data: start.slots, headers: { ...admin.headers, 'If-Match': etag } });
         assert.equal(r.status(), 200, await r.text());
       }
-    });
+      if ((await owners())[KEY]) {
+        const r = await admin.c.request.put(`${origin}/api/opt-owners/${KEY}`, { data: { engineer_id: null }, headers: admin.headers });
+        assert.equal(r.status(), 200, await r.text());
+      }
+      assert.deepEqual(await now(), start, 'everything is as it was');
+    };
+    assert.equal(start.pdu5['2'], 'Spare', 'start the fixture with DCIM_FIXTURE_ONE_PLACE=1 (PDU 05 outlet 2 "Spare")');
+    const locations = (await get('/api/devices/locations')).data;
+    assert.equal(locations.servers.some(s => s.key === KEY), false, `no server ${NAME} yet`);
 
-    // ── another context watches the Dashboard's PDU 05 card ──
-    const dash = await page(admin, '/?tab=dashboard');
-    const outlets = () => dash.locator('section.device-card[aria-label="PDU 05"] .pdu-outlet-cell').evaluateAll(els => els.map(e => e.innerText.trim()));
-    await dash.locator('section.device-card[aria-label="PDU 05"] .pdu-outlet-cell').first().waitFor({ timeout: 30000 });
-    assert.ok(!(await outlets()).some(t => t.includes(NAME)), `the Dashboard does not show ${NAME} yet`);
+    // Two other accounts watch: the Admin's Power page, the Viewer's map.
+    const outlet = admin.page.locator('[data-pdus] [data-o="pdu5:2"] strong'), floorOf = (page, key) => page.locator(`[data-floor="${key}"]`);
+    await admin.page.goto(origin + '/?tab=power'); await outlet.filter({ hasText: /^No name$/ }).waitFor({ timeout: 30000 });   // "Spare" names nothing
+    await lab(viewer.page);
 
-    // ── AS-1 Operator: the toolbar's "+ Add server", visible without Edit mode ──
-    const p = await page(operator, '/?tab=racks');
-    await p.locator('[data-rack-id="Rack-05"]').waitFor({ timeout: 30000 });
-    assert.equal(await p.locator('button.edit-toggle').getAttribute('aria-pressed'), 'false', 'Edit mode is off');
-    const add = p.locator('.racks-toolbar button[data-action="add-server"]');
-    assert.equal(await add.isVisible(), true, 'the toolbar shows + Add server');
-    assert.equal((await add.innerText()).trim(), '+ Add server');
+    // ── AS-1 where the button stands, and what the band offers ──
+    const p = operator.page, writes = operator.writes;
+    await lab(p);
+    const buttons = p.getByRole('button', { name: /^Add server on / }), free = p.locator('section.dock[data-dock="free"]');
+    const taken = new Set(locations.servers.filter(s => s.drawn).map(s => `${s.drawn.rack}.${s.drawn.u}`));
+    const racks = await p.locator('.map-rack').evaluateAll(els => els.filter(e => e.querySelector('.map-floor')).map(e => e.getAttribute('aria-label')));
+    assert.ok(racks.length === 9 && taken.size > 15, `the map has its nine racks (${racks}) and their servers (${taken.size})`);
+    assert.deepEqual(await buttons.evaluateAll(els => els.map(e => [e.getAttribute('aria-label'), e.innerText.trim()])),
+      racks.flatMap(rack => [1, 2, 3, 4].filter(n => !taken.has(`${rack}.${n}`)).map(n => [`Add server on ${rack}, floor ${n}`, 'Add server'])), 'every floor without a server has the button, and nothing else has it');
+    const inLine = p.locator('.lab-tools').getByRole('button', { name: 'Add server', exact: true });
+    await inLine.click();
+    await free.getByRole('heading', { name: 'Rack-05, floor 2', exact: true }).waitFor();
+    assert.equal(param(p, 'open'), 'floor:Rack-05.2');
+    const name = free.getByLabel('Name', { exact: true }), add = free.getByRole('button', { name: 'Add server', exact: true }), refusal = free.locator('.d-free', { has: p.getByLabel('Name', { exact: true }) }).getByRole('alert');
+    await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Name');
+    const outlets = free.getByRole('group', { name: 'Outlets of PDU 05', exact: true }).getByRole('button');
+    assert.deepEqual(await outlets.evaluateAll(els => els.map(e => [e.innerText.trim(), e.getAttribute('aria-pressed'), e.title.split(',')[0]])), [['2', 'true', 'Spare']], 'only the outlet that names no server');
+    await free.getByRole('heading', { name: 'No free console port', exact: true }).waitFor();
+    assert.equal(await refusal.count(), 0, 'nothing is refused before something was typed');
     await add.click();
-    const dlg = p.locator('[data-dialog="add-server"]');
-    await dlg.waitFor();
-    assert.equal(await dlg.locator('h2').innerText(), 'Add server');
-    await p.waitForFunction(() => document.activeElement?.id === 'add-server-rack', null, { timeout: 10000 });   // focus starts on the rack
-    assert.equal(await dlg.locator('[data-action="add-server-save"]').isDisabled(), true, 'nothing to save yet');
-    await dlg.getByLabel('Rack', { exact: true }).selectOption('Rack-05');
-    const floor = dlg.getByLabel('Floor', { exact: true });
-    assert.deepEqual(await floor.locator('option').evaluateAll(o => o.map(e => [e.value, e.textContent, e.disabled])),
-      [['1', 'Floor 1 · OPT51', true], ['2', 'Floor 2 · free', false], ['3', 'Floor 3 · OPT53', true], ['4', 'Floor 4 · free', false]], 'taken floors cannot be chosen');
-    assert.equal(await floor.inputValue(), '2', 'the first free floor');
-    const outlet = dlg.getByLabel('PDU outlet that feeds floor 2', { exact: true });
-    assert.deepEqual(await outlet.locator('option').allTextContents(), ['PDU 05 · outlet 2 · Spare'], 'only the free outlet: never one that names a server');
-    assert.equal(await outlet.inputValue(), 'pdu5:2');
-    assert.match(await dlg.innerText(), /No free KVM port on Rack-05\./);
-    passed.push('AS-1 Operator, Edit mode off: the Racks toolbar shows "+ Add server"; the dialog starts on Rack; Rack-05 offers floors 2 and 4 (1 and 3 shown taken by OPT51 / OPT53, disabled) and only PDU 05 · outlet 2 · Spare');
+    assert.equal(await words(refusal), "Type the server's name.");
+    assert.equal(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Name', 'the cursor is back in the field to fill in');
+    assert.deepEqual(writes, []);
+    passed.push(`AS-1 "Add server" stands on all ${await buttons.count()} floors without a server and nowhere else; the one in the line opens Rack-05, floor 2 with the cursor in Name, with PDU 05 outlet 2 (Spare) as the only outlet, chosen, and no free console port; without a name nothing is sent`);
 
-    // ── AS-2 the name: a placeholder and an existing server are refused (with Open); nothing is sent ──
-    const writes = [];
-    p.on('request', r => { if (!['GET', 'HEAD'].includes(r.method()) && r.url().startsWith(origin + '/api/') && !r.url().endsWith('/api/auth/login')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
-    const name = dlg.getByLabel('Server name', { exact: true });
-    const save = dlg.locator('[data-action="add-server-save"]');
-    await name.fill('Spare');
-    await dlg.getByRole('alert').filter({ hasText: 'is not a server name' }).waitFor();
-    assert.equal(await save.isDisabled(), true);
-    await name.fill('opt51');
-    const refused = dlg.getByRole('alert').filter({ hasText: 'OPT51 already exists (Rack-05 · floor 1).' });
-    await refused.waitFor();
-    assert.equal(await save.isDisabled(), true, 'a name that exists cannot be saved');
-    assert.equal(await name.getAttribute('aria-invalid'), 'true');
-    await name.press('Enter');
-    await sleep(400);
+    // ── AS-2 names that cannot be used ──
+    // FINDING: map/DockPlace.jsx DockFree shows the place as "Rack-05 · floor 1"; every other text, the dialog too, says
+    // "Rack-05, floor 1" (its nameProblem text goes through plain() there). Then: /^OPT51 already exists \(Rack-05, floor 1\)\./
+    for (const [typed, says] of [['Spare', /^“Spare” is not a server name /], ['opt51', /^OPT51 already exists \(Rack-05( ·|,) floor 1\)\./], ['OPT74', /^OPT74 was removed from the lab\. Restore it, or choose another name\./]]) {
+      await name.fill(typed);
+      await refusal.filter({ hasText: says }).waitFor();
+      assert.equal(await name.getAttribute('aria-invalid'), 'true', typed);
+      await add.click(); await name.press('Enter');
+    }
+    await sleep(500);
     assert.deepEqual(writes, [], 'a refused name sends nothing');
-    // its Open opens that server's window (the dialog closes)
-    await refused.getByRole('button', { name: 'Open OPT51' }).click();
-    await dlg.waitFor({ state: 'detached' });
-    const win = p.locator('[data-window="server"]');
-    await win.locator('h2.lab-window-name', { hasText: 'OPT51' }).waitFor();
-    assert.equal(new URL(p.url()).searchParams.get('srv'), 'opt51');
-    await p.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
-    passed.push('AS-2 "Spare" is not a server name; "opt51" is refused ("OPT51 already exists (Rack-05 · floor 1).", Save disabled, Enter sends nothing) and its "Open OPT51" opens that server\'s window');
+    await refusal.getByRole('button', { name: 'Open it', exact: true }).click();
+    await window_(p).getByRole('heading', { name: 'OPT74', exact: true }).waitFor();
+    assert.match(await words(window_(p)), /Not in the lab/);
+    await p.keyboard.press('Escape'); await window_(p).waitFor({ state: 'detached' });
+    assert.equal(await name.inputValue(), 'OPT74', 'the floor and what was typed are still there');
+    await name.fill('opt51');
+    await refusal.getByRole('button', { name: 'Show it', exact: true }).click();
+    const band = p.locator('section.dock[data-dock="server"]');
+    await band.getByRole('heading', { name: 'OPT51', exact: true }).waitFor();
+    assert.deepEqual([param(p, 'srv'), await p.locator('.map-floor.is-sel').getAttribute('data-key')], ['opt51', 'opt51']);
+    passed.push('AS-2 "Spare", "opt51" (exists on Rack-05, floor 1) and "OPT74" (removed) are refused with the reason, and neither the button nor Enter sends anything; "Open it" opens OPT74\'s record and the typed text is still there after it; "Show it" selects OPT51');
 
-    // ── AS-3 Save: the floor pinned, the outlet labelled (the same PATCH as + OPT), the new window opens; the other
-    //    context's Dashboard shows it within LIVE_MS ──
-    await add.click(); await dlg.waitFor();
-    await dlg.getByLabel('Rack', { exact: true }).selectOption('Rack-05');
+    // ── AS-3 a conflict, then the save ──
+    await p.getByRole('button', { name: 'Add server on Rack-05, floor 2', exact: true }).click();
     await name.fill(NAME);
-    assert.equal(await dlg.getByRole('alert').count(), 0, `${NAME} is a new name`);
-    const patch = p.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/api/devices/pdu5/labels'));
+    assert.equal(await refusal.count(), 0, `${NAME} is a new name`);
+    await p.route('**/api/devices/pdu5/labels', async r => { await putLabels('pdu5', { ...start.pdu5, 2: 'OPT54' }); await r.continue(); }, { times: 1 });
+    await add.click();
+    await free.getByRole('alert').filter({ hasText: 'Nothing was added: The port names of PDU 05 were changed in another session.' }).waitFor({ timeout: 30000 });
+    assert.deepEqual(writes, ['PUT /api/rack-slots', 'PATCH /api/devices/pdu5/labels', 'PUT /api/rack-slots'], 'the floor, the refused name, and the floor taken back');
+    assert.deepEqual([await slots(), (await device('pdu5')).labels['2'], await name.inputValue()], [start.slots, 'OPT54', NAME], 'no pin is left, the other name was not written over, and the typed one is kept');
+    await p.waitForFunction(() => !document.querySelector('.dock [data-chips="outlet"] button'));   // outlet 2 has a server's name now
+    await putLabels('pdu5', start.pdu5);
+    await outlets.first().waitFor(); await p.waitForFunction(() => document.querySelector('.dock [data-action="create-server"]')?.disabled === false);
+    const before = await device('pdu5');
     writes.length = 0;
+    // FINDING: while it is saved the band says "OPT52 already exists (Rack-05, floor 2)" and "Rack-05 has no free outlet that
+    // Lab Manager knows of." for about a second, because the lists that are read again have the new server already
+    // (map/DockPlace.jsx DockFree and server/AddServerDialog.jsx show both also while busy). Then check here that no alert
+    // and no .k-warn is in the band between the click and the message.
+    const [sent] = await Promise.all([p.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/api/devices/pdu5/labels')), add.click()]);
+    const t0 = Date.now(), shown = async locator => { await locator.waitFor({ timeout: LIVE_MS + 5000 }); return Date.now() - t0; };
+    const seen = await Promise.all([shown(outlet.filter({ hasText: new RegExp(`^${NAME}$`) })), shown(viewer.page.locator(`[data-floor="Rack-05.2"][data-key="${KEY}"]`))]);
+    assert.ok(seen.every(ms => ms <= LIVE_MS), `the Admin's Power page and the Viewer's map show ${NAME} after ${seen.join(' and ')} ms (limit ${LIVE_MS} ms)`);
+    assert.deepEqual(JSON.parse(sent.postData()), { ...start.pdu5, 2: NAME }, 'the saved names of the PDU with the new one on outlet 2');
+    assert.equal(sent.headers()['if-match'], before.labels_revision, 'sent with the revision of those names');
+    await p.locator('.lab-toast', { hasText: `Added ${NAME}: Rack-05, floor 2, PDU 05 outlet 2.` }).waitFor({ timeout: 30000 });
+    await band.getByRole('heading', { name: NAME, exact: true }).waitFor();
+    assert.match(await words(band), /Rack-05, floor 2 .*PDU 05 Outlet 2, on/);
+    assert.deepEqual([param(p, 'srv'), await floorOf(p, 'Rack-05.2').getAttribute('data-key')], [KEY, KEY], 'selected, and drawn on its floor');
+    assert.deepEqual(writes, ['PUT /api/rack-slots', 'PATCH /api/devices/pdu5/labels'], 'the floor is pinned first, then the name');
+    assert.deepEqual([(await slots())['Rack-05'][KEY], (await device('pdu5')).labels['2']], [2, NAME]);
+    passed.push(`AS-3 another session names outlet 2 OPT54 while ${NAME} is saved: "Nothing was added", the pin of floor 2 is taken back, OPT54 is not written over and the typed name stays; then PUT rack-slots and PATCH the saved names of PDU 05 with If-Match, the message, ${NAME} selected on Rack-05, floor 2; the Admin's Power page shows it after ${seen[0]} ms, the Viewer's map after ${seen[1]} ms`);
+
+    // ── AS-4 the lab is full now ──
+    assert.equal(await p.getByRole('button', { name: 'Add server on Rack-05, floor 2', exact: true }).count(), 0, 'a floor with a server has no button');
+    await p.getByRole('button', { name: 'Add server on Rack-05, floor 4', exact: true }).click();
+    await free.getByRole('heading', { name: 'Rack-05, floor 4', exact: true }).waitFor();
+    assert.match(await words(free), /Rack-05 has no free outlet that Lab Manager knows of\./);
+    assert.deepEqual([await add.isDisabled(), await name.isDisabled(), await outlets.count()], [true, true, 0], 'nothing can be filled in where nothing can be added');
+    writes.length = 0;
+    await p.goto(origin + '/?tab=power&add=server&rack=Rack-05');
+    const dialog = p.locator('[data-dialog="add-server"]');
+    await dialog.getByText('There is no free place for a server now.', { exact: true }).waitFor({ timeout: 30000 });
+    assert.match(await words(dialog.locator('[data-add-blocked="asked"]')), /^Rack-05 has no free outlet that Lab Manager knows of\.$/);
+    // FINDING: the refusal stands inside the label of the field (server/AddServerDialog.jsx), so the field is called "Name
+    // OPT52 already exists ... Open OPT52" while it is shown. It belongs beside the label, tied by aria-describedby; then
+    // this is getByLabel('Name', { exact: true }), here and on the phone below.
+    const typed = scope => scope.getByRole('textbox', { name: /^Name/ });
+    await typed(dialog).fill(KEY);
+    assert.match(await words(dialog.getByRole('alert')), new RegExp(`^${NAME} already exists \\(Rack-05, floor 2\\)\\..* Open ${NAME}$`));
+    await typed(dialog).press('Enter'); await sleep(500);
+    assert.deepEqual(writes, []);
+    await p.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+    assert.equal(param(p, 'add'), null, 'a closed dialog is not in the address any more');
+    await lab(p); await putBack();
+    await p.getByRole('button', { name: 'Add server on Rack-05, floor 2', exact: true }).waitFor();
+    passed.push(`AS-4 with ${NAME} on it floor 2 has no button; floor 4 says "Rack-05 has no free outlet that Lab Manager knows of." and cannot be filled in; the dialog of ?add=server&rack=Rack-05 says that no place is free and refuses "${KEY}" with "Open ${NAME}"; when the name is taken off again, the button is back on the open page`);
+
+    // ── AS-5 a phone; KVM 03 serves Rack-05 too, so its free ports are offered ──
+    // FINDING: the band offers only the ports of a KVM that stands in the rack (map/DockPlace.jsx addKvmPorts), the dialog
+    // also those of a KVM that serves it (moveText.js consoleChoices). With OPT51 on KVM 03 port 4 the band of Rack-05,
+    // floor 2 says "No free console port", the dialog offers ports 2 and 3.
+    await putLabels('kvm3', { ...start.kvm3, 4: 'OPT51' });
+    const phone = await session('operator', { width: 390, height: 844 }), m = phone.page, ask = m.locator('[data-dialog="add-server"]');
+    const fits = async what => { const fit = await ask.evaluate(d => { const r = d.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, page: document.documentElement.scrollWidth, inside: d.scrollWidth - d.clientWidth }; });
+      assert.ok(fit.left >= 0 && fit.right <= 390 && fit.top >= 0 && fit.bottom <= 844 && fit.page <= 390 && fit.inside <= 0, `${what}: the dialog fits 390 px (${JSON.stringify(fit)})`); };
+    await m.goto(origin + '/?tab=power');
+    await m.getByRole('button', { name: 'Menu', exact: true }).click(); await m.getByRole('menuitem', { name: 'Add server', exact: true }).click();
+    await ask.waitFor(); await m.keyboard.press('Escape'); await ask.waitFor({ state: 'detached' });
+    await lab(m);
+    await m.locator('.lab-tools').getByRole('button', { name: 'Add server', exact: true }).click();
+    const places = ask.getByRole('group', { name: 'Free place', exact: true }).getByRole('radio');
+    await ask.getByLabel('Rack-05, floor 4', { exact: true }).waitFor({ timeout: 30000 });
+    await m.waitForFunction(() => !document.querySelector('[data-dialog="add-server"] [data-add-reading]'));
+    assert.equal(await words(ask.getByRole('heading')), 'Add a server');
+    assert.deepEqual(await places.evaluateAll(els => els.map(e => [e.closest('label').innerText.trim(), e.checked])), [['Rack-05, floor 2', false], ['Rack-05, floor 4', false]], 'only free places with a free outlet, none chosen for the person');
+    assert.match(await words(ask.locator('[data-add-blocked=""]')), /^Rack-01, Rack-02, Rack-03 and Rack-04 have no free floor\. Rack-06 has no free outlet that Lab Manager knows of\./);
+    await fits('as it opens');
+    const phoneName = typed(ask), save = ask.getByRole('button', { name: 'Add server', exact: true });
+    await phoneName.fill('opt51');
+    assert.match(await words(ask.getByRole('alert')), /^OPT51 already exists \(Rack-05, floor 1\)\..* Open OPT51$/);
+    await phoneName.fill(NAME); await save.click();
+    await ask.getByRole('alert').filter({ hasText: 'Choose where it stands.' }).waitFor();
+    await ask.getByLabel('Rack-05, floor 4', { exact: true }).check();
+    const feeds = ask.getByRole('group', { name: 'Free outlets of PDU 05', exact: true }).getByRole('button'), ports = ask.getByRole('group', { name: 'Free ports of KVM 03', exact: true }).getByRole('button');
+    assert.deepEqual(await feeds.evaluateAll(els => els.map(e => [e.innerText.trim(), e.getAttribute('aria-pressed')])), [['2', 'false']], 'the outlet of floor 4 is not guessed');
     await save.click();
-    const sent = await patch; const t0 = Date.now();
-    assert.deepEqual(JSON.parse(sent.postData()), { ...pdu5.labels, 2: NAME }, 'the PDU\'s saved labels with the new name on outlet 2');
-    assert.equal(sent.headers()['if-match'], pdu5.labels_revision, 'sent with the labels\' revision (If-Match)');
-    await dlg.waitFor({ state: 'detached' });
-    await win.locator('h2.lab-window-name', { hasText: NAME }).waitFor({ timeout: 15000 });
-    assert.equal(new URL(p.url()).searchParams.get('srv'), KEY, 'the new server\'s window');
-    await win.locator('[data-facts]', { hasText: 'Rack-05 · floor 2' }).waitFor({ timeout: 15000 });
-    assert.match(await win.locator('[data-facts]').innerText(), /PDU 05 · outlet 2/);
-    await p.locator('.lab-toast', { hasText: `Added ${NAME} on Rack-05 · floor 2 (PDU 05 · outlet 2).` }).waitFor();
-    assert.deepEqual(writes.filter(w => !w.startsWith('POST /api/devices/move-server')).slice(0, 2), ['PUT /api/rack-slots', 'PATCH /api/devices/pdu5/labels'], 'the floor is pinned first, then the label');
-    assert.equal((await get('/api/rack-slots')).data['Rack-05'][KEY], 2, 'rack_slots: Rack-05 opt52 = 2');
-    assert.equal((await device('pdu5')).labels['2'], NAME);
-    let took = null;
-    for (;;) { if ((await outlets()).some(t => t.includes(NAME))) { took = Date.now() - t0; break; } if (Date.now() - t0 > LIVE_MS + 3000) break; await sleep(100); }
-    assert.ok(took != null && took <= LIVE_MS, `the Dashboard (another context) shows ${NAME} after ${took} ms (limit ${LIVE_MS} ms)`);
-    await p.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
-    await p.locator('[data-rack-id="Rack-05"] [data-u-slot="2"] .server-cell[data-server="OPT52"]').waitFor({ timeout: 10000 });
-    passed.push(`AS-3 Rack-05, floor 2, PDU 05 · outlet 2, ${NAME}: PUT rack-slots (opt52 = 2) then PATCH pdu5 labels (the saved labels with outlet 2 = ${NAME}, If-Match), the toast, ${NAME}'s window opens on "Rack-05 · floor 2 · PDU 05 · outlet 2"; the other context's Dashboard PDU 05 card shows it after ${took} ms; Racks draws it on floor 2`);
+    await ask.getByRole('alert').filter({ hasText: 'Choose its outlet.' }).waitFor();
+    assert.deepEqual(phone.writes, [], 'nothing is sent before the place and the outlet were chosen');
+    await feeds.first().click();
+    assert.deepEqual(await ports.evaluateAll(els => els.map(e => [e.innerText.trim(), e.getAttribute('aria-pressed')])), [['2', 'false'], ['3', 'false']]);
+    await ports.first().click();
+    await ask.getByRole('combobox', { name: /^Owner/ }).selectOption({ label: OWNER });
+    await fits('filled in');
+    await save.click();
+    await window_(m).getByRole('heading', { name: NAME, exact: true }).waitFor({ timeout: 30000 });
+    assert.equal(await ask.count(), 0, 'the dialog closed');
+    assert.equal(param(m, 'srv'), KEY);
+    await m.waitForFunction(owner => ['Rack-05, floor 4', 'PDU 05 outlet 2', 'KVM 03 port 2', owner].every(x => document.querySelector('[data-window="server"]').innerText.replace(/\s+/g, ' ').includes(x)), OWNER);
+    assert.deepEqual(phone.writes, ['PUT /api/rack-slots', 'PATCH /api/devices/pdu5/labels', 'PATCH /api/devices/kvm3/labels', `PUT /api/opt-owners/${KEY}`], 'the floor, its outlet, then what is optional');
+    assert.deepEqual([(await slots())['Rack-05'][KEY], await names('pdu5'), await names('kvm3'), (await owners())[KEY]], [4, { ...start.pdu5, 2: NAME }, { ...start.kvm3, 2: NAME, 4: 'OPT51' }, OWNER]);
+    await phone.c.close(); await putBack();
+    passed.push(`AS-5 390 px: "Add server" in the menu of another page and on the Lab page opens the dialog; it fits without sideways scroll, offers Rack-05, floors 2 and 4 only and says why the other racks have none; an existing name, no place and no outlet are asked for and nothing is sent; floor 4 with PDU 05 outlet 2, KVM 03 port 2 and ${OWNER} is saved in that order, and the window of ${NAME} shows all four`);
 
-    // ── AS-4 the same name again is refused; Edit mode: a free floor's "+ Add server" preselects rack and floor ──
-    await add.click(); await dlg.waitFor();
-    await dlg.getByLabel('Rack', { exact: true }).selectOption('Rack-05');
-    await name.fill('opt52');
-    await dlg.getByRole('alert').filter({ hasText: `${NAME} already exists (Rack-05 · floor 2).` }).waitFor();
-    assert.equal(await save.isDisabled(), true);
-    assert.match(await dlg.locator('[data-add-blocked]').innerText().catch(() => ''), /^$|has no free PDU outlet/, 'outlet 2 is not free any more');
-    await p.keyboard.press('Escape'); await dlg.waitFor({ state: 'detached' });
-    await p.locator('button.edit-toggle').click();
-    await p.waitForFunction(() => document.querySelector('button.edit-toggle')?.getAttribute('aria-pressed') === 'true');
-    const plus = p.locator('[data-rack-id="Rack-05"] [data-u-slot="4"] [data-action="add-server-floor"]');
-    assert.equal(await plus.getAttribute('aria-label'), 'Add a server on floor 4 of Rack-05');
-    assert.equal(await p.locator('[data-rack-id="Rack-05"] [data-u-slot="2"] [data-action="add-server-floor"]').count(), 0, 'a floor with a server has none');
-    await plus.click(); await dlg.waitFor();
-    assert.equal(await dlg.locator('h2').innerText(), 'Add server to Rack-05');
-    assert.equal(await dlg.getByLabel('Rack', { exact: true }).inputValue(), 'Rack-05');
-    assert.equal(await dlg.getByLabel('Floor', { exact: true }).inputValue(), '4', 'the floor it was opened on');
-    await p.waitForFunction(() => document.activeElement?.id === 'add-server-name', null, { timeout: 10000 });   // a preselected rack starts on the name
-    assert.match(await dlg.locator('[data-add-blocked]').innerText(), /Rack-05 has no free PDU outlet/, 'every outlet of Rack-05 names a server now');
-    await p.keyboard.press('Escape'); await dlg.waitFor({ state: 'detached' });
-    await p.locator('button.edit-toggle').click();
-    passed.push(`AS-4 "opt52" is refused now (${NAME} already exists (Rack-05 · floor 2)); Edit mode: Rack-05 floor 4's "+ Add server" opens "Add server to Rack-05" on floor 4 with the name focused, and says Rack-05 has no free PDU outlet left`);
-
-    // ── AS-5 a 390 px phone: the button under the toolbar, the dialog inside the screen ──
-    const phone = await session('operator', { width: 390, height: 844 });
-    const m = await page(phone, '/?tab=racks');
-    await m.locator('[data-rack-id]').first().waitFor({ timeout: 30000 });
-    await m.locator('.racks-phone-options button[data-action="add-server"]').click();
-    await m.locator('[data-dialog="add-server"]').waitFor();
-    const fit = await m.evaluate(() => { const d = document.querySelector('[data-dialog="add-server"]').getBoundingClientRect(); return { l: d.left, r: d.right, w: innerWidth, sw: document.documentElement.scrollWidth }; });
-    assert.ok(fit.l >= 0 && fit.r <= fit.w && fit.sw <= fit.w, `the dialog fits 390 px (${JSON.stringify(fit)})`);
-    await m.keyboard.press('Escape'); await phone.c.close();
-    passed.push('AS-5 390 px: "+ Add server" under the toolbar; the dialog fits the screen, no sideways scroll');
-
-    // ── AS-6 Viewer: no Add server anywhere ──
-    const v = await page(viewer, '/?tab=racks');
-    await v.locator('[data-rack-id="Rack-05"]').waitFor({ timeout: 30000 });
-    assert.equal(await v.locator('[data-action="add-server"], [data-action="add-server-floor"], [data-action="add-server-rack"]').count(), 0, 'a Viewer has no Add server');
-    await v.goto(origin + '/?tab=racks&rack=Rack-05'); await v.locator('#rack-detail-title').waitFor();
-    assert.equal(await v.locator('[data-action^="add-server"]').count(), 0);
-    passed.push('AS-6 Viewer: no "+ Add server" in the toolbar, on a floor or in the rack detail');
+    // ── AS-6 a Viewer ──
+    const v = viewer.page, nowhere = async where => assert.equal(await v.getByRole('button', { name: /^Add (a )?server/ }).count() + await v.getByRole('menuitem', { name: /^(Add (a )?s|S)erver$/ }).count(), 0, `a Viewer: ${where}`);
+    await lab(v); await nowhere('the map');
+    await floorOf(v, 'Rack-05.2').locator('.map-srv').click();
+    await v.locator('section.dock[data-dock="free"]').getByText('Read only', { exact: true }).waitFor(); await nowhere('a free floor');
+    await v.goto(origin + '/?tab=lab&open=rack:Rack-05&sec=full'); await v.locator('[data-window="rack"]').getByRole('heading', { name: 'Rack-05', exact: true }).waitFor(); await nowhere('the window of a rack');
+    await v.goto(origin + '/?tab=inventory'); await v.locator('main[data-page] h1').waitFor(); await v.getByText('OPT300', { exact: true }).first().waitFor(); await nowhere('Equipment');
+    assert.equal(await v.getByRole('button', { name: 'Add', exact: true }).count(), 0, 'Equipment has no Add');
+    await v.setViewportSize({ width: 390, height: 844 });
+    await v.goto(origin + '/?tab=power&add=server&rack=Rack-05'); await v.locator('[data-pdus] [data-o="pdu5:2"]').waitFor({ timeout: 30000 });
+    await v.getByRole('button', { name: 'Menu', exact: true }).click(); await v.getByRole('menuitem', { name: 'Power', exact: true }).waitFor(); await nowhere('the menu of a phone');
+    assert.equal(await v.locator('[data-dialog]').count(), 0, 'a link opens no dialog either');
+    const refused = await viewer.c.request.patch(origin + '/api/devices/pdu5/labels', { data: { ...start.pdu5, 2: NAME }, headers: viewer.headers });
+    assert.equal(refused.status(), 403, 'the API refuses it too');
+    assert.deepEqual(viewer.writes, []);
+    passed.push('AS-6 a Viewer has no Add server on the map, in a free floor\'s band ("Read only"), in a rack\'s window, in Equipment, in the phone\'s menu or by a link, and the API answers 403');
 
     assert.deepEqual(errors, [], 'no page errors');
   } catch (e) {
     console.error(e); process.exitCode = 1;
   } finally {
-    for (const undo of cleanups.reverse()) { try { await undo(); } catch (e) { console.error('cleanup:', e.message); process.exitCode = 1; } }
+    try { await putBack?.(); } catch (e) { console.error('put back:', e.message); process.exitCode = 1; }
     await browser.close();
     passed.forEach(x => console.log('PASS', x));
     console.log(process.exitCode ? 'FAILED' : `OK ${passed.length} checks`);

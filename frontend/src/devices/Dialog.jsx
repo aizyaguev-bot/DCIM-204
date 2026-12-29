@@ -7,7 +7,7 @@
 //   onSubmit      makes it a form
 //   onEscape      what Escape does first; true: that was all (the scan dialog stops its camera)
 //   foot          its buttons; as a function it gets the way out that asks first: leave => buttons
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import useDialogFocus from "../components/racks/useDialogFocus.js";
 import { cx, IconBtn } from "../ui/kit.jsx";
@@ -28,17 +28,23 @@ export default function Dialog({ title, sub = null, name, wide = false, busyRef 
     now.current.onClose();
   }
   useDialogFocus(panel, { initialRef, busyRef, onEscape: () => { if (!now.current.onEscape?.()) leave(); } });
+  // What had the focus is switched off while it is saved and loses it; when nothing was saved, it gets it back.
+  const held = useRef(null), saving = useRef(false);
+  useEffect(() => {
+    if (saving.current && !busyRef?.current && document.activeElement === document.body) held.current?.focus();
+    saving.current = !!busyRef?.current;
+  });
   const inside = <>
-    <header className="dlg-head">
+    <div className="dlg-head">
       <h2 id={id} className="racks-dialog-title" dir="auto">{title}</h2>
       <IconBtn icon="close" kind="quiet" size="sm" className="dlg-x" label="Close" onClick={leave}/>
       {sub && <p className="dlg-sub" dir="auto">{sub}</p>}
-    </header>
+    </div>
     <div className="dlg-body">{children}</div>
     <footer className="dlg-foot">{typeof foot === "function" ? foot(leave) : foot}</footer>
   </>;
   return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget) leave(); }}>
-    <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} className={cx("racks-dialog dlg dv-dlg", wide && "racks-dialog-wide", className)} data-dialog={name} {...rest}>
+    <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} className={cx("racks-dialog dlg dv-dlg", wide && "racks-dialog-wide", className)} data-dialog={name} onFocus={e => { held.current = e.target; }} {...rest}>
       {onSubmit ? <form noValidate autoComplete="off" onSubmit={e => { e.preventDefault(); onSubmit(); }}>{inside}</form> : inside}
     </section>
   </div>;

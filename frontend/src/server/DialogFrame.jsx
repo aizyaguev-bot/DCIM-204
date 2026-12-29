@@ -27,7 +27,7 @@ export default function DialogFrame({ title, sub = null, wide = false, role = "d
   return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget && e.detail < 2 && !busyRef?.current) onClose(); }}>
     <section ref={panelRef} role={role} aria-modal="true" aria-labelledby={titleId} aria-describedby={role === "alertdialog" ? bodyId : undefined} tabIndex={-1}
       className={cx("racks-dialog dlg", wide && "racks-dialog-wide", className)} {...rest}>
-      <header className="dlg-head"><h2 id={titleId} dir="auto" className="racks-dialog-title">{title}</h2>{sub && <p className="dlg-sub">{sub}</p>}</header>
+      <div className="dlg-head"><h2 id={titleId} dir="auto" className="racks-dialog-title">{title}</h2>{sub && <p className="dlg-sub">{sub}</p>}</div>
       {onSubmit ? <form noValidate onSubmit={e => { e.preventDefault(); onSubmit(e); }}>{inside}</form> : inside}
     </section>
   </div>;

@@ -1,6 +1,7 @@
 // Isolated browsers: one fixed loopback origin; every other destination fails closed (route abort, no DNS, dead
 // proxy). Service workers are blocked. Console errors, page errors, native dialogs, unexpected writes and foreign
 // WebSockets become unexpected events, so the case fails unless it declared them.
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { MissingFixture, ROOT } from './common.mjs';
@@ -8,13 +9,17 @@ import { MissingFixture, ROOT } from './common.mjs';
 export const SEEN_VERSION = 'LOCAL PREVIEW - TEST DATA';
 const require = createRequire(path.join(ROOT, 'tests', 'upgrade', 'package.json'));
 
-export function playwright() {
+// A package of tests/upgrade/package.json. Looked up from that folder, then in NODE_PATH.
+export function pinned(name) {
   try {
-    return require('playwright');
-  } catch {
-    throw new MissingFixture('tests/upgrade/node_modules/playwright (npm --prefix tests/upgrade ci)');
+    return require(name);
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    throw new MissingFixture(`tests/upgrade/node_modules/${name} (npm --prefix tests/upgrade ci)`);
   }
 }
+
+export const playwright = () => pinned('playwright');
 
 const CHROMIUM_ISOLATION = [
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE [::1]',
@@ -69,6 +74,9 @@ export async function launchIsolated(t, {
   if (!origin) throw new Error('launchIsolated needs the fixture origin');
   const allowed = new Set([origin, ...allowOrigins].map(loopbackOrigin));
   const { chromium, firefox } = playwright();
+  if (engine === 'firefox' && !launchOptions.executablePath && !existsSync(firefox.executablePath())) {
+    throw new MissingFixture("Playwright's Firefox (npx --prefix tests/upgrade playwright install firefox)");
+  }
   const browser = engine === 'firefox'
     ? await firefox.launch({ headless: true, ...launchOptions, firefoxUserPrefs: { ...FIREFOX_ISOLATION, ...launchOptions.firefoxUserPrefs } })
     : await chromium.launch({

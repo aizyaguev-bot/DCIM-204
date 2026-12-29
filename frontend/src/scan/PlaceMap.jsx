@@ -56,7 +56,7 @@ function Map({ groups, place, at, onChoose }) {
   const stop = (rack, u) => { const on = known ? is(rack, u) : first; first = false; return on ? 0 : -1; };
   const cell = (r, f) => {
     const chosen = is(r.name, f.n), now = !!at && samePlace({ ...at, position: "" }, { rack: r.name, u: f.n });
-    const said = [placeName({ rack: r.name, u: f.n }), f.server?.name, f.units.length ? many(f.units.length, "unit") : "empty"].filter(Boolean).join(", ");
+    const said = [placeName({ rack: r.name, u: f.n }), f.server?.name || (!r.storage && "Free"), f.units.length ? many(f.units.length, "unit") : "empty"].filter(Boolean).join(", ");
     return <button key={f.key} type="button" data-place={f.key} className={cx("sc-cell", r.storage && "is-shelf")} data-has={f.units.length ? "" : undefined} data-at={now ? "" : undefined} aria-pressed={chosen}
       tabIndex={stop(r.name, f.n)} aria-label={said} title={[f.server?.name, ...f.units.map(u => u.name)].filter(Boolean).join("\n") || undefined} onClick={() => onChoose({ rack: r.name, u: f.n, position: "" })}>
       {r.storage ? f.n : <><TileName name={f.server?.name}/><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;
@@ -64,7 +64,7 @@ function Map({ groups, place, at, onChoose }) {
   const head = r => <button type="button" data-place={`${r.name}.0`} className="sc-rk" aria-pressed={is(r.name, 0)} data-at={at && at.rack === r.name && !at.u ? "" : undefined} tabIndex={stop(r.name, 0)}
     aria-label={`${rackLabel(r.name)}, ${r.storage ? "whole storage" : "whole rack"}`} title={r.storage ? "The whole storage, no shelf" : "The whole rack, no floor"} onClick={() => onChoose({ rack: r.name, u: 0, position: "" })}>{rackLabel(r.name)}</button>;
   return <div className="sc-map" ref={ref} role="group" aria-label="Places in the lab" onKeyDown={onKeyDown}>
-    {racks.length > 0 && <div className="sc-racks" style={{ "--n": racks.length }}>
+    {racks.length > 0 && <div className="sc-racks" data-many={racks.length > 8 ? "" : undefined} style={{ "--n": racks.length }}>
       <div className="sc-nums" aria-hidden="true"><i/>{racks[0].floors.map(f => <i key={f.n}>{f.n}</i>)}</div>
       {racks.map(r => <div key={r.name} className="sc-rack">{head(r)}{r.floors.map(f => cell(r, f))}</div>)}
     </div>}
@@ -78,13 +78,15 @@ function Map({ groups, place, at, onChoose }) {
 // button, because a new barcode that waits is registered in the place that is chosen.
 function OtherPlace({ racks, place, onUse, busy }) {
   const [rack, setRack] = useState(place?.rack || ""), [u, setU] = useState(place ? String(place.u) : "0"), [position, setPosition] = useState(place?.position || "");
-  const main = rack === MAIN_STORAGE, word = isStorageRack(rack) ? "shelf" : placeWord(rack);
+  const main = rack === MAIN_STORAGE, most = main ? STORAGE_SHELVES : 42, word = isStorageRack(rack) ? "shelf" : placeWord(rack);
   const value = { rack, u: u.trim() === "" ? NaN : Number(u), position: main ? "" : position.trim() }, ok = validPlace(value, racks);
+  const wrong = rack && u.trim() !== "" && !(Number.isInteger(value.u) && value.u >= 0 && value.u <= most);
   return <form className="sc-otherform" onSubmit={e => { e.preventDefault(); if (ok) onUse(value); }}>
     <Field label="Rack or storage"><select className="k-in" value={rack} onChange={e => { setRack(e.target.value); setU("0"); setPosition(""); }}><option value="">Choose</option>{racks.map(r => <option key={r} value={r}>{rackLabel(r)}</option>)}</select></Field>
-    <Field label={word === "shelf" ? "Shelf (0: all)" : "Floor (0: all)"}><input className="k-in" type="number" min="0" max={main ? STORAGE_SHELVES : 42} value={u} onChange={e => setU(e.target.value)}/></Field>
+    <Field label={word === "shelf" ? "Shelf (0: all)" : "Floor (0: all)"}><input className="k-in" type="number" min="0" max={most} value={u} onChange={e => setU(e.target.value)}/></Field>
     <Field label="Position"><input className="k-in" maxLength={80} value={position} disabled={main} placeholder="left, slot A" onChange={e => setPosition(e.target.value)}/></Field>
     <Btn type="submit" disabled={!ok || busy}>Use this place</Btn>
+    {wrong && <p role="alert" className="k-bad">Type a whole number from 0 to {most}.</p>}
     {rack && !main && ok && value.u > floorsFor(rack) && <p>{rack} has {floorsFor(rack)} {word === "shelf" ? "shelves" : "floors"}. A higher number is kept as an old U number.</p>}
   </form>;
 }

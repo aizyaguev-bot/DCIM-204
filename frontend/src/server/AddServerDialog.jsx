@@ -17,7 +17,7 @@ import { useLabData } from "../window/labWindowContext.js";
 import { addFloors, addOutlets, addRacks, defaultKvm, nameProblem, rackOwnPdus } from "./addServerModel.js";
 import { saveNewServer } from "./addServerSave.js";
 import DialogFrame from "./DialogFrame.jsx";
-import { moveServers } from "./moveModel.js";
+import { devicesUnread, moveServers } from "./moveModel.js";
 import { consoleChoices, firstPlace, freePlaces, lostWords, outletHint, outletLoad } from "./moveText.js";
 import { PlaceChoice, PortChips } from "./placeParts.jsx";
 import { plain } from "./serverText.js";
@@ -35,7 +35,7 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
   const [error, setError] = useState("");
 
   // ── the free places, with the lab as it is now ──
-  const empty = data.locations?.empty_ports, loading = data.locations == null;
+  const empty = data.locations?.empty_ports, loading = data.locations == null || devicesUnread(devices, data.locations);
   const outletsOf = rack => addOutlets(devices, statuses, rack, empty?.pdu);
   const { places, blocked, not } = useMemo(() => freePlaces({
     racks: [...new Set([...addRacks(devices, askedRack), ...(data.locations?.racks || [])])].filter(r => r === askedRack || !isStorageRack(r)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
@@ -43,7 +43,7 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
     shares: rack => { const pdu = rackPdus(devices.filter(d => d.kind === "pdu"), rack).find(p => p.rack !== rack); return pdu ? { name: pdu.name || pdu.id, rack: pdu.rack } : null; },
   }), [devices, statuses, data.locations, data.hidden, askedRack]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Every PDU was read. Before that a rack is not said to have no free outlet: some name theirs only when they are read.
-  const read = devices.every(d => d.kind !== "pdu" || statuses?.[d.id] != null);
+  const read = !loading && devices.every(d => d.kind !== "pdu" || statuses?.[d.id] != null);
   const start = useRef(null);                         // the place it opened on (null until that is decided)
   if (start.current == null && !loading && devices.length) start.current = firstPlace(places, { rack: askedRack, u: askedU, read });
   const placeId = place || start.current || "", found = places.find(p => p.id === placeId) || null, kept = useRef(null);

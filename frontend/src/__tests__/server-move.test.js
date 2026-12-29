@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  defaultFloor, feedDefaults, firstFreeFloor, floorKvmPort, floorPorts, freeKvmPorts, kvmDefault, matchServers, moveBody,
+  defaultFloor, devicesUnread, feedDefaults, firstFreeFloor, floorKvmPort, floorPorts, freeKvmPorts, kvmDefault, matchServers, moveBody,
   moveDataKey, moveError, moveRacks, moveServers, moveSummary, movedPlaces, occupants, ownPorts, pickable, rackKvms,
   resultLines, serverPlaceText, switchChanges, switchLine, switchText, undoBody, whereText,
 } from "../server/moveModel.js";
@@ -106,6 +106,21 @@ test("an empty floor: the KVM port is a choice (keep, a free port of the rack's 
   assert.equal(kvmDefault(record("opt11"), free, 4), "keep");
   assert.equal(kvmDefault(record("opt11"), free, 3), "kvm2:3");
   assert.equal(kvmDefault(record("opt51"), [], 4), "none");
+});
+
+test("the PDUs and KVMs come a moment after the places: until then nothing is called missing", () => {
+  assert.equal(devicesUnread([], LOCATIONS), true, "the places name outlets, so there are PDUs");
+  assert.equal(devicesUnread(undefined, { servers: [{ pdu: [], kvm: [{ device_id: "kvm1", port: "1" }] }], empty_ports: { pdu: [], kvm: [] } }), true);
+  assert.equal(devicesUnread([], { servers: [], empty_ports: { pdu: [{ device_id: "pdu1", port: "1" }], kvm: [] } }), true);
+  assert.equal(devicesUnread(DEVICES, LOCATIONS), false, "read");
+  assert.equal(devicesUnread([], { servers: [{ pdu: [], kvm: [] }], empty_ports: { pdu: [], kvm: [] } }), false, "a lab without a PDU or KVM: nothing is on its way");
+  assert.equal(devicesUnread([], null), false, "the places themselves are still being read");
+  const add = read("../server/AddServerDialog.jsx");
+  assert.match(read("../server/MoveDialog.jsx"), /unread = empty && devicesUnread\(devices, data\.locations\)/);
+  assert.match(add, /loading = data\.locations == null \|\| devicesUnread\(devices, data\.locations\)/);
+  assert.match(add, /const read = !loading && devices\.every\(/, "and no rack is said to have no PDU");
+  assert.match(read("../server/PortsMoveDialog.jsx"), /unread \? `Reading the free \$\{noun\}s` : words/);
+  assert.match(read("../server/PowerAction.jsx"), /record\.pdu\?\.length \? "Its outlets are being read now" :/);
 });
 
 test("the ports after a move onto an empty floor; none at all, or one outlet twice, is refused before any request", () => {
@@ -230,12 +245,12 @@ test("the dialogs: their own focus, above the window, named for tests; every sav
   assert.match(move, /<Unchecked list=\{unchecked\} reading=\{reading\}\/>/, "a PDU or KVM that was not checked is named");
   assert.match(words, /correct that name afterwards in the window of the PDU or KVM/);
   assert.match(move, /\$\{bodyKey\}\|\$\{dataKey\}\|\$\{again\}/, "a newer data key or a refused save previews again");
-  assert.match(move, /\{second\} loses its outlet, console port and place\. There is no Undo/, "a take-over says who loses what");
+  assert.match(move, /\{second\} loses its \{listWords\(\[\.\.\.parts\.slice\(1\), "place"\]\)\}\. There is no Undo/, "a take-over says who loses what");
   assert.match(move, /No server moves\./, "a pin says what it does: no server moves (move-server pins the rack's auto-placed servers too)");
   assert.match(move, /const asPicked = \(pick, valid, usual\) => \(pick == null \? usual : valid \? pick : pick\.includes\(":"\) \? "" : usual\);/, "a chosen port that is taken elsewhere is chosen again, never replaced");
   assert.match(move, /asPicked\(feeds\?\.\[i\], validFeed\(feeds\?\.\[i\], i\), d\)/);
   assert.match(move, /const lost = empty && \(feedValues\.includes\(""\) \|\| !kvmChoice\);/);
-  assert.match(move, /: empty && !lost && !onFloor\.error \? moveBody\(/, "nothing is previewed or sent until then");
+  assert.match(move, /: empty && !unread && !lost && !onFloor\.error \? moveBody\(/, "nothing is previewed or sent until then, nor before the PDUs and KVMs were read");
   assert.match(move, /data-lost="outlet"[^\n]*lostWords\("Outlet", feeds\[i\]/);
   assert.match(move, /data-lost="port"[^\n]*lostWords\("Port", kvm,/);
   // Who stands on the chosen floor changed elsewhere: nothing can be saved until it is chosen again.
@@ -253,10 +268,4 @@ test("the dialogs: their own focus, above the window, named for tests; every sav
   assert.match(ports, /buildMoveRequest\(server, draft, true, \{ maxSlot: 999 \}\)/, "Choose ports takes a U up to 999");
   assert.match(ports, /api\.moveServer\(applyBody\(preview\)\)/, "Choose ports saves what its preview showed");
   assert.match(ports, /act\.openMove\(\{ mode: "swap", swapWith: slotOwner\.name \}\)/, "a taken slot is offered as a swap");
-});
-
-test("Racks has no move dialog of its own any more (WP-5): a drag opens the server window's MoveDialog", () => {
-  assert.doesNotMatch(read("../pages/DcimView.jsx"), /ServerMoveDialog|api\.moveServer/);
-  assert.match(read("../pages/DcimView.jsx"), /sec: "move"/);
-  assert.doesNotMatch(read("../server/MoveDialog.jsx"), /ServerMoveDialog/);
 });

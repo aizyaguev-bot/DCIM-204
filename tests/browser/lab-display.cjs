@@ -1,12 +1,12 @@
 // Lab display (?tab=display): the read-only screen at the lab entrance, made for a 24-inch monitor. Viewer and Operator,
 // 1920 x 1080, 1536 x 864 (1920 x 1080 at 125 % scaling), 1920 x 1200, 2560 x 1440, 1280 x 720, 960 x 540 and
-// 3840 x 2160. Checks: only GET requests, no page errors, no header / footer / assistant / What's new / dialogs /
-// controls, no scrolling or clipped panels, an orderly layout (no text wider than its box, no panel or line overlapping
+// 3840 x 2160. Checks: only GET requests, no page errors, nothing of the site beside it (bar, assistant, What's new,
+// dialogs, controls), no scrolling or clipped panels, an orderly layout (no text wider than its box, no panel or line overlapping
 // another), the numbers the fixture implies (an unreadable rack shows "—", never 0), text sizes at 1920 x 1080
 // (smallest >= 32 px, status words and panel titles >= 36 px, alarm titles >= 40 px, KPI numbers >= 72 px), two refresh cycles without re-mounting or memory
 // growth, page rotation with alarms pinned, a network loss (last data kept, Reconnecting, NOT LIVE banner, greyed
 // panels) and the recovery, one failing source ("Live · partial"), the role warning, the TV sign-in, the narrow-screen
-// notice and the header link for both roles, long free text (Attention titles, a maintenance reason, a rack name) drawn
+// notice and the link in the site's bar for both roles, long free text (Attention titles, a maintenance reason, a rack name) drawn
 // smaller to fit before it is cut (Hebrew keeps its first words), a long alarm title whole beside a WARNING row, a line
 // measured again when a neighbour appears or goes (MAINT badge, the next maintenance entry), monitors of placeholder labels (empty, KVM Power, OptXXX) never shown or
 // counted. Extra readings (sensors, an open console, maintenance, an email alert, many racks, placeholder monitors) are added
@@ -57,7 +57,7 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
       const context = await browser.newContext({ viewport });
       const login = await context.request.post(origin + '/api/auth/login', { data: { username: role, password: PASSWORD } });
       assert.equal(login.status(), 200, `${role} signs in`);
-      const state = { offline: false, devicesGets: 0, failMaintenance: false, maintenance };
+      const state = { offline: false, devicesGets: 0, failMaintenance: false, maintenance, opened: Date.now() / 1000 };
       await context.route('**/*', async route => {
         const request = route.request();
         if (!request.url().startsWith(origin + '/')) return route.abort();
@@ -76,7 +76,7 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
         if (url.pathname === '/api/pdus/pdu3/status') return patch(j => Object.assign(j, { temperature: 22.1, humidity: 41, leak_detected: false }));
         if (url.pathname === '/api/kvms/kvm1/status') return patch(j => { j.ports = j.ports.map(p => p.number === 2 ? { ...p, in_use: true } : p); });
         if (url.pathname === '/api/pdus/maintenance') return patch(j => {
-          const t = Date.now() / 1000;
+          const t = state.opened;          // a start that moved on with the clock would be new data at every full minute ("since 13:27")
           j.pdus = { pdu3: { device_id: 'pdu3', started_at: t - 1500, started_by: 'admin', reason: reason || (longText ? LONG_REASON : 'Rewiring PSU feeds'), outlets_off: [1, 2], failed: [] } };
           j.log = [{ at: t - 1500, device_id: 'pdu3', action: 'shutdown', by: 'admin', reason: 'Rewiring', ok: 2, failed: 0 },
                    { at: t - 1600, device_id: 'pdu3', action: 'denied', by: 'viewer', reason: '', ok: 0, failed: 0 }];
@@ -114,7 +114,8 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
     const text = (page, selector) => page.locator(selector).first().innerText();
     async function chromeFree(page, label) {
       const found = await page.evaluate(() => ({
-        header: document.querySelectorAll('.app-header').length, footer: document.querySelectorAll('.app-footer').length,
+        // The announcer for screen readers stays: a box of one pixel.
+        beside: [...document.body.querySelectorAll('*')].filter(e => !e.closest('.lab-display') && !e.querySelector('.lab-display') && e.getBoundingClientRect().width > 1).map(e => e.outerHTML.slice(0, 80)),
         dialogs: document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length,
         controls: document.querySelectorAll('button, input, select, textarea, a[href], [contenteditable="true"], [tabindex]:not([tabindex="-1"])').length,
         seen: (() => { try { return localStorage.getItem('dcim.seenVersion'); } catch { return 'unavailable'; } })(),
@@ -124,7 +125,7 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
         outside: [...document.querySelectorAll('.lab-display *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5); }).length,
         title: document.title,
       }));
-      assert.deepEqual([found.header, found.footer, found.dialogs, found.controls], [0, 0, 0, 0], `${label}: no header, footer, dialog or control`);
+      assert.deepEqual([found.beside, found.dialogs, found.controls], [[], 0, 0], `${label}: nothing of the site beside the display, no dialog or control`);
       assert.equal(found.seen, null, `${label}: What's new was not shown or marked seen`);
       assert.deepEqual(found.scroll, [0, 0], `${label}: the page does not scroll`);
       assert.deepEqual(found.clipped, [], `${label}: no panel is cut off`);
@@ -683,14 +684,14 @@ const EXTRA_RACKS = Array.from({ length: 22 }, (_, i) => ({ id: `qa-rack-${i}`, 
       await context.unrouteAll({ behavior: "ignoreErrors" }); await context.close();
     }
 
-    // ── The header link, for both roles: a new tab with the display ──
+    // ── The link in the site's bar, for both roles: a new tab with the display ──
     for (const role of ['viewer', 'operator']) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       await context.addInitScript(() => { try { localStorage.setItem('dcim.seenVersion', 'LOCAL PREVIEW - TEST DATA'); } catch {} });
       assert.equal((await context.request.post(origin + '/api/auth/login', { data: { username: role, password: PASSWORD } })).status(), 200);
       await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
       const page = await context.newPage();
-      page.on('pageerror', e => errors.push(`${role} header: ${e.message}`));
+      page.on('pageerror', e => errors.push(`${role} link: ${e.message}`));
       await page.goto(origin + '/?tab=lab');
       const link = page.getByRole('link', { name: 'Lab display' });
       assert.equal(await link.getAttribute('href'), '/?tab=display');

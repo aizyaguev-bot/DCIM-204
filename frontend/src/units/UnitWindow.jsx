@@ -76,11 +76,13 @@ function OwnerBlock({ item, rack, owner, server, known, can, act, dirtyRef }) {
       } });
     } catch (e) { setState({ busy: false, error: `Not saved: ${e.message || e}` }); }
   }
+  // While it saves, the button keeps the keyboard's place and opens nothing.
+  const wait = e => { if (state.busy && !["Tab", "Escape"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); } };
   const items = () => [...people.map(e => ({ id: e.id, label: e.name, icon: "user", checked: e.name === owner || undefined, onSelect: () => choose(e) })),
     "-", { id: "none", label: "No owner", icon: "close", disabled: !owner, note: owner ? undefined : "It has none now", onSelect: () => choose(null) }];
   return <Section title="Owner" id="owner" data-unit-owner="own">
     <div className="sv-line">{can.operate && !listError
-      ? <MenuBtn kind="quiet" className={owner ? "sv-own" : "sv-own k-dim"} data-action="owner" data-owner-value="" items={items} disabled={state.busy || !people.length} menuLabel={`Owner of ${name}`} aria-label={`${owner || "No owner"}. Change the owner of ${name}`}><span dir="auto">{state.busy ? "Saving" : owner || "No owner"}</span></MenuBtn>
+      ? <MenuBtn kind="quiet" className={owner ? "sv-own" : "sv-own k-dim"} data-action="owner" data-owner-value="" items={items} disabled={!people.length} aria-busy={state.busy || undefined} aria-disabled={state.busy || undefined} onClickCapture={wait} onKeyDownCapture={wait} menuLabel={`Owner of ${name}`} aria-label={`${state.busy ? "Saving" : owner || "No owner"}. Change the owner of ${name}`}><span dir="auto">{state.busy ? "Saving" : owner || "No owner"}</span></MenuBtn>
       : <span className={owner ? "sv-value" : "sv-value k-dim"} dir="auto" data-owner-value="">{owner || "No owner"}</span>}</div>
     {can.operate && <p className="k-dim">Its own, because no server is on {unitU(item) ? `this ${word}` : "its place"}</p>}
     {can.operate && listError && <p role="alert" className="k-warn">The engineer list did not load. <Lk onClick={() => refresh?.().catch(() => {})}>Try again</Lk></p>}

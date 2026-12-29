@@ -4,7 +4,7 @@
 // field in that row. The bar's search filters the rows and Enter takes the marked one. What is shown is
 // console/consoleModel.js, on top of the lab's one model; the words for a KVM's state are those of its own window.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { clearText, consoleRows, consolesSearch, freeText, IN_USE, inUseText, kvmPlace, placeOf, portsInUse } from "../console/consoleModel.js";
+import { clearText, consoleRows, consolesSearch, freeText, IN_USE, inUseText, kvmPlace, newTabWords, placeOf, portsInUse } from "../console/consoleModel.js";
 import PortName from "../console/PortName.jsx";
 import { consoleStep } from "../console/useConsoleVisit.js";
 import { deviceWords, NEEDS_OPERATOR } from "../devices/deviceModel.js";
@@ -36,10 +36,8 @@ export default function ConsolesPage({ lastUpdated = null }) {
   async function open(row, newTab = false) {
     if (!can.operate) { act.toast(READ_ONLY, { tone: "error", timeout: 6000 }); return; }
     const how = await act.app.openConsole(row.kvm.id, row.n, { newTab });      // (a new tab opens inside the click)
-    if (!newTab) return;
-    const name = row.name || `${row.kvm.name} port ${row.n}`;
-    if (how === "popup") act.toast(`The console of ${name} is in a new tab. Closing that tab frees the port.`);
-    else if (how === "inline") act.toast("The browser did not allow a new tab, so the console opened here.", { tone: "error", timeout: 8000 });
+    const words = newTab && newTabWords(how, row.name || `${row.kvm.name} port ${row.n}`);
+    if (words) act.toast(...words);
   }
   // What a click on a row and Enter in the search do: the console of a server, the name of a free port.
   const pick = (row, newTab = false) => (row.free && can.operate && !newTab ? setNaming(row.id) : open(row, newTab));
@@ -94,7 +92,7 @@ function Kvm({ kvm, racks, can, act, children }) {
   const details = () => act.open({ kind: "dev", id: kvm.id }), clear = clearText(kvm), marked = portsInUse([kvm]);
   const menu = () => [
     { id: "free", label: "Mark all free", icon: "check", disabled: !can.operate || !marked, note: can.operate ? clear : NEEDS_OPERATOR, onSelect: () => act.app.markKvmFree(kvm.id) },
-    kvm.ip && { id: "native", label: "Its own web page", icon: "external", href: `https://${kvm.ip}`, newTab: true }, "-",
+    kvm.ip && { id: "native", label: "Web page", icon: "external", href: `https://${kvm.ip}`, newTab: true }, "-",
     { id: "details", label: "Details", icon: "console", onSelect: details },
     { id: "map", label: "Show on the map", icon: "map", href: `/?tab=lab&open=dev:${encodeURIComponent(kvm.id)}`, onSelect: () => act.goTo("lab", { target: { kind: "dev", id: kvm.id } }) },
   ];

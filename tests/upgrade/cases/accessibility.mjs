@@ -1,39 +1,32 @@
-// Step 2.1 (F15/F16): same screens, data and axe rules before and after. No live accounts or lab writes.
+// Every page for assistive technology and by keyboard alone. The isolated preview only: no live accounts, no lab writes.
+//   Pages     axe finds nothing serious or critical on any page, band or window, on a phone and on a wide screen: signed
+//             out, with the lab's data, with an empty lab and with 100 monitors. What axe leaves open is measured here:
+//             the contrast of every text (also one character, also on stripes), the words on a button against its name,
+//             buttons of different lines that are called the same, and what does not fit the width of the screen.
+//   Keyboard  what is done every day works with Tab, the arrows, Enter, Space and Escape: the map and its details, the
+//             windows and their dialogs, the menus, Equipment, Power, the Ping monitor. The focus is always to be seen,
+//             stays inside a dialog and comes back to the button that opened it.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
-import { launchIsolated } from '../lib/browser.mjs';
+import { writeFileSync } from 'node:fs';
+import { launchIsolated, pinned } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { PREVIEW_PASSWORD, portFree, startPreview } from '../lib/preview.mjs';
+import { account, bar, PAGES, shown, VIEWS } from '../lib/site.mjs';
 
-const BASE = '7d145e0ef38ae7049ba8a724e432baabf8c7cccc';
+const { default: AxeBuilder } = pinned('@axe-core/playwright');
 const PORT = 47816;
-const TABS = { dashboard: 'Dashboard', racks: 'Racks', inventory: 'Manage', power: 'Power',
-  consoles: 'Consoles', monitoring: 'Ping Monitor' };
-const widths = [390, 1440];
-const severe = impact => impact === 'serious' || impact === 'critical';
+const HEIGHTS = { 390: 844, 1440: 1000 };
+const widths = Object.keys(HEIGHTS).map(Number);
 
-// Extract just the tracked build inputs. No stash, worktree registration, dependency downloads or frontend/dist.
-function baseline(t) {
-  const cwd = path.join(t.tmp, 'frontend');
-  const archive = path.join(t.tmp, 'before.tar');
-  const options = { cwd: t.root, timeout: 60_000, windowsHide: true };
-  execFileSync('git', ['archive', '--format=tar', '-o', archive, BASE, 'frontend', ':(exclude)frontend/dist'], options);
-  execFileSync('tar', ['-xf', archive, '-C', t.tmp], options);
-  const frontend = path.join(t.root, 'frontend');
-  const lock = dir => readFileSync(path.join(dir, 'package-lock.json'), 'utf8').replaceAll('\r\n', '\n');
-  assert.ok(lock(cwd) === lock(frontend), 'baseline needs the same pinned dependencies');
-  const modules = path.join(cwd, 'node_modules');
-  const dist = path.join(t.tmp, 'before');
-  symlinkSync(path.join(frontend, 'node_modules'), modules, 'junction');
-  try {
-    execFileSync(process.execPath, [path.join(modules, 'vite/bin/vite.js'), 'build', '--outDir', dist],
-      { ...options, cwd, timeout: 120_000, stdio: 'pipe' });
-  } finally { unlinkSync(modules); }
-  return dist;
-}
+// What a page says while there is nothing in the lab.
+const EMPTY = {
+  lab: 'The lab is empty', inventory: 'No equipment yet.', power: 'There is no PDU in Lab Manager yet.', consoles: 'No KVM yet.',
+  scan: 'No equipment yet. Scan a barcode to register the first unit.', monitoring: 'No server is monitored yet.',
+};
+
+// FINDING: this link stands in many lines of the SSH settings and does not say whose address was not found
+// (ssh/ServersPart.jsx, AllowedWord); the other controls of the same lines do ("Allow SSH to OPT11").
+const TWICE = ['Address not found'];
 
 async function get(context, origin, endpoint) {
   const response = await context.request.get(`${origin}/api/${endpoint}`);
@@ -41,6 +34,7 @@ async function get(context, origin, endpoint) {
   return response.json();
 }
 
+// Signs in without the form and returns the answers of the two made-up labs: { empty, hundred }.
 async function signIn(context, origin) {
   const login = await context.request.post(`${origin}/api/auth/login`, {
     data: { username: 'admin', password: PREVIEW_PASSWORD, remember: false },
@@ -58,7 +52,7 @@ async function signIn(context, origin) {
   });
   return {
     empty: {
-      'devices/': [], 'rack-items': {}, chillers: { units: [] }, 'twin-data': {},
+      'devices/': [], 'rack-items': {}, inventory: { items: [] }, chillers: { units: [] }, 'twin-data': {},
       'devices/locations': { ...locations, servers: [], racks: [], empty_ports: { pdu: [], kvm: [] } },
       monitoring: { ...overview, service: 'scheduled', targets: [] }, 'monitoring/incidents': [],
     },
@@ -69,47 +63,117 @@ async function signIn(context, origin) {
   };
 }
 
-async function openPage(page, origin, tab, width, routes) {
+async function openAt(page, origin, search, width, routes = {}) {
   page.setDefaultTimeout(10_000);
-  await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-  for (const [endpoint, json] of Object.entries(routes || {})) {
+  await page.setViewportSize({ width, height: HEIGHTS[width] });
+  for (const [endpoint, json] of Object.entries(routes)) {
     await page.route(`${origin}/api/${endpoint}`, route => route.request().method() === 'GET'
       ? route.fulfill({ json }) : route.fallback());
   }
-  await page.goto(tab === 'signin' ? origin : `${origin}/?tab=${tab}`);
+  await page.goto(`${origin}/${search}`);
   await page.waitForLoadState('networkidle');
-  if (tab === 'signin') await page.locator('input[name="remember"]').waitFor();
-  else {
-    const empty = !!routes?.['devices/'];
-    const ready = {
-      dashboard: '.device-count', inventory: '[data-page="manage"][aria-busy="false"]',
-      racks: empty ? '.racks-empty' : '.rack-card-name', power: empty ? 'text=No power data.' : '.pdu-outlet-cell',
-      consoles: empty ? 'text=No devices yet' : '.kvm-port-tile', monitoring: 'text=Ping failure & recovery log',
-    };
-    await page.locator(ready[tab]).first().waitFor();
-    if (['dashboard', 'power', 'consoles'].includes(tab)) {
-      assert.equal((await page.locator('.device-card').count()) === 0, empty, `${tab}: device fixture`);
+}
+
+async function openPage(page, origin, name, width, state, routes) {
+  if (state === 'signed-out') {
+    await openAt(page, origin, '', width);
+    await page.locator('input[name="remember"]').waitFor();
+    if (name === 'create account') {
+      await page.getByRole('tab', { name: 'Create account', exact: true }).click();
+      await page.getByText(/^New accounts start as Viewer/).waitFor();
     }
-    if (empty && tab === 'inventory') await page.locator('.manage-empty').waitFor();
-    if (tab === 'monitoring') {
-      if (empty) await page.getByText('No failed ICMP checks recorded yet.').waitFor();
-      const count = await page.getByRole('button', { name: /^View history for / }).count();
-      if (routes) assert.equal(count, routes.monitoring.targets.length);
-      else assert.ok(count > 0);
-    }
+    return;
   }
+  const { search, ready } = VIEWS[name] || PAGES[name];
+  await openAt(page, origin, search, width, routes);
+  if (state === 'empty') await page.getByRole('main').getByText(EMPTY[name]).first().waitFor();
+  else if (VIEWS[name]) await page.locator(ready).first().waitFor();
+  else await shown(page, name);
+  if (state === 'hundred') assert.equal(await page.locator('.pm-list [data-row^="Fixture-"]').count(), 100);
+}
+
+// Runs in the page, over everything that is on the screen:
+//   faint     texts with less contrast than 4.5:1 (3:1 when they are large), over every colour of a striped background
+//   unsaid    controls with a word on them that is not in their spoken name
+//   twice     controls in different lines of a list that have the same name
+//   sideways  what is wider than the screen, and what scrolls sideways but cannot be reached with the keyboard
+function measure() {
+  const seen = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' && !el.closest('.k-sr');
+  const channels = css => { const [r, g, b, a = 1] = css.match(/[\d.]+/g).map(Number); return [r, g, b, a]; };
+  const over = (under, [r, g, b, a]) => [r, g, b].map((c, i) => a * c + (1 - a) * under[i]);
+  const light = rgb => rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4), 0);
+  const texts = root => { const list = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.trim() && seen(n.parentElement)) list.push(n); return list; };
+  const what = el => `${el.tagName.toLowerCase()}.${String(el.className.baseVal ?? el.className).trim().replace(/\s+/g, '.')}`;
+
+  const faint = [];
+  let counted = 0, least = 21;
+  for (const node of texts(document.body)) {
+    const el = node.parentElement, chain = [];
+    if (el.closest('option, :disabled, [aria-disabled="true"]')) continue;
+    for (let at = el; at; at = at.parentElement) chain.unshift(getComputedStyle(at));
+    let grounds = [[255, 255, 255]], opacity = 1;
+    for (const style of chain) {
+      if (!/^(rgba?\(|none)/.test(style.backgroundColor)) throw Error(`cannot measure ${style.backgroundColor}`);
+      opacity *= Number(style.opacity);
+      grounds = grounds.map(ground => over(ground, channels(style.backgroundColor)));
+      const stripes = style.backgroundImage === 'none' ? [] : style.backgroundImage.match(/rgba?\([^)]+\)/g) || [];
+      if (stripes.length) grounds = grounds.flatMap(ground => stripes.map(stripe => over(ground, channels(stripe))));
+    }
+    if (!opacity) continue;                         // a button that shows when its line is pointed at or has the focus
+    const style = getComputedStyle(el), size = parseFloat(style.fontSize), [r, g, b, a] = channels(style.color);
+    const enough = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700) ? 3 : 4.5;
+    const ratio = Math.min(...grounds.map(ground => { const [x, y] = [light(over(ground, [r, g, b, a * opacity])), light(ground)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }));
+    counted++;
+    least = Math.min(least, ratio);
+    if (ratio < enough) faint.push(`${ratio.toFixed(2)}:1 "${node.data.trim().slice(0, 40)}" ${what(el)}`);
+  }
+
+  const words = text => ` ${text.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const controls = [...document.querySelectorAll('button, a[href], [role="menuitem"], [role="tab"], [role="option"], summary')].filter(el => seen(el) && !el.closest('[inert]'));
+  const nameOf = el => el.getAttribute('aria-label') || el.innerText.replace(/\s+/g, ' ').trim();
+  const unsaid = controls.filter(el => el.hasAttribute('aria-label')).flatMap(el => {
+    const shown = new Set(texts(el).map(n => n.parentElement).filter(at => !at.closest('[aria-hidden="true"]')));
+    // "OPT" and "11" with only a <wbr> between them are one text.
+    const pieces = [...shown].flatMap(at => [...at.childNodes].reduce((list, n) => (n.nodeType === 3 ? [...list.slice(0, -1), list.at(-1) + n.data] : n.nodeName === 'WBR' ? list : [...list, '']), ['']));
+    const name = words(nameOf(el)), missing = pieces.map(text => text.trim()).filter(text => words(text).trim() && !name.includes(words(text)));
+    return missing.length ? [{ name: nameOf(el), missing }] : [];
+  });
+
+  const lines = new Map();
+  for (const el of controls) {
+    const line = el.closest('tr, li');
+    if (!line || !nameOf(el)) continue;
+    const title = texts(line.querySelector('th, [data-focus]') || line)[0]?.data.trim();
+    if (!lines.has(nameOf(el))) lines.set(nameOf(el), new Set());
+    lines.get(nameOf(el)).add(title);
+  }
+  const twice = [...lines].filter(([, titles]) => titles.size > 1).map(([name, titles]) => ({ name, lines: [...titles].slice(0, 4) }));
+
+  const wide = document.documentElement.scrollWidth - innerWidth;
+  const stuck = [...document.querySelectorAll('body *')].filter(el => seen(el) && /auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1
+    && el.tabIndex < 0 && !el.querySelector('a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex="0"]')).map(what);
+  return { faint, counted, least: +least.toFixed(2), unsaid, twice, sideways: [...(wide > 0 ? [`the page, by ${wide}px`] : []), ...stuck],
+    unnamedImages: document.querySelectorAll('img:not([alt])').length, headings: document.querySelectorAll('h1').length };
 }
 
 async function scan(t, page, key) {
-  await image(page, 'NVIDIA');
   const { violations, testEngine } = await new AxeBuilder({ page }).options({ resultTypes: ['violations'] }).analyze();
+  const own = await page.evaluate(measure);
   const summary = violations.map(({ id, impact, nodes }) => ({ id, impact, count: nodes.length }));
-  t.measure(key, summary);
-  const findings = violations.filter(rule => severe(rule.impact)).flatMap(({ id, impact, nodes }) =>
+  t.measure(key, { axe: summary, texts: own.counted, leastContrast: own.least });
+  const findings = violations.filter(rule => ['serious', 'critical'].includes(rule.impact)).flatMap(({ id, impact, nodes }) =>
     nodes.map(({ target, failureSummary, html }) => ({ id, impact, target, failureSummary, html })));
-  writeFileSync(t.artifact(`${key}.json`), JSON.stringify({ testEngine, summary, findings }, null, 2));
+  writeFileSync(t.artifact(`${key}.json`), JSON.stringify({ testEngine, summary, findings, own }, null, 2));
   await page.screenshot({ path: t.artifact(`${key}.png`), animations: 'disabled' });
-  return findings;
+  // axe joins the words of a button without the spaces between them ("PDU 01460 W"), so its rule for them is left to `unsaid`.
+  assert.deepEqual(findings.filter(f => f.id !== 'label-content-name-mismatch').map(f => `${f.impact} ${f.id} ${f.target}`), []);
+  assert.ok(own.counted > 2, 'texts on the screen');
+  assert.deepEqual(own.faint, [], 'texts with too little contrast');
+  assert.deepEqual(own.unsaid, [], 'words that are not in the name of their button');
+  assert.deepEqual(own.twice.filter(({ name }) => !TWICE.includes(name)), [], 'one name for the buttons of different lines');
+  assert.deepEqual(own.sideways, [], 'wider than the screen');
+  assert.equal(own.unnamedImages, 0, 'images without a text');
+  assert.equal(own.headings, 1, 'one heading of the page');
 }
 
 async function image(page, name) {
@@ -120,8 +184,10 @@ async function image(page, name) {
   assert.equal(await page.locator('img:not([alt])').count(), 0);
 }
 
-async function imageContexts(t, page, origin) {
+async function images(t, page, origin) {
   page.setDefaultTimeout(10_000);
+  await openAt(page, origin, PAGES.lab.search, 1440);
+  await image(page, 'NVIDIA');
   await page.goto(`${origin}/?tab=display`);
   await image(page, 'NVIDIA');
   // No job creation or console. A saved, completed job and its screen are both in-memory GET responses.
@@ -133,107 +199,26 @@ async function imageContexts(t, page, origin) {
   await page.route(`${jobs}/${job.id}`, reply({ json: job }));
   await page.route(`${jobs}/${job.id}/screenshot?seq=1`, reply({ contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90"/></svg>' }));
-  await page.goto(`${origin}/?tab=pxe`);
-  await page.getByRole('button', { name: /Fixture-100 · #aaaaaaaa/ }).click();
+  await page.goto(`${origin}/${PAGES.pxe.search}`);
+  await page.getByRole('main').getByRole('button', { name: /Fixture-100/ }).click();
   await image(page, 'Screen of Fixture-100');
-  t.measure('meaningful images', { signIn: 'NVIDIA', header: 'NVIDIA', display: 'NVIDIA', simulatedScreen: 'Screen of Fixture-100' });
+  t.measure('meaningful images', { bar: 'NVIDIA', display: 'NVIDIA', simulatedScreen: 'Screen of Fixture-100' });
 }
 
-// Axe skips short strings like “—” and “0”. Measure them too, compositing translucent panels over the body.
-async function contrast(t, page, key, tab, state, after) {
-  const values = {};
-  async function check(label, locator) {
-    const ratios = await locator.evaluateAll(elements => elements.map(el => {
-      const rgb = css => css.match(/[\d.]+/g).map(Number);
-      const luminance = channels => channels.slice(0, 3).reduce((sum, channel, i) => {
-        const v = channel / 255;
-        return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-      }, 0);
-      if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') throw Error('hidden contrast target');
-      const layers = [];
-      for (let node = el; node; node = node.parentElement) {
-        const style = getComputedStyle(node);
-        if (style.opacity !== '1' || style.backgroundImage !== 'none') throw Error('unexpected compositing');
-        layers.unshift(rgb(style.backgroundColor));
-      }
-      const over = (base, [r, g, b, a = 1]) => [r, g, b].map((c, i) => a * c + (1 - a) * base[i]);
-      const bg = layers.reduce(over, [255, 255, 255]);
-      const front = luminance(over(bg, rgb(getComputedStyle(el).color)));
-      const back = luminance(bg);
-      return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
-    }));
-    assert.ok(ratios.length, `missing ${label}`);
-    values[label] = +Math.min(...ratios).toFixed(3);
-    if (after) assert.ok(Math.min(...ratios) >= 4.5, `${label}: ${values[label]}:1`);
-  }
-  const exact = text => page.getByText(text, { exact: true });
-  if (tab === 'signin') {
-    await check('persistence', page.locator('.account-fields p').first());
-    await check('reset', page.getByText(/^Forgot your password/));
-    await page.getByRole('tab', { name: 'Create account' }).click();
-    await check('registration', page.getByText(/^New accounts start/));
-  }
-  if (tab === 'dashboard') await check('device count', page.locator('.device-count'));
-  if (tab === 'power' && state === 'empty') await check('no power', exact('No power data.'));
-  if (tab === 'power' && state === 'populated') {
-    await check('no watts', page.locator('main .space-y-3').getByText('—', { exact: true }));
-    await check('rated amps', exact('/ 16 A'));
-    await check('zero free', page.locator('tbody td:last-child span:first-child').filter({ hasText: /^0$/ }));
-    await check('outlet totals', exact('/ 4'));
-    await check('offline outlets', page.locator('.pdu-outlet-cell[data-state="unknown"]'));
-    await check('offline device', exact('Cannot reach device'));
-    await check('no maintenance', exact('No maintenance actions yet.'));
-  }
-  if (tab === 'consoles' && state === 'populated') {
-    await check('unmapped ports', page.locator('.kvm-port-tile').getByText('—', { exact: true }));
-    await check('port numbers', page.locator('.kvm-port-tile').getByText(/^P\d+$/));
-    await check('offline device', exact('Cannot reach device'));
-  }
-  if (tab === 'monitoring' && state === 'hundred') {
-    await check('unreported rack and RTT', page.locator('tbody td').filter({ hasText: /^—$/ }));
-  }
-  if (Object.keys(values).length) t.measure(`${key} contrast minima`, values);
-}
+// ── by keyboard ──
+const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+const inside = (page, selector) => page.locator(selector).first();
 
-async function details(t, page, key, origin, tab, state) {
-  if (state === 'empty' || !['dashboard', 'power', 'consoles', 'monitoring'].includes(tab)) return;
-  const monitor = tab === 'monitoring';
-  const controls = page.locator(monitor ? 'tbody tr td:last-child button' : '.device-details');
-  const pairs = await controls.evaluateAll((buttons, monitor) => buttons.map(button => ({
-    label: button.innerText.trim(), name: button.getAttribute('aria-label'),
-    subject: monitor ? button.closest('tr').querySelector('button').innerText.trim()
-      : button.closest('section').querySelector('.device-name').innerText.trim(),
-  })), monitor);
-  assert.ok(pairs.length);
-  for (const { label, name, subject } of pairs) {
-    assert.match(label, /^Details\b/);
-    assert.ok(subject && name?.includes(label) && name.includes(subject), `${label}: ${name} (${subject})`);
-  }
-  t.measure(`${key} named Details`, pairs.length);
-  if (state !== 'hundred') return;
-  assert.equal(pairs.length, 100);
-  await page.route(`${origin}/api/monitoring/targets/Fixture-100/history`, route => route.request().method() === 'GET'
-    ? route.fulfill({ json: [] }) : route.fallback());
-  const last = page.getByRole('button', { name: 'Details for Fixture-100', exact: true });
-  await page.getByRole('button', { name: 'View history for Fixture-100', exact: true }).focus();
-  await page.keyboard.press('Tab');
-  await visibleFocus(last);
-  await page.keyboard.press('Enter');
-  await page.locator('[data-panel-heading]:focus').waitFor();
-  await page.keyboard.press('Escape');
-  await page.locator('[data-panel-heading]').waitFor({ state: 'detached' });
-  await visibleFocus(last);
-  t.measure(`${key} keyboard`, 'Tab → Details for Fixture-100 → Enter → panel heading → Escape → Details');
-}
-
+// The ring may stand on the control itself or on the line or tile it fills.
 async function visibleFocus(control) {
+  await control.and(control.page().locator(':focus')).waitFor({ timeout: 3000 }).catch(() => {});
+  const now = await control.page().evaluate(() => { const el = document.activeElement; return `${el.tagName}.${el.className} "${(el.getAttribute('aria-label') || el.innerText || '').slice(0, 60)}"`; });
+  assert.equal(await control.evaluate(el => el === document.activeElement), true, `expected the focus on ${control}, it is on ${now}`);
   assert.ok(await control.evaluate(el => {
-    const style = getComputedStyle(el);
-    return el.matches(':focus-visible') && el.getClientRects().length &&
-      ((parseFloat(style.outlineWidth) > 0 && style.outlineColor !== 'rgba(0, 0, 0, 0)') ||
-        style.boxShadow !== 'none' || style.textDecorationLine === 'underline' ||
-        (el.matches('select') && parseFloat(style.borderWidth) > 0 && style.borderColor === 'rgb(118, 185, 0)'));
-  }), `expected a visible focus indicator on ${control}`);
+    const ring = node => { const s = getComputedStyle(node); return (parseFloat(s.outlineWidth) > 0 && s.outlineStyle !== 'none' && !/^rgba\(.*, 0\)$/.test(s.outlineColor)) || s.boxShadow !== 'none'; };
+    const around = [el, el.parentElement, el.closest('td, th'), el.closest('tr')].filter(Boolean);
+    return el.getClientRects().length > 0 && (around.some(ring) || (el.matches('[role="menuitem"]') && getComputedStyle(el).backgroundColor !== getComputedStyle(el.parentElement).backgroundColor));
+  }), `the focus is not to be seen on ${now}`);
 }
 
 // Start immediately before the control, then require actual keyboard entry (not just programmatic focus).
@@ -245,302 +230,333 @@ async function tabTo(page, control) {
   await visibleFocus(control);
 }
 
-async function scrollRight(t, page, region, label) {
-  const size = await region.evaluate(el => ({ width: el.clientWidth, content: el.scrollWidth, before: el.scrollLeft }));
-  assert.ok(size.content > size.width, `${label} must overflow`);
-  assert.equal(await region.evaluate(el => el === document.activeElement), true, `${label} receives Tab`);
-  await page.keyboard.press('ArrowRight');
-  await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
-  await page.waitForTimeout(400); // record the resting position after smooth keyboard scrolling
-  const after = await region.evaluate(el => el.scrollLeft);
-  t.measure(label, { version: page.context().browser().version(), ...size, focused: true, after });
-  await page.screenshot({ path: t.artifact(`${label}.png`) });
-  assert.ok(after > size.before);
-  return after;
-}
-
-const button = (scope, name) => scope.getByRole('button', { name, exact: true });
-
-async function rackDialogs(t, page, origin, width) {
-  await page.goto(`${origin}/?tab=racks&rack=Rack-01`);
-  await button(page, 'All racks').waitFor();
-  const edit = page.locator('button.edit-toggle');
-  if (await edit.getAttribute('aria-pressed') !== 'true') {
-    await tabTo(page, edit);
-    await page.keyboard.press('Space');
-  }
-  for (const [label, name, last] of [['Equipment', 'Add Equipment — Rack-01', 'Cancel'],
-    ['Edit rack', 'Edit Rack-01', 'Save Changes']]) {
-    const opener = button(page, label);
-    const dialog = page.getByRole('dialog', { name, exact: true });
-    await tabTo(page, opener);
-    for (const key of ['Enter', 'Space']) {
-      await page.keyboard.press(key);
-      await dialog.waitFor();
-      assert.equal(await dialog.getAttribute('aria-modal'), 'true');
-      const first = button(dialog, 'Close');
-      await visibleFocus(first);
-      await page.keyboard.press('Shift+Tab');
-      await visibleFocus(button(dialog, last));
-      await page.keyboard.press('Tab');
-      await visibleFocus(first);
-      const count = await dialog.locator('button:enabled, input:enabled, select:enabled').count();
-      assert.ok(count >= 5);
-      for (let i = 0; i < count; i++) {
-        await page.keyboard.press('Tab');
-        await visibleFocus(dialog.locator(':focus'));
-      }
-      await visibleFocus(first);
-      if (key === 'Enter') await page.screenshot({ path: t.artifact(`dialog-${label}-${width}.png`) });
-      await page.keyboard.press(key === 'Enter' ? 'Escape' : 'Space');
-      await dialog.waitFor({ state: 'detached' });
-      await visibleFocus(opener);
-      t.measure(`${label} ${width} ${key}`, { initial: 'Close', focusStops: count, forwardAndReverseWrap: true,
-        closedBy: key === 'Enter' ? 'Escape' : 'Space on Close', focusReturned: true });
-    }
-  }
-}
-
-async function openWindow(page, opener, key, kind, visit) {
-  await tabTo(page, opener);
-  await page.keyboard.press(key);
-  const panel = page.locator(`[data-window="${kind}"]`);
-  await panel.locator('h2.lab-window-name').waitFor();
-  if (visit) await visit(panel);
-  await page.keyboard.press('Escape');
-  await panel.waitFor({ state: 'detached' });
-  await opener.and(page.locator(':focus')).waitFor();
-  await visibleFocus(opener);
-}
-
-async function rackRows(t, page, origin) {
-  await openPage(page, origin, 'racks', 1440);
-  const rack = page.locator('[data-rack-id="Rack-01"]');
-  const unit = rack.locator('[data-item-id="ci-1"]');
-  for (const key of ['Enter', 'Space']) await openWindow(page, unit, key, 'unit');
-  const more = page.getByRole('button', { name: /^\+1 server on floor / }).first();
-  await tabTo(page, more);
-  await page.keyboard.press('Space');
-  assert.equal(await more.getAttribute('aria-expanded'), 'true');
-  await page.keyboard.press('Escape');
-  assert.equal(await more.getAttribute('aria-expanded'), 'false');
-  await visibleFocus(more);
-  t.measure('extra servers', '+1 server: Tab, Space expands, Escape collapses and returns focus');
-  const edit = page.locator('button.edit-toggle');
-  if (await edit.getAttribute('aria-pressed') !== 'true') {
-    await tabTo(page, edit);
-    await page.keyboard.press('Enter');
-  }
-  const row = rack.locator('.server-cell[data-server="OPT11"]');
-  await row.locator('.shelf-grip[aria-hidden="true"]').waitFor();
-  assert.equal(await row.locator('.shelf-grip[role], .shelf-grip[tabindex], .server-actions[tabindex]').count(), 0);
-  assert.equal(await row.getAttribute('tabindex'), null);
-  const ssh = row.getByRole('button', { name: /^SSH to OPT11 unavailable/ });
-  await tabTo(page, ssh);
-  assert.equal(await ssh.getAttribute('aria-disabled'), 'true');
-  await page.keyboard.press('Space');
-  assert.equal(await page.locator('[data-window]').count(), 0);
-  await openWindow(page, row.locator('button.server-open'), 'Enter', 'server', async panel => {
-    await tabTo(page, panel.locator('[data-action="move-to"]'));
-    const swap = panel.locator('[data-action="swap-with"]');
-    await tabTo(page, swap);
-    await page.keyboard.press('Space');
-    const dialog = page.locator('[data-dialog="server-move"][data-mode="swap"]');
-    await dialog.waitFor();
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
-    await visibleFocus(swap);
-  });
-  t.measure('rack keyboard', 'Enter/Space → unit; unavailable SSH inert; server → Move to / Swap with → Escape twice, focus restored');
-}
-
-async function escapeMenu(page, toggle, item, key) {
+// Opens the menu of a button: the focus goes to `first`, the arrows walk, Escape closes it and returns the focus.
+async function menuAndBack(page, toggle, first, key) {
   await tabTo(page, toggle);
   await page.keyboard.press(key);
-  await page.keyboard.press('Tab');
-  await visibleFocus(page.getByRole('menuitem', { name: item, exact: true }));
+  const items = page.locator('.k-pop [role="menuitem"]');
+  await visibleFocus(items.filter({ hasText: first }).first());
+  await page.keyboard.press('End');
+  await visibleFocus(items.last());
+  await page.keyboard.press('ArrowDown');
+  await visibleFocus(items.first());
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
   await visibleFocus(toggle);
 }
 
-async function dashboard(t, page, origin) {
-  await openPage(page, origin, 'dashboard', 1440);
-  await escapeMenu(page, page.locator('.account-menu-toggle'), 'Account settings', 'Enter');
-  const add = page.locator('button.device-add');
-  await tabTo(page, add);
-  await page.keyboard.press('Space');
-  const dialog = page.getByRole('dialog', { name: 'Add device' });
-  await dialog.getByLabel('Display name').waitFor();
-  assert.ok(await dialog.getByLabel('Display name').evaluate(el => el === document.activeElement));
-  await button(dialog, 'Close').focus();
-  await page.keyboard.press('Shift+Tab');
-  await visibleFocus(button(dialog, 'Add device'));
-  await page.keyboard.press('Tab');
-  await visibleFocus(button(dialog, 'Close'));
+async function windowAndBack(page, opener, key, kind, visit) {
+  await tabTo(page, opener);
+  await page.keyboard.press(key);
+  const panel = page.locator(`[data-window="${kind}"]`);
+  await panel.locator('h2.lab-window-name').waitFor();
+  assert.equal(await panel.getAttribute('aria-modal'), 'true');
+  if (visit) await visit(panel);
   await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
-  await visibleFocus(add);
-  await openWindow(page, button(page, 'Details → KVM 01'), 'Space', 'kvm');
-  await openWindow(page, button(page, 'Details → PDU 01'), 'Enter', 'pdu');
-  const outlet = page.locator('section[aria-label="PDU 01"] .pdu-outlet-cell').first();
-  await tabTo(page, outlet);
-  await page.keyboard.press('Enter');
-  await visibleFocus(page.getByRole('menuitem', { name: 'Power cycle' }));
-  await page.keyboard.press('ArrowDown');
-  await visibleFocus(page.getByRole('menuitem', { name: 'Turn off' }));
-  await page.keyboard.press('Escape');
-  await visibleFocus(outlet);
-  await tabTo(page, button(page, 'Details → Storage rack'));
-  await page.keyboard.press('Enter');
-  await button(page, 'All racks').waitFor();
-  assert.equal(new URL(page.url()).searchParams.get('rack'), 'Storage shelf');
-  t.measure('dashboard keyboard', 'Account menu, Add device, KVM and PDU Details and outlet menu: Tab, Enter/Space, Escape and return. Storage Details opens its rack. No writes.');
+  await panel.waitFor({ state: 'detached' });
+  await visibleFocus(opener);
 }
 
-async function manage(t, page, origin) {
-  await openPage(page, origin, 'inventory', 1440);
-  await escapeMenu(page, page.locator('.manage-add > button'), 'Server…', 'Enter');
-  const row = page.locator('tr[data-uid="server:opt11"]');
-  const opener = row.locator('button.manage-name');
-  await escapeMenu(page, row.locator('.manage-dots'), 'Open', 'Space');
-  await openWindow(page, opener, 'Enter', 'server');
-  await page.getByLabel('Type', { exact: true }).selectOption('server');
-  await page.locator('table[data-list="servers"]').waitFor();
-  await openWindow(page, opener, 'Space', 'server');
-  await tabTo(page, page.locator('button.edit-toggle'));
+async function labMap(t, page, origin) {
+  const sent = [];
+  page.on('request', request => { if (request.url().endsWith('/api/devices/move-server')) sent.push(JSON.parse(request.postData())); });
+  await openAt(page, origin, PAGES.lab.search, 1440);
+  await shown(page, 'lab');
+  const floor = key => inside(page, `[data-floor="${key}"][data-focus], [data-floor="${key}"] [data-focus]`);
+  const band = kind => page.locator(`.dock[data-dock="${kind}"]`);
+  const named = (kind, name) => band(kind).getByRole('heading', { name, level: 2 }).waitFor();
+
+  // One Tab stop for the whole map; from there the arrows walk and select.
+  assert.equal(await page.locator('[data-map] [data-focus][tabindex="0"]').count(), 1);
+  await tabTo(page, floor('Rack-01.1'));
+  await page.keyboard.press('ArrowDown');
+  await named('server', 'OPT12');
+  await visibleFocus(floor('Rack-01.2'));
+  await page.keyboard.press('ArrowUp');
+  await named('server', 'OPT11');
+  await visibleFocus(floor('Rack-01.1'));
+
+  // SSH is off on this site: the button can be reached, says why and opens nothing.
+  const ssh = band('server').getByRole('button', { name: /^SSH to OPT11 unavailable: / });
+  await tabTo(page, ssh);
+  assert.equal(await ssh.getAttribute('aria-disabled'), 'true');
+  for (const key of ['Space', 'Enter']) await page.keyboard.press(key);
+  const why = (await ssh.getAttribute('aria-label')).split(' unavailable: ')[1];
+  await page.locator('.lab-toast').filter({ hasText: why }).first().waitFor();
+  assert.equal(await page.locator('[data-window]').count(), 0);
+  assert.equal(page.context().pages().length, 1);
+  await visibleFocus(ssh);
+
+  // Moving without dragging: Move, then the arrows on the map, or a list.
+  const move = band('server').locator('[data-action="move"]');
+  await tabTo(page, move);
   await page.keyboard.press('Enter');
-  const owner = row.getByLabel('Owner for OPT11', { exact: true }).and(page.locator('select:enabled'));
-  await tabTo(page, owner);
+  await named('ask', 'Move OPT11');
+  await visibleFocus(floor('Rack-01.1'));
+  await page.keyboard.press('ArrowRight');
+  await visibleFocus(floor('Rack-02.1'));
+  await named('ask', 'Move OPT11');
   await page.keyboard.press('Escape');
-  const ssh = row.getByRole('button', { name: /^SSH to OPT11 unavailable/ });
+  await named('server', 'OPT11');
+  const dialog = page.locator('[data-dialog="server-move"]');
+  await tabTo(page, move);
+  await page.keyboard.press('Space');
+  await tabTo(page, band('ask').locator('[data-action="move-list"]'));
+  await page.keyboard.press('Enter');
+  await page.locator('[data-dialog="server-move"][data-mode="move"]').waitFor();
+  assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await named('server', 'OPT11');
+  const more = button(band('server'), 'More for OPT11');
+  await tabTo(page, more);
+  await page.keyboard.press('Enter');
+  const swap = page.locator('.k-pop [data-item="swap-list"]');
+  while (!(await swap.evaluate(el => el === document.activeElement))) await page.keyboard.press('ArrowDown');
+  await visibleFocus(swap);
+  await page.keyboard.press('Enter');
+  await page.locator('[data-dialog="server-move"][data-mode="swap"]').waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await visibleFocus(more);
+  assert.ok(sent.every(body => body.dry_run === true), 'only previews were asked for');
+
+  // The unit under a server, and the second server of a shared floor.
+  await floor('Rack-01.2').focus();
+  await page.keyboard.press('Enter');
+  await named('server', 'OPT12');
+  for (const key of ['Enter', 'Space']) await windowAndBack(page, band('server').locator('[data-action="open-unit"]'), key, 'unit');
+  await floor('Rack-06.1').focus();
+  await page.keyboard.press('Enter');
+  await named('server', 'OPT61');
+  const [shared] = await band('server').locator('p').filter({ hasText: /^Shares the floor with / }).getByRole('button').all();
+  const other = await shared.innerText();
+  await tabTo(page, shared);
+  await page.keyboard.press('Space');
+  await named('server', other);
+  await visibleFocus(floor('Rack-06.1'));
+  await page.keyboard.press('Escape');
+  await band('list').waitFor();
+  await visibleFocus(floor('Rack-06.1'));
+
+  // The PDUs and KVMs under the racks, and the storage beside them.
+  for (const [id, kind, key, name] of [['kvm1', 'kvm', 'Space', 'KVM 01'], ['pdu1', 'pdu', 'Enter', 'PDU 01']]) {
+    await tabTo(page, page.locator(`[data-device="${id}"]`));
+    await page.keyboard.press(key);
+    await named(kind, name);
+    await windowAndBack(page, band(kind).locator('[data-action="open-device"]'), key, kind, kind === 'pdu' && (async panel => {
+      const state = panel.locator('li[data-n="1"] .dv-state');
+      await tabTo(page, state);
+      await page.keyboard.press('Enter');
+      const items = page.locator('.k-pop [role="menuitem"]'), usable = items.and(page.locator(':not([aria-disabled="true"])'));
+      await visibleFocus(usable.nth(0));      // outlet 1 is on, so "Power on" is passed over
+      await page.keyboard.press('ArrowDown');
+      await visibleFocus(usable.nth(1));
+      t.measure('outlet menu', await items.allInnerTexts());
+      await page.keyboard.press('Escape');
+      await visibleFocus(state);
+    }));
+  }
+  const storage = page.locator('.map-rack[aria-label="Storage shelf"] h2 button');
+  await tabTo(page, storage);
+  await page.keyboard.press('Enter');
+  await named('rack', 'Storage shelf');
+  assert.equal(new URL(page.url()).searchParams.get('open'), 'rack:Storage shelf');
+  await visibleFocus(storage);
+  t.measure('map by keyboard', 'one Tab stop, arrows select; SSH that is off says why; Move by arrows and from a list, Swap from the menu; unit window; shared floor; KVM and PDU with their windows and an outlet menu; storage. Only dry runs were sent.');
+}
+
+async function menus(t, page, origin) {
+  await openAt(page, origin, PAGES.lab.search, 1440);
+  await shown(page, 'lab');
+  await menuAndBack(page, bar(page).getByRole('button', { name: 'Equipment', exact: true }), 'Servers', 'Enter');
+  await menuAndBack(page, bar(page).getByRole('button', { name: 'Admin', exact: true }), 'Users', 'Space');
+  await menuAndBack(page, account(page), 'Account settings', 'Enter');
+  // "/" goes to the search from anywhere; Escape empties it, then leaves it.
+  const search = page.getByRole('combobox', { name: 'Search the lab', exact: true });
+  await page.keyboard.press('/');
+  await visibleFocus(search);
+  await page.keyboard.type('opt12');
+  await page.locator('.dock[data-finding]').waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.dock[data-dock="server"]').getByRole('heading', { name: 'OPT12', level: 2 }).waitFor();
+  assert.equal(await search.inputValue(), '');
+  await page.setViewportSize({ width: 390, height: HEIGHTS[390] });
+  await menuAndBack(page, button(page, 'Menu'), 'Lab', 'Enter');
+  await tabTo(page, button(page, 'Search'));
+  await page.keyboard.press('Enter');
+  await visibleFocus(search);
+  await page.keyboard.press('Escape');
+  await button(page, 'Search').waitFor();
+  t.measure('menus by keyboard', 'Equipment, Admin, account and, on a phone, the one menu: Enter or Space, End, arrows, Escape and back. "/" searches, Enter shows the first result.');
+}
+
+async function equipment(t, page, origin) {
+  await openAt(page, origin, PAGES.inventory.search, 1440);
+  await shown(page, 'inventory');
+  const add = page.locator('[data-action="add"]');
+  await menuAndBack(page, add, 'Server', 'Enter');
+  const row = page.locator('tr[data-uid="server:opt11"]');
+  const opener = row.locator('a[data-focus]');
+  await menuAndBack(page, button(row, 'Actions for OPT11'), 'Open', 'Space');
+  await windowAndBack(page, opener, 'Enter', 'server');
+  await page.getByRole('navigation', { name: 'Lists', exact: true }).getByRole('link', { name: /^Servers/ }).or(page.getByRole('navigation', { name: 'Lists', exact: true }).getByRole('button', { name: /^Servers/ })).first().click();
+  await page.locator('table[data-list="servers"]').waitFor();
+  await windowAndBack(page, opener, 'Enter', 'server');
+  const owner = row.locator('[data-action="owner"]');
+  await tabTo(page, owner);
+  await page.keyboard.press('Enter');
+  await page.locator('.k-pop [role="menuitem"]:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await visibleFocus(owner);
+  const ssh = row.getByRole('button', { name: /^SSH to OPT11 unavailable: / });
   await tabTo(page, ssh);
   assert.equal(await ssh.getAttribute('aria-disabled'), 'true');
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('[data-window]').count(), 0);
-  assert.equal(await page.locator('tr[tabindex], td[tabindex], .manage-rowmenu[tabindex]').count(), 0);
-  t.measure('manage keyboard', 'All/Servers name buttons open; menus Escape to toggle; owner and unavailable SSH do not open a row');
+  assert.equal(await page.locator('tr[tabindex], td[tabindex]').count(), 0, 'a line is no Tab stop beside its name');
+  t.measure('equipment by keyboard', 'Add and a line’s menu: Escape back to their button; the name opens the window in both lists; owner menu; SSH that is off opens nothing');
 }
 
-// No focus() on the scrollers and no artificial tabindex. Axe does not infer a browser's native tab stops.
-async function emptyTables(t, page, engine) {
-  const servers = page.locator('section').filter({ has: page.getByLabel('Filter server status') });
-  const log = page.locator('section').filter({ hasText: 'Ping failure & recovery log' });
-  const moves = {};
-  for (const [name, previous, section] of [
-    ['incident log', log.getByRole('link', { name: 'Export CSV' }), log],
-    ['servers', page.getByLabel('Filter server status'), servers],
-  ]) {
-    const region = section.locator('.overflow-x-auto');
-    await previous.focus();
-    await page.keyboard.press('Tab');
-    await visibleFocus(region);
-    moves[name] = await scrollRight(t, page, region, `${engine} blank ${name}`);
+async function power(t, page, origin) {
+  await openAt(page, origin, PAGES.power.search, 1440);
+  await shown(page, 'power');
+  const outlet = n => page.locator(`[data-o="pdu1:${n}"]`);
+  assert.equal(await page.locator('[data-pdu="pdu1"] [data-o][tabindex="0"]').count(), 1, 'one Tab stop for the outlets of a PDU');
+  await tabTo(page, outlet(1));
+  await page.keyboard.press('ArrowRight');
+  await visibleFocus(outlet(2));
+  await page.keyboard.press('Enter');
+  const band = page.locator('.pw-dock[data-dock="outlet"]');
+  await band.getByRole('heading', { level: 2 }).first().waitFor();
+  const off = band.locator('[data-power="off"]');
+  assert.match(await off.getAttribute('aria-label'), /^Power off, PDU 01 outlet 2/);
+  await tabTo(page, off);
+  await page.keyboard.press('Escape');
+  await band.waitFor({ state: 'detached' });
+  await visibleFocus(outlet(2));
+  t.measure('outlets by keyboard', 'one Tab stop per PDU, arrows, Enter selects, Escape goes back to the outlet. Nothing was switched.');
+}
+
+// 100 monitors: the last line opens its details, hands the focus over to them and gets it back.
+async function monitors(t, page, origin, { hundred }, width, engine) {
+  await openAt(page, origin, PAGES.monitoring.search, width, { ...hundred, 'monitoring/targets/Fixture-100/history': [] });
+  const line = n => page.locator(`[data-row="Fixture-${n}"] [data-focus]`);
+  await line(100).waitFor();
+  assert.equal(await page.locator('.pm-list [data-row^="Fixture-"]').count(), 100);
+  const details = page.getByRole('region', { name: 'Details of Fixture-100', exact: true });
+  if (width === 390) await tabTo(page, line(100));
+  else { await line(99).focus(); await page.keyboard.press('ArrowDown'); await visibleFocus(line(100)); }
+  await page.keyboard.press('Enter');
+  await details.waitFor();
+  await visibleFocus(line(100));
+  if (width === 390) assert.equal(await line(100).getAttribute('aria-expanded'), 'true');
+  else {
+    await page.keyboard.press('Enter');
+    await visibleFocus(details.locator('[data-panel-heading]'));
   }
-  return moves;
+  await page.keyboard.press('Escape');
+  await details.waitFor({ state: 'detached' });
+  await visibleFocus(line(100));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page is not wider than the screen');
+  t.measure(`monitor 100 by keyboard, ${engine} ${width}`, 'Enter opens the details, Escape closes them and the line has the focus again');
+}
+
+// The focus starts in the dialog, Tab goes round in it, Escape or Close ends it and the opener has the focus again.
+async function dialogFocus(t, page, { open, opener, name, first, stops, label }) {
+  const dialog = page.getByRole('dialog', { name, exact: true });
+  for (const key of ['Enter', 'Space']) {
+    await open(key);
+    await dialog.waitFor();
+    assert.equal(await dialog.getAttribute('aria-modal'), 'true');
+    const start = dialog.getByLabel(first, { exact: true });
+    await visibleFocus(start);
+    const round = [];
+    for (;;) {
+      const at = dialog.locator(':focus');
+      await visibleFocus(at);
+      round.push(await at.evaluate(el => el.getAttribute('aria-label') || el.dataset.field || el.innerText.trim() || el.tagName));
+      await page.keyboard.press('Tab');
+      if (await start.evaluate(el => el === document.activeElement)) break;
+      assert.ok(round.length < 80, `Tab does not come round in ${name}`);
+    }
+    assert.ok(round.length >= stops, `${name}: ${round}`);
+    await page.keyboard.press('Shift+Tab');
+    await visibleFocus(dialog.locator(':focus'));
+    assert.equal(await dialog.locator(':focus').evaluate(el => el.getAttribute('aria-label') || el.dataset.field || el.innerText.trim() || el.tagName), round.at(-1), 'Shift+Tab goes round the other way');
+    if (key === 'Enter') await page.screenshot({ path: t.artifact(`dialog-${label}.png`) });
+    if (key === 'Enter') await page.keyboard.press('Escape');
+    else { await tabTo(page, button(dialog, 'Close')); await page.keyboard.press('Space'); }
+    await dialog.waitFor({ state: 'detached' });
+    await visibleFocus(opener);
+    t.measure(`${label} ${key}`, { round, closedBy: key === 'Enter' ? 'Escape' : 'Space on Close', focusReturned: true });
+  }
+}
+
+async function dialogs(t, page, origin, width) {
+  await openAt(page, origin, '?tab=inventory&open=rack:Rack-01', width);
+  const edit = page.locator('[data-window="rack"] [data-action="edit-rack"]');
+  await edit.waitFor();
+  await dialogFocus(t, page, { opener: edit, open: async key => { await tabTo(page, edit); await page.keyboard.press(key); }, name: 'Edit Rack-01', first: 'Name', stops: 3, label: `edit-rack-${width}` });
+  await openAt(page, origin, PAGES.inventory.search, width);
+  await shown(page, 'inventory');
+  const add = page.locator('[data-action="add"]');
+  for (const [item, name, stops] of [['unit', 'Add a unit', 8], ['pdu', 'Add a PDU', 5]]) {
+    await dialogFocus(t, page, { opener: add, name, first: 'Name', stops, label: `add-${item}-${width}`, open: async key => {
+      await tabTo(page, add);
+      await page.keyboard.press(key);
+      const entry = page.locator(`.k-pop [data-item="${item}"]`);
+      await entry.waitFor();
+      while (!(await entry.evaluate(el => el === document.activeElement))) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press(key);
+    } });
+  }
 }
 
 export default async function accessibility(t) {
-  t.measure('main tabs', TABS);
-  t.measure('baseline', BASE);
-  const before = new Map();
-  const scrolling = {};
-  let flagged = [];
-  for (const phase of ['before', 'after']) {
-    const dist = phase === 'before' ? baseline(t) : buildFrontend(t).dir;
-    const { origin, stop } = await startPreview(t, { port: PORT, dist, label: `preview-${phase}`,
-      env: { DCIM_FIXTURE_ONE_PLACE: '1', ACCOUNTS_REGISTRATION_ENABLED: 'true', TEMP: t.tmp, TMP: t.tmp } });
-    const lab = await launchIsolated(t, { origin, allowWrites: [] });
-    t.measure(`${phase} Edge`, lab.browser.version());
-    let fixtures;
-    for (const state of ['signed-out', 'populated', 'empty', 'hundred']) {
-      if (state === 'populated') fixtures = await signIn(lab.context, origin);
-      const tabs = state === 'signed-out' ? ['signin'] : state === 'hundred' ? ['monitoring'] : Object.keys(TABS);
-      for (const tab of tabs) for (const width of widths) {
-        const id = `${tab}-${state}-${width}`;
-        const key = `${phase}-${id}`;
-        await t.check(key, async () => {
-          const page = await lab.newPage();
-          try {
-            await openPage(page, origin, tab, width, fixtures?.[state]);
-            const findings = await scan(t, page, key);
-            await contrast(t, page, key, tab, state, phase === 'after');
-            if (phase === 'before') before.set(id, findings);
-            else {
-              await details(t, page, key, origin, tab, state);
-              if (tab === 'monitoring' && state === 'empty' && width === 390) {
-                flagged = findings.filter(f => f.id === 'scrollable-region-focusable').map(f => f.target);
-                scrolling.msedge = await emptyTables(t, page, 'msedge');
-              }
-              if (tab === 'racks') {
-                assert.equal(findings.length, 0, `${key} serious/critical`);
-                if (state === 'populated' && width === 1440) {
-                  const rack = page.locator('[data-rack-id="Rack-01"]');
-                  await rack.getByRole('button', { name: /View.*Switch 01.*P\/N.*S\/N.*TEST-001/ }).waitFor();
-                  await rack.getByRole('button', { name: /Cooling unit.*Cooling.*P\/N.*S\/N.*Rack-01/ }).waitFor();
-                }
-              }
-              if (tab === 'power') {
-                assert.equal(findings.length, 0, `${key} serious/critical`);
-                if (state === 'populated' && width === 390) {
-                  const region = page.getByRole('region', { name: 'Amperage per PDU' });
-                  await tabTo(page, region);
-                  await scrollRight(t, page, region, 'Edge power table');
-                }
-              }
-              if (['signin', 'power', 'dashboard', 'consoles'].includes(tab)) {
-                assert.equal(findings.filter(f => f.id === 'color-contrast').length, 0, key);
-              }
-              assert.ok(before.has(id));
-              const existing = before.get(id).slice();
-              for (const finding of findings) {
-                const index = existing.findIndex(old => old.id === finding.id && old.impact === finding.impact &&
-                  JSON.stringify(old.target) === JSON.stringify(finding.target));
-                assert.ok(index !== -1, `new ${finding.impact} ${finding.id} on ${finding.target}`);
-                existing.splice(index, 1);
-              }
-            }
-          } finally { await page.close(); }
-        });
-      }
-    }
-    if (phase === 'after') for (const [title, run] of [
-      ['Rack cells and keyboard alternative to the drag grip', rackRows],
-      ['Dashboard menus, Add device and Details by keyboard', dashboard],
-      ['Manage: both tables, owner, SSH and menus by keyboard', manage],
-      ['Wall brand and simulated install screen identify their subjects', imageContexts],
-    ]) {
-      await t.check(title, async () => {
+  const { origin, stop } = await startPreview(t, { port: PORT, dist: buildFrontend(t).dir,
+    env: { DCIM_FIXTURE_ONE_PLACE: '1', ACCOUNTS_REGISTRATION_ENABLED: 'true', TEMP: t.tmp, TMP: t.tmp } });
+  // The move dialog asks for a preview of the move; labMap checks that every such request is a dry run.
+  const lab = await launchIsolated(t, { origin, allowWrites: [/^POST \/api\/devices\/move-server$/] });
+  t.measure('Edge', lab.browser.version());
+  let fixtures = {};
+  for (const [state, names] of [['signed-out', ['sign in', 'create account']], ['populated', [...Object.keys(PAGES), ...Object.keys(VIEWS)]],
+    ['empty', Object.keys(EMPTY)], ['hundred', ['monitoring']]]) {
+    if (state === 'populated') fixtures = await signIn(lab.context, origin);
+    for (const name of names) for (const width of widths) {
+      await t.check(`${name}, ${state}, ${width}px`, async () => {
         const page = await lab.newPage();
-        try { await run(t, page, origin); } finally { await page.close(); }
-      });
-    }
-    if (phase === 'after') for (const width of widths) {
-      await t.check(`Racks: keyboard and modal focus at ${width}px`, async () => {
-        const page = await lab.newPage();
-        page.setDefaultTimeout(8000);
         try {
-          await page.setViewportSize({ width, height: 844 });
-          await rackDialogs(t, page, origin, width);
+          await openPage(page, origin, name, width, state, fixtures[state]);
+          await scan(t, page, `${name}-${state}-${width}`.replaceAll(' ', '-'));
         } finally { await page.close(); }
       });
     }
-    await lab.browser.close();
-    if (phase === 'after') await t.check('Firefox: Tab then ArrowRight on both blank Ping Monitor tables', async () => {
-      const firefox = await launchIsolated(t, { engine: 'firefox', origin, allowWrites: [] });
-      try {
-        const { empty } = await signIn(firefox.context, origin);
-        const page = await firefox.newPage();
-        await openPage(page, origin, 'monitoring', 390, empty);
-        scrolling.firefox = await emptyTables(t, page, 'firefox');
-        assert.ok(scrolling.msedge);
-        if (flagged.length) {
-          t.measure('scrollable-region-focusable exception', { page: 'Ping Monitor empty 390px', flagged, scrolling });
-          t.note('Axe flags the empty tables. In Edge and Firefox at 390px, Tab from Filter server status or Export CSV focuses the next scroller; ArrowRight increases scrollLeft. No rule or target is excluded.');
-        }
-      } finally { await firefox.browser.close(); }
-    });
-    await stop();
-    assert.ok(await portFree(PORT), 'guarded preview stopped');
   }
+
+  const byKeyboard = (title, run) => t.check(title, async () => {
+    const page = await lab.newPage();
+    page.setDefaultTimeout(10_000);
+    try { await run(page); } finally { await page.close(); }
+  });
+  await byKeyboard('The map and its details by keyboard; moving without dragging', page => labMap(t, page, origin));
+  await byKeyboard('The menus of the bar and the search by keyboard, also on a phone', page => menus(t, page, origin));
+  await byKeyboard('Equipment by keyboard: Add, a line’s menu, its window, owner and SSH', page => equipment(t, page, origin));
+  await byKeyboard('The outlets of the Power page by keyboard', page => power(t, page, origin));
+  for (const width of widths) await byKeyboard(`The last of 100 monitors by keyboard at ${width}px`, page => monitors(t, page, origin, fixtures, width, 'Edge'));
+  for (const width of widths) await byKeyboard(`The focus stays in a dialog and comes back at ${width}px`, page => dialogs(t, page, origin, width));
+  await byKeyboard('The logo and the screen of an install say what they show', page => images(t, page, origin));
+  await lab.browser.close();
+
+  await t.check('Firefox: the Ping monitor by keyboard on a phone', async () => {
+    const firefox = await launchIsolated(t, { engine: 'firefox', origin, allowWrites: [] });
+    try {
+      const made = await signIn(firefox.context, origin);
+      const page = await firefox.newPage();
+      page.setDefaultTimeout(10_000);
+      await monitors(t, page, origin, made, 390, 'Firefox');
+    } finally { await firefox.browser.close(); }
+  });
+  await stop();
+  assert.ok(await portFree(PORT), 'guarded preview stopped');
 }

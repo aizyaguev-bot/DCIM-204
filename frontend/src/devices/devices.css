@@ -31,8 +31,8 @@ button.dv-nm[data-action="open-server"]:hover > .k-cut { text-decoration: underl
 .dv-pen.k-btn { position: absolute; right: 0; background: var(--hover); opacity: 0; pointer-events: none; }
 .dv-row:is(:hover, :focus-within) .dv-pen { opacity: 1; pointer-events: auto; } .dv-row[data-at] .dv-pen.k-btn { background: var(--accent-bg); } .dv-pen.k-btn:hover { background: var(--key-hi); }
 .dv-w { flex: none; min-width: 46px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
-.dv-row :is(.dv-state, .dv-state.k-btn) { flex: none; width: 58px; justify-content: space-between; padding: 0 4px 0 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
-.dv-row .dv-state[data-state="off"] { color: var(--ink); font-weight: 500; } .dv-row .dv-state[data-state="unknown"] { width: 92px; }
+.dv-row :is(.dv-state, .dv-state.k-btn) { flex: none; min-width: 58px; justify-content: space-between; padding: 0 4px 0 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.dv-row .dv-state[data-state="off"] { color: var(--ink); font-weight: 500; }
 .dv-row .dv-state > .k-i { opacity: .55; } .dv-row:is(:hover, :focus-within) .dv-state.k-btn { background: var(--key); color: var(--ink); } .dv-row .dv-state.k-btn:is(:hover, [aria-expanded="true"]) { background: var(--key-hi); } .dv-row:hover .dv-state > .k-i { opacity: 1; }
 .dv-now { flex: none; color: var(--warn-ink); font-size: 12px; } .dv-now.k-dim { color: var(--ink-3); }
 .dv-row .dv-open.k-btn { color: var(--ink); } .dv-row:is(:hover, :focus-within) .dv-open.k-btn { background: var(--key); } .dv-row .dv-open.k-btn:hover { background: var(--key-hi); }
@@ -60,10 +60,11 @@ button.dv-nm[data-action="open-server"]:hover > .k-cut { text-decoration: underl
 
 /* ── a rack ── its PDUs and KVMs in a line each; a floor: its server, how it is wired, its units */
 .lab-window[data-window="rack"]:has(.lab-window-state[data-tone="off"], .lab-window-state[data-tone="unknown"]) .lab-window-top > .k-mark { display: none; }   /* a storage has no state */
-.dv-srv { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; }
-.dv-of + .dv-of, .dv-floor .sv-line + .sv-line { margin-top: 2px; } .dv-num { font-variant-numeric: tabular-nums; } .dv-main { font-size: 14px; font-weight: 700; } .dv-floor .sv-line > .k-btn.square { margin-right: -6px; }
+.dv-srv, .dv-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; } .dv-wrap { column-gap: 12px; }
+.dv-wire { justify-content: space-between; } .dv-wire > span { padding-block: 4px; } .dv-on { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: start; } .dv-on > .k-btn { margin-right: -6px; }
+.dv-of + .dv-of, .dv-floor .sv-line + .sv-line { margin-top: 2px; } .dv-num { font-variant-numeric: tabular-nums; } .dv-main { font-size: 14px; font-weight: 700; }
 .dv-things { margin: 0; padding: 2px 0; list-style: none; } .dv-things > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; min-height: 26px; padding-block: 3px; } .dv-things small { font-size: 12px; color: var(--ink-3); } .dv-things code { font: 400 12px/18px var(--mono); color: var(--ink-2); }
-.dv-shelves { margin: 0; padding: 0; list-style: none; } .dv-shelves > li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 12px; align-items: start; min-height: 32px; } .dv-shelves > li + li { border-top: 1px solid var(--line); } .dv-shelves .dv-n { line-height: 32px; text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; } .dv-shelves .k-btn { margin: 2px -6px 0 0; }
+.dv-shelves { margin: 0; padding: 0; list-style: none; } .dv-shelves > li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 12px; align-items: start; min-height: 32px; } .dv-shelves > li + li { border-top: 1px solid var(--line); } .dv-shelves .dv-things { padding-top: 1px; } .dv-shelves .dv-n { line-height: 28px; text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; } .dv-shelves .k-btn { margin: 2px -6px 0 0; }
 .dv-fixed { margin: 0; min-height: 34px; padding: 7px 0; color: var(--ink); }
 
 /* ── the dialogs (Dialog.jsx on index.css .dlg) ── a form of two columns; one on a phone */
@@ -75,12 +76,13 @@ button.dv-nm[data-action="open-server"]:hover > .k-cut { text-decoration: underl
 .dv-dlg .dlg-head > .dlg-x { grid-row: 1; grid-column: 2; }
 
 @media (max-width: 1000px) {
-  [data-window="rack"] .sv-sec .dv-wire > .sv-end { flex: 1 0 100%; margin: -8px 0 0; padding-block: 0 12px; } .dv-wire + p { margin-top: -10px; } .dv-wire > .k-lk { margin-block: 0; padding-block: 12px; } .dv-things > li { min-height: 44px; align-items: center; } .dv-things .k-lk { padding-block: 12px; margin-block: 0; }
-  .dv-shelves > li { align-items: center; } .dv-shelves .dv-n { line-height: 44px; }
-  .dv-row { min-height: 46px; } .dv-nm { min-height: 44px; font-size: 15px; } .dv-row > i { width: 20px; } .dv-row .dv-state.k-btn { width: 66px; } .dv-pen { display: none; }
+  [data-window="rack"] .sv-sec :is(.dv-wrap, .dv-on .sv-line > span:not(.dv-srv)) { padding-block: 0; } .dv-wire { align-items: flex-start; } .dv-wire > .dv-wrap { margin-bottom: -8px; } .dv-wire .k-lk { margin-block: 0; padding-block: 12px; } .dv-things > li { min-height: 44px; align-items: center; } .dv-things .k-lk { padding-block: 12px; margin-block: 0; }
+  .dv-shelves .dv-things { padding-top: 0; } .dv-shelves .dv-n { line-height: 44px; }
+  .dv-row { min-height: 46px; } .dv-nm { min-height: 44px; font-size: 15px; } .dv-row > i { width: 20px; } .dv-row .dv-state.k-btn { min-width: 66px; } .dv-pen { display: none; }
   .dv-in.k-in { height: 40px; font-size: 16px; }
 }
 @media (max-width: 640px) {
+  .dv-on .dv-num { margin-left: 0; }
   [data-window="rack"] .lab-window-section[data-section="shelves"] { grid-template-columns: minmax(0, 1fr); } [data-window="rack"] [data-section="shelves"] .dv-things > li { min-height: 0; } [data-window="rack"] [data-section="shelves"] .dv-things .k-lk { padding-block: 10px; }
   .dv-form { grid-template-columns: minmax(0, 1fr); } .dv-dlg .dlg-foot > .k-btn { flex: 1 1 auto; } .dv-dlg .dlg-foot > p:empty { display: none; }
   .lab-window .dv-roomy { display: none; }   /* it is in the More menu too */

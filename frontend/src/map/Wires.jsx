@@ -74,18 +74,19 @@ function draw(root, map, thing, seat) {
   return d.join("");
 }
 
-export default function Wires({ root, map, thing, seat, soft, under }) {
+export default function Wires({ map, thing, seat, soft, under }) {
   const [path, setPath] = useState("");
-  const latest = useRef(null);
-  latest.current = () => (root.current ? draw(root.current, map, thing, seat || {}) : "");
+  const svg = useRef(null), latest = useRef(null);
+  const root = () => svg.current.closest("[data-map]");      // not a ref of the map: that one is still empty while its parts are put on the page
+  latest.current = () => draw(root(), map, thing, seat || {});
   useLayoutEffect(() => { setPath(latest.current()); }, [map, thing, seat, under]);
   useLayoutEffect(() => {
-    if (!root.current) return undefined;
-    const again = () => setPath(latest.current());
+    let here = true;
+    const again = () => { if (here) setPath(latest.current()); };
     const watch = new ResizeObserver(again);
-    watch.observe(root.current);
+    watch.observe(root());
     document.fonts?.ready.then(again).catch(() => {});
-    return () => watch.disconnect();
-  }, [root]);
-  return <svg className="map-wires" data-soft={soft ? "" : undefined} aria-hidden="true"><path d={path}/></svg>;
+    return () => { here = false; watch.disconnect(); };
+  }, []);
+  return <svg ref={svg} className="map-wires" data-soft={soft ? "" : undefined} aria-hidden="true"><path d={path}/></svg>;
 }

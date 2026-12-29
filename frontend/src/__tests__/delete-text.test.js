@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { GROUPS } from "../lab/deletePlan.js";
-import { changeRows, deleteTitle, deleteWords, kindWord, offered, refusedWords, restoreWords, screenWords, subjects } from "../lab/deleteText.js";
+import { changeRows, deleteTitle, deleteWords, kindWord, offered, optionWords, refusedWords, restoreWords, screenWords, subjects } from "../lab/deleteText.js";
 
 // The words of the one delete dialog: the server's lines (backend lab_trash.py) as short sentences beside their subject.
 
@@ -17,6 +17,7 @@ test("one item: its name is not repeated, a freed port says only which port it i
     notes: rows("1 unit on its floor stays in Rack-04"),
     layout: rows("Opt94: rack order entry removed", "Opt94: rack slots entry removed"),
     twin_deleted: rows("Opt94 (ITEM-0065): 3D record of Opt94"),
+    alerts_closed: rows("Opt94: Ping availability: alert closed"),
   }));
   assert.deepEqual(main.map(g => [g.key, g.what, g.lines]), [
     ["ports_freed", "Ports that get free", ["KVM-Unit-1 port 8", "PDU-Rack-04 outlet 18, named Opt94 (PSU1) now"]],
@@ -25,7 +26,8 @@ test("one item: its name is not repeated, a freed port says only which port it i
     ["notes", "Also", ["1 unit on its floor stays in Rack-04"]],
   ]);
   assert.deepEqual(later.map(g => [g.key, g.lines]), [
-    ["twin_deleted", ["Opt94 (ITEM-0065): 3D record of Opt94"]],
+    ["alerts_closed", ["Ping availability"]],
+    ["twin_deleted", ["Opt94 (ITEM-0065)"]],
     ["layout", ["Order in the rack removed", "Floor removed"]],
   ], "what is only cleaned up comes after, and nothing is left out");
 });
@@ -53,7 +55,9 @@ test("a PDU or a rack: the servers that stay and the ones that lose a port, with
 test("saved places: a server's entries and a rack's lists in words, not by the name of their file", () => {
   const of = (name, ...texts) => changeRows(plan([name], { ports_freed: rows("P · outlet 1: x → Outlet 1"), layout: rows(...texts) })).later[0].lines;
   assert.deepEqual(of("Opt94", "Opt94: rack assignments entry removed", "Opt94: rack slots entry removed", "Opt94: switch assignments entry removed", "Optn108 pinned on Rack-05 floor 3 (so it does not move)"),
-    ["Rack removed", "Floor removed", "Switch port removed", "Optn108 pinned on Rack-05 floor 3 (so it does not move)"]);
+    ["Rack removed", "Floor removed", "Switch port removed", "Optn108 stays on Rack-05, floor 3"]);
+  const pinned = plan(["Opt94"], { ports_freed: rows("P · outlet 1: x → Outlet 1"), layout: rows("optn108 pinned on Rack-05 floor 3 (so it does not move)", "opt12 pinned on Rack-05 floor 4 (so it does not move)") });
+  assert.deepEqual(changeRows(pinned, id => ({ optn108: "Optn108" })[id] || id).later[0].lines, ["Optn108 stays on Rack-05, floor 3", "opt12 stays on Rack-05, floor 4"], "by its name, when the lab data has it");
   assert.deepEqual(of("Rack-05", "Rack-05: rack slots removed", "Rack-05: rack order removed", "3 rack assignments to Rack-05 removed"),
     ["Saved floors removed", "Order of its servers removed", "3 rack assignments to Rack-05 removed"]);
 });
@@ -71,6 +75,16 @@ test("under the question: it can come back, and what a restored server does not 
 test("an option that would change nothing is not offered; one that was switched off stays", () => {
   const records = { name: "twin_records", value: true }, some = { consequences: { twin_deleted: rows("Opt94 (ITEM-0065)") } };
   assert.deepEqual([offered(records, some), offered(records, { consequences: {} }), offered({ ...records, value: false }, { consequences: {} }), offered({ name: "keep_labels", value: false }, null)], [true, false, true, true]);
+  const servers = { name: "orphan_servers", value: true };
+  assert.deepEqual([offered(servers, { consequences: { servers_deleted: rows("Opt94 (only on this PDU)") } }), offered(servers, { consequences: { servers_kept: rows("Opt94 is kept (still answers); stays on Rack-04") } }), offered({ ...servers, value: false }, { consequences: {} })], [true, false, true]);
+});
+
+test("an option of one item speaks of that item", () => {
+  const servers = { name: "orphan_servers", label: "Delete the 1 server that is only on these devices (servers that still answer are kept)" };
+  assert.equal(optionWords(servers, false), "Delete the server that is only on it (servers that still answer are kept)");
+  assert.equal(optionWords(servers, true), servers.label);
+  assert.equal(optionWords({ label: "Delete their 3D records (1)" }, false), "Delete its 3D records (1)");
+  assert.equal(optionWords({ label: "Keep the server's name on its outlets and KVM port" }, false), "Keep the server's name on its outlets and console port");
 });
 
 test("a delete with nothing but records shows them at once", () => {
@@ -92,10 +106,12 @@ test("a delete that was refused because the lab changed meanwhile: nothing was d
 test("words, the question and the kind of an item", () => {
   assert.equal(deleteWords("PDU-Rack-04 · outlet 18 is on, drawing 46 W"), "PDU-Rack-04 outlet 18 is on, drawing 46 W");
   assert.equal(deleteWords("KVM-Unit-1 · port 8 is in use"), "KVM-Unit-1 port 8 is in use");
+  assert.match(deleteWords("Unreachable since 2025-12-28T13:07:41+02:00"), /^Unreachable since 2[78] Dec 2025 \d\d:\d\d$/, "a time in the words of the site, never a stamp");
   assert.equal(deleteWords("Keep the server's name on its outlets and KVM port"), "Keep the server's name on its outlets and console port");
   assert.equal(screenWords(["Lab", "Equipment", "Power"]), "Lab, Equipment and Power");
   assert.equal(screenWords([]), "");
   assert.equal(deleteTitle(1, 1, "Opt94"), "Delete Opt94?");
+  assert.equal(deleteTitle(1, 1, undefined), "Delete this item?", "its name is not read yet: never its id");
   assert.equal(deleteTitle(4, 1, "Opt94"), "Delete 1 of 4 items?");
   assert.equal(deleteTitle(4, 4, "Opt94"), "Delete 4 items?");
   assert.equal(deleteTitle(4, 0, "Opt94"), "Delete 4 items?", "nothing ticked: Delete is off, the question stays");

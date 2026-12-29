@@ -3,6 +3,8 @@
 // Everything is read from the one model of the lab (map/mapModel.js), like the map and the band under it.
 // Props: { target: { kind: "rack", id: <rack name>, sec? }, onClose }
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MAIN_STORAGE } from "../api/inventory.js";
+import { rackLabel } from "../components/racks/floors.js";
 import ScanUnitDialog from "../components/racks/ScanUnitDialog.jsx";
 import { Lk, useCopyLink } from "../map/dockParts.jsx";
 import { buildMap, wattsText } from "../map/mapModel.js";
@@ -42,14 +44,14 @@ export default function RackWindow({ target, onClose }) {
   }, [!!rack]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rack) {
-    const [entry] = deleted, choices = [...map.racks, ...map.storages].map(r => ({ id: r.name, name: r.name }));
-    return <WindowShell kind="rack" name={target.id} onClose={onClose} can={{ operate: false, admin: false }} readOnlyText="" mark="none" state={{ word: !read ? "Reading the rack" : entry ? "Deleted" : "Not found", tone: "unknown" }}>
+    const [entry] = deleted, choices = [...map.racks, ...map.storages].map(r => ({ id: r.name, name: rackLabel(r.name) }));
+    return <WindowShell kind="rack" name={rackLabel(target.id)} onClose={onClose} can={{ operate: false, admin: false }} readOnlyText="" mark="none" state={{ word: !read ? "Reading the rack" : entry ? "Deleted" : "Not found", tone: "unknown" }}>
       {read && <DeletedNotice deleted={deleted} canRestore={can.admin} act={act} noun="rack" choices={choices} onOpen={id => open({ kind: "rack", id }, { replace: true })}
         fallback={seen.current ? "It is no longer in the lab." : "No rack has this name now."}/>}
     </WindowShell>;
   }
 
-  const { name, storage } = rack, words = rackWords(rack), word = storage ? "shelf" : "floor", free = rack.floors.find(f => !f.server && !f.slot.length) || rack.floors.find(f => !f.server);
+  const { name, storage } = rack, label = rackLabel(name), words = rackWords(rack), word = storage ? "shelf" : "floor", free = rack.floors.find(f => !f.server && !f.slot.length) || rack.floors.find(f => !f.server);
   const show = target_ => act.showOnRacks(name, target_), showRack = () => show({ kind: "rack", id: name });
   const openThing = entry => act.open(entry.kind === "server" ? { kind: "server", id: entry.id } : { kind: entry.kind, id: entry.id });
   const place = n => ({ rack: name, u: n, position: "", label: "" });
@@ -64,33 +66,33 @@ export default function RackWindow({ target, onClose }) {
     { id: "map", label: "Show on the map", icon: "map", anyone: true, onSelect: showRack },
     { id: "labels", label: "Shelf labels", icon: "label", anyone: true, onSelect: () => setDialog({ type: "labels" }) },
     !can.admin && can.operate && { id: "edit", label: "Edit", icon: "edit", disabled: true, title: NEEDS_ADMIN },
-    { id: "equipment", label: "Its equipment as a list", icon: "table", anyone: true, onSelect: () => act.goTo("inventory", { params: { q: name } }) },
+    { id: "equipment", label: "Its equipment as a list", icon: "table", anyone: true, onSelect: () => act.goTo("inventory", { params: { rack: name } }) },
     TWIN_ENABLED && !storage && { id: "3d", label: "Show in 3D", icon: "box", anyone: true, onSelect: () => act.showIn3d(rackRef(name)) },
-    { id: "link", label: "Copy link", icon: "link", anyone: true, onSelect: () => copyLink(`open=rack:${encodeURIComponent(name)}`, name) },
+    { id: "link", label: "Copy link", icon: "link", anyone: true, onSelect: () => copyLink(`open=rack:${encodeURIComponent(name)}`, label) },
   ];
   const empty = storage ? rack.floors.filter(f => !f.server && !f.slot.length).map(f => f.n) : [];
 
-  return <WindowShell kind="rack" name={name} can={can} onClose={onClose} mark={words.tone === "off" ? "none" : null} state={{ word: words.word, tone: words.tone }} facts={words.facts}
+  return <WindowShell kind="rack" name={label} can={can} onClose={onClose} mark={words.tone === "off" ? "none" : null} state={{ word: words.word, tone: words.tone }} facts={words.facts}
     tools={<Btn size="sm" icon="map" className="sv-map" data-action="show-on-map" onClick={showRack}>Show on the map</Btn>}
     bar={<>
       {!storage && free && <Btn icon="plus" data-action="add-server" onClick={() => act.openAddServer({ rack: name, shelf: free.n })}>Add server</Btn>}
       <Btn icon="scan" data-action="scan-units" onClick={() => setDialog({ type: "scan", n: storage ? free?.n || 0 : free?.n || 1, choose: true })}>Scan units in</Btn>
-      {can.admin && <Btn icon="edit" data-action="edit-rack" onClick={() => setDialog({ type: "edit" })}>Edit</Btn>}
+      {can.admin && <Btn icon="edit" data-action="edit-rack" disabled={name === MAIN_STORAGE} title={name === MAIN_STORAGE ? "Main storage keeps its name and its shelves" : undefined} onClick={() => setDialog({ type: "edit" })}>Edit</Btn>}
     </>}
     more={more} deleteTarget={{ kind: "rack", id: name }} deleteRole="admin">
     {(rack.pdus.length > 0 || !storage) && <Section title="Power" id="power">
       {!rack.pdus.length && <p className="k-dim">No PDU feeds it, so a server here has no outlet</p>}
       {rack.pdus.map(pdu => { const line = pduLine(pdu, name); return <div key={pdu.id} className="dv-of"><div className="sv-line dv-wire">
-        <Lk dir="auto" onClick={() => act.open({ kind: "dev", id: pdu.id })}>{pdu.name}</Lk>{line.trouble ? <Trouble of={line.trouble}/> : null}<span>{line.load}</span><span>{line.amps}</span><span className="sv-end">{line.free}</span></div>
+        <span className="dv-wrap"><Lk dir="auto" onClick={() => act.open({ kind: "dev", id: pdu.id })}>{pdu.name}</Lk>{line.trouble && <Trouble of={line.trouble}/>}<span>{line.load}</span><span>{line.amps}</span></span><span>{line.free}</span></div>
         {line.shared && <p className="k-dim">{line.shared}</p>}</div>; })}
     </Section>}
     {rack.kvms.length > 0 && <Section title="Consoles" id="consoles">
       {rack.kvms.map(kvm => { const line = kvmLine(kvm, name); return <div key={kvm.id} className="sv-line dv-wire">
-        <Lk dir="auto" onClick={() => act.open({ kind: "dev", id: kvm.id })}>{kvm.name}</Lk>{line.trouble ? <Trouble of={line.trouble}/> : null}{line.place && <span className="k-dim">{line.place}</span>}<span className="sv-end">{line.free}</span></div>; })}
+        <span className="dv-wrap"><Lk dir="auto" onClick={() => act.open({ kind: "dev", id: kvm.id })}>{kvm.name}</Lk>{line.trouble && <Trouble of={line.trouble}/>}{line.place && <span className="k-dim">{line.place}</span>}</span><span>{line.free}</span></div>; })}
     </Section>}
     {!storage && rack.floors.map(f => <Section key={f.key} title={`Floor ${f.n}`} id={`floor-${f.n}`} className="dv-floor">
-      <div className="sv-line">{f.server ? <><Server of={f.server} main onOpen={act.openServer}/><span dir="auto" className={cx(!f.server.owner && "k-dim")}>{f.server.owner || (f.server.noOwner ? "No owner" : "")}</span><span className="sv-end dv-num">{wattsText(f.server)}</span></>
-        : <><span className="sv-value k-dim">Free</span>{can.operate ? <Btn size="sm" className="sv-end" onClick={() => act.openAddServer({ rack: name, shelf: f.n })}>Add server</Btn> : <span className="sv-end"/>}</>}
+      <div className="dv-on"><div className="sv-line">{f.server ? <><Server of={f.server} main onOpen={act.openServer}/><span dir="auto" className={cx(!f.server.owner && "k-dim")}>{f.server.owner || (f.server.noOwner ? "No owner" : "")}</span><span className="sv-end dv-num">{wattsText(f.server)}</span></>
+        : <><span className="sv-value k-dim">Free</span>{can.operate && <Btn size="sm" className="sv-end" onClick={() => act.openAddServer({ rack: name, shelf: f.n })}>Add server</Btn>}</>}</div>
         <MenuBtn icon="more" kind="quiet" size="sm" square label={`More for floor ${f.n}`} items={floorMenu(f)}/></div>
       {f.server && <p className="k-dim">{wiresOf(f.server)}</p>}
       {f.more.map(s => <div key={s.key} className="sv-line"><Server of={s} onOpen={act.openServer}/><span dir="auto" className="k-dim">{s.owner || (s.noOwner ? "No owner" : "")}</span><span className="sv-end dv-num">{wattsText(s)}</span></div>)}

@@ -11,6 +11,7 @@ import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { ROOT, sleep, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, PREVIEW_VERSION, portFree, startPreview } from '../lib/preview.mjs';
+import { signOut } from '../lib/site.mjs';
 import {
   EDGE_NAME, NULL_DEVICE, curl, echo, edgeConfig, edgeTmp, findCurl, handshake, listeners, makePki, nginxBinary, nginxUnder,
   openWebSocket, renderEdge, request, startEdge, validate, writeArtifact,
@@ -474,10 +475,12 @@ export default async function (t) {
     }
   });
 
-  const browser = await firefox(t, { origin: EDGE, label: 'firefox-trusted', trustCa: pki.ca, allowWrites: [/^POST \/api\/auth\/(login|logout)$/] });
-  const overlay = page => page.locator('[role="dialog"][aria-modal="true"][aria-labelledby="sign-in-title"]');
-  const role = page => page.locator('.account-menu-toggle span');
-  const cookieOf = async () => (await browser.context.cookies(EDGE)).find(cookie => cookie.name === 'dcim_session');
+  // Started by the first check that needs it: without Firefox its own checks fail and the others still run.
+  let started = null;
+  const inFirefox = async () => (started ??= await firefox(t, { origin: EDGE, label: 'firefox-trusted', trustCa: pki.ca, allowWrites: [/^POST \/api\/auth\/(login|logout)$/] }));
+  const overlay = page => page.getByRole('dialog', { name: 'Sign in to Lab Manager again', exact: true });
+  const admin = page => page.getByRole('button', { name: 'Account: Lab Admin, Admin', exact: true });
+  const cookieOf = async () => (await (await inFirefox()).context.cookies(EDGE)).find(cookie => cookie.name === 'dcim_session');
   const fillSignIn = async (page, username, remember) => {
     const username_ = page.getByLabel('Username', { exact: true });
     if ((await username_.inputValue()) !== username) await username_.fill(username);
@@ -490,12 +493,12 @@ export default async function (t) {
   let first = null;
 
   await t.check('Firefox over the TLS edge (test CA by enterprise policy, full validation): normal sign-in works and sets the Secure, HttpOnly, Lax 12-hour cookie', async () => {
-    first = await browser.newPage();
+    first = await (await inFirefox()).newPage();
     first.setDefaultTimeout(30_000);
     const response = await first.goto(`${EDGE}/`);
     assert.equal((await response.securityDetails())?.issuer, TEST_CA);
     await fillSignIn(first, 'admin', false);
-    await role(first).filter({ hasText: 'Admin' }).waitFor();
+    await admin(first).waitFor();
     const cookie = await cookieOf();
     assert.ok(cookie, 'session cookie stored');
     assert.deepEqual([cookie.secure, cookie.httpOnly, cookie.sameSite], [true, true, 'Lax']);
@@ -511,18 +514,16 @@ export default async function (t) {
     assert.equal(await first.getByLabel('Username', { exact: true }).inputValue(), 'admin', 'the ended user is suggested');
     await fillSignIn(first, 'admin', false);
     await overlay(first).waitFor({ state: 'detached' });
-    await role(first).filter({ hasText: 'Admin' }).waitFor();
+    await admin(first).waitFor();
   });
 
   await t.check('Firefox over the TLS edge: signing out in a second tab covers the first tab within 2 s ("You signed out in another tab.") and removes the cookie', async () => {
-    const second = await browser.newPage();
+    const second = await (await inFirefox()).newPage();
     second.setDefaultTimeout(30_000);
     await second.goto(`${EDGE}/`);
-    await role(second).filter({ hasText: 'Admin' }).waitFor();
-    await second.locator('.account-menu-toggle').click();
-    const out = second.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout', { timeout: 30_000 });
-    await second.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
-    assert.equal((await out).status(), 200);
+    await admin(second).waitFor();
+    const [out] = await Promise.all([second.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout', { timeout: 30_000 }), signOut(second)]);
+    assert.equal(out.status(), 200);
     const signedOutAt = Date.now();
     await overlay(first).getByRole('alert').filter({ hasText: ELSEWHERE }).waitFor({ timeout: 15_000 });
     const took = (Date.now() - signedOutAt) / 1000;
@@ -535,7 +536,7 @@ export default async function (t) {
   });
 
   await t.check('Firefox over the TLS edge: the lab display (?tab=display) shows the TV sign-in with "Keep me signed in" unticked (an opt-in, step 1.1); ticked, it keeps the Viewer for a year and loads', async () => {
-    const tv = await browser.newPage();
+    const tv = await (await inFirefox()).newPage();
     tv.setDefaultTimeout(30_000);
     await tv.setViewportSize({ width: 1920, height: 1080 });
     await tv.goto(`${EDGE}/?tab=display`);
@@ -555,7 +556,7 @@ export default async function (t) {
     assert.ok(Math.abs(cookie.expires - (Date.now() / 1000 + 365 * 86_400)) < 86_400, `kept for a year (${cookie.expires})`);
     await tv.close();
   });
-  await browser.browser.close();
+  await started?.browser.close();
 
   await t.check(`no 60 s cut: a request answered after ${LONG_IDLE_MS / 1000} s and a WebSocket idle for ${LONG_IDLE_MS / 1000} s pass through the edge`, async () => {
     const answer = await slow;

@@ -2,9 +2,9 @@
 // outlets and KVM ports of the rack, the name check and the rack_slots pin that keeps the floor chosen. No React, no
 // DOM: node --test imports it.
 //
-// The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A new server is written exactly
-// as Racks' old "+ OPT" did it (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor
-// is pinned in rack_slots first, so it lands on the floor chosen and no other server's floor changes.
+// The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A new server is a name on an
+// outlet (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor is pinned in
+// rack_slots first, so it lands on the floor chosen and no other server's floor changes.
 import { floorsFor, placeWord, validFloor } from "../components/racks/floors.js";
 import { floorKvmPort, freeKvmPorts, kvmValue, moveServers, occupants } from "./moveModel.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
@@ -121,7 +121,7 @@ export function nameProblem(name, locations, removed = null) {
   return null;
 }
 
-// The DCIM id the new server is drawn by (its label trimmed and lower-cased, as Racks keys rack_slots).
+// The DCIM id the new server is drawn by (its label trimmed and lower-cased, a key of rack_slots).
 export const dcimId = name => text(name).trim().toLowerCase();
 
 // rack_slots with the new server pinned on its floor. A malformed entry for the rack is never replaced.
@@ -146,5 +146,5 @@ export function withoutPin(doc, rack, id, floor) {
   return slots;
 }
 
-// The labels to save on a device: its saved labels with the new name on that port (Racks' "+ OPT" did the same).
+// The labels to save on a device: its saved labels with the new name on that port.
 export const labelsWith = (device, port, name) => ({ ...(device?.labels && typeof device.labels === "object" ? device.labels : {}), [String(port)]: text(name).trim() });

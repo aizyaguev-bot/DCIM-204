@@ -23,7 +23,8 @@ export default function ConversationList({ chat, onOpen }) {
     {list && !list.length && <p className="as-empty">אין עדיין שיחות שמורות.</p>}
     {list?.length > 0 && <ul ref={listRef} className="as-rows">{list.map((c, i) => <li key={c.id} className="as-row">
       <div>
-        <button type="button" className="as-open" aria-current={c.id === chat.conversationId ? "true" : undefined} onClick={() => onOpen(c.id)}><Say links={false}>{c.title}</Say></button>
+        {/* While the question stands under it, the title is as wide as the row: a double click on the bin ends here. */}
+        <button type="button" className="as-open" aria-current={c.id === chat.conversationId ? "true" : undefined} onClick={e => { if (e.detail < 2) onOpen(c.id); }}><Say links={false}>{c.title}</Say></button>
         <p className="as-meta">{c.id === chat.conversationId && <><b>השיחה הנוכחית</b>, </>}<bdi>{formatAsOf(c.updated_at)}</bdi>{c.message_count != null && <>, {count(c.message_count, "הודעה אחת", "הודעות")}</>}</p>
       </div>
       <AskBtn kind="quiet" size="sm" square icon="trash" question="למחוק?" yes="מחק" onYes={() => remove(c.id, i)} aria-label={`מחק את השיחה: ${c.title}`} title="מחק"/>

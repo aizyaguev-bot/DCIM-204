@@ -1,40 +1,59 @@
-// The unit and cooling windows (one-place spec v2 WP-2, §W.4): open=unit:<id> and open=cooling:<id> over any tab.
-// Fixture: DCIM_TEST_ACCOUNTS=1 DCIM_FIXTURE_ONE_PLACE=1 (fresh). Every change is undone and checked. No hardware.
-// UW-1 Operator edits a unit's serial number with an explicit Save (PUT /api/rack-items with If-Match).
-// UW-2 A stale ETag (another session saved the list; the change feed held) gives 409: nothing saved, the edit kept.
-// UW-3 A unit on a server's floor shows that server's owner, read-only, with "Open <server>"; a unit with no server keeps
-//      its own owner, editable (PUT /api/opt-owners/item:<id>).
-// UW-4 Move… to Storage-Main, Undo puts it back.
-// UW-5 Operator Delete… on a unit not seen for 30 days (in the bar) opens the one delete dialog for {kind: unit}.
-// UW-6 Cooling: an Operator edits its floor (Undo); Delete… is Admin only.
-// UW-7 Add unit… (server window, Units on this floor) creates a unit and opens its window; its form sets a barcode (a
-//      duplicate is refused at that field; once linked it is read only) and a shelf position.
-// UW-8 Viewer: read-only details; no horizontal scroll at 1440 / 1280 / 1024 / 390 / 375 px.
+// The windows of a unit and of a cooling unit (units/UnitWindow.jsx, units/CoolingWindow.jsx), open=unit:<id> and
+// open=cooling:<id> over any page, and the form that adds a unit by hand (units/AddUnitDialog.jsx).
+//  UW-1 One value is changed in its row: the pencil opens its field with the cursor in it, Escape leaves it as it was,
+//       closing the window over typed text asks first, Save sends the list with If-Match, Undo in the message takes it back.
+//  UW-2 Another session saved the list meanwhile (the change feed is held). A change of another unit: the save goes through
+//       and nothing of that session is lost. The same field: nothing is saved, the window says what it is now and keeps
+//       the typed text; the next Save replaces it.
+//  UW-3 On a server's floor a unit has that server's owner, read only, with a link to the server (Back comes back). Without
+//       a server it has its own: chosen from a menu with the keyboard, which keeps its place while it is saved; Undo.
+//  UW-4 Move on the small map to the main storage; Undo puts it back on its floor; "Show on the map" selects that floor.
+//  UW-5 Not seen for 30 days: Delete stands in the bar and asks in the one delete dialog. Undo brings the unit back. Deleted
+//       again, its window names it, says when (an Admin also reads who did it) and restores it. An id that is in no list
+//       offers a search.
+//  UW-6 A cooling unit: an Operator moves and renames it, each with Undo; Delete is for an Admin, an Operator reads why.
+//  UW-7 "Add unit" in a server's window: the form knows the floor, asks for a name, adds the unit and opens its window. A
+//       barcode that another unit has is refused at its field; a linked one cannot be changed; Back lists the unit.
+//  UW-8 The other ways to that form: the band of the Lab page, "Add by hand" in the scan dialog of the map's "+" (both know
+//       the floor), and Equipment, Add, where the place is asked for.
+//  UW-9 A Viewer reads both windows and can change nothing. No sideways scroll at 1440, 1280, 1024, 390 and 375 px, with
+//       every field open and in the Move dialog too. Buttons and links are called by the words that are seen on them first.
+// Fixture: tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1 DCIM_FIXTURE_ONE_PLACE=1. Every change is undone and
+// checked. Only fixture data; no hardware.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9702';
 const PASSWORD = 'test-password-123';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
   assert.equal(new URL(origin).hostname, '127.0.0.1', 'Use the isolated local fixture only');
   const browser = await chromium.launch({ headless: true, channel: 'msedge' });
   const errors = [], checks = [];
-  let items0 = null, chillers0 = null;
+  let items0 = null, chillers0 = null, owners0 = null, release = () => {};
   async function session(username, viewport = { width: 1440, height: 1000 }) {
     const context = await browser.newContext({ viewport });
+    context.setDefaultTimeout(20000);
     await context.addInitScript(() => { try { localStorage.setItem('dcim.seenVersion', 'LOCAL PREVIEW - TEST DATA'); } catch {} });
     await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
     const login = await context.request.post(origin + '/api/auth/login', { data: { username, password: PASSWORD } });
     assert.equal(login.status(), 200, `${username} signs in`);
-    const csrf = (await login.json()).csrf_token;
-    const page = await context.newPage();
+    const csrf = (await login.json()).csrf_token, page = await context.newPage(), sent = [];
     page.on('pageerror', e => errors.push(`${username}: ${e.message}`));
     page.on('dialog', d => { errors.push(`${username} native dialog: ${d.message()}`); d.dismiss().catch(() => {}); });
-    return { context, page, csrf, username };
+    page.on('request', r => { if (!['GET', 'HEAD', 'OPTIONS'].includes(r.method()) && r.url().startsWith(origin + '/api/')) sent.push({ what: `${r.method()} ${decodeURIComponent(new URL(r.url()).pathname)}`, match: r.headers()['if-match'] || '', body: r.postData() || '' }); });
+    return { context, page, csrf, username, sent };
   }
-  const win = (page, kind) => page.locator(`[data-window="${kind}"]`);
+  const win = (page, kind) => page.locator(`[data-window="${kind}"]`), dialog = (page, name) => page.locator(`[data-dialog="${name}"]`);
   const toast = (page, text) => page.locator('.lab-toast').filter({ hasText: text });
+  const undo = (page, text) => toast(page, text).getByRole('button', { name: 'Undo', exact: true });
   const param = (page, name) => new URL(page.url()).searchParams.get(name);
+  const words = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
+  const titled = (scope, name) => scope.getByRole('heading', { name, exact: true });
+  const hasFocus = locator => locator.evaluate(el => el === document.activeElement);
+  // Buttons and links whose name (aria-label) does not start with the words that are seen on them.
+  const misnamed = scope => scope.locator(':is(button, a)[aria-label]').evaluateAll(els => { const say = text => text.replace(/\s+/g, ' ').trim().toLowerCase();
+    return els.filter(e => e.getClientRects().length && !say(e.getAttribute('aria-label')).startsWith(say(e.innerText))).map(e => `"${say(e.innerText)}" is called "${e.getAttribute('aria-label')}"`); });
 
   try {
     const admin = await session('admin'), operator = await session('operator'), viewer = await session('viewer');
@@ -44,263 +63,325 @@ const PASSWORD = 'test-password-123';
     const get = async path => (await api.get(origin + path)).json();
     const items = async () => { const r = await api.get(origin + '/api/rack-items'); return { data: await r.json(), etag: r.headers().etag }; };
     const find = (doc, id) => { for (const [rack, list] of Object.entries(doc)) { const item = list.find(i => i.id === id); if (item) return { rack, item }; } return null; };
+    const saved = async id => find((await items()).data, id);
     async function putItems(mutate) {
       const { data, etag } = await items(); mutate(data);
       const r = await api.put(origin + '/api/rack-items', { data, headers: { 'If-Match': etag, 'X-DCIM-CSRF': admin.csrf } });
       assert.equal(r.status(), 200, await r.text());
     }
-    items0 = (await items()).data;
-    chillers0 = await get('/api/chillers');
-    const op = operator.page, uw = win(op, 'unit');
+    const change = (id, fields) => putItems(d => { for (const rack of Object.keys(d)) d[rack] = d[rack].map(i => (i.id === id ? { ...i, ...fields } : i)); });
+    const chiller = async id => (await get('/api/chillers')).units.find(u => u.id === id);
+    items0 = (await items()).data; chillers0 = await get('/api/chillers'); owners0 = await get('/api/opt-owners');
+    const op = operator.page, uw = win(op, 'unit'), sent = operator.sent;
+    const open = async (page, address, kind, name) => { await page.goto(`${origin}/?${address}`); await titled(win(page, kind), name).waitFor({ timeout: 30000 }); return win(page, kind); };
+    const row = field => uw.locator(`[data-field="${field}"]`), place = uw.locator('[data-action="place"]'), save = uw.locator('[data-action="save-unit"]');
 
-    // ── UW-1 Edit the serial number and Save ──
-    const sent = [];
-    op.on('request', r => { if (!['GET', 'HEAD', 'OPTIONS'].includes(r.method()) && !/\/api\/auth\//.test(r.url())) sent.push([`${r.method()} ${new URL(r.url()).pathname}`, r.headers()['if-match'] || '']); });
-    await op.goto(origin + '/?tab=dashboard&open=unit:u-old-nic');
-    await uw.locator('h2', { hasText: 'Old NIC' }).waitFor();
-    assert.equal((await uw.locator('.lab-window-state').innerText()).trim(), 'Rack-04 · floor 3');
-    await uw.locator('.lab-window-badge').getByText(/^Not seen 4\d days$/).waitFor();
+    // ── UW-1 one value in its row ──
+    await open(op, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC');
+    assert.equal(await words(place), 'Rack-04, floor 3');
+    assert.match(await words(uw.locator('.lab-window-state')), /^Not seen for 4\d days$/);
     const serial = uw.getByLabel('Serial number', { exact: true });
-    assert.equal(await serial.inputValue(), 'OLD-NIC-001');
-    await serial.fill('OLD-NIC-002');
-    await uw.locator('[data-action="save-unit"]').click();
+    await uw.getByRole('button', { name: 'OLD-NIC-001. Change the serial number', exact: true }).focus();
+    await op.keyboard.press('Enter');
+    await serial.waitFor();
+    assert.deepEqual([await serial.inputValue(), await hasFocus(serial)], ['OLD-NIC-001', true], 'the field opens with the cursor in it');
+    await serial.fill('OLD-NIC-00X'); await op.keyboard.press('Escape');
+    await serial.waitFor({ state: 'detached' });
+    assert.deepEqual([await words(row('serial_number').getByRole('button')), await hasFocus(row('serial_number').getByRole('button'))], ['OLD-NIC-001', true], 'Escape leaves the value and the window, with the focus on the value');
+    await op.keyboard.press('Enter'); await serial.fill('OLD-NIC-002');
+    await uw.getByRole('button', { name: 'Close', exact: true }).click();
+    await titled(dialog(op, 'confirm'), 'Close without saving?').waitFor();
+    assert.match(await words(dialog(op, 'confirm')), /You changed the serial number of Old NIC and did not save it\./);
+    await op.keyboard.press('Escape'); await dialog(op, 'confirm').waitFor({ state: 'detached' });
+    assert.equal(await serial.inputValue(), 'OLD-NIC-002', 'the typed text is still there');
+    assert.deepEqual(sent, [], 'nothing was sent before Save');
+    await save.click();
     await toast(op, 'Saved Old NIC.').waitFor();
-    assert.equal(find((await items()).data, 'u-old-nic').item.serial_number, 'OLD-NIC-002');
-    assert.equal(sent.at(-1)[0], 'PUT /api/rack-items');
-    assert.ok(sent.at(-1)[1], 'the save sends If-Match');
-    await uw.locator('[data-facts]').getByText('SN OLD-NIC-002', { exact: true }).waitFor();
-    checks.push('UW-1 open=unit:u-old-nic ("Rack-04 · floor 3", badge "Not seen 4x days"): Serial number OLD-NIC-001 → OLD-NIC-002 with Save (PUT /api/rack-items with If-Match)');
+    assert.equal((await saved('u-old-nic')).item.serial_number, 'OLD-NIC-002');
+    assert.deepEqual([sent.map(s => s.what), !!sent[0].match], [['PUT /api/rack-items'], true], 'one save, with If-Match');
+    await uw.getByRole('button', { name: 'OLD-NIC-002. Change the serial number', exact: true }).waitFor();
+    await undo(op, 'Saved Old NIC.').click();
+    await toast(op, 'Old NIC is as it was before.').waitFor();
+    assert.equal((await saved('u-old-nic')).item.serial_number, 'OLD-NIC-001');
+    checks.push('UW-1 open=unit:u-old-nic over the Power page ("Rack-04, floor 3", "Not seen for 4x days"): Enter on the serial number opens its field, Escape leaves it, Close asks before the typed text is lost, Save sends PUT /api/rack-items with If-Match, Undo takes it back');
 
-    // ── UW-2 A stale ETag: 409, nothing saved, the edit kept ──
-    await op.route('**/api/changes', route => route.fulfill({ status: 503, body: '{}' }));
-    await op.waitForTimeout(3000);   // reloads this window's own save started are over before the other session saves
-    await putItems(d => { d['Rack-01'] = d['Rack-01'].map(i => (i.id === 'ci-1' ? { ...i, notes: 'Changed in another session' } : i)); });
+    // ── UW-2 another session saved meanwhile ──
+    await op.route('**/api/changes', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }));
+    await open(op, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC');
+    await sleep(3000);   // what the page reads by itself is over before the other session saves
+    await change('ci-1', { notes: 'Changed in another session' });
     const model = uw.getByLabel('Model', { exact: true });
-    await model.fill('QA model');
-    await uw.locator('[data-action="save-unit"]').click();
-    await uw.locator('[data-unit-error]').getByText('Equipment changed in another session, so nothing was saved.', { exact: false }).waitFor();
-    assert.equal(find((await items()).data, 'u-old-nic').item.model, undefined, 'nothing was saved');
-    assert.equal(find((await items()).data, 'ci-1').item.notes, 'Changed in another session', 'the other session\'s change is kept');
-    assert.equal(await model.inputValue(), 'QA model', 'the edit is kept');
+    await uw.getByRole('button', { name: 'Not recorded. Add the model', exact: true }).click();
+    await model.fill('QA model'); sent.length = 0;
+    await save.click();
+    await toast(op, 'Saved Old NIC.').waitFor();
+    assert.equal(sent.length, 2, 'the list was changed meanwhile, so it was read again and the save repeated on it');
+    assert.deepEqual([(await saved('u-old-nic')).item.model, (await saved('ci-1')).item.notes], ['QA model', 'Changed in another session'], 'both changes are in the list');
+    await sleep(3000);
+    await change('u-old-nic', { model: 'Theirs' });
+    await uw.getByRole('button', { name: 'QA model. Change the model', exact: true }).click();
+    await model.fill('Mine');
+    await save.click();
+    assert.equal(await words(uw.locator('[data-unit-error]')), 'Nothing was saved: the model is "Theirs" now, saved in another session. Check it and save again.');
+    assert.deepEqual([(await saved('u-old-nic')).item.model, await model.inputValue()], ['Theirs', 'Mine'], 'nothing was replaced, and the text is still there');
+    await save.click();
+    await uw.getByRole('button', { name: 'Mine. Change the model', exact: true }).waitFor();
+    assert.equal((await saved('u-old-nic')).item.model, 'Mine', 'a second Save, now that it was said, replaces it');
     await op.unroute('**/api/changes');
-    await uw.locator('[data-action="save-unit"]').click();
-    await toast(op, 'Saved Old NIC.').nth(0).waitFor();
-    await op.waitForFunction(() => document.querySelector('[data-window="unit"] [data-facts]')?.innerText.includes('QA model'), null, { timeout: 10000 });
-    assert.equal(find((await items()).data, 'u-old-nic').item.model, 'QA model');
-    checks.push('UW-2 another session saved the equipment list (change feed held): Save gets 409, "Equipment changed in another session, so nothing was saved", the edit stays; the next Save works');
+    checks.push('UW-2 the list was saved in another session (change feed held): a change of another unit stays and the save goes through on top of it; the same field is not replaced: "Nothing was saved: the model is "Theirs" now, saved in another session", the typed text stays, and the next Save replaces it');
 
-    // ── UW-3 Owner: derived and read-only on a server's floor; its own owner otherwise ──
-    await op.goto(origin + '/?tab=dashboard&open=unit:u-tray53');
-    await uw.locator('h2', { hasText: 'Tray 53' }).waitFor();
+    // ── UW-3 whose it is ──
+    await open(op, 'tab=power&open=unit:u-tray53', 'unit', 'Tray 53');
     const derived = uw.locator('[data-unit-owner="derived"]');
     await derived.locator('[data-owner-value]').getByText('Alice Feed', { exact: true }).waitFor();
-    await derived.getByText('From OPT53, the server on this floor. Change it on the server.', { exact: true }).waitFor();
-    assert.equal(await uw.locator('select[aria-label^="Owner for"]').count(), 0, 'no owner select on a server\'s floor');
-    await derived.getByRole('button', { name: 'Open OPT53', exact: true }).click();
-    await win(op, 'server').locator('h2', { hasText: 'OPT53' }).waitFor();
+    await derived.getByText('The owner of OPT53, the server on this floor. It is changed there.', { exact: true }).waitFor();
+    assert.equal(await uw.locator('[data-action="owner"]').count(), 0, 'nothing to change it here');
+    await derived.getByRole('button', { name: 'OPT53', exact: true }).click();
+    await titled(win(op, 'server'), 'OPT53').waitFor();
     assert.equal(param(op, 'srv'), 'opt53');
     await op.goBack();
-    await uw.locator('h2', { hasText: 'Tray 53' }).waitFor();
-    await op.goto(origin + '/?tab=dashboard&open=unit:storage-fixture');
-    await uw.locator('h2', { hasText: 'Spare switch' }).waitFor();
-    const own = uw.getByLabel('Owner for Spare switch', { exact: true });
-    await own.selectOption({ label: 'Yaniv Shnur' });
-    await uw.locator('[data-unit-owner="own"]').getByRole('status').filter({ hasText: 'Saved' }).waitFor();
-    assert.equal((await get('/api/opt-owners'))['item:storage-fixture'], 'Yaniv Shnur');
-    await own.selectOption({ value: '' });
-    await op.waitForTimeout(800);
-    assert.equal((await get('/api/opt-owners'))['item:storage-fixture'], undefined);
-    checks.push('UW-3 Tray 53 (OPT53\'s floor) shows Alice Feed read-only, "From OPT53, the server on this floor. Change it on the server.", and "Open OPT53" opens the server window (Back returns); Spare switch (no server) has its own owner select (item:storage-fixture saved, then cleared)');
+    await titled(uw, 'Tray 53').waitFor();
+    await open(op, 'tab=power&open=unit:storage-fixture', 'unit', 'Spare switch');
+    const own = uw.locator('[data-unit-owner="own"] [data-action="owner"]'), person = 'Yaniv Shnur', key = 'item:storage-fixture';
+    await uw.locator('[data-action="owner"][aria-label="No owner. Change the owner of Spare switch"]:not([disabled])').waitFor();
+    // By keyboard, with the save held, so that there is time to look.
+    const held = new Promise(done => { release = done; });
+    await op.route('**/api/opt-owners/**', async route => { await held; await route.continue(); });
+    await own.focus(); await op.keyboard.press('Enter');
+    const menu = op.getByRole('menu', { name: 'Owner of Spare switch', exact: true });
+    await menu.waitFor();
+    await menu.getByRole('menuitem', { name: person, exact: true }).focus(); await op.keyboard.press('Enter');
+    await uw.locator('[data-action="owner"][aria-busy="true"]').waitFor();
+    assert.deepEqual([await hasFocus(own), await own.evaluate(e => e.disabled), await own.getAttribute('aria-label')], [true, false, 'Saving. Change the owner of Spare switch'], 'the button has the focus while the owner is saved');
+    await op.keyboard.press('Enter');
+    assert.equal(await op.getByRole('menu').count(), 0, 'and a press opens nothing meanwhile');
+    release();
+    await toast(op, `The owner of Spare switch is ${person} now.`).waitFor();
+    await op.unroute('**/api/opt-owners/**');
+    assert.deepEqual([await own.getAttribute('aria-label'), await hasFocus(own), (await get('/api/opt-owners'))[key]], [`${person}. Change the owner of Spare switch`, true, person]);
+    await undo(op, `The owner of Spare switch is ${person} now.`).click();
+    await toast(op, 'Spare switch has no owner again.').waitFor();
+    assert.deepEqual([await words(own), (await get('/api/opt-owners'))[key]], ['No owner', undefined]);
+    checks.push(`UW-3 Tray 53 on the floor of OPT53 shows Alice Feed, "The owner of OPT53, the server on this floor. It is changed there.", and its link opens that window (Back returns); Spare switch in the storage has its own owner: chosen by keyboard, the button keeps the focus and opens nothing while it is saved (${key}), and Undo clears it`);
 
-    // ── UW-4 Move… to Storage-Main, Undo ──
-    await op.goto(origin + '/?tab=dashboard&open=unit:u-old-nic');
-    await uw.locator('h2', { hasText: 'Old NIC' }).waitFor();
-    await uw.getByRole('button', { name: 'Move…', exact: true }).click();
-    const moveDialog = op.locator('[data-dialog="unit-move"]');
-    await moveDialog.waitFor();
-    await moveDialog.getByLabel('Rack').selectOption('Storage-Main');
-    await moveDialog.getByLabel('Shelf').selectOption('0');
-    await moveDialog.getByRole('button', { name: 'Move to Storage-Main', exact: true }).click();
-    await moveDialog.waitFor({ state: 'detached' });
-    await op.waitForFunction(() => document.querySelector('[data-window="unit"] .lab-window-state')?.innerText.trim() === 'Storage-Main', null, { timeout: 10000 });
-    let at = find((await items()).data, 'u-old-nic');
+    // ── UW-4 Move, Undo, Show on the map ── (the main storage by its id: its name on the site is being changed)
+    await open(op, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC');
+    await uw.locator('[data-action="move-unit"]').click();
+    const move = dialog(op, 'unit-move'), go = move.locator('[data-action="confirm-move"]');
+    await titled(move, 'Move Old NIC').waitFor();
+    assert.match(await words(move), /Now in Rack-04, floor 3/);
+    assert.equal(await go.isDisabled(), true, 'no place is chosen yet');
+    await move.locator('[data-place="Storage-Main.0"]').click();
+    assert.match(await words(go), /^Move to (Main storage|Storage-Main)$/);
+    await go.click();
+    await move.waitFor({ state: 'detached' });
+    await toast(op, /^Moved Old NIC to (Main storage|Storage-Main)\./).waitFor();
+    assert.match(await words(place), /^(Main storage|Storage-Main)$/);
+    let at = await saved('u-old-nic');
     assert.deepEqual([at.rack, at.item.u], ['Storage-Main', 0]);
-    await toast(op, 'Moved Old NIC to Storage-Main.').getByRole('button', { name: 'Undo', exact: true }).click();
-    await toast(op, 'Old NIC is back on Rack-04 · floor 3.').waitFor();
-    at = find((await items()).data, 'u-old-nic');
-    assert.deepEqual([at.rack, at.item.u], ['Rack-04', 3]);
-    checks.push('UW-4 Move… Old NIC to Storage-Main (whole storage): saved and shown; Undo puts it back on Rack-04 · floor 3');
+    await undo(op, 'Moved Old NIC to').click();
+    await toast(op, 'Old NIC is in Rack-04, floor 3 again.').waitFor();
+    at = await saved('u-old-nic');
+    assert.deepEqual([at.rack, at.item.u, await words(place)], ['Rack-04', 3, 'Rack-04, floor 3']);
+    await uw.locator('[data-action="show-on-map"]').click();
+    await uw.waitFor({ state: 'detached' });
+    await op.locator('.map-floor.is-sel[data-floor="Rack-04.3"]').waitFor();
+    assert.equal(param(op, 'tab'), 'lab');
+    checks.push('UW-4 Move Old NIC to the main storage on the small map: saved and shown; Undo puts it back in Rack-04, floor 3; "Show on the map" closes the window and selects that floor');
 
-    // ── UW-5 Operator Delete… (in the bar: not seen for 30 days) opens the one delete dialog for {kind: unit} ──
-    const deletes = [];
-    op.on('request', r => { if (r.method() === 'POST' && /\/api\/lab\/delete$/.test(r.url())) deletes.push(JSON.parse(r.postData() || '{}')); });
-    await uw.locator('.lab-window-bar').getByRole('button', { name: 'Delete…', exact: true }).click();
-    const del = op.locator('[data-dialog="delete"]');
-    await del.waitFor();
-    const stub = /not available yet/.test(await del.innerText());
-    assert.ok(!stub, 'Delete… opens the one DeleteDialog (WP-D), not its stub');
-    // WP-D's DeleteDialog: wait for its preview, type the name when it asks, delete; the window closes.
-    async function confirmDelete(page, dialog, name) {
-      await page.waitForFunction(() => document.querySelector('[data-dialog="delete"]')?.getAttribute('aria-busy') === 'false', null, { timeout: 20000 });
-      await dialog.getByText(name, { exact: false }).first().waitFor();
-      const typed = dialog.locator('#lab-delete-confirm');
+    // ── UW-5 Delete in the bar, Undo, Restore, an unknown id ──
+    const del = dialog(op, 'delete');
+    // The question, once its preview was read; its typed name when it asks for one.
+    async function confirmDelete(page, name) {
+      await page.waitForFunction(() => { const d = document.querySelector('[data-dialog="delete"]'); return d?.getAttribute('aria-busy') === 'false' && d.querySelector('[data-list="items"]'); }, null, { timeout: 30000 });
+      const asked = dialog(page, 'delete'), typed = asked.locator('#lab-delete-confirm');
+      await titled(asked, `Delete ${name}?`).waitFor();
       if (await typed.count()) await typed.fill(name);
-      await dialog.locator('button[data-action="delete"]').click();
-      await dialog.waitFor({ state: 'detached' });
+      await asked.locator('[data-action="delete"]').click();
+      await asked.waitFor({ state: 'detached' });
     }
-    if (stub) {
-      await del.getByRole('heading', { name: 'Delete u-old-nic', exact: true }).waitFor();
-      await del.getByRole('button', { name: 'Close', exact: true }).click();
-      await del.waitFor({ state: 'detached' });
-    } else {
-      await confirmDelete(op, del, 'Old NIC');
-      assert.ok(deletes.some(b => JSON.stringify(b.targets) === JSON.stringify([{ kind: 'unit', id: 'u-old-nic' }])), JSON.stringify(deletes));
-      assert.equal(find((await items()).data, 'u-old-nic'), null, 'deleted');
-      await op.locator('.lab-toast').filter({ hasText: 'Deleted Old NIC' }).getByRole('button', { name: 'Undo', exact: true }).click();
-      await op.locator('.lab-toast').filter({ hasText: 'Restored' }).waitFor({ timeout: 15000 });
-      assert.ok(find((await items()).data, 'u-old-nic'), 'Undo brought it back');
-      // Deleted again, its window shows "Deleted …" with Restore (Operator).
-      await op.goto(origin + '/?tab=dashboard&open=unit:u-old-nic');
-      await uw.locator('h2', { hasText: 'Old NIC' }).waitFor();
-      await uw.locator('.lab-window-bar').getByRole('button', { name: 'Delete…', exact: true }).click();
-      await del.waitFor();
-      await confirmDelete(op, del, 'Old NIC');
-      await op.goto(origin + '/?tab=dashboard&open=unit:u-old-nic');
-      const banner = uw.locator('[data-deleted-banner]');
-      await banner.waitFor();
-      assert.match(await banner.innerText(), /^Deleted /);
-      assert.equal((await uw.locator('h2').innerText()).trim(), 'Old NIC', 'the deleted unit is named, not shown by its id');
-      assert.equal((await uw.locator('.lab-window-state').innerText()).trim(), 'Deleted');
-      await banner.getByRole('button', { name: 'Restore', exact: true }).click();
-      await toast(op, 'Old NIC is back.').waitFor({ timeout: 15000 });
-      await uw.locator('[data-unit-form]').waitFor();
-      assert.ok(find((await items()).data, 'u-old-nic'), 'restored from its window');
-      // An id that is in no list: "No unit with id …" and a search that opens a unit in its place.
-      await op.goto(origin + '/?tab=dashboard&open=unit:no-such-unit');
-      await uw.getByText('No unit with id no-such-unit in Lab Manager.', { exact: true }).waitFor();
-      await uw.getByLabel('Find a unit', { exact: true }).fill('old nic');
-      await uw.locator('.lab-window-results').getByRole('button', { name: 'Old NIC', exact: true }).click();
-      await uw.locator('[data-unit-form]').waitFor();
-      assert.equal(param(op, 'open'), 'unit:u-old-nic');
-    }
-    checks.push(`UW-5 Operator: Delete… sits in the bar of a unit not seen for 30 days and opens the delete dialog for {kind: unit, id: u-old-nic}${stub ? ' (WP-D DeleteDialog not built yet: the stub names it)' : '; deleted (the window closes), Undo in the toast brought it back; deleted again, its window says "Deleted …" under its name and Restore brought it back; an unknown id offers a search that opens Old NIC'}`);
+    await open(op, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC');
+    const inBar = uw.locator('.lab-window-bar').getByRole('button', { name: 'Delete', exact: true });
+    sent.length = 0;
+    await inBar.click(); await confirmDelete(op, 'Old NIC');
+    const deletes = sent.filter(s => s.what === 'POST /api/lab/delete').map(s => JSON.parse(s.body));
+    assert.ok(deletes.length >= 2 && deletes.every(b => JSON.stringify(b.targets) === '[{"kind":"unit","id":"u-old-nic"}]'), JSON.stringify(deletes));
+    assert.equal(await saved('u-old-nic'), null, 'deleted');
+    assert.equal(await uw.count(), 0, 'its window closed');
+    await undo(op, 'Deleted Old NIC').click();
+    await toast(op, 'Restored').waitFor({ timeout: 15000 });
+    assert.ok(await saved('u-old-nic'), 'Undo brought it back');
+    await open(op, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC');
+    await inBar.click(); await confirmDelete(op, 'Old NIC');
+    await open(op, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC');   // named, not shown by its id
+    const banner = uw.locator('[data-deleted-banner]');
+    await banner.waitFor();
+    assert.match(await words(banner), /^Deleted, .*\d\d:\d\d Restore$/);
+    await (await open(admin.page, 'tab=power&open=unit:u-old-nic', 'unit', 'Old NIC')).getByText(/^Deleted by operator, .*\d\d:\d\d$/).waitFor();
+    assert.equal(await words(uw.locator('.lab-window-state')), 'Deleted');
+    await banner.getByRole('button', { name: 'Restore', exact: true }).click();
+    await toast(op, 'Old NIC is back.').waitFor({ timeout: 15000 });
+    await uw.locator('[data-unit-form]').waitFor();
+    assert.ok(await saved('u-old-nic'), 'restored from its window');
+    await op.goto(origin + '/?tab=power&open=unit:no-such-unit');
+    await uw.getByText('There is no unit with the id no-such-unit.', { exact: true }).waitFor();
+    await uw.getByLabel('Find another unit', { exact: true }).fill('old nic');
+    await uw.getByRole('button', { name: 'Old NIC', exact: true }).click();
+    await titled(uw, 'Old NIC').waitFor(); await uw.locator('[data-unit-form]').waitFor();
+    assert.equal(param(op, 'open'), 'unit:u-old-nic');
+    checks.push('UW-5 an Operator deletes Old NIC with the Delete in its bar (a dry run and a delete of {kind: unit, id: u-old-nic}); Undo brings it back; deleted again, its window is still called Old NIC, says when (to an Admin also "by operator") and Restore brings it back; an unknown id says so and its search opens Old NIC');
 
-    // ── UW-6 Cooling: an Operator moves it (Undo); Delete… is Admin only ──
-    const cw = win(op, 'cooling');
-    await op.goto(origin + '/?tab=dashboard&open=cooling:ch5');
-    await cw.locator('h2', { hasText: 'Cooling' }).waitFor();
-    assert.equal((await cw.locator('.lab-window-state').innerText()).trim(), 'Rack-05 · Floor 3');
-    await cw.getByLabel('Floor', { exact: true }).selectOption('4');
-    await cw.getByRole('button', { name: 'Save', exact: true }).click();
-    await toast(op, 'Cooling: Rack-05 · Floor 4.').waitFor();
-    assert.equal((await get('/api/chillers')).units.find(u => u.id === 'ch5').u, 4);
-    await toast(op, 'Cooling: Rack-05 · Floor 4.').getByRole('button', { name: 'Undo', exact: true }).click();
-    await toast(op, 'Cooling is back at Rack-05 · Floor 3.').waitFor();
-    assert.equal((await get('/api/chillers')).units.find(u => u.id === 'ch5').u, 3);
-    assert.equal(await cw.getByRole('button', { name: '⋯ More', exact: true }).count(), 0, 'an Operator has no Delete… for a cooling unit');
-    assert.equal(await cw.getByRole('button', { name: 'Delete…', exact: true }).count(), 0);
-    const ad = admin.page, acw = win(ad, 'cooling');
-    await ad.goto(origin + '/?tab=dashboard&open=cooling:ch5');
-    await acw.locator('h2', { hasText: 'Cooling' }).waitFor();
-    await acw.getByRole('button', { name: '⋯ More', exact: true }).click();
-    await acw.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
-    const adel = ad.locator('[data-dialog="delete"]');
-    await adel.waitFor();
-    assert.doesNotMatch(await adel.innerText(), /not available yet/, 'the one DeleteDialog (WP-D), not its stub');
-    if (/not available yet/.test(await adel.innerText())) {
-      await adel.getByRole('heading', { name: 'Delete ch5', exact: true }).waitFor();
-      await adel.getByRole('button', { name: 'Close', exact: true }).click();
-    } else {
-      await confirmDelete(ad, adel, 'Cooling');
-      assert.equal((await get('/api/chillers')).units.some(u => u.id === 'ch5'), false, 'deleted');
-      await ad.locator('.lab-toast').filter({ hasText: 'Deleted Cooling' }).getByRole('button', { name: 'Undo', exact: true }).click();
-      await ad.locator('.lab-toast').filter({ hasText: 'Restored' }).waitFor({ timeout: 15000 });
-      assert.ok((await get('/api/chillers')).units.some(u => u.id === 'ch5'), 'Undo restored the cooling unit');
-    }
-    await adel.waitFor({ state: 'detached' });
-    checks.push(`UW-6 open=cooling:ch5: an Operator moves it to Floor 4 in the embedded form and Undo puts it back; Operators have no Delete…, Admin More › Delete… opens the delete dialog for ch5${stub ? '' : ' (deleted, Undo in the toast restored it)'}`);
+    // ── UW-6 a cooling unit ──
+    const cw = win(op, 'cooling'), where = cw.locator('[data-action="place"]');
+    await open(op, 'tab=power&open=cooling:ch5', 'cooling', 'Cooling');
+    assert.equal(await words(where), 'Rack-05, floor 3');
+    await cw.locator('[data-action="move-cooling"]').click();
+    const cool = dialog(op, 'cooling-move');
+    await cool.locator('[data-place="Rack-05.4"]').click();
+    await cool.getByRole('button', { name: 'Move to Rack-05, floor 4', exact: true }).click();
+    await toast(op, 'Moved Cooling to Rack-05, floor 4.').waitFor();
+    assert.deepEqual([(await chiller('ch5')).u, await words(where)], [4, 'Rack-05, floor 4']);
+    await undo(op, 'Moved Cooling to Rack-05, floor 4.').click();
+    await toast(op, 'Cooling is in Rack-05, floor 3 again.').waitFor();
+    assert.deepEqual([(await chiller('ch5')).u, await words(where)], [3, 'Rack-05, floor 3']);
+    await cw.locator('[data-action="rename-cooling"]').click();
+    await cw.getByLabel('Name', { exact: true }).fill('QA cooling'); await op.keyboard.press('Enter');
+    await toast(op, 'Renamed Cooling to QA cooling.').waitFor();
+    await titled(cw, 'QA cooling').waitFor();
+    assert.equal((await chiller('ch5')).name, 'QA cooling');
+    await undo(op, 'Renamed Cooling to QA cooling.').click();
+    await toast(op, 'It is called Cooling again.').waitFor();
+    assert.equal((await chiller('ch5')).name, 'Cooling');
+    await cw.getByRole('button', { name: 'More for Cooling', exact: true }).click();
+    const off = op.getByRole('menu').locator('[data-item="delete"]');
+    assert.deepEqual([await words(off), await off.getAttribute('aria-disabled')], ['Delete Needs the Admin role', 'true']);
+    await off.click({ force: true }); await sleep(300);
+    assert.equal(await del.count(), 0, 'and it opens nothing');
+    const ad = admin.page;
+    await open(ad, 'tab=power&open=cooling:ch5', 'cooling', 'Cooling');
+    await win(ad, 'cooling').getByRole('button', { name: 'More for Cooling', exact: true }).click();
+    await ad.getByRole('menu').getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    await confirmDelete(ad, 'Cooling');
+    assert.equal(await chiller('ch5'), undefined, 'deleted');
+    await undo(ad, 'Deleted Cooling').click();
+    await toast(ad, 'Restored').waitFor({ timeout: 15000 });
+    assert.ok(await chiller('ch5'), 'Undo restored the cooling unit');
+    checks.push('UW-6 an Operator moves the cooling unit ch5 to Rack-05, floor 4 and renames it, and Undo takes back each; its Delete is off and says "Needs the Admin role"; an Admin deletes it from More, and Undo restores it');
 
-    // ── UW-7 Add unit… from the server window's "Units on this floor" ──
-    await op.goto(origin + '/?tab=dashboard&srv=opt51&sec=units');
-    const sw = win(op, 'server');
-    await sw.locator('h2', { hasText: 'OPT51' }).waitFor();
-    await sw.getByRole('button', { name: 'Add unit…', exact: true }).click();
-    const add = op.locator('[data-dialog="add-unit"]');
-    await add.waitFor();
-    assert.equal(await add.getByLabel('Rack').inputValue(), 'Rack-05');
-    assert.equal(await add.getByLabel('Floor').inputValue(), '1');
-    await add.getByLabel('Name').fill('QA window unit');
-    await add.getByLabel('Serial number (optional)').fill('QA-WIN-UNIT-1');
-    await add.getByRole('button', { name: 'Add to Rack-05 · floor 1', exact: true }).click();
-    await uw.locator('h2', { hasText: 'QA window unit' }).waitFor();
-    assert.match(param(op, 'open'), /^unit:ci-/);
+    // ── UW-7 Add unit from the window of a server ──
+    const sw = await open(op, 'tab=power&srv=opt51&sec=units', 'server', 'OPT51');
+    await sw.locator('[data-section="units"] [data-action="add-unit"]').click();
+    const add = dialog(op, 'add-unit'), addHere = add.getByRole('button', { name: 'Add to Rack-05, floor 1', exact: true }), nameOf = add.locator('[data-field="name"]');
+    await titled(add, 'Add a unit').waitFor();
+    assert.equal(await hasFocus(nameOf), true, 'the cursor is in Name');
+    sent.length = 0;
+    await addHere.click();
+    await add.getByRole('alert').filter({ hasText: 'Type a name for the unit.' }).waitFor();
+    assert.deepEqual(sent, [], 'a unit without a name is not sent');
+    await nameOf.fill('QA window unit');
+    await add.locator('[data-field="serial_number"]').fill('QA-WIN-UNIT-1');
+    await addHere.click();
+    await titled(uw, 'QA window unit').waitFor();
     const created = Object.values((await items()).data).flat().find(i => i.serial_number === 'QA-WIN-UNIT-1');
-    assert.ok(created && created.u === 1 && find((await items()).data, created.id).rack === 'Rack-05');
-    await uw.locator('[data-unit-owner="derived"]').getByText('From OPT51, the server on this floor.', { exact: false }).waitFor();
-    // The form's barcode (locked once linked) and shelf position (v2 §W.4): a barcode another unit has is refused at its field.
-    const barcode = uw.getByLabel('Barcode', { exact: true }), position = uw.getByLabel('Shelf position', { exact: true });
-    await barcode.fill('TEST-002');
-    await uw.locator('[data-action="save-unit"]').click();
-    await uw.getByRole('alert').filter({ hasText: 'already belongs to another item' }).waitFor();
-    assert.equal(await barcode.getAttribute('aria-invalid'), 'true', 'the refusal is shown at the Barcode field');
-    assert.equal(find((await items()).data, created.id).item.barcode, undefined, 'nothing saved');
+    assert.deepEqual([created?.u, find((await items()).data, created.id).rack, param(op, 'open')], [1, 'Rack-05', `unit:${created.id}`]);
+    assert.match(await words(uw.locator('[data-unit-owner="derived"]')), / OPT51, the server on this floor\./);
+    // Edit opens every field; a barcode another unit has is refused at its field and nothing of it is saved.
+    await uw.locator('[data-action="edit-unit"]').click();
+    const barcode = uw.getByLabel('Barcode', { exact: true }), position = uw.getByLabel('Position', { exact: true });
+    await barcode.fill('TEST-002'); await position.fill('left slot');
+    await save.click();
+    await row('barcode').getByRole('alert').filter({ hasText: /^Switch 02 in Rack-\d\d, floor \d has this barcode\.$/ }).waitFor();
+    assert.deepEqual([await barcode.getAttribute('aria-invalid'), await hasFocus(barcode), await position.inputValue()], ['true', true, 'left slot'], 'the refusal stands at the barcode, and the rest is still typed');
+    assert.equal((await saved(created.id)).item.barcode, undefined, 'nothing was saved');
     await barcode.fill('QA-WIN-BC-1');
-    await position.fill('left slot');
-    await uw.locator('[data-action="save-unit"]').click();
-    await toast(op, 'Saved QA window unit.').waitFor();
-    const linked = find((await items()).data, created.id).item;
-    assert.deepEqual([linked.barcode, linked.shelf_position], ['QA-WIN-BC-1', 'left slot']);
+    await save.click();
     await uw.locator('[data-barcode-linked]').waitFor();
-    assert.equal(await uw.getByLabel('Barcode', { exact: true }).getAttribute('readonly'), '', 'a linked barcode is read only');
-    assert.equal(await position.inputValue(), 'left slot');
+    const linked = (await saved(created.id)).item;
+    assert.deepEqual([linked.barcode, linked.shelf_position], ['QA-WIN-BC-1', 'left slot']);
+    assert.equal(await words(place), 'Rack-05, floor 1, left slot');
+    assert.equal(await row('barcode').getByRole('button').count(), 0, 'a linked barcode cannot be changed');
+    await uw.locator('[data-action="edit-unit"]').click();
+    assert.deepEqual([await barcode.count(), await position.count()], [0, 1], 'also not with every field open');
+    await op.keyboard.press('Escape'); await position.waitFor({ state: 'detached' });
     await op.goBack();
     await sw.locator(`[data-unit-id="${created.id}"]`).waitFor();
     await putItems(d => { d['Rack-05'] = d['Rack-05'].filter(i => i.id !== created.id); });
-    checks.push('UW-7 OPT51 › Units on this floor › Add unit… (Rack-05 floor 1 preset) creates "QA window unit" and opens its window (owner from OPT51); barcode TEST-002 (Switch 02 has it) refused at its field, QA-WIN-BC-1 and shelf position "left slot" saved, the linked barcode read only; Back lists it under OPT51');
+    checks.push('UW-7 the window of OPT51, Units, Add unit: Rack-05, floor 1 is set, a name is asked for, "QA window unit" is added and its window opens (its owner is that of OPT51); barcode TEST-002 is refused at its field ("Switch 02 in … has this barcode."), QA-WIN-BC-1 and the position "left slot" are saved, the linked barcode cannot be changed; Back lists the unit under OPT51');
 
-    // ── UW-8 Viewer read only; no horizontal scroll ──
-    const vp = viewer.page, vw = win(vp, 'unit');
-    await vp.goto(origin + '/?tab=dashboard&open=unit:u-tray53');
-    await vw.locator('h2', { hasText: 'Tray 53' }).waitFor();
-    await vw.getByText('Viewer · read only', { exact: true }).waitFor();
-    await vw.locator('[data-unit-details]').getByText('TRAY-053', { exact: true }).waitFor();
-    for (const sel of ['[data-unit-form]', '[data-action="move-unit"]', '[data-action="save-unit"]', 'select']) assert.equal(await vw.locator(sel).count(), 0, `a Viewer has no ${sel}`);
-    await vp.goto(origin + '/?tab=dashboard&open=cooling:ch5');
-    await win(vp, 'cooling').locator('[data-cooling-form="view"]').waitFor();
+    // ── UW-8 the other ways to the form ──
+    const settled = () => op.waitForFunction(() => document.querySelector('.lab[data-view] [data-floor]') && !document.querySelector('[title="The units are not read yet"]'), null, { timeout: 30000 });
+    const leave = async box => { await op.keyboard.press('Escape'); await box.waitFor({ state: 'detached' }); };
+    sent.length = 0;
+    await op.goto(origin + '/?tab=lab&srv=opt51'); await settled();
+    await op.locator('section.dock[data-dock="server"] [data-action="add-unit"]').click();
+    await addHere.waitFor(); await leave(add);
+    await op.getByRole('button', { name: 'Scan a unit into Rack-05, floor 1', exact: true }).click();
+    await dialog(op, 'scan-unit').getByRole('button', { name: 'Add by hand', exact: true }).click();
+    await addHere.waitFor(); await leave(add);
+    await op.goto(origin + '/?tab=inventory'); await op.locator('[data-action="add"]').click();
+    await op.getByRole('menu').getByRole('menuitem', { name: 'Unit', exact: true }).click();
+    const plain = add.getByRole('button', { name: 'Add', exact: true });
+    await nameOf.fill('QA nowhere'); await plain.click();
+    await add.getByRole('alert').filter({ hasText: 'Choose where it is: tap its floor or shelf on the map.' }).waitFor();
+    await add.locator('[data-place="Rack-05.1"]').click();
+    await addHere.waitFor();
+    await op.keyboard.press('Escape');
+    const lose = dialog(op, 'confirm').locator('[data-action="confirm"]');
+    await lose.waitFor(); await sleep(600);   // the answer waits a moment, so that a double press does not give it
+    await lose.click(); await add.waitFor({ state: 'detached' });
+    assert.deepEqual(sent, [], 'nothing was added');
+    checks.push('UW-8 the form for a unit also opens from "Add unit" in the band of OPT51 and from "Add by hand" in the scan dialog of the map\'s "+", both with Rack-05, floor 1, and from Equipment, Add, Unit, where the place is asked for and chosen on the small map; leaving it with a typed name asks first');
+
+    // ── UW-9 a Viewer, the widths, the names ──
+    const vp = viewer.page, vw = await open(vp, 'tab=power&open=unit:u-tray53', 'unit', 'Tray 53');
+    await vw.getByText('Read only. Changes need the Operator role.', { exact: true }).waitFor();
+    await vw.locator('[data-unit-form]').getByText('TRAY-053', { exact: true }).waitFor();
+    const controls = async scope => (await scope.locator('button, a, input, select, textarea').evaluateAll(els => els.map(e => (e.getAttribute('aria-label') || e.innerText).trim())));
+    assert.deepEqual(await controls(vw), ['Close', 'More for Tray 53', 'Show on the map', 'OPT53'], 'nothing that changes the unit');
+    await vw.getByRole('button', { name: 'More for Tray 53', exact: true }).click();
+    assert.deepEqual(await vp.getByRole('menu').getByRole('menuitem').evaluateAll(els => els.map(e => e.innerText.trim())), ['Show on the map', 'Copy link']);
+    await vp.keyboard.press('Escape');
+    const vc = await open(vp, 'tab=power&open=cooling:ch5', 'cooling', 'Cooling');
+    await vc.getByText('Rack-05, floor 3', { exact: true }).first().waitFor();
+    assert.deepEqual(await controls(vc), ['Close', 'More for Cooling', 'Show on the map', 'OPT53'], 'nothing that changes the cooling unit');
+    assert.deepEqual(viewer.sent, []);
     for (const width of [1440, 1280, 1024, 390, 375]) {
+      const fits = async what => { const size = await op.evaluate(() => ({ page: document.documentElement.scrollWidth - window.innerWidth, inside: [...document.querySelectorAll('[data-window], [data-window-body], [data-dialog]')].map(e => e.scrollWidth - e.clientWidth) }));
+        assert.ok(size.page <= 0 && size.inside.length && size.inside.every(n => n <= 0), `${width} px, ${what}: no sideways scroll ${JSON.stringify(size)}`); };
       await op.setViewportSize({ width, height: width < 600 ? 812 : 900 });
-      await op.goto(origin + '/?tab=racks&open=unit:u-tray53');
-      await uw.locator('h2', { hasText: 'Tray 53' }).waitFor();
-      await op.waitForTimeout(200);
-      const size = await op.evaluate(() => ({ doc: document.documentElement.scrollWidth, view: window.innerWidth,
-        panel: (() => { const w = document.querySelector('[data-window]'); return w ? w.scrollWidth - w.clientWidth : 0; })() }));
-      assert.ok(size.doc <= size.view && size.panel <= 0, `${width} px: no horizontal scroll ${JSON.stringify(size)}`);
+      await open(op, 'tab=lab&open=unit:storage-fixture', 'unit', 'Spare switch');
+      await own.waitFor(); await fits('the window');
+      assert.deepEqual(await misnamed(uw), [], `${width} px: the names in the window`);
+      await uw.locator('[data-action="move-unit"]').click(); await move.locator('[data-place="Rack-05.1"]').click(); await fits('the Move dialog');
+      assert.deepEqual(await misnamed(move), [], `${width} px: the names in the Move dialog`);
+      await leave(move);
+      await uw.locator('[data-action="edit-unit"]').click(); await position.waitFor(); await fits('every field open');
     }
-    checks.push('UW-8 Viewer: Tray 53 read only (details, no form, no Move), the cooling form in view mode; no horizontal scroll at 1440 / 1280 / 1024 / 390 / 375 px');
+    checks.push('UW-9 a Viewer has only "Show on the map", the link to the server, "Copy link" and Close in both windows; no sideways scroll at 1440, 1280, 1024, 390 and 375 px in the window, with every field open and in the Move dialog; every button and link there is called by the words on it first');
 
     assert.deepEqual(errors, [], 'No browser JavaScript errors');
   } catch (e) {
     console.error(e);
     process.exitCode = 1;
   } finally {
+    // Whatever stopped the run, the fixture's lists are put back as they were (a save that was held goes out before that).
+    release(); await sleep(1000);
     try {
       const a = await browser.newContext();
       const login = await a.request.post(origin + '/api/auth/login', { data: { username: 'admin', password: PASSWORD } });
-      const h = { 'X-DCIM-CSRF': (await login.json()).csrf_token };
-      if (items0) {
-        const g = await a.request.get(origin + '/api/rack-items');
-        const r = await a.request.put(origin + '/api/rack-items', { data: items0, headers: { ...h, 'If-Match': g.headers().etag } });
-        if (r.status() !== 200) throw new Error(`rack-items: ${await r.text()}`);
+      const h = { 'X-DCIM-CSRF': (await login.json()).csrf_token }, now = async path => { const r = await a.request.get(origin + path); return { data: await r.json(), etag: r.headers().etag }; };
+      for (const [path, was] of [['/api/rack-items', items0], ['/api/chillers', chillers0]]) if (was) {
+        const r = await a.request.put(origin + path, { data: was, headers: { ...h, 'If-Match': (await now(path)).etag } });
+        assert.equal(r.status(), 200, `${path}: ${await r.text()}`);
       }
-      if (chillers0) {
-        const now = await (await a.request.get(origin + '/api/chillers')).json();
-        if (!now.units.some(u => u.id === 'ch5') || now.units.find(u => u.id === 'ch5').u !== 3) throw new Error('ch5 is not back on Rack-05 floor 3');
+      if (owners0) {
+        const r = await a.request.put(origin + '/api/opt-owners/item%3Astorage-fixture', { data: { engineer_id: null }, headers: h });
+        assert.equal(r.status(), 200, `owner: ${await r.text()}`);
+        assert.deepEqual((await now('/api/opt-owners')).data, owners0, 'the owners are as they were');
+        checks.push('the fixture is as it was: the units, the cooling units and the owners');
       }
-      const r = await a.request.put(origin + '/api/opt-owners/item%3Astorage-fixture', { data: { engineer_id: null }, headers: h });
-      if (r.status() !== 200) throw new Error(`owner: ${await r.text()}`);
-      checks.push('fixture put back: the equipment list as it was, ch5 on Rack-05 floor 3, no owner on the storage unit');
       await a.close();
-    } catch (e) { console.error('restore:', e.message); process.exitCode = 1; }
+    } catch (e) { console.error('put back:', e.message); process.exitCode = 1; }
     await browser.close();
     checks.forEach(c => console.log('PASS', c));
     console.log(process.exitCode ? 'FAILED' : `OK ${checks.length} checks`);

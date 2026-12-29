@@ -6,13 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api/client.js";
 import { labelMoveHints, serverIdentity } from "../api/locations.js";
 import { chooseRenames, knownIdentities, renameCandidates } from "../api/renameEverywhere.js";
-import MaintenanceColumn, { formatMaintenanceTime, maintenanceText } from "../components/MaintenanceColumn.jsx";
+import MaintenanceColumn, { maintenanceText, shortTime } from "../components/MaintenanceColumn.jsx";
 import { useRenameEverywhere } from "../components/RenameEverywhereDialog.jsx";
-import { placeWord } from "../components/racks/floors.js";
+import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { useMediaQuery } from "../components/racks/hooks.js";
 import { saveNotice } from "../deviceNames.js";
 import { ActBtn, Column, Links, Lk, Who } from "../map/dockParts.jsx";
-import { freeText, kw, many, shortPdu } from "../map/mapModel.js";
+import { freeText, kw, many, racksText, shortPdu } from "../map/mapModel.js";
 import { portNameEffect, undoPortName } from "../map/portName.js";
 import { floorTarget } from "../map/selection.js";
 import { maintenanceWhy, NEEDS_OPERATOR, outletWhy, turnOnAllWhy } from "../outletRules.js";
@@ -54,8 +54,9 @@ export default function PowerBand(props) {
 // The outlets that draw power without a name, the biggest first.
 const Loads = ({ list, select, children }) => list.length > 0 && <div className="pw-two">{list.map(l => <button key={outletId(l.pduId, l.n)} type="button" className="d-load" onClick={() => select(outletId(l.pduId, l.n), { mouse: true })}><span className="k-cut">{shortPdu(l.pduName)} outlet {l.n}</span><b>{kw(l.watts)}</b></button>)}{children}</div>;
 
+const failedOn = outlets => `Failed on ${outlets.length > 1 ? "outlets" : "outlet"} ${outlets.join(", ")}`;
 // The PDUs that are in maintenance: since when, by whom, why, and what failed.
-const Down = ({ pdus, select }) => pdus.map(p => <p key={p.id} dir="auto" className="k-warn"><Mark kind="error" size={12}/><Lk onClick={() => select(p.id)}>{p.name}</Lk> {maintenanceText(p.maintenance)}{p.maintenance.failed?.length > 0 && <span className="k-bad">. Failed on outlet {p.maintenance.failed.join(", ")}</span>}</p>);
+const Down = ({ pdus, select }) => pdus.map(p => <p key={p.id} dir="auto" className="k-warn"><Mark kind="error" size={12}/><Lk onClick={() => select(p.id)}>{p.name}</Lk> {maintenanceText(p.maintenance)}{p.maintenance.failed?.length > 0 && <span className="k-bad">. {failedOn(p.maintenance.failed)}</span>}</p>);
 
 // ── nothing chosen ──
 const HIGH = "(min-height: 1000px) and (min-width: 1181px) and (max-width: 1699px), (min-height: 1060px) and (min-width: 1700px)";     // eight lines (power.css)
@@ -87,14 +88,14 @@ function Overview({ map, lab, select, setShow, maintenance }) {
     <Column title="Maintenance" className="d-list pw-maint" rail={<>
       {down.length === 1 ? <ActBtn why={maintenance.why} aria-label={`Restore power on ${down[0].name}`} onClick={() => openMaintenance("restore", down[0])}>Restore</ActBtn>
         : down.length > 1 && (maintenance.why ? <ActBtn why={maintenance.why}>Restore</ActBtn>
-          : <MenuBtn menuLabel="Restore power on" items={() => ["Restore power on", ...down.map(p => ({ id: p.id, label: p.name, hint: `since ${formatMaintenanceTime(p.maintenance.started_at)}`, onSelect: () => openMaintenance("restore", p) }))]}>Restore</MenuBtn>)}
+          : <MenuBtn menuLabel="Restore power on" items={() => ["Restore power on", ...down.map(p => ({ id: p.id, label: p.name, hint: `since ${shortTime(p.maintenance.started_at)}`, onSelect: () => openMaintenance("restore", p) }))]}>Restore</MenuBtn>)}
       {down.length < map.pdus.length && (maintenance.why ? <ActBtn icon={down.length ? undefined : "tool"} why={maintenance.why}>Shut down</ActBtn>
         : <MenuBtn icon={down.length ? undefined : "tool"} menuLabel="Shut down all outlets on" items={() => ["Shut down all outlets on", ...map.pdus.map(p => ({ id: p.id, label: p.name, hint: p.maintenance ? "in maintenance" : `${p.on} on`, disabled: !!p.maintenance, onSelect: () => openMaintenance("shutdown", p) }))]}>Shut down</MenuBtn>)}
       <Btn data-action="history" onClick={() => select(MAINTENANCE)}>History</Btn></>}>
       {maintenance.error && <p role="alert" className="k-bad">Its state could not be read: {maintenance.error}</p>}
       <Down pdus={down} select={select}/>
       {!down.length && (data.maintenance ? <p>No PDU is in maintenance.</p> : !maintenance.error && <p className="k-dim">Reading its state</p>)}
-      {last && !down.length && <p className="k-dim">Last: {last.what}, {formatMaintenanceTime(last.at)}{last.by && ` by ${last.by}`}</p>}
+      {last && !down.length && <p className="k-dim">Last: {last.what}, {shortTime(last.at)}{last.by && ` by ${last.by}`}</p>}
       {maintenance.needs ? <p className="k-warn">{maintenance.needs}.</p> : !down.length && <p className="k-dim">Shut down switches off every outlet of a PDU; Restore power switches the same ones on again.</p>}
     </Column>
   </>;
@@ -107,7 +108,7 @@ function Found({ map, lab, found, show, q, at, select, clearSearch }) {
   useEffect(() => { if (text) list.current?.querySelector(".is-at")?.scrollIntoView({ block: "nearest" }); }, [at]);     // eslint-disable-line react-hooks/exhaustive-deps
   if (show === "free" && !text) return <Column title={<>{many(found.length, "free outlet")} <small>the PDU with the most left first; {whole("16 A per PDU is an assumption")} and the watts are an estimate</small></>} className="d-list pw-all">
     <ul>{connectList(map).filter(p => p.free.length).map(p => {
-      const floors = floorsFor(map, p.pdu), rack = p.pdu.device.rack;
+      const floors = floorsFor(map, p.pdu), rack = rackLabel(p.pdu.device.rack);
       return <li key={p.pdu.id} className="pw-row pw-free">
         <button type="button" className="k-cut" onClick={() => select(p.pdu.id)}><b>{p.pdu.name}</b></button>
         <span className={p.why || p.amps == null ? "k-dim" : undefined}>{p.why ? capital(p.why) : p.amps == null ? "Load not known" : `${p.amps.toFixed(1)} A left, about ${whole(kw(p.watts))}`}</span>
@@ -147,7 +148,7 @@ function OutletView({ pdu, o, map, lab, running, power, select, maintenance, cop
   const more = () => [
     { id: "pdu", label: `Open ${pdu.name}`, icon: "bolt", onSelect: () => act.open({ kind: "dev", id: pdu.id }) },
     { id: "map", label: "Show on the map", icon: "map", onSelect: () => act.goTo("lab", { target: { kind: "dev", id: pdu.id, port: o.n } }) },
-    nativeUrl(pdu.device) && { id: "native", label: "The PDU's own web page", icon: "external", href: nativeUrl(pdu.device), newTab: true },
+    nativeUrl(pdu.device) && { id: "native", label: `Web page of ${pdu.name}`, icon: "external", href: nativeUrl(pdu.device), newTab: true },
     { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(id, `${pdu.name} outlet ${o.n}`) },
   ];
   return <>
@@ -283,10 +284,10 @@ function Connected({ pdu, o, server, map, lab, select, fillName }) {
   const { act, can } = lab;
   if (server) {
     const others = server.feeds.filter(f => !(f.pduId === pdu.id && f.n === o.n)), ports = server.ports;
-    const place = !server.rack ? "Not on a rack" : server.floor ? `${server.rack}, ${placeWord(server.rack)} ${server.floor}` : `${server.rack}, no floor`;
+    const place = !server.rack ? "Not on a rack" : server.floor ? floorName(server.rack, server.floor) : `${rackLabel(server.rack)}, no ${placeWord(server.rack)}`;
     const why = !can.operate ? NEEDS_OPERATOR : ports.length ? "" : "No KVM port carries this server's name";
     return <Column title="Its server" className="pw-side" rail={<>
-      {ports.length > 1 && can.operate ? <MenuBtn icon="console" menuLabel={`Console of ${server.name}`} items={() => ports.map(p => ({ id: `${p.kvmId}:${p.n}`, label: `${p.kvmName}, port ${p.n}`, icon: "console", note: p.inUse ? "Marked IN USE" : undefined, onSelect: () => act.app.openConsole(p.kvmId, p.n) }))}>Console</MenuBtn>
+      {ports.length > 1 && can.operate ? <MenuBtn icon="console" menuLabel={`Console of ${server.name}`} items={() => ports.map(p => ({ id: `${p.kvmId}:${p.n}`, label: `${p.kvmName}, port ${p.n}`, icon: "console", note: p.inUse ? "In use now" : undefined, onSelect: () => act.app.openConsole(p.kvmId, p.n) }))}>Console</MenuBtn>
         : <ActBtn icon="console" data-action="console" why={why} title={ports[0] && `${ports[0].kvmName}, port ${ports[0].n}`} onClick={() => act.app.openConsole(ports[0].kvmId, ports[0].n)}>Console</ActBtn>}
       <Btn icon="map" data-action="show-server" onClick={() => act.goTo("lab", { target: { kind: "server", id: server.key } })}>Show on the map</Btn></>}>
       <p className="d-f1 pw-server"><Mark kind={server.status.mark}/><Lk dir="auto" title={`Open ${server.name}`} onClick={() => act.open({ kind: "server", id: server.key })}>{server.name}</Lk></p>
@@ -297,10 +298,10 @@ function Connected({ pdu, o, server, map, lab, select, fillName }) {
   }
   if (o.kind === "named") return <Column title="What it is" className="pw-side"><p>Not a server: Lab Manager only knows its name.</p></Column>;
   if (o.kind === "free") {
-    const floors = floorsFor(map, pdu), rack = pdu.device.rack;
+    const floors = floorsFor(map, pdu), rack = rackLabel(pdu.device.rack);
     return <Column title={can.operate ? "Add a server on it" : "Free floors"} className="pw-side">
-      {floors.length ? <><p>{can.operate ? "Choose a free floor:" : ""} <Links most={8} items={floors.map(f => ({ id: f.key, name: `${f.rack} floor ${f.n}`, floor: f }))} onPick={f => act.goTo("lab", { target: floorTarget(f.floor) })}/></p>
-        {can.operate && <p className="k-dim">Its form opens on the Lab page.</p>}</> : <p>{rack ? `${rack} has no free floor` : "This PDU is on no rack"}{can.operate ? "; a name adds the server without one." : "."}</p>}
+      {floors.length ? <><p>{can.operate ? "Choose a free floor:" : ""} <Links most={8} items={floors.map(f => ({ id: f.key, name: `${f.rack} floor ${f.n}`, floor: f }))} onPick={f => act.goTo("lab", { target: floorTarget(f.floor, outletId(pdu.id, o.n)) })}/></p>
+        {can.operate && <p className="k-dim">Its form opens on the Lab page, with this outlet chosen.</p>}</> : <p>{rack ? `${rack} has no free floor` : "This PDU is on no rack"}{can.operate ? "; a name adds the server without one." : "."}</p>}
     </Column>;
   }
   const loose = map.servers.filter(s => !s.feeds.length);
@@ -318,7 +319,7 @@ function PduView({ pdu, map, lab, select, busyAll, turnOnAll, maintenance, copyL
   const row = (word, numbers, tone) => numbers.length > 0 && <><dt className={tone}>{word}</dt><dd><Nums numbers={numbers} name={n => `Outlet ${n} of ${pdu.name}`} onPick={n => select(outletId(pdu.id, n), { mouse: true })}/></dd></>;
   const more = () => [
     { id: "map", label: "Show on the map", icon: "map", onSelect: () => act.goTo("lab", { target: { kind: "dev", id: pdu.id } }) },
-    nativeUrl(pdu.device) && { id: "native", label: "Its own web page", icon: "external", href: nativeUrl(pdu.device), newTab: true },
+    nativeUrl(pdu.device) && { id: "native", label: "Web page", icon: "external", href: nativeUrl(pdu.device), newTab: true },
     { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(pdu.id, pdu.name) },
   ];
   const state = pdu.maintenance, free = of("free"), read = pdu.unknown < pdu.outlets.length;
@@ -328,7 +329,7 @@ function PduView({ pdu, map, lab, select, busyAll, turnOnAll, maintenance, copyL
       <ActBtn icon="power" data-action="all-on" why={turnOnAllWhy(pdu, { operate: can.operate, busy: busyAll === pdu.id })} onClick={() => turnOnAll(pdu)}>{busyAll === pdu.id ? "Switching on" : "Turn on all"}</ActBtn>
       <MenuBtn icon="more" square className="d-more" label={`More for ${pdu.name}`} items={more}/></>}>
       {trouble && <p className={TONE[trouble.tone]}>{trouble.detail}</p>}
-      <p>{pdu.racks.join(" and ") || "No rack"}{pdu.model && `, ${pdu.model}`}{pdu.ip && <>, <span className="k-mono">{pdu.ip}</span></>}</p>
+      <p>{racksText(pdu)}{pdu.model && `, ${pdu.model}`}{pdu.ip && <>, <span className="k-mono">{pdu.ip}</span></>}</p>
       {air.length > 0 && <p>{air.map((a, i) => <span key={a.key} className={TONE[a.tone]}>{i > 0 && ", "}{whole(a.text)}</span>)}</p>}
       {!can.operate && <p className="k-dim">{READ_ONLY}</p>}
     </Who>
@@ -347,7 +348,7 @@ function PduView({ pdu, map, lab, select, busyAll, turnOnAll, maintenance, copyL
     </Column>
     <Column title="Maintenance" className="pw-side pw-pmaint" rail={state ? <ActBtn icon="tool" why={maintenance.why} aria-label={`Restore power on ${pdu.name}`} onClick={() => act.app.openMaintenance("restore", pdu.id)}>Restore power</ActBtn>
       : <ActBtn icon="tool" why={maintenance.why} aria-label={`Shut down all outlets on ${pdu.name}`} onClick={() => act.app.openMaintenance("shutdown", pdu.id)}>Shut down</ActBtn>}>
-      {state ? <><p className="k-warn" dir="auto">In maintenance {maintenanceText(state)}</p><p>{many((state.outlets_off || []).length, "outlet")} to restore</p>{state.failed?.length > 0 && <p className="k-bad">Failed on outlet {state.failed.join(", ")}</p>}</>
+      {state ? <><p className="k-warn" dir="auto">In maintenance {maintenanceText(state)}</p><p>{many((state.outlets_off || []).length, "outlet")} to restore</p>{state.failed?.length > 0 && <p className="k-bad">{failedOn(state.failed)}</p>}</>
         : <p>{maintenance.ready ? "Not in maintenance" : maintenance.error ? `Its state could not be read: ${maintenance.error}` : "Reading its state"}</p>}
       {!state && <p className="k-dim">Shut down switches off every outlet that is on.</p>}
     </Column>

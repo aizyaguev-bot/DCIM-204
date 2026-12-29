@@ -5,6 +5,7 @@
 // Props: { target: { kind: "dev", id, sec? }, onClose }
 import { useMemo, useRef } from "react";
 import { withoutRemovedDevice, withoutRemovedStatus } from "../api/removedServers.js";
+import { rackLabel } from "../components/racks/floors.js";
 import DeletedNotice from "../units/DeletedNotice.jsx";
 import { useDeletedEntry } from "../units/deletedList.js";
 import { useLabWindow } from "../window/labWindowContext.js";
@@ -33,7 +34,7 @@ export default function DeviceWindow({ target, onClose }) {
 function Missing({ target, devices, seen, onClose }) {
   const { act, can, open } = useLabWindow();
   const deleted = useDeletedEntry("device", target.id, devices.length ? "gone" : null), [entry] = deleted;
-  const choices = devices.filter(d => d.kind === "pdu" || d.kind === "kvm").map(d => ({ id: d.id, name: d.name, place: d.rack, text: d.ip }));
+  const choices = devices.filter(d => d.kind === "pdu" || d.kind === "kvm").map(d => ({ id: d.id, name: d.name, place: rackLabel(d.rack), text: d.ip }));
   return <WindowShell kind={seen?.kind === "kvm" ? "kvm" : "pdu"} name={entry?.entry?.name || seen?.name || target.id} state={{ word: !devices.length ? "Reading the devices" : entry ? "Deleted" : "Not found", tone: "unknown" }}
     can={{ operate: false, admin: false }} readOnlyText="" onClose={onClose}>
     {devices.length > 0 && <DeletedNotice deleted={deleted} canRestore={can.admin} act={act} noun="PDU or KVM" choices={choices} onOpen={id => open({ kind: "dev", id }, { replace: true })}

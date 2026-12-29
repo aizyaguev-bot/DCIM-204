@@ -1,8 +1,10 @@
 // Step 0.3 "Protect the shell while preserving embedded views": no Server header anywhere; nosniff, Referrer-Policy,
 // X-Frame-Options DENY and CSP frame-ancestors 'none' on the shell; the shell CSP enforced (report-only = rollback stage);
-// the same-origin child documents (KVM web client, 3D twin) embeddable by the shell only. Production templates with
-// loopback values in front of the isolated app (twin on) and a stub upstream; Firefox over TLS with the test CA by
-// enterprise policy, Microsoft Edge through the test-only plain-HTTP measurement listener. Ports 47900-47949.
+// the same-origin child documents (KVM web client, 3D twin) embeddable by the shell only. Under the enforced policy every
+// page, band and window works and nothing of it is blocked: the label sheet, a terminal, a file, a console, the display.
+// Production templates with loopback values in front of the isolated app (twin on) and a stub upstream; Firefox over TLS
+// with the test CA by enterprise policy, Microsoft Edge through the test-only plain-HTTP measurement listener. Ports
+// 47900-47949.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,6 +14,7 @@ import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { ROOT, sleep, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
+import { goTo, PAGES, shown, signIn, signOut, VIEWS } from '../lib/site.mjs';
 import {
   EDGE_NAME, NULL_DEVICE, curl, deferFinalSweep, edgeConfig, findCurl, loopbackLookup, makePki, nginxBinary,
   renderEdge, request, startEdge, validate, withMeasurementListener, writeArtifact,
@@ -128,7 +131,7 @@ export default async function (t) {
 
   const stub = await startStub(t, { port: STUB_PORT });
   const stubEdge = await startEdge(t, nginx, stubConf);
-  await startPreview(t, { port: APP_PORT, accounts: true, dist: build.dir, env: { TWIN_ENABLED: '1' } });
+  await startPreview(t, { port: APP_PORT, accounts: true, dist: build.dir, env: { TWIN_ENABLED: '1', DCIM_FIXTURE_ONE_PLACE: '1' } });
   const appEdge = await startEdge(t, nginx, appConf);
   validator.stub = validate(nginx, stubEdge).output;
   validator.app = validate(nginx, appEdge).output;
@@ -230,11 +233,18 @@ export default async function (t) {
     t.measure('curl_shell', result.stdout.split(/\r?\n/).filter(Boolean).join(' | ') + note);
   });
 
-  const browser = await firefox(t, { origin: EDGE, allowOrigins: [STUB, FRAMER], trustCa: pki.ca, allowWrites: SHELL_WRITES, label: 'firefox' });
-  const violations = await watchCsp(browser);
+  // Started by the first check that needs it: without Firefox its own checks fail and the others still run.
+  let started = null;
+  const inFirefox = async () => {
+    if (!started) {
+      const browser = await firefox(t, { origin: EDGE, allowOrigins: [STUB, FRAMER], trustCa: pki.ca, allowWrites: SHELL_WRITES, label: 'firefox' });
+      started = { ...browser, violations: await watchCsp(browser) };
+    }
+    return started;
+  };
 
   await t.check('Firefox: a page on another origin cannot frame the shell, the mock shell or the KVM client (the framer\'s own page frames fine)', async () => {
-    const page = await browser.newPage();
+    const page = await (await inFirefox()).newPage();
     page.setDefaultTimeout(30_000);
     const srcs = [`${EDGE}/`, `${STUB}/mock-shell`, `${STUB}/api/kvms/kvm1/autologin?port=1`, `${FRAMER}/plain-page`];
     await page.goto(`${FRAMER}/framer?${srcs.map(src => `src=${encodeURIComponent(src)}`).join('&')}`);
@@ -247,8 +257,9 @@ export default async function (t) {
   });
 
   await t.check('Firefox: the mock shell (policy enforced) frames the KVM client through its redirect and the twin, whose inline scripts run; its WebSocket echoes; a blob: CSV downloads; a data: image shows; no CSP violation', async () => {
+    const { newPage, violations } = await inFirefox();
     const before = violations.length;
-    const page = await browser.newPage();
+    const page = await newPage();
     page.setDefaultTimeout(30_000);
     await page.goto(`${STUB}/mock-shell`);
     await waitFor(async () => (await page.evaluate(() => window.__mock?.ws)) === 'mock shell echo', 15_000, 'no WebSocket echo');
@@ -262,35 +273,42 @@ export default async function (t) {
   });
 
   const routes = [];
-  const sweep = async (base, label, { kvm = true, download = true } = {}) => {
+  // Goes everywhere, as an admin. Firefox signs in with the form and out again. Edge has the session already (the app
+  // refuses every write through the measurement listener), so there the mark on a KVM port is answered in the page.
+  const sweep = async (browser, base, label, { form = true } = {}) => {
     const visited = [];
     const page = await browser.newPage();
     page.setDefaultTimeout(30_000);
     await page.goto(`${base}/`);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
-    visited.push('sign-in');
-    await page.getByLabel('Username', { exact: true }).fill('admin');
-    await page.getByLabel('Password', { exact: true }).fill(PREVIEW_PASSWORD);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
-    const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    const tabs = await nav.getByRole('button').allInnerTexts();
-    for (const tab of tabs) {
-      await nav.getByRole('button', { name: tab.trim(), exact: true }).click();
-      await sleep(1200);
-      visited.push(`tab ${tab.trim()}`);
+    if (form) {
+      await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+      visited.push('sign-in');
+      await signIn(page, 'admin');
     }
-    await page.goto(`${base}/?tab=admin`);
-    await page.locator('.app-header').waitFor();
-    await sleep(1200);
-    visited.push('?tab=admin');
-    await page.goto(`${base}/?tab=scan`);
+    await page.getByRole('button', { name: 'Account: Lab Admin, Admin', exact: true }).waitFor();
+    for (const key of Object.keys(PAGES)) {
+      await goTo(page, key);
+      await shown(page, key);
+      await sleep(800);
+      visited.push(`page ${key}`);
+    }
+    for (const [name, { search, ready }] of Object.entries(VIEWS)) {
+      await page.goto(`${base}/${search}`);
+      await page.locator(ready).first().waitFor();
+      await sleep(500);
+      visited.push(name);
+    }
+    // What is printed is a second copy of the labels; the stylesheet hides the rest of the page on paper.
+    await page.goto(`${base}/${PAGES.scan.search}`);
     await page.getByRole('button', { name: 'Location labels', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Location labels' }).waitFor();
-    assert.equal(await page.locator('.scan-label-print style').count(), 1, 'the print style element is in the page');
-    await sleep(800);
-    await page.getByRole('dialog', { name: 'Location labels' }).getByRole('button', { name: 'Close', exact: true }).click();
-    visited.push('scan: Location labels (print <style>)');
+    const sheet = page.locator('body > .scan-label-print');
+    await sheet.locator('.scan-label-barcode rect').first().waitFor({ state: 'attached' });
+    assert.equal(await sheet.isVisible(), false, 'the sheet is not on the screen');
+    await page.emulateMedia({ media: 'print' });
+    assert.deepEqual([await sheet.locator('.scan-label-card').first().isVisible(), await page.locator('#root').isVisible()], [true, false], 'on paper: the labels, not the page');
+    await page.emulateMedia({ media: null });
+    await sleep(500);
+    visited.push('scan: Location labels, on paper');
     // The preview cannot reach an SSH target. In this page only, its real SSH status is patched to "available" and the
     // terminal WebSocket is answered inside the browser (no network), so xterm connects and renders colored output.
     const session = (await browser.context.cookies(base)).find(entry => entry.name === 'dcim_session');
@@ -312,32 +330,28 @@ export default async function (t) {
     await sleep(1500);
     visited.push('SSH page (xterm connected to an in-browser mock, colored output and a link)');
     await page.unroute('**/api/ssh/status');
-    if (download) {
-      await page.goto(`${base}/?tab=inventory`);
-      const exportButton = page.getByRole('button', { name: 'Export CSV', exact: true });
-      await exportButton.waitFor();
-      const [file] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
-      assert.match(readFileSync(await file.path(), 'utf8'), /,/);
-      visited.push(`CSV download (${file.suggestedFilename()})`);
-    }
-    if (kvm) {
-      await page.goto(`${base}/?tab=consoles`);
-      await page.evaluate(() => { window.open = () => null; });   // a popup blocker: the console opens inline
-      await page.locator('.kvm-port-tile').filter({ hasText: 'OPT11' }).click();
-      await page.frameLocator('iframe[title="KVM console viewer"]').getByRole('heading', { name: 'Console preview' }).waitFor();
-      visited.push('KVM inline console (autologin frame)');
-      await page.getByRole('button', { name: 'Close KVM console' }).click();
-      await page.evaluate(() => {
-        const frame = document.createElement('iframe');
-        frame.name = 'twin-check';
-        frame.src = '/twin/index.html?embed=1';
-        document.body.appendChild(frame);
-      });
-      await waitFor(async () => (await page.frames().find(frame => frame.name() === 'twin-check')?.url())?.includes('/twin/index.html'), 15_000, 'twin frame');
-      await sleep(2000);
-      assert.match(await page.frames().find(frame => frame.name() === 'twin-check').content(), /<body/);
-      visited.push('3D twin frame (/twin/index.html?embed=1, TWIN_ENABLED=1)');
-    }
+    await page.goto(`${base}/${PAGES.inventory.search}`);
+    await shown(page, 'inventory');
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV', exact: true }).click()]);
+    assert.match(readFileSync(await file.path(), 'utf8'), /,/);
+    visited.push(`CSV download (${file.suggestedFilename()})`);
+    if (!form) await page.route(/\/api\/kvms\/kvm1\/ports\/1\/mark-(in-use|free)$/, route => route.fulfill({ json: { ok: true, lease: 'f'.repeat(32), sessions: 1 } }));
+    await page.goto(`${base}/${PAGES.consoles.search}`);
+    await page.locator('[data-row="kvm1:1"] [data-action="open-console"]').click();
+    await page.frameLocator('iframe[title="KVM console viewer"]').getByRole('heading', { name: 'Console preview' }).waitFor();
+    visited.push('KVM console in the page (autologin frame)');
+    await page.locator('[data-action="close-console"]').click();
+    await page.locator('iframe[title="KVM console viewer"]').waitFor({ state: 'detached' });
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.name = 'twin-check';
+      frame.src = '/twin/index.html?embed=1';
+      document.body.appendChild(frame);
+    });
+    await waitFor(async () => (await page.frames().find(frame => frame.name() === 'twin-check')?.url())?.includes('/twin/index.html'), 15_000, 'twin frame');
+    await sleep(2000);
+    assert.match(await page.frames().find(frame => frame.name() === 'twin-check').content(), /<body/);
+    visited.push('3D twin frame (/twin/index.html?embed=1, TWIN_ENABLED=1)');
     const display = await browser.newPage();
     display.setDefaultTimeout(30_000);
     await display.goto(`${base}/?tab=display`);
@@ -345,12 +359,12 @@ export default async function (t) {
     await sleep(1000);
     visited.push('display mode');
     await display.close();
-    await page.locator('.account-menu-toggle').click();
-    await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
-    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    if (form) {
+      await signOut(page);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    }
     await page.close();
     routes.push(`${label}: ${visited.join(', ')}`);
-    return visited;
   };
 
   const switchCsp = async stage => {
@@ -367,9 +381,10 @@ export default async function (t) {
     }, 20_000, `the ${stage} stage was not served`);
   };
 
-  await t.check('Firefox over TLS, the shell policy enforced as shipped: sign-in, every main tab, scan with its labels, admin, the SSH terminal, a CSV download, the KVM inline console, the twin frame and display mode work, and nothing is blocked', async () => {
+  await t.check('Firefox over TLS, the shell policy enforced as shipped: sign-in, every page, band and window, the label sheet, the SSH terminal, a CSV download, the KVM console in the page, the twin frame and display mode work, and nothing is blocked', async () => {
+    const browser = await inFirefox(), { violations } = browser;
     const before = violations.length;
-    await sweep(EDGE, 'enforced');
+    await sweep(browser, EDGE, 'Firefox, enforced');
     const found = violations.slice(before);
     writeArtifact(t, 'csp-enforced.json', JSON.stringify(found, null, 1));
     assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
@@ -377,23 +392,27 @@ export default async function (t) {
 
   await t.check('rollback stage: switched to report-only (validated, reloaded), frame-ancestors \'none\', X-Frame-Options DENY and TLS stay, framing stays denied, the same routes report no violation; switching back to enforce restores the shipped state', async () => {
     const response = await switchCsp('report-only');
-    assert.deepEqual([response.headers['x-frame-options'], response.tls.authorized], ['DENY', true]);
-    const page = await browser.newPage();
-    await page.goto(`${FRAMER}/framer?src=${encodeURIComponent(`${EDGE}/`)}&src=${encodeURIComponent(`${FRAMER}/plain-page`)}`);
-    await waitFor(() => frameShows(page, 'f1', 'Plain page on the framer origin'), 15_000, 'control frame');
-    await sleep(1500);
-    assert.equal(await frameShows(page, 'f0', 'id="root"'), false, 'the shell must not be framed in the rollback stage either');
-    await page.close();
-    const before = violations.length;
-    await sweep(EDGE, 'report-only (rollback stage)');
-    const found = violations.slice(before);
-    writeArtifact(t, 'csp-report-only.json', JSON.stringify(found, null, 1));
-    assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
-    await switchCsp('enforce');
+    try {
+      assert.deepEqual([response.headers['x-frame-options'], response.tls.authorized], ['DENY', true]);
+      const browser = await inFirefox(), { violations } = browser;
+      const page = await browser.newPage();
+      await page.goto(`${FRAMER}/framer?src=${encodeURIComponent(`${EDGE}/`)}&src=${encodeURIComponent(`${FRAMER}/plain-page`)}`);
+      await waitFor(() => frameShows(page, 'f1', 'Plain page on the framer origin'), 15_000, 'control frame');
+      await sleep(1500);
+      assert.equal(await frameShows(page, 'f0', 'id="root"'), false, 'the shell must not be framed in the rollback stage either');
+      await page.close();
+      const before = violations.length;
+      await sweep(browser, EDGE, 'Firefox, report-only (rollback stage)');
+      const found = violations.slice(before);
+      writeArtifact(t, 'csp-report-only.json', JSON.stringify(found, null, 1));
+      assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
+    } finally {
+      await switchCsp('enforce');
+    }
   });
-  await browser.browser.close();
+  await started?.browser.close();
 
-  await t.check('Microsoft Edge through the measurement listener: another origin cannot frame the shell; main tabs, scan, the SSH page and display mode report no CSP violation', async () => {
+  await t.check('Microsoft Edge through the measurement listener: another origin cannot frame the shell; every page, band and window, the label sheet, the SSH terminal, a CSV download, the KVM console in the page, the twin frame and display mode work, and nothing is blocked', async () => {
     const edgeBrowser = await launchIsolated(t, { engine: 'msedge', origin: MEASURE, allowOrigins: [FRAMER], allowWrites: [], expectConsole: FRAMING_BLOCKED });
     try {
       const found = await watchCsp(edgeBrowser);
@@ -407,20 +426,7 @@ export default async function (t) {
       await sleep(1500);
       assert.equal(await frameShows(framer, 'f0', 'id="root"'), false, 'Edge must not frame the shell');
       await framer.close();
-      const page = await edgeBrowser.newPage();
-      page.setDefaultTimeout(30_000);
-      await page.goto(`${MEASURE}/?tab=dashboard`);
-      await page.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
-      const nav = page.getByRole('navigation', { name: 'Main navigation' });
-      for (const tab of await nav.getByRole('button').allInnerTexts()) {
-        await nav.getByRole('button', { name: tab.trim(), exact: true }).click();
-        await sleep(1000);
-      }
-      for (const route of ['?tab=scan', '?tab=ssh&server=opt11', '?tab=display']) {
-        await page.goto(`${MEASURE}/${route}`);
-        await sleep(2500);
-      }
-      await page.locator('.lab-display[data-loaded="true"]').waitFor({ timeout: 45_000 });
+      await sweep(edgeBrowser, MEASURE, 'Edge, enforced', { form: false });
       writeArtifact(t, 'csp-edge.json', JSON.stringify(found, null, 1));
       assert.deepEqual(found, [], JSON.stringify(found.slice(0, 8)));
     } finally {

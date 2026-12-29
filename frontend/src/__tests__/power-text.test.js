@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { changedMeanwhile, CONSEQUENCE, feedChange, feedName, feedStays, feedTitle, outletName, outletNote, resultTitle, resultWords, scopeNote } from "../components/racks/powerText.js";
+import { changedMeanwhile, CONSEQUENCE, feedChange, feedName, feedStays, feedTitle, noticeWords, outletName, outletNote, resultTitle, resultWords, scopeNote } from "../components/racks/powerText.js";
 
 // The power question: it names the server, the PDU and the outlet, says what each is now and what happens to it, and what
 // one feed of several leaves. An unknown state is said as such, never as off.
@@ -36,6 +36,24 @@ test("what is lost names the server", () => {
   assert.equal(CONSEQUENCE.off("OPT99"), "OPT99 loses power at once. Unsaved work on it is lost.");
   assert.equal(CONSEQUENCE.cycle("OPT99"), "OPT99 is switched off and on again. Unsaved work on it is lost.");
   assert.equal(CONSEQUENCE.on, undefined, "switching on loses nothing");
+});
+
+test("whom it cuts off, in one line: somebody on the console, the owner, both; nothing when neither is known", () => {
+  assert.equal(noticeWords({ inUse: true, owners: ["Eden Levi"] }), "Its console is in use now, and its owner is Eden Levi.");
+  assert.equal(noticeWords({ inUse: true }), "Its console is in use now: someone may be working on it.");
+  assert.equal(noticeWords({ owners: ["Eden Levi"] }), "Its owner is Eden Levi.");
+  assert.equal(noticeWords({ owners: ["Alice Feed", "Bob Feed"] }), "Its owners are Alice Feed and Bob Feed.", "the feeds may name two");
+  assert.deepEqual([noticeWords({}), noticeWords()], ["", ""]);
+});
+
+test("the power question knows both from the lab data, only when the server loses its power, and never calls one's own console somebody else's", () => {
+  const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
+  const hook = read("../server/useServerPower.js"), dialog = read("../components/racks/PowerConfirmDialog.jsx");
+  assert.match(hook, /const \{ kvm, owner \} = useServerRecord\(serverKey\);/);
+  assert.match(hook, /inUse: !own && kvm\.some\(p => p\.inUse\), owners: \[\.\.\.new Set\(Object\.values\(owner\.perKey\)\)\]/);
+  assert.match(hook, /own: !!dialog\.opener\?\.closest\?\.\("\[data-console-pane\]"\)/);
+  assert.match(read("../console/ConsolePane.jsx"), /data-console-pane=""/, "the open console is found by this mark");
+  assert.match(dialog, /notice = loses && noticeWords\(\{ inUse, owners \}\);/);
 });
 
 test("one feed of several: what keeps the server running, or that it is the last one with power", () => {

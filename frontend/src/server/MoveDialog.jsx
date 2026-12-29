@@ -5,9 +5,10 @@
 //   swap      pick a server (search): each takes the other's ports, place and the units of its floor
 //   move      pick a rack and floor: a floor with one server is a swap with it; a floor with several offers one
 //             "Swap with" button each and saves nothing; an empty floor asks which outlet feeds it (per feed: keep,
-//             a free outlet or drop it) and which console port serves it. It starts on the first free floor of the rack;
-//             in a full rack no floor is chosen, because a taken one means a swap. When somebody else puts a server on
-//             the chosen floor meanwhile (or takes it away), that is said and chosen again: a move never becomes a swap unseen
+//             a free outlet or drop it) and which console port serves it; before the PDUs and KVMs were read nothing is
+//             asked, kept or saved there. It starts on the first free floor of the rack; in a full rack no floor is
+//             chosen, because a taken one means a swap. When somebody else puts a server on the chosen floor meanwhile
+//             (or takes it away), that is said and chosen again: a move never becomes a swap unseen
 //   takeover  pick a server: this one takes its ports and place, the other becomes unplaced
 //   pin       an auto-placed server keeps the floor it shows now (rack_slots)
 // The units on the floor it leaves move with it unless "Move the units on this floor with the server" is cleared.
@@ -19,7 +20,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client.js";
 import { placeWord, placesWord } from "../components/racks/floors.js";
-import { freeOutlets } from "../components/racks/serverMove.js";
+import { freeOutlets, rackPdus } from "../components/racks/serverMove.js";
 import { focusableIn } from "../components/racks/useDialogFocus.js";
 import { Btn, Field } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
@@ -27,10 +28,10 @@ import DialogFrame from "./DialogFrame.jsx";
 import { windowKey } from "./serverKey.js";
 import SwapWithPicker from "./SwapWithPicker.jsx";
 import {
-  defaultFloor, feedDefaults, floorPorts, kvmDefault, moveBody, moveDataKey, moveError,
+  defaultFloor, devicesUnread, feedDefaults, floorPorts, kvmDefault, moveBody, moveDataKey, moveError,
   moveRacks, moveServers, moveSummary, occupants, outletValue, resultLines, undoBody, unitNamesOf,
 } from "./moveModel.js";
-import { consoleChoices, floorChanged, floorRows, freeFloors, kvmWords, listWords, lostWords, outletHint, outletWords, portWords, standsWords, staysNote, unitMoves } from "./moveText.js";
+import { consoleChoices, floorChanged, floorRows, freeFloors, kvmWords, listWords, lostWords, outletHint, outletWords, portWords, standsWords, staysNote, takenParts, unitMoves } from "./moveText.js";
 import { ChangeTable, FloorChoice, Unchecked, useLastPlan } from "./placeParts.jsx";
 import { placeName, plain } from "./serverText.js";
 import "./place.css";
@@ -90,7 +91,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
   const crowded = !already && here.length > 1;
   const empty = chosen && !already && !changed && here.length === 0;
   const room = moving && !chosen ? freeFloors(servers, record, racks) : [];     // a full rack: where there is room
-  const devices = data.devices || [];
+  const devices = data.devices || [], unread = empty && devicesUnread(devices, data.locations);
   const pdus = useMemo(() => devices.filter(d => d?.kind === "pdu"), [devices]);
   const free = useMemo(() => (empty ? freeOutlets(pdus, rack, data.locations?.empty_ports?.pdu, data.pduStatuses) : []), [empty, pdus, rack, data.locations, data.pduStatuses]);
   const consoles = useMemo(() => consoleChoices({ devices: empty ? devices : [], servers, rack, empty: data.locations?.empty_ports?.kvm }), [empty, devices, servers, rack, data.locations]);
@@ -111,7 +112,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
   const body = mode === "pin" ? moveBody({ mode, record, unitsFollow })
     : mode === "swap" || mode === "takeover" ? (other ? moveBody({ mode, record, other: other.name, unitsFollow }) : null)
     : floorSwap ? moveBody({ mode: "swap", record, other: floorSwap.name, unitsFollow })
-    : empty && !lost && !onFloor.error ? moveBody({ mode: "move", record, rack, u: floor, ports: onFloor.ports, unitsFollow })
+    : empty && !unread && !lost && !onFloor.error ? moveBody({ mode: "move", record, rack, u: floor, ports: onFloor.ports, unitsFollow })
     : null;
   const bodyKey = body ? JSON.stringify(body) : "";
   const choiceKey = body ? JSON.stringify({ ...body, units_follow: true }) : "";
@@ -187,19 +188,20 @@ export default function MoveDialog({ dialog, record, act, close }) {
 
   // ── the words ──
   const name = <bdi>{record.name}</bdi>, second = target ? <bdi>{target.name}</bdi> : null;
+  const parts = takenParts(shown, target?.key, effective === "takeover"), taken = listWords(parts.map(part => `the ${part}`));
   const pinPlace = record.drawn ? placeName(record.drawn.rack, record.drawn.u) : "";
   const title = effective === "pin" ? <>Pin {name} to {pinPlace}</>
     : effective === "takeover" ? (second ? <>{name} takes over the place of {second}</> : <>Take over a place for {name}</>)
     : effective === "swap" ? (second ? <>Swap {name} and {second}</> : <>Swap {name} with another server</>)
     : fixed ? <>Move {name} to {placeName(rack, floor)}</> : <>Move {name}</>;
   const sub = effective === "pin" ? "It keeps this place when servers before it move or leave. No server moves."
-    : effective === "takeover" ? "It takes the place, the outlet and the console port of the server you choose, and that server keeps none of them."
-    : effective === "swap" ? "Each takes over the place, the outlet and the console port of the other."
+    : effective === "takeover" ? `It takes ${taken} of the server you choose, and that server loses ${parts.length > 1 ? "them" : "it"}.`
+    : effective === "swap" ? `Each takes over ${taken} of the other.`
     : record.drawn || record.rack ? <>It is on {standsWords(record)}.</> : "It has no place yet.";
   const verb = effective === "swap" ? "Swap" : effective === "takeover" ? "Take over" : effective === "pin" ? "Pin" : "Move";
   const doing = { Swap: "Swapping", "Take over": "Saving", Pin: "Saving", Move: "Moving" }[verb];
   // What the button cannot say itself: a take-over cannot be undone, a swap or a move can.
-  const note = effective === "takeover" ? (target ? <>{second} loses its outlet, console port and place. There is no Undo: to put it back, open it and use Move or Choose ports.</> : null)
+  const note = effective === "takeover" ? (target ? <>{second} loses its {listWords([...parts.slice(1), "place"])}. There is no Undo: to put it back, open it and use Move or Choose ports.</> : null)
     : effective !== "pin" && body && undoBody(effective, record, body) ? "You can undo it right after." : null;
   // A pin (any move-server) also pins the other automatically placed servers of the rack to the floors they show now.
   const pinAlso = effective === "pin" ? servers.filter(s => s.key !== record.key && !s.removed && s.drawn?.auto
@@ -208,13 +210,13 @@ export default function MoveDialog({ dialog, record, act, close }) {
   const noUnits = unitsFollow && !!planned && !plannedUnits.length;
 
   // ── the fields of an empty floor ──
-  const ports = empty && <>
+  const ports = empty && (unread ? <p className="k-dim" role="status" data-ports-unread="">Reading the outlets and the console ports</p> : <>
     <div className="pl-col" data-floor-outlet="">
       {feedValues.map((value, i) => {
         const own = ownFeeds[i] || null;
         return <Field key={i} label={feedValues.length > 1 ? `Outlet for feed ${i + 1}` : `Outlet that feeds ${word} ${floor}`}
           hint={!value ? <span role="alert" className="k-bad" data-lost="outlet" dir="auto">{lostWords("Outlet", feeds[i], { locations: data.locations })}</span>
-            : i ? null : <span data-outlet-hint="">{outletHint({ free, floor, rack, chosen: feedValues[0], own: !!own })}</span>}>
+            : i ? null : <span data-outlet-hint="">{outletHint({ free, floor, rack, chosen: feedValues[0], own: !!own, read: rackPdus(pdus, rack).every(p => data.pduStatuses?.[p.id] != null) })}</span>}>
           <select className="k-in" data-feed={i + 1} value={value} disabled={busy} aria-invalid={!value || undefined} onChange={e => { const next = feedValues.map((v, k) => feeds?.[k] ?? v); next[i] = e.target.value; setFeeds(next); setError(""); }}>
             {!value && <option value="" disabled>Choose an outlet</option>}
             {own ? <option value="keep">{`Keep ${portWords(own, "pdu")}`}</option> : <option value="none">No outlet</option>}
@@ -237,7 +239,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
       </Field>
       {onFloor.error && !lost && <p className="k-bad" role="alert">{onFloor.error}</p>}
     </div>
-  </>;
+  </>);
 
   // What stands on the chosen floor, when it is not free.
   const notes = moving && <>

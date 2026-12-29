@@ -1,6 +1,6 @@
 // The first actions of the server window (v1 §1.1). Props: { record, can, act }.
 //   Console  Operator: act.openConsole(kvmPort) is App's openKvmConsole, so it opens the console with autologin, marks
-//            the port IN USE and asks first when the port is already IN USE. A server on two KVMs gets a menu; without a
+//            the port in use and asks first when somebody has it already. A server on two KVMs gets a menu; without a
 //            KVM port the button stays and says why.
 //   SSH      Operator: the shared SshButton; its status is read fresh when the window opens (the page's copy can be a
 //            minute old).
@@ -24,11 +24,11 @@ export default function HeaderTools({ record, can, act }) {
   }, [operate, mode]);
   if (!record || record.missing) return null;
   const ports = operate ? record.kvm || [] : [];
-  const say = port => `Open the console of ${record.name} (${portName(port)}${port.inUse ? ", marked IN USE" : ""})`;
+  const say = port => `Open the console of ${record.name} (${portName(port)}${port.inUse ? ", in use" : ""})`;
   return <>
     {operate && (ports.length > 1
       ? <MenuBtn icon="console" kind="go" data-tool="console" menuLabel={`Console of ${record.name}`} items={() => ports.map(port => ({ id: `${port.device_id}:${port.port}`,
-        label: portName(port), icon: "console", note: port.inUse ? "Marked IN USE: someone may be working on it" : undefined, onSelect: () => act.openConsole(port) }))}>Console</MenuBtn>
+        label: portName(port), icon: "console", note: port.inUse ? "In use now" : undefined, onSelect: () => act.openConsole(port) }))}>Console</MenuBtn>
       : ports.map(port => <Btn key={`${port.device_id}:${port.port}`} icon="console" kind="go" data-tool="console" data-in-use={port.inUse ? "true" : "false"}
         title={say(port)} aria-label={`Console. ${say(port)}`} onClick={() => act.openConsole(port)}>Console</Btn>))}
     {operate && !ports.length && <ActBtn icon="console" data-tool="console" why="No console port carries this server's name. Choose one in More, Choose ports.">Console</ActBtn>}

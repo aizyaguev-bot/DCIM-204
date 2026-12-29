@@ -230,7 +230,7 @@ export function UsersView() {
         <td className="k-num" data-label="Last sign-in">{whenText(u.last_login_at)}</td>
         <td className="k-num" data-label="Added">{dayText(u.created_at)}</td>
         <td className="ac-do"><div>
-          {u.id !== user.id && <Btn size="sm" kind="quiet" className="is-quick" aria-disabled={busy || undefined} onClick={() => { if (!busy) resetPassword(u); }}>Reset password</Btn>}
+          {u.id !== user.id && <Btn size="sm" kind="quiet" className="is-quick" aria-label={`Reset password of ${u.username}`} aria-disabled={busy || undefined} onClick={() => { if (!busy) resetPassword(u); }}>Reset password</Btn>}
           <MenuBtn icon="more" kind="quiet" size="sm" square label={`Actions for ${u.username}`} items={() => menu(u)}/></div></td>
       </tr>)}</tbody></table>
       {!shown.length && <p className="ac-wait">{q.trim() ? `No user matches “${q.trim()}”.` : "There are no users."}</p>}</div>

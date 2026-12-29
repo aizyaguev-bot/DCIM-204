@@ -11,7 +11,6 @@ import ActionConfirmDialog from "./ActionConfirmDialog.jsx";
 import ActionImpact, { proposalWarnings, Risk, Warnings } from "./ActionImpact.jsx";
 import ActionProgress from "./ActionProgress.jsx";
 import ConsoleButton from "./ConsoleButton.jsx";
-import { buttonText, tidy } from "./panelModel.js";
 import { ActionsContext, Fold, Problem, Say, useNow, WorkBtn } from "./parts.jsx";
 
 const TONES = { pending: "warn", executing: "run", succeeded: "ok", ready: "ok", partial: "warn", refused: "warn", interrupted: "warn", failed: "error" };
@@ -39,7 +38,7 @@ export default function ActionProposalCard({ proposal, row = null }) {
   const isConsole = proposal.kind === "open_console", isData = isDataKind(proposal);
   const changes = isData ? dataChangeCount(proposal.impact.changes, proposal.impact.positions) : 0;
   const over = !pending && status !== "ready";                   // decided, run out of time, or gone: what it says is history
-  const title = proposal.title_he || "פעולה מוצעת", asOf = formatAsOf(proposal.created_at), word = buttonText(statusLabel(status));
+  const title = proposal.title_he || "פעולה מוצעת", asOf = formatAsOf(proposal.created_at), word = statusLabel(status);
   // Why this person cannot confirm it.
   const refusal = !pending || isConsole ? "" : isData && !changes ? "אין רשימת שינויים מהשרת, ולכן אי אפשר לאשר את ההצעה. בקש מהעוזר הצעה חדשה."
     : blockedText || (proposal.can_execute ? "" : proposal.required_role === "Admin" && !canAdmin ? "דרושה הרשאת Admin" : !canOperate ? "דרושה הרשאת Operator" : "רק מי שביקש את ההצעה יכול לאשר אותה.");
@@ -81,8 +80,7 @@ export default function ActionProposalCard({ proposal, row = null }) {
 
   const warnings = <Warnings list={proposalWarnings(proposal)}/>;
   const left = countdown && !confirming ? <span className="as-left" data-tone={countdown.tone}><span aria-hidden="true">{countdown.text}</span><span className="k-sr">בתוקף עד {clock(proposal.ends_at)}</span></span>
-    : confirming ? !row && <span className="as-left as-state" data-tone="warn">ממתין לאישור</span>
-    : word && !row ? <span className="as-left as-state" data-tone={statusTone(status)}>{word}</span> : null;
+    : !row && <span className="as-left as-state" data-tone={statusTone(status)}>{word}</span>;
   return <section aria-labelledby={titleId} aria-describedby={lineId} dir="rtl" lang="he" className={row ? "as-in-row" : "as-do"} data-proposal-id={proposal.id} data-status={status}>
     {row ? left && <p>{left}</p> : <header><h4 id={titleId} ref={ownTitle} tabIndex={-1}><Say links={false}>{title}</Say></h4>{left}</header>}
     {over && !missing && <ActionProgress proposal={proposal}/>}
@@ -105,7 +103,7 @@ export default function ActionProposalCard({ proposal, row = null }) {
       {proposal.can_execute && !blockedText && <WorkBtn kind="quiet" onClick={cancel} disabled={confirming} busy={busy === "cancel"} doing="מבטל">בטל הצעה</WorkBtn>}
       {refusal && <p>{refusal}</p>}
     </div>}
-    {error && <Problem details={error.details}>{tidy(error.text)}</Problem>}
+    {error && <Problem details={error.details}>{error.text}</Problem>}
     {confirming && <ActionConfirmDialog proposal={proposal} passwordMode={config?.password_mode} blockedText={blockedText} onClose={close} onRefresh={refresh} getEpoch={epoch} onExecuted={executed}/>}
   </section>;
 }

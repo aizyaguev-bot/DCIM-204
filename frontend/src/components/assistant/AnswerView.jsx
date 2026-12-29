@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 import { answerModeBadge, draftFromRecommendation, formatAge, formatAsOf, priorityLabel, sourceStatusLabel } from "../../api/assistant.js";
 import { Btn, Mark } from "../../ui/kit.jsx";
 import ActionProposalCard from "./ActionProposalCard.jsx";
-import { answerTexts, draftKey, equipmentRows, looseDrafts, recKey, tidy } from "./panelModel.js";
+import { answerTexts, draftKey, equipmentRows, lacks, looseDrafts, recKey, unsourced } from "./panelModel.js";
 import { ActionsContext, Fold, LabContext, Say, Thing } from "./parts.jsx";
 
 export const sourceDomId = (messageId, index) => `assistant-src-${String(messageId).replace(/[^A-Za-z0-9_-]/g, "_")}-${index}`;
@@ -79,7 +79,6 @@ function Proposals({ ids }) {
 }
 
 function Sources({ list, messageId, open, onToggle }) {
-  if (!list.length) return <p className="as-small" data-tone="warn">לא צורפו מקורות לתשובה זו. אין לראות בה מידע מאומת.</p>;
   const weak = list.filter(s => s.status !== "ok").length;
   return <Fold title={<span role="heading" aria-level={4}>מקורות ({list.length})</span>} note={weak ? `${weak} לא עדכניים או חסרים` : null} tone="warn" open={open} onToggle={onToggle}>
     <ol className="as-sources">{list.map((s, i) => <li key={s.id} id={sourceDomId(messageId, i)} tabIndex={-1}>
@@ -101,6 +100,7 @@ function AnswerView({ message, savedKeys, onDraft }) {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const loose = useMemo(() => looseDrafts(answer), [answer]);
   const { summary, said, facts } = useMemo(() => answerTexts(answer, proposalIds.length > 0), [answer, proposalIds.length]);
+  const missing = useMemo(() => lacks(message), [message]);
   const badge = answerModeBadge(message.mode, message.demo_reason);      // what answered this one; the status may be older or newer
   function show(i) {
     flushSync(() => setSourcesOpen(true));
@@ -129,10 +129,11 @@ function AnswerView({ message, savedKeys, onDraft }) {
     {loose.length > 0 && <section><h4 className="as-h">טיוטות עבודה מוצעות</h4>
       <ul className="as-items">{loose.map(({ draft, i }) => <li key={i} className="as-row"><div><h5><Say>{draft.title}</Say></h5><p className="as-meta">עדיפות {priorityLabel(draft.priority)}{savedKeys[draftKey(id, i)] && <>, <b role="status">נשמרה כמשימה</b></>}</p></div>
         <DraftBtn onClick={() => onDraft({ key: draftKey(id, i), draft })}>פתח טיוטה לעריכה</DraftBtn></li>)}</ul></section>}
-    {answer.missing_data.length > 0 && <Lacks list={answer.missing_data}/>}
-    <Sources list={sources} messageId={id} open={sourcesOpen} onToggle={setSourcesOpen}/>
+    {missing.length > 0 && <Lacks list={missing}/>}
+    {unsourced(message) && <p className="as-small" data-tone="warn">לא צורפו מקורות לתשובה זו. אין לראות בה מידע מאומת.</p>}
+    {sources.length > 0 && <Sources list={sources} messageId={id} open={sourcesOpen} onToggle={setSourcesOpen}/>}
     <p className="as-foot">
-      {badge && <span data-answer-mode={badge.tone} title={badge.tone === "llm" ? tidy(badge.text) : undefined}>{badge.tone === "llm" ? <>מודל שפה (<bdi>Claude</bdi>)</> : <><b>{tidy(badge.text)}</b>{badge.reason && <>. <bdi dir="auto">{badge.reason}</bdi></>}</>}</span>}
+      {badge && <span data-answer-mode={badge.tone} title={badge.tone === "llm" ? badge.text : undefined}>{badge.tone === "llm" ? <>מודל שפה (<bdi>Claude</bdi>)</> : <><b>{badge.text}</b>{badge.reason && <>. <bdi dir="auto">{badge.reason}</bdi></>}</>}</span>}
       {message.created_at && <span><bdi>{formatAsOf(message.created_at)}</bdi></span>}
       {message.elapsed_ms != null && <span>נענתה תוך {message.elapsed_ms < 1500 ? "שנייה" : `${Math.round(message.elapsed_ms / 1000)} שניות`}</span>}
     </p>

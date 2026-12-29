@@ -12,6 +12,7 @@ import { chooseRenames, editorChanges, knownIdentities, renameCandidates, saveWi
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { useRenameEverywhere } from "../components/RenameEverywhereDialog.jsx";
 import { saveNotice } from "../deviceNames.js";
+import { useFocusHold } from "../map/dockParts.jsx";
 import { otherModalOpen } from "../window/useWindowFocus.js";
 import { changedPorts, draftText, isOpen, LATEST_NAMES_MISSING, leavePort, openDraft, openPort, rebaseDraft, rebasedNamesText, savedNamesText, typeName, undoLabels } from "./portNames.js";
 
@@ -26,7 +27,8 @@ export default function usePortNames({ device, ports, word, devices, act, sync, 
   const [state, setState] = useState({ saving: false, error: "", note: "" });
   const busyRef = useRef(false);            // a save is running: the window stays open (WindowShell busyRef)
   const session = useRef(0);                // an answer for an editor that was closed meanwhile changes nothing here
-  const back = useRef(null);                // the row that gets the focus when its editor closes
+  const back = useRef(undefined);           // what gets the focus when an editor closes: its row, null: "Edit names"
+  const hold = useFocusHold(state.saving);  // a save that was refused leaves the focus where it was
   const latest = useRef({});
   latest.current = { device, draft, ports };
   const say = next => setState(s => ({ ...s, ...next }));
@@ -88,6 +90,7 @@ export default function usePortNames({ device, ports, word, devices, act, sync, 
     const turn = session.current, name = device.name, id = device.id;
     const progress = { base: d.base, original: d.original, revision: d.revision };   // what is saved so far
     busyRef.current = true;
+    hold();
     say({ saving: true, error: "" });
     sync.clearNotice();
     try {
@@ -143,12 +146,12 @@ export default function usePortNames({ device, ports, word, devices, act, sync, 
     return () => window.removeEventListener("keydown", onKey, true);
   }, [!!draft]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The editor that closed gives the focus back to its row.
+  // The editor that closed gives the focus back to its row, the one for all names to its button.
   useEffect(() => {
-    if (back.current == null) return;
-    const row = rootRef.current?.querySelector(`[data-n="${back.current}"]`);
-    back.current = null;
-    row?.querySelector("button")?.focus({ preventScroll: true });
+    if (back.current === undefined) return;
+    const to = back.current == null ? rootRef.current?.closest("[data-window]")?.querySelector('[data-action="edit-names"]') : rootRef.current?.querySelector(`[data-n="${back.current}"] button`);
+    back.current = undefined;
+    to?.focus({ preventScroll: true });
   }, [draft]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   return {

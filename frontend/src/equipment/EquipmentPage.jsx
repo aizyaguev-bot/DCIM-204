@@ -2,7 +2,7 @@
 // counts (on a phone the page's title is their menu), one line says what is shown and has its tools, and one table has
 // the columns that fit it. The bar's search filters the list; a line opens its window; an owner and an address are
 // changed right in the line. Which rows and columns there are is equipmentModel.js, on top of the Lab page's own model.
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, errorMessage } from "../api/client.js";
 import { patchDevice } from "../api/devices.js";
 import { csvText, outletCountCandidates } from "../api/serversList.js";
@@ -112,6 +112,18 @@ export default function EquipmentPage() {
     setSelected(old => toggleAll(old, list));
   };
 
+  // ── the keyboard's place ── A line that leaves the list while the focus is on it (it has an owner now, it was deleted)
+  // hands it on to the line that takes its place, to the same button, so a list can be worked through with the keyboard.
+  const area = useRef(null), focused = useRef(null);
+  const onFocus = e => { const line = e.target.closest("[data-uid]"); focused.current = line && { uid: line.dataset.uid, at: [...area.current.querySelectorAll("[data-uid]")].indexOf(line), what: e.target.dataset.action }; };
+  const order = list.map(r => r.uid).join();
+  useLayoutEffect(() => {
+    const was = focused.current;
+    if (!was || document.activeElement !== document.body) return;
+    const all = [...area.current.querySelectorAll("[data-uid]")], line = all.find(el => el.dataset.uid === was.uid) || all[Math.min(was.at, all.length - 1)];
+    (line ? line.querySelector(`[data-action="${was.what}"]`) || line.querySelector("[data-focus]") : document.querySelector('.eq-rail [aria-current="page"], [data-action="lists"]'))?.focus({ preventScroll: true });
+  }, [order]);
+
   // ── the bar's search ──
   const links = () => [...document.querySelectorAll(".eq-body [data-focus]")];
   const search = usePageSearch({ id: "equipment", placeholder: "Filter by name, owner, P/N, S/N", found: q.trim() && shownN != null ? shownN : null, onKey: e => {
@@ -165,15 +177,17 @@ export default function EquipmentPage() {
 
   // ── the heading line ──
   const groupsOfLists = railGroups(ready ? counts : null, { operate: can.operate });
-  const heading = <>{listTitle(view, phone)}{ready && totalN != null && <span className="eq-count"> {filtered && shownN !== totalN ? `${shownN} of ${totalN}` : totalN}</span>}</>;
+  const title = listTitle(view, phone), count = !ready || totalN == null ? "" : filtered && shownN !== totalN ? `${shownN} of ${totalN}` : String(totalN);
+  const heading = <>{title}{count && <span className="eq-count"> {count}</span>}</>;
+  const rackWord = rack ? rackLabel(rack) : "All racks", powerWord = power ? POWERS.find(p => p[0] === power)[1] : "Any power", typeWord = kindOf ? TYPES.find(t => t.type === kindOf).label : "All types";
   const inRack = r => filterRows(kinds, { q, rack: r }).length;
   const filters = show === "deleted" ? null : <>
-    <MenuBtn kind="quiet" className="eq-find" data-on={rack ? "" : undefined} menuLabel="Rack" data-action="rack" aria-label={rack ? `Only ${rackLabel(rack)}, choose another rack` : "Show one rack only"}
-      items={() => [{ id: "all", label: "All racks", checked: !rack, onSelect: () => replace({ rack: "" }) }, ...racks.map(r => ({ id: r, label: rackLabel(r), hint: inRack(r) || undefined, checked: r === rack, onSelect: () => replace({ rack: r }) }))]}>{rack ? rackLabel(rack) : "All racks"}</MenuBtn>
-    {type === "server" && <MenuBtn kind="quiet" className="eq-find" data-on={power ? "" : undefined} menuLabel="Power" data-action="power" aria-label="Show by power state"
-      items={() => [{ id: "any", label: "Any power", checked: !power, onSelect: () => setPower("") }, ...POWERS.map(([key, label]) => ({ id: key, label, hint: byPower(found, key).length, checked: key === power, onSelect: () => setPower(key) }))]}>{power ? POWERS.find(p => p[0] === power)[1] : "Any power"}</MenuBtn>}
-    {mixed && <MenuBtn kind="quiet" className="eq-find" data-on={kindOf ? "" : undefined} menuLabel="Type" data-action="type" aria-label="Show one type only"
-      items={() => [{ id: "all", label: "All types", checked: !kindOf, onSelect: () => setKindOf("") }, ...listKinds.map(t => ({ id: t.type, label: t.label, hint: whole.filter(r => r.type === t.type).length, checked: t.type === kindOf, onSelect: () => setKindOf(t.type) }))]}>{kindOf ? TYPES.find(t => t.type === kindOf).label : "All types"}</MenuBtn>}
+    <MenuBtn kind="quiet" className="eq-find" data-on={rack ? "" : undefined} menuLabel="Rack" data-action="rack" aria-label={`${rackWord}. ${rack ? "Choose another rack" : "Show one rack only"}`}
+      items={() => [{ id: "all", label: "All racks", checked: !rack, onSelect: () => replace({ rack: "" }) }, ...racks.map(r => ({ id: r, label: rackLabel(r), hint: inRack(r) || undefined, checked: r === rack, onSelect: () => replace({ rack: r }) }))]}>{rackWord}</MenuBtn>
+    {type === "server" && <MenuBtn kind="quiet" className="eq-find" data-on={power ? "" : undefined} menuLabel="Power" data-action="power" aria-label={`${powerWord}. Show by power state`}
+      items={() => [{ id: "any", label: "Any power", checked: !power, onSelect: () => setPower("") }, ...POWERS.map(([key, label]) => ({ id: key, label, hint: byPower(found, key).length, checked: key === power, onSelect: () => setPower(key) }))]}>{powerWord}</MenuBtn>}
+    {mixed && <MenuBtn kind="quiet" className="eq-find" data-on={kindOf ? "" : undefined} menuLabel="Type" data-action="type" aria-label={`${typeWord}. Show one type only`}
+      items={() => [{ id: "all", label: "All types", checked: !kindOf, onSelect: () => setKindOf("") }, ...listKinds.map(t => ({ id: t.type, label: t.label, hint: whole.filter(r => r.type === t.type).length, checked: t.type === kindOf, onSelect: () => setKindOf(t.type) }))]}>{typeWord}</MenuBtn>}
     {filtered && <Btn kind="quiet" className="eq-clear" data-action="clear" onClick={clear}>Clear filters</Btn>}
   </>;
   const more = () => [
@@ -221,9 +235,9 @@ export default function EquipmentPage() {
     : <EquipmentTable {...shared} columns={columns} sort={sort} pick={pick} byRack={!show && !filtered} onSort={key => setSorts(old => { const next = { ...old, [listKey]: nextSort(sort, key) }; writeSorts(next); return next; })} onToggleAll={toggleShown} onTop={search.focus}/>;
 
   return <>
-    <Page name="equipment" className={phone && choosing && can.operate ? "eq is-picking" : "eq"} title={phone ? <ListMenu groups={groupsOfLists} view={view} keep={keep} go={go} title={listTitle(view)}><span className="eq-now">{heading}</span></ListMenu> : heading} note={about ? <span title={about}>{about}</span> : null} tools={ready ? tools : null}>
+    <Page name="equipment" className={phone && choosing && can.operate ? "eq is-picking" : "eq"} title={phone ? <ListMenu groups={groupsOfLists} view={view} keep={keep} go={go} title={[title, count].filter(Boolean).join(" ")}><span className="eq-now">{heading}</span></ListMenu> : heading} note={about ? <span title={about}>{about}</span> : null} tools={ready ? tools : null}>
       {!phone && <Rail groups={groupsOfLists} view={view} keep={keep} go={go}/>}
-      <div className="eq-body" data-view={show || "list"} aria-busy={!ready}>
+      <div ref={area} className="eq-body" data-view={show || "list"} aria-busy={!ready} onFocus={onFocus} onBlur={() => { focused.current = null; }}>
         {index && mismatchShown(index.mismatch) && <p className="k-note" role="note" data-banner="mismatch">{mismatchText(index.mismatch)}</p>}
         {ready && unread && <div className="k-note" data-tone="warn" role="alert"><div>{unread}</div><Btn size="sm" onClick={() => lab.reload()}>Try again</Btn></div>}
         {note && <div className="k-note" data-tone={note.tone} role="status"><div>{note.text}.</div><Btn size="sm" onClick={() => setNote(null)}>Close</Btn></div>}

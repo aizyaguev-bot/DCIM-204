@@ -53,7 +53,7 @@ function Bar({ record, act }) {
     if (asked === false) act.toast?.(`${record.name}: no PDU outlet to switch.`, { tone: "error" });
   }
   return <MenuBtn ref={buttonRef} icon="power" caret={false} data-power="" data-action="power" disabled={!items.length || !!pending}
-    title={items.length ? undefined : "No PDU outlet carries this server's name"} menuLabel={`Power of ${record.name}`}
+    title={items.length ? undefined : record.pdu?.length ? "Its outlets are being read now" : "No PDU outlet carries this server's name"} menuLabel={`Power of ${record.name}`}
     items={() => items.flatMap(item => [item.separator && "-", { id: item.id, label: plainLabel(item.label), icon: item.action === "cycle" ? "cycle" : "power", note: item.note || undefined,
       disabled: !!item.note, onSelect: () => choose(item) }])}>{pending ? PENDING[pending] || "Switching" : "Power"}</MenuBtn>;
 }

@@ -1,5 +1,7 @@
-// Step 1.4 (F9a): risky decisions go through the in-app ConfirmDialog (components/ConfirmDialog.jsx), results and
-// errors through inline notices, and no native confirm()/alert() is left in the build.
+// Risky decisions go through the site's own question (components/ConfirmDialog.jsx), results and errors are said on the
+// page, and no native confirm()/alert() is left in the build (step 1.4, F9a). A question names what it is about, starts on
+// Cancel, keeps the focus, answers once, and looks again before it lets anything go: consoles in use, outlets (Power page,
+// Lab page, PDU window), users, remote installs, text that is not saved, an SSH session, a link from a terminal.
 // Microsoft Edge against the guarded preview on 47813 (temporary build, temporary data, FakePdu, simulated KVM and PXE;
 // DCIM_FIXTURE_ONE_PLACE=1 for a unit on a server's floor). Remote install jobs are simulated jobs made through the API.
 // Every write the app may send is listed in WRITES; any other write is aborted and fails the case, and so does any
@@ -12,6 +14,7 @@ import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { sleep, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
+import { choose, PAGES, shown, signIn } from '../lib/site.mjs';
 
 const PORT = 47813;
 const ARMED_MS = 450;   // the confirm button works 400 ms after the dialog opened
@@ -64,14 +67,6 @@ function writesSince(requests, from, pattern = /./) {
     .map(r => `${r.method} ${new URL(r.url).pathname}`).filter(line => pattern.test(line));
 }
 
-async function signIn(page, origin, username) {
-  await page.goto(`${origin}/?tab=dashboard`);
-  await page.getByLabel('Username', { exact: true }).fill(username);
-  await page.getByLabel('Password', { exact: true }).fill(PREVIEW_PASSWORD);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
-}
-
 // role, aria-modal and the texts the dialog is named and described by.
 function accessible(dialog) {
   return dialog.evaluate(el => {
@@ -83,18 +78,19 @@ function accessible(dialog) {
 
 const focused = page => page.evaluate(() => {
   const el = document.activeElement;
-  return { action: el?.dataset?.action || null, inDialog: !!el?.closest('[data-dialog="confirm"]'), tag: el?.tagName || null };
+  // The buttons of a message (its Undo, its Dismiss) come after the last one of the dialog.
+  return { action: el?.dataset?.action || null, text: el?.textContent, inDialog: !!el?.closest('[role="alertdialog"], .lab-toasts') };
 });
 
 // Cancel has the focus first; Tab and Shift+Tab never leave the dialog; Escape cancels; the opener gets the focus back.
-async function keyboardCancels(page, opener) {
-  assert.equal((await focused(page)).action, 'cancel', 'Cancel has the focus first');
+async function keyboardCancels(page, opener, dialog = confirmDialog(page)) {
+  assert.equal((await focused(page)).text, 'Cancel', 'Cancel has the focus first');
   for (const key of [...Array(5).fill('Tab'), ...Array(5).fill('Shift+Tab')]) {
     await page.keyboard.press(key);
     assert.equal((await focused(page)).inDialog, true, `${key} keeps the focus inside the dialog`);
   }
   await page.keyboard.press('Escape');
-  await confirmDialog(page).waitFor({ state: 'detached' });
+  await dialog.waitFor({ state: 'detached' });
   assert.equal(await opener.evaluate(el => el === document.activeElement), true, 'the focus returns to the control that opened it');
 }
 
@@ -112,6 +108,46 @@ async function accept(page) {
   await confirmDialog(page).waitFor();
   await sleep(ARMED_MS);
   await confirmButton(page).click();
+}
+
+// Tab to the answer, then Enter twice at once.
+async function enterTwice(page) {
+  await page.keyboard.press('Tab');
+  assert.equal((await focused(page)).action, 'confirm');
+  await sleep(ARMED_MS);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+}
+
+// The answer comes too late: the question says why, offers no second try and closes.
+async function refused(page, why) {
+  await accept(page);
+  const refusal = confirmDialog(page).getByRole('alert');
+  await refusal.waitFor();
+  assert.match(await refusal.innerText(), why);
+  assert.equal(await confirmButton(page).count(), 0, 'a refused decision cannot be confirmed again');
+  await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await confirmDialog(page).waitFor({ state: 'detached' });
+}
+
+// A message at the edge of the page, read out by a screen reader (role=status).
+async function said(page, text) {
+  const message = page.getByRole('status').locator('.lab-toast').filter({ hasText: text });
+  await message.waitFor();
+  return message;
+}
+
+// Escape over something typed: the question says what would be lost, Cancel keeps it, the answer closes the dialog.
+async function discards(page, dialog, impact, typed, value) {
+  await page.keyboard.press('Escape');
+  const ask = page.getByRole('alertdialog', { name: 'Close without saving?' });
+  await ask.waitFor();
+  assert.ok((await accessible(ask)).description.includes(impact), impact);
+  await cancelWith(page, 'button');
+  assert.equal(await typed(), value, 'what was typed is kept');
+  await page.keyboard.press('Escape');
+  await accept(page);
+  await dialog.waitFor({ state: 'detached' });
 }
 
 // FakePdu's outlet states as the fixture reports them: { number: state }.
@@ -197,9 +233,11 @@ export default async function (t) {
     if (json.user?.preferences) json.user.preferences = { ...json.user.preferences, refresh_seconds: 5 };
     return route.fulfill({ response, json });
   });
-  await signIn(page, origin, 'admin');
+  await page.goto(`${origin}/${PAGES.help.search}`);
+  await signIn(page, 'admin');
+  await shown(page, 'help');
   await page.reload();   // the sign-in answer carries the saved preferences; the status read after a reload has 5 s
-  await page.getByText('Auto-refreshes every 5s').waitFor();
+  await page.getByText('Read every 5 seconds while a page is open.').waitFor();
 
   await t.check('the confirmation lives in the always-loaded entry and stays closed until something asks', async () => {
     const entry = build.files.find(file => file.path === build.entry);
@@ -211,14 +249,18 @@ export default async function (t) {
     t.measure('entry', { path: build.entry, bytes: entry.bytes, gzip9: entry.gzip9 });
   });
 
-  // ── KVM: a console on a port marked IN USE, and Mark KVM free ────────────────────────────────────────────────────
-  await page.goto(`${origin}/?tab=consoles`);
-  const kvmCard = page.locator('section[aria-label="KVM 01"]');
-  const tile = label => kvmCard.locator('.kvm-port-tile').filter({ hasText: label });
-  await tile('OPT11').waitFor();
+  // ── Consoles: a console on a port marked IN USE, and Mark all free ───────────────────────────────────────────────
+  await page.goto(`${origin}/${PAGES.consoles.search}`);
+  const kvm = page.locator('section[data-kvm="kvm1"]');
+  const port = n => kvm.locator(`[data-row="kvm1:${n}"]`);
+  const openConsole = port(1).locator('[data-action="open-console"]');
+  const inPage = page.getByRole('dialog', { name: 'Console of OPT11', exact: true });
+  const inUse = kvm.getByText('In use', { exact: true });
+  await port(1).filter({ hasText: 'OPT11' }).waitFor();
   const otherMark = await kvmMark(page, 1, 'mark-in-use');   // another session works on OPT11
   assert.equal(otherMark.status, 200);
-  await kvmCard.locator('.kvm-port-tile[data-in-use="true"]').filter({ hasText: 'OPT11' }).waitFor({ timeout: 20_000 });
+  await inUse.first().waitFor({ timeout: 20_000 });
+  assert.equal(await openConsole.getAttribute('aria-label'), 'Open the console of OPT11, in use now');
   const popups = [];
   lab.context.on('page', popup => popups.push(popup));
   const consoleOpened = async from => {
@@ -227,168 +269,169 @@ export default async function (t) {
   };
   const closeConsoles = async () => {
     for (const popup of popups.splice(0)) await popup.close().catch(() => {});
-    const inline = page.getByRole('button', { name: 'Close KVM console' });
-    if (await inline.count()) await inline.click();
+    if (await inPage.count()) await inPage.locator('[data-action="close-console"]').click();
+    await inPage.waitFor({ state: 'detached' });
   };
+  const freed = from => waitFor(() => writesSince(lab.requests, from, /ports\/1\/mark-free$/).length === 1, 15_000, 'the console did not free its port');
 
   await t.check('KVM IN USE: an accessible alertdialog that names the port; Cancel focused, Tab stays inside, Escape cancels', async () => {
     const from = lab.requests.length;
-    await tile('OPT11').click();
+    await openConsole.click();
     const dialog = page.getByRole('alertdialog', { name: 'Open the console of OPT11 on KVM 01?' });
     await dialog.waitFor();
     const a11y = await accessible(dialog);
     assert.deepEqual([a11y.role, a11y.modal, a11y.name], ['alertdialog', 'true', 'Open the console of OPT11 on KVM 01?']);
     assert.match(a11y.description, /OPT11 \(P1\) on KVM 01/);
     assert.match(a11y.description, /is marked IN USE\. Someone else may be working on it now\./);
-    await keyboardCancels(page, tile('OPT11'));
+    await keyboardCancels(page, openConsole);
     assert.deepEqual(writesSince(lab.requests, from), [], 'nothing marked');
-    assert.equal(popups.length, 0, 'nothing opened');
+    assert.equal(popups.length + await inPage.count(), 0, 'nothing opened');
   });
 
-  await t.check('KVM IN USE: Cancel, Enter on Cancel and the backdrop open and mark nothing', async () => {
+  await t.check('KVM IN USE: Cancel, Enter on Cancel and the backdrop open and mark nothing, from the button, the line and a new tab', async () => {
     const from = lab.requests.length;
     for (const how of ['button', 'enter', 'backdrop']) {
-      await tile('OPT11').click();
+      await openConsole.click();
       await cancelWith(page, how);
     }
+    await port(1).getByText('OPT11', { exact: true }).click();
+    await cancelWith(page, 'button');
+    await choose(page, 'More for OPT11', 'tab');
+    await cancelWith(page, 'escape');
     await sleep(500);
     assert.deepEqual(writesSince(lab.requests, from), []);
-    assert.equal(popups.length, 0);
-    assert.equal(await page.getByRole('dialog', { name: 'KVM console', exact: true }).count(), 0);
+    assert.equal(popups.length + await inPage.count(), 0);
   });
 
   await t.check('KVM IN USE: a port relabelled while the question is open is refused; nothing opens or marks', async () => {
-    await tile('OPT11').click();
+    await openConsole.click();
     await confirmDialog(page).waitFor();
-    let served = 0;
-    await page.route('**/api/kvms/kvm1/status', async route => {
-      const response = await route.fetch();
-      const json = await response.json();
-      json.ports = (json.ports || []).map(p => (p.number === 1 ? { ...p, label: 'OPT99' } : p));
-      served += 1;
-      return route.fulfill({ response, json });
-    });
+    const changed = await rewriteJson(page, '**/api/kvms/kvm1/status', json => ({
+      ...json, ports: (json.ports || []).map(p => (p.number === 1 ? { ...p, label: 'OPT99' } : p)) }));
     const from = lab.requests.length;
     try {
-      await waitFor(() => served > 0, 20_000, 'the page did not read the KVM again');
+      await waitFor(() => changed.served() > 0, 20_000, 'the page did not read the KVM again');
       await sleep(500);
-      await accept(page);
-      const refusal = confirmDialog(page).getByRole('alert');
-      await refusal.waitFor();
-      assert.match(await refusal.innerText(), /Port 1 on KVM 01 is OPT99 now, not OPT11\. Nothing was opened/);
-      assert.equal(await confirmButton(page).count(), 0, 'a refused decision cannot be confirmed again');
-      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
-      await confirmDialog(page).waitFor({ state: 'detached' });
+      await refused(page, /Port 1 on KVM 01 is OPT99 now, not OPT11\. Nothing was opened/);
     } finally {
-      await page.unroute('**/api/kvms/kvm1/status');
+      await changed.undo();
     }
     await sleep(500);
     assert.deepEqual(writesSince(lab.requests, from), []);
-    assert.equal(popups.length, 0);
-    await tile('OPT11').waitFor({ timeout: 20_000 });
+    assert.equal(popups.length + await inPage.count(), 0);
+    await port(1).filter({ hasText: 'OPT11' }).waitFor({ timeout: 20_000 });
   });
 
-  await t.check('KVM IN USE: Open anyway opens one console and marks the port once, even when clicked twice at once', async () => {
+  await t.check('KVM IN USE: Open anyway opens one console in the page and marks the port once, even when clicked twice at once', async () => {
     const from = lab.requests.length;
-    await tile('OPT11').click();
+    await openConsole.click();
     await confirmDialog(page).waitFor();
     await sleep(ARMED_MS);
     await confirmButton(page).evaluate(button => { button.click(); button.click(); });
     await consoleOpened(from);
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
-    const inline = await page.getByRole('dialog', { name: 'KVM console', exact: true }).count();
-    assert.equal(popups.length + inline, 1, 'exactly one console');
-    if (popups.length) assert.equal(new URL(popups[0].url()).pathname, '/api/kvms/kvm1/autologin');
-    // Script clicks carry no user activation: a refused popup must still open the inline console.
-    t.note(`a script double click on Open anyway opened ${popups.length ? 'a popup' : 'the inline console (popup refused without user activation)'}`);
+    assert.deepEqual([popups.length, await inPage.count()], [0, 1], 'one console, in the page');
     await closeConsoles();
-    await waitFor(() => writesSince(lab.requests, from, /ports\/1\/mark-free$/).length === 1, 15_000, 'the console did not free its port');
+    await freed(from);
   });
 
-  await t.check('KVM IN USE: Enter twice on Open anyway opens one console; the second Enter only asks again', async () => {
+  await t.check('KVM IN USE: Enter twice on Open anyway opens one console', async () => {
     const from = lab.requests.length;
-    await tile('OPT11').click();
+    await openConsole.click();
     await confirmDialog(page).waitFor();
-    await page.keyboard.press('Tab');
-    assert.equal((await focused(page)).action, 'confirm');
+    await enterTwice(page);
+    await consoleOpened(from);
+    if (await confirmDialog(page).count()) await cancelWith(page, 'escape');
+    assert.deepEqual([popups.length, await inPage.count()], [0, 1]);
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
+    await closeConsoles();
+    await freed(from);
+  });
+
+  await t.check('KVM IN USE: "Open in a new tab" opens one tab inside the answer; a tab the browser refuses opens in the page', async () => {
+    let from = lab.requests.length;
+    await choose(page, 'More for OPT11', 'tab');
+    await confirmDialog(page).waitFor();
+    await enterTwice(page);
+    await consoleOpened(from);
+    assert.deepEqual([popups.length, await inPage.count()], [1, 0], 'a real key press: the tab opens inside the answer');
+    assert.equal(new URL(popups[0].url()).pathname, '/api/kvms/kvm1/autologin');
+    if (await confirmDialog(page).count()) await cancelWith(page, 'escape');
+    if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');   // the second Enter is back on the menu's button
+    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
+    await closeConsoles();
+    await freed(from);
+    // Script clicks carry no user activation: a refused tab must still open the console.
+    from = lab.requests.length;
+    await choose(page, 'More for OPT11', 'tab');
+    await confirmDialog(page).waitFor();
     await sleep(ARMED_MS);
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
+    await confirmButton(page).evaluate(button => { button.click(); button.click(); });
     await consoleOpened(from);
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
-    assert.equal(popups.length, 1, 'a real key press: the console popup opens inside the confirm activation, not inline');
-    if (await confirmDialog(page).count()) await cancelWith(page, 'escape');
-    await sleep(500);
-    assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/ports/1/mark-in-use']);
+    assert.equal(popups.length + await inPage.count(), 1, 'exactly one console');
+    t.note(`a script double click on Open anyway opened ${popups.length ? 'a tab' : 'the console in the page (tab refused without user activation)'}`);
     await closeConsoles();
-    await waitFor(() => writesSince(lab.requests, from, /ports\/1\/mark-free$/).length === 1, 15_000, 'the console did not free its port');
+    await freed(from);
   });
 
-  await t.check('Mark KVM free: names the IN USE ports; Cancel keeps them; a changed set clears nothing; Mark free clears once', async () => {
-    const markFree = kvmCard.getByRole('button', { name: 'Mark KVM free' });
+  await t.check('Mark all free: names the ports in use; Cancel keeps them; a changed set clears nothing; the answer clears once', async () => {
+    const more = kvm.getByRole('button', { name: 'More for KVM 01', exact: true });
+    const markFree = () => choose(page, more, 'free');
     let from = lab.requests.length;
-    await markFree.click();
-    const dialog = page.getByRole('alertdialog', { name: 'Mark KVM 01 free?' });
+    await markFree();
+    const dialog = page.getByRole('alertdialog', { name: 'Mark all ports of KVM 01 free?' });
     await dialog.waitFor();
     const a11y = await accessible(dialog);
-    assert.match(a11y.description, /OPT11 \(P1\)/);
-    assert.match(a11y.description, /1 port marked IN USE/);
-    await keyboardCancels(page, markFree);
-    await markFree.click();
+    assert.match(a11y.description, /Port 1, OPT11/);
+    assert.match(a11y.description, /1 port in use/);
+    await keyboardCancels(page, more);
+    await markFree();
     await cancelWith(page, 'button');
     assert.deepEqual(writesSince(lab.requests, from), []);
 
-    await markFree.click();
+    await markFree();
     await confirmDialog(page).waitFor();
     const third = await kvmMark(page, 3, 'mark-in-use');   // another session starts on OPT13 meanwhile
     assert.equal(third.status, 200);
     from = lab.requests.length;
-    await accept(page);
-    const refusal = confirmDialog(page).getByRole('alert');
-    await refusal.waitFor();
-    assert.match(await refusal.innerText(), /The ports marked IN USE on KVM 01 changed: OPT11 \(P1\), OPT13 \(P3\)\. Nothing was cleared/);
-    await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await refused(page, /The ports in use on KVM 01 changed\. Now: Port 1, OPT11; Port 3, OPT13\. Nothing was marked free/);
     assert.deepEqual(writesSince(lab.requests, from), [], 'a stale set clears nothing');
 
-    await markFree.click();
+    await markFree();
     await confirmDialog(page).waitFor();
-    assert.match((await accessible(confirmDialog(page))).description, /OPT11 \(P1\)[\s\S]*OPT13 \(P3\)[\s\S]*2 ports marked IN USE/);
+    assert.match((await accessible(confirmDialog(page))).description, /Port 1, OPT11[\s\S]*Port 3, OPT13[\s\S]*2 ports in use/);
     from = lab.requests.length;
     await accept(page);
     await confirmDialog(page).waitFor({ state: 'detached' });
-    await kvmCard.locator('.kvm-port-tile[data-in-use="true"]').first().waitFor({ state: 'detached', timeout: 20_000 });
+    await said(page, 'KVM 01: every port shows as free now');
+    await inUse.first().waitFor({ state: 'detached', timeout: 20_000 });
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/kvms/kvm1/mark-free']);
   });
 
-  // ── Outlets: the PDU card (confirm_power), the PDU window (always asks) and Turn on all outlets ──────────────────
-  await page.goto(`${origin}/?tab=power`);
-  const pdu1 = page.locator('section[aria-label="PDU 01"]');
-  const cell = label => pdu1.locator('.pdu-outlet-cell').filter({ hasText: label });
-  const menuItem = name => page.getByRole('menu').getByRole('menuitem', { name });
-  // The card's outlet menu closes on any scroll, and the page may still settle after it loads: open it until it stays.
-  const outletMenu = async (label, item) => {
-    for (let attempt = 0; attempt < 4 && !(await menuItem(item).isVisible()); attempt++) {
-      await cell(label).click();
-      await menuItem(item).waitFor({ timeout: 2000 }).catch(() => {});
-    }
-    await menuItem(item).click();
-  };
-  await cell('OPT13').waitFor();
+  // ── Outlets: the Power page, the band of the Lab page, a server's Power, the PDU window and Turn on all outlets ──
+  await page.goto(`${origin}/${PAGES.power.search}`);
+  const outlet = n => page.locator(`[data-o="pdu1:${n}"]`);
+  const outletIs = (n, state) => page.locator(`[data-o="pdu1:${n}"][aria-label*=", ${state}"]`).waitFor({ timeout: 20_000 });
+  const band = page.locator('[data-dock="outlet"]');
+  const power = action => band.locator(`[data-power="${action}"]`);
+  await outlet(3).click();
+  await band.getByRole('heading', { name: 'PDU 01, outlet 3' }).waitFor();
   assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on');
 
-  await t.check('PDU card: Turn off asks (confirm_power) with the outlet, its state and the impact; keyboard and Cancel send nothing', async () => {
+  await t.check('Power page: Off asks with the outlet, its state and the impact; keyboard and Cancel send nothing', async () => {
     const from = lab.requests.length;
-    await outletMenu('OPT13', 'Turn off');
-    const dialog = page.getByRole('alertdialog', { name: 'Power off OPT13 (PDU 01 · outlet 3)?' });
+    await power('off').click();
+    const dialog = page.getByRole('alertdialog', { name: 'Power off OPT13 (PDU 01 outlet 3)?' });
     await dialog.waitFor();
     const a11y = await accessible(dialog);
     assert.deepEqual([a11y.role, a11y.modal], ['alertdialog', 'true']);
-    assert.match(a11y.description, /OPT13 \(PDU 01 · outlet 3\) · On → Off/);
+    assert.match(a11y.description, /OPT13 \(PDU 01 outlet 3\), on now, \d+ W/);
     assert.match(a11y.description, /loses power immediately; unsaved work on it is lost/);
     assert.equal(await confirmButton(page).innerText(), 'Power off');
-    await keyboardCancels(page, cell('OPT13'));
+    await keyboardCancels(page, power('off'));
     for (const how of ['button', 'enter', 'backdrop']) {
-      await outletMenu('OPT13', 'Turn off');
+      await power('off').click();
       await cancelWith(page, how);
     }
     await sleep(500);
@@ -396,101 +439,132 @@ export default async function (t) {
     assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
   });
 
-  await t.check('PDU card: an outlet switched elsewhere while the question is open is refused; nothing is sent', async () => {
-    await outletMenu('OPT13', 'Turn off');
+  await t.check('Power page: an outlet switched elsewhere while the question is open is refused; nothing is sent', async () => {
+    await power('off').click();
     await confirmDialog(page).waitFor();
     const changed = await rewriteJson(page, '**/api/pdus/pdu1/status', json => ({
       ...json, outlets: json.outlets.map(o => (o.number === 3 ? { ...o, state: 'off' } : o)) }));
     const from = lab.requests.length;
     try {
-      await accept(page);
-      const refusal = confirmDialog(page).getByRole('alert');
-      await refusal.waitFor();
-      assert.match(await refusal.innerText(), /^OPT13 \(PDU 01 · outlet 3\) is Off now\. Nothing was switched/);
+      await refused(page, /^OPT13 \(PDU 01 outlet 3\) is off now\. Nothing was switched/);
       assert.ok(changed.served() > 0, 'the outlet was read again');
-      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
-      await confirmDialog(page).waitFor({ state: 'detached' });
     } finally {
       await changed.undo();
     }
     await sleep(500);
     assert.deepEqual(writesSince(lab.requests, from), []);
     assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
-    await pdu1.locator('.pdu-outlet-cell[data-state="on"]').filter({ hasText: 'OPT13' }).waitFor({ timeout: 20_000 });
+    await outletIs(3, 'on');
   });
 
-  await t.check('PDU card: Power off is sent once for a double activation; Power on is sent at once without a question', async () => {
+  // Until v2.48.0 "Power on" went without a question here, and an account could turn the others off. Now every switch asks.
+  await t.check('Power page: Power off is sent once for a double activation; Power on and Cycle ask too', async () => {
     let from = lab.requests.length;
-    await outletMenu('OPT13', 'Turn off');
+    await power('off').click();
     await confirmDialog(page).waitFor();
     await sleep(ARMED_MS);
     await confirmButton(page).evaluate(button => { button.click(); button.click(); });
     await confirmDialog(page).waitFor({ state: 'detached' });
     await waitFor(async () => (await outletStates(page, origin, 'pdu1'))[3] === 'off', 10_000, 'outlet 3 did not switch off');
-    await sleep(500);
+    await said(page, 'PDU 01 outlet 3 (OPT13) is off.');
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu1/outlets/3/power']);
-    await pdu1.locator('.pdu-outlet-cell[data-state="off"]').filter({ hasText: 'OPT13' }).waitFor({ timeout: 20_000 });
+    await outletIs(3, 'off');
     from = lab.requests.length;
-    await outletMenu('OPT13', 'Turn on');
+    await power('on').click();
+    await page.getByRole('alertdialog', { name: 'Power on OPT13 (PDU 01 outlet 3)?' }).waitFor();
+    await cancelWith(page, 'button');
+    assert.deepEqual(writesSince(lab.requests, from), [], 'Power on waits for the answer');
+    await power('on').click();
+    await accept(page);
     await waitFor(async () => (await outletStates(page, origin, 'pdu1'))[3] === 'on', 10_000, 'outlet 3 did not switch on');
-    assert.equal(await confirmDialog(page).count(), 0, 'Power on does not ask (confirm_power covers Off and Cycle)');
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu1/outlets/3/power']);
+    await outletIs(3, 'on');
+    from = lab.requests.length;
+    await power('cycle').click();
+    const cycle = page.getByRole('alertdialog', { name: 'Power cycle OPT13 (PDU 01 outlet 3)?' });
+    await cycle.waitFor();
+    assert.match((await accessible(cycle)).description, /switched off and on again; unsaved work on it is lost/);
+    await cancelWith(page, 'escape');
+    assert.deepEqual(writesSince(lab.requests, from), []);
   });
 
-  await t.check('PDU card: a failed switch shows its reason in the card (role=alert), not in a browser alert', async () => {
-    await pdu1.locator('.pdu-outlet-cell[data-state="on"]').filter({ hasText: 'OPT13' }).waitFor({ timeout: 20_000 });
-    let refused = 0;
-    const handler = route => { refused += 1; return route.fulfill(FIXTURE_FAILURE); };
+  await t.check('Power page: a failed switch says its reason on the page, not in a browser alert', async () => {
+    let failed = 0;
+    const handler = route => { failed += 1; return route.fulfill(FIXTURE_FAILURE); };
     await page.route('**/api/pdus/pdu1/outlets/3/power', handler);
     try {
-      await outletMenu('OPT13', 'Turn off');
+      await power('off').click();
       await accept(page);
-      const notice = pdu1.locator('[data-notice-for="outlet"][role="alert"]');
-      await notice.waitFor();
-      assert.match(await notice.innerText(), /Action failed: Fixture: the PDU did not answer/);
-      assert.equal(refused, 1, 'one request, answered by the simulated failure');
-      await notice.getByRole('button', { name: 'Dismiss' }).click();
-      await notice.waitFor({ state: 'detached' });
+      // FINDING: the reason was an alert beside the outlet that stayed until Dismiss. Now it is one of the messages at the
+      // edge: read out politely (role=status) and gone after 15 seconds, so somebody who looks away never sees that the
+      // switch failed (window/LabWindowProvider.jsx toast).
+      const message = await said(page, 'Action failed: Fixture: the PDU did not answer');
+      assert.equal(await message.getAttribute('data-tone'), 'error');
+      assert.equal(failed, 1, 'one request, answered by the simulated failure');
+      await message.getByRole('button', { name: 'Dismiss' }).click();
+      await message.waitFor({ state: 'detached' });
     } finally {
       await page.unroute('**/api/pdus/pdu1/outlets/3/power', handler);
     }
     assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
   });
 
+  await t.check('Lab page: an outlet in the band and a server’s Power ask the same way; keyboard and Cancel send nothing', async () => {
+    const from = lab.requests.length;
+    await page.goto(`${origin}/?tab=lab&open=dev:pdu1&port=3`);
+    const off = page.locator('.dock[data-dock="pdu"] [data-power="off"]');
+    await off.click();
+    await page.getByRole('alertdialog', { name: 'Power off OPT13 (PDU 01 outlet 3)?' }).waitFor();
+    await keyboardCancels(page, off);
+    await page.goto(`${origin}/?tab=lab&srv=opt13`);
+    const server = page.locator('.dock[data-dock="server"] [data-action="power"]');
+    await server.click();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Power off', exact: true }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Power off OPT13?' });
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /PDU 01 outlet 3[\s\S]*On, goes off[\s\S]*OPT13 loses power at once\. Unsaved work on it is lost\./);
+    await keyboardCancels(page, server, dialog);
+    await sleep(500);
+    assert.deepEqual(writesSince(lab.requests, from), []);
+    assert.equal((await outletStates(page, origin, 'pdu1'))[3], 'on', 'FakePdu unchanged');
+  });
+
   await page.goto(`${origin}/?tab=power&open=dev:pdu3`);
   const pduWindow = page.locator('[data-window="pdu"]');
-  await pduWindow.getByRole('button', { name: 'Power off OPT32' }).waitFor();
-  const turnOnAll = pduWindow.getByRole('button', { name: /Turn on all outlets/ });
+  const state = n => pduWindow.locator(`li[data-n="${n}"] .dv-state`);
+  const more = pduWindow.getByRole('button', { name: 'More for PDU 03', exact: true });
+  const turnOnAll = () => choose(page, more, 'turn-on-all');
+  await state(2).filter({ hasText: 'On' }).waitFor();
 
   await t.check('PDU window: every switch asks (Power on too); Cancel sends nothing; a confirmed switch is sent once', async () => {
     let from = lab.requests.length;
-    await pduWindow.getByRole('button', { name: 'Power off OPT32' }).click();
-    await page.getByRole('alertdialog', { name: 'Power off OPT32 (PDU 03 · outlet 2)?' }).waitFor();
-    await keyboardCancels(page, pduWindow.getByRole('button', { name: 'Power off OPT32' }));
+    await choose(page, state(2), 'off');
+    await page.getByRole('alertdialog', { name: 'Power off OPT32 (PDU 03 outlet 2)?' }).waitFor();
+    await keyboardCancels(page, state(2));
     assert.deepEqual(writesSince(lab.requests, from), []);
-    for (const [name, number] of [['Power off OPT32', 2], ['Power off OPT34', 4]]) {
-      await pduWindow.getByRole('button', { name }).click();
+    for (const number of [2, 4]) {
+      await choose(page, state(number), 'off');
       await accept(page);
-      await waitFor(async () => (await outletStates(page, origin, 'pdu3'))[number] === 'off', 10_000, `${name} did not switch`);
+      await waitFor(async () => (await outletStates(page, origin, 'pdu3'))[number] === 'off', 10_000, `outlet ${number} did not switch`);
+      await state(number).filter({ hasText: 'Off' }).waitFor({ timeout: 20_000 });
     }
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu3/outlets/2/power', 'POST /api/pdus/pdu3/outlets/4/power']);
-    await pduWindow.getByRole('button', { name: 'Power on OPT34' }).waitFor({ timeout: 20_000 });
     from = lab.requests.length;
-    await pduWindow.getByRole('button', { name: 'Power on OPT34' }).click();
-    await page.getByRole('alertdialog', { name: 'Power on OPT34 (PDU 03 · outlet 4)?' }).waitFor();
+    await choose(page, state(4), 'on');
+    await page.getByRole('alertdialog', { name: 'Power on OPT34 (PDU 03 outlet 4)?' }).waitFor();
     await cancelWith(page, 'button');
     assert.deepEqual(writesSince(lab.requests, from), [], 'Power on asks in the PDU window, and Cancel sends nothing');
   });
 
   await t.check('Turn on all outlets: lists the outlets and needs "PDU 03" typed; missing or wrong text sends nothing', async () => {
     const from = lab.requests.length;
-    await turnOnAll.click();
-    const dialog = page.getByRole('alertdialog', { name: 'Turn ON outlets 2, 4 of PDU 03?' });
+    await turnOnAll();
+    const dialog = page.getByRole('alertdialog', { name: 'Turn on outlets 2, 4 of PDU 03?' });
     await dialog.waitFor();
     const a11y = await accessible(dialog);
-    assert.match(a11y.description, /Outlet 2 · OPT32 · Off → On[\s\S]*Outlet 4 · OPT34 · Off → On[\s\S]*2 outlets/);
-    await keyboardCancels(page, turnOnAll);
-    await turnOnAll.click();
+    assert.match(a11y.description, /Outlet 2, OPT32, off now[\s\S]*Outlet 4, OPT34, off now[\s\S]*2 outlets/);
+    await keyboardCancels(page, more);
+    await turnOnAll();
     await dialog.waitFor();
     const phrase = dialog.locator('[data-confirm="phrase"]');
     assert.equal(await dialog.getByLabel('Type PDU 03 to confirm').count(), 1, 'the phrase field is labelled with the identifier');
@@ -511,19 +585,14 @@ export default async function (t) {
   });
 
   await t.check('Turn on all outlets: another set of outlets off when it is confirmed is refused; nothing is sent', async () => {
-    await turnOnAll.click();
+    await turnOnAll();
     await confirmDialog(page).waitFor();
     const changed = await rewriteJson(page, '**/api/pdus/pdu3/status', json => ({
       ...json, outlets: json.outlets.map(o => (o.number === 1 ? { ...o, state: 'off' } : o)) }));
     const from = lab.requests.length;
     try {
       await confirmDialog(page).locator('[data-confirm="phrase"]').fill('PDU 03');
-      await accept(page);
-      const refusal = confirmDialog(page).getByRole('alert');
-      await refusal.waitFor();
-      assert.match(await refusal.innerText(), /^The outlets to turn on changed: now 1, 2, 4, not 2, 4\. Nothing was switched/);
-      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
-      await confirmDialog(page).waitFor({ state: 'detached' });
+      await refused(page, /^The outlets to turn on changed: now 1, 2, 4, not 2, 4\. Nothing was switched/);
     } finally {
       await changed.undo();
     }
@@ -531,38 +600,39 @@ export default async function (t) {
     assert.deepEqual(writesSince(lab.requests, from), []);
     const states = await outletStates(page, origin, 'pdu3');
     assert.deepEqual([states[1], states[2], states[4]], ['on', 'off', 'off'], 'FakePdu unchanged');
+    await state(1).filter({ hasText: 'On' }).waitFor({ timeout: 20_000 });
   });
 
-  await t.check('Turn on all outlets: one outlet failing (502) does not stop the other; per-outlet results show next to the button', async () => {
-    let refused = 0;
-    const handler = route => { refused += 1; return route.fulfill(FIXTURE_FAILURE); };
+  await t.check('Turn on all outlets: one outlet failing (502) does not stop the other; the window says what happened to each', async () => {
+    let failed = 0;
+    const handler = route => { failed += 1; return route.fulfill(FIXTURE_FAILURE); };
     await page.route('**/api/pdus/pdu3/outlets/2/power', handler);
     const from = lab.requests.length;
     try {
-      await turnOnAll.click();
-      await page.getByRole('alertdialog', { name: 'Turn ON outlets 2, 4 of PDU 03?' }).waitFor();
+      await turnOnAll();
+      await page.getByRole('alertdialog', { name: 'Turn on outlets 2, 4 of PDU 03?' }).waitFor();
       await confirmDialog(page).locator('[data-confirm="phrase"]').fill('PDU 03');
       await accept(page);
       const notice = pduWindow.locator('[data-notice-for="turn-on-all"][role="alert"]');
       await notice.waitFor({ timeout: 15_000 });
       const text = await notice.innerText();
       assert.match(text, /Turn on all outlets: 1 of 2 outlets failed \(2\)\. Fixture: the PDU did not answer/);
-      assert.match(text, /Outlet 2 · OPT32: failed: Fixture: the PDU did not answer/);
-      assert.match(text, /Outlet 4 · OPT34: switched on/);
+      assert.match(text, /Outlet 2, OPT32: failed: Fixture: the PDU did not answer/);
+      assert.match(text, /Outlet 4, OPT34: switched on/);
     } finally {
       await page.unroute('**/api/pdus/pdu3/outlets/2/power', handler);
     }
-    assert.equal(refused, 1);
+    assert.equal(failed, 1);
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu3/outlets/4/power'], 'the other outlet was still switched');
     const states = await outletStates(page, origin, 'pdu3');
     assert.deepEqual([states[2], states[4]], ['off', 'on']);
   });
 
   await t.check('Turn on all outlets: a double click sends each outlet once; the result is announced (role=status); nothing left is a no-op', async () => {
-    await page.getByRole('button', { name: 'Power on OPT32' }).waitFor({ timeout: 20_000 });
+    await state(4).filter({ hasText: 'On' }).waitFor({ timeout: 20_000 });
     let from = lab.requests.length;
-    await turnOnAll.click();
-    await page.getByRole('alertdialog', { name: 'Turn ON outlet 2 of PDU 03?' }).waitFor();
+    await turnOnAll();
+    await page.getByRole('alertdialog', { name: 'Turn on outlet 2 of PDU 03?' }).waitFor();
     await confirmDialog(page).locator('[data-confirm="phrase"]').fill('PDU 03');
     await sleep(ARMED_MS);
     await confirmButton(page).dblclick();
@@ -574,115 +644,123 @@ export default async function (t) {
     }
     assert.deepEqual(writesSince(lab.requests, from), ['POST /api/pdus/pdu3/outlets/2/power']);
     assert.deepEqual(Object.values(await outletStates(page, origin, 'pdu3')), ['on', 'on', 'on', 'on']);
-    await waitFor(async () => await turnOnAll.isDisabled(), 20_000, 'Turn on all did not see every outlet on');
-    assert.equal(await turnOnAll.getAttribute('title'), 'All outlets are already on');
+    await state(2).filter({ hasText: 'On' }).waitFor({ timeout: 20_000 });
     from = lab.requests.length;
-    await turnOnAll.click({ force: true });
+    await more.click();
+    const entry = page.locator('.k-pop [data-item="turn-on-all"]');
+    assert.equal(await entry.getAttribute('aria-disabled'), 'true');
+    assert.match(await entry.innerText(), /Every outlet is on already/);
+    await entry.click({ force: true });
     await sleep(500);
     assert.equal(await confirmDialog(page).count(), 0, 'nothing to turn on: no question');
     assert.deepEqual(writesSince(lab.requests, from), []);
+    await page.keyboard.press('Escape');
   });
 
-  // ── Admin → Users: every account change asks and names the user (a fake user made for this case) ────────────────
+  // ── Users: every change of an account asks and names the user (a fake user made for this case) ───────────────────
   const created = await pageFetch(page, 'POST', '/api/users', { name: 'QA Dialogs', username: 'qadialogs', role: 'Viewer', password: 'qa-dialogs-only-1' });
   assert.equal(created.status, 201, 'the fixture user for the account checks');
   const userId = created.body.id;
-  await page.goto(`${origin}/?tab=admin&section=users`);
+  await page.goto(`${origin}/${PAGES.users.search}`);
   const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'qadialogs', exact: true }) });
-  const roleSelect = page.getByLabel('Role for qadialogs', { exact: true });
-  await roleSelect.waitFor();
+  const role = row.getByRole('button', { name: /^Role for qadialogs: / });
+  const roleIs = name => row.getByRole('button', { name: `Role for qadialogs: ${name}`, exact: true }).waitFor({ timeout: 10_000 });
+  const statusIs = name => row.getByRole('cell', { name: new RegExp(`^${name}\\b`) }).waitFor();   // "Active temporary password"
+  const actions = row.getByRole('button', { name: 'Actions for qadialogs', exact: true });
+  const doTo = item => choose(page, actions, item);
+  await roleIs('Viewer');
   const userWrites = from => writesSince(lab.requests, from, /\/api\/users\//);
 
-  await t.check('Users: a role change asks with the user and the impact; Escape and Cancel keep the saved role and send nothing', async () => {
+  await t.check('Users: another role asks with the user and the impact; the keyboard and Cancel keep the saved role and send nothing', async () => {
     const from = lab.requests.length;
-    await roleSelect.focus();
-    await page.keyboard.press('ArrowUp');   // a stray arrow key on the focused select (Admin, Operator, Viewer)
+    await role.focus();
+    await page.keyboard.press('ArrowUp');       // a stray arrow key changes nothing, also not in the open menu
+    await page.keyboard.press('ArrowDown');
+    await page.getByRole('menu', { name: 'Role for qadialogs' }).waitFor();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    assert.equal(await confirmDialog(page).count(), 0);
+    await choose(page, role, 'Operator');
     const dialog = page.getByRole('alertdialog', { name: 'Change qadialogs from Viewer to Operator?' });
     await dialog.waitFor();
     const a11y = await accessible(dialog);
-    assert.match(a11y.description, /QA Dialogs \(qadialogs\) · Viewer · Active[\s\S]*Their sessions will end\./);
-    assert.equal(await roleSelect.inputValue(), 'Viewer', 'the select shows the saved role while it asks');
-    await keyboardCancels(page, roleSelect);
-    await roleSelect.selectOption('Admin');
+    assert.match(a11y.description, /QA Dialogs \(qadialogs\), Viewer, Active[\s\S]*Their sessions will end\./);
+    await roleIs('Viewer');                     // the list shows the saved role while it asks
+    await keyboardCancels(page, role);
+    await choose(page, role, 'Admin');
     await cancelWith(page, 'button');
     await sleep(500);
-    assert.equal(await roleSelect.inputValue(), 'Viewer');
+    await roleIs('Viewer');
     assert.deepEqual(userWrites(from), []);
   });
 
   await t.check('Users: a user another admin changed while the question is open is refused; the list shows the change', async () => {
-    await row.getByRole('button', { name: 'Disable', exact: true }).click();
+    await doTo('enabled');
     await page.getByRole('alertdialog', { name: 'Disable qadialogs?' }).waitFor();
     assert.equal((await pageFetch(page, 'PATCH', `/api/users/${userId}`, { role: 'Operator' })).status, 200, 'another admin changes the role');
     const from = lab.requests.length;
-    await accept(page);
-    const refusal = confirmDialog(page).getByRole('alert');
-    await refusal.waitFor();
-    assert.match(await refusal.innerText(), /^qadialogs was changed by someone else meanwhile \(now Operator, active\)\. Nothing was changed/);
-    await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
-    await confirmDialog(page).waitFor({ state: 'detached' });
+    await refused(page, /^qadialogs was changed by someone else meanwhile \(now Operator, active\)\. Nothing was changed/);
     assert.deepEqual(userWrites(from), [], 'Disable was not sent');
-    assert.equal(await roleSelect.inputValue(), 'Operator', 'the list was read again');
-    await row.getByRole('cell', { name: 'Active', exact: true }).waitFor();
+    await roleIs('Operator');                   // the list was read again
+    await statusIs('Active');
   });
 
   await t.check('Users: a confirmed role change and Disable / Enable are sent once each', async () => {
     const from = lab.requests.length;
-    await roleSelect.selectOption('Viewer');
+    await choose(page, role, 'Viewer');
     await page.getByRole('alertdialog', { name: 'Change qadialogs from Operator to Viewer?' }).waitFor();
     await accept(page);
-    await waitFor(async () => (await roleSelect.inputValue()) === 'Viewer', 10_000, 'the role did not change');
-    await row.getByRole('button', { name: 'Disable', exact: true }).click();
+    await said(page, 'qadialogs is now Viewer.');
+    await roleIs('Viewer');
+    await doTo('enabled');
     await accept(page);
-    await row.getByRole('cell', { name: 'Disabled', exact: true }).waitFor();
-    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    await statusIs('Disabled');
+    await doTo('enabled');
     await page.getByRole('alertdialog', { name: 'Enable qadialogs?' }).waitFor();
     await accept(page);
-    await row.getByRole('cell', { name: 'Active', exact: true }).waitFor();
+    await statusIs('Active');
     assert.deepEqual(userWrites(from), [`PATCH /api/users/${userId}`, `PATCH /api/users/${userId}`, `PATCH /api/users/${userId}`]);
   });
 
   await t.check('Users: End sessions is sent once for a double activation and reports its result (role=status)', async () => {
     const from = lab.requests.length;
-    await row.getByRole('button', { name: 'End sessions', exact: true }).click();
+    await doTo('sessions');
     await page.getByRole('alertdialog', { name: 'End every session of qadialogs?' }).waitFor();
     await sleep(ARMED_MS);
     await confirmButton(page).evaluate(button => { button.click(); button.click(); });
-    await page.getByRole('status').filter({ hasText: 'qadialogs: 0 sessions ended.' }).waitFor();
+    await said(page, 'qadialogs: 0 sessions ended.');
     await sleep(500);
     assert.deepEqual(userWrites(from), [`POST /api/users/${userId}/end-sessions`]);
   });
 
   await t.check('Users: Reset password asks, then shows the one-time password; Remove asks, Cancel keeps the user, OK removes it once', async () => {
     let from = lab.requests.length;
-    await row.getByRole('button', { name: 'Reset password', exact: true }).click();
+    await row.getByRole('button', { name: 'Reset password of qadialogs', exact: true }).click();
     await page.getByRole('alertdialog', { name: 'Reset the password for qadialogs?' }).waitFor();
     await cancelWith(page, 'backdrop');
     assert.deepEqual(userWrites(from), []);
-    await row.getByRole('button', { name: 'Reset password', exact: true }).click();
+    await doTo('password');
     await accept(page);
-    const temporary = page.getByRole('dialog', { name: 'Temporary password' });
+    const temporary = page.getByRole('dialog', { name: 'Temporary password for qadialogs', exact: true });
     await temporary.waitFor();
     assert.match(await temporary.locator('code').innerText(), /^\S{16,}$/);
     await temporary.getByRole('button', { name: 'Done', exact: true }).click();
+    await temporary.waitFor({ state: 'detached' });
     assert.deepEqual(userWrites(from), [`POST /api/users/${userId}/reset-password`]);
     from = lab.requests.length;
-    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    await doTo('remove');
     const dialog = page.getByRole('alertdialog', { name: 'Remove qadialogs?' });
     await dialog.waitFor();
     assert.match((await accessible(dialog)).description, /The account is deleted and its sessions end; they can no longer sign in\./);
     await cancelWith(page, 'enter');
     assert.equal(await row.count(), 1);
-    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    await doTo('remove');
     await accept(page);
     await row.waitFor({ state: 'detached' });
     assert.deepEqual(userWrites(from), [`DELETE /api/users/${userId}`]);
   });
 
   // ── Remote install (simulated jobs made through the API): manual takeover, Acknowledge (Admin), Cancel job ────────
-  await page.goto(`${origin}/?tab=pxe`);
-  const picker = page.getByRole('region', { name: 'New install' });
-  await picker.waitFor();
   const pxeWrites = from => writesSince(lab.requests, from, /\/api\/pxe\//);
   const jobOf = async id => (await page.request.get(`${origin}/api/pxe/jobs/${id}`)).json();
   const jobState = async id => (await jobOf(id)).state;
@@ -690,7 +768,7 @@ export default async function (t) {
     const list = await (await page.request.get(`${origin}/api/pxe/computers`)).json();
     return (Array.isArray(list) ? list : list.computers || []).find(c => c.name === name)?.key;
   };
-  // A simulated job, started like the start dialog does (the fixture user's own password), then shown in its panel.
+  // A simulated job, started like the start dialog does (the fixture user's own password).
   const startedJob = async (name, scenario, ready, what) => {
     const made = await pageFetch(page, 'POST', '/api/pxe/jobs', { computer_key: await computerKey(name), reboot_method: 'kvm_cad', sim_scenario: scenario });
     assert.equal(made.status, 201, JSON.stringify(made.body));
@@ -699,16 +777,15 @@ export default async function (t) {
     await waitFor(async () => ready(await jobOf(made.body.id)), 90_000, `the ${name} job did not reach ${what}`);
     return made.body.id;
   };
-  const jobPanel = async (name, id) => {
-    await picker.getByRole('button', { name: 'Refresh list', exact: true }).click();
-    await page.getByRole('button', { name: `Active job #${id.slice(0, 8)}`, exact: true }).click();
-    const panel = page.getByRole('region', { name: `${name} · Job #${id.slice(0, 8)}`, exact: true });
-    await panel.waitFor();
-    return panel;
+  // An open job is a page of its own, with an address.
+  const jobPage = async (name, id) => {
+    await page.goto(`${origin}/${PAGES.pxe.search}&show=${id}`);
+    await page.getByRole('heading', { level: 1, name: `Install on ${name}`, exact: true }).waitFor();
+    return page.getByRole('main');
   };
   const running = await startedJob('OPT13', 'happy', job => job.can?.takeover && job.can?.choose_boot, 'its boot menu');
-  const runningPanel = await jobPanel('OPT13', running);
-  const takeoverButton = runningPanel.getByRole('button', { name: 'Manual takeover (simulation)', exact: true });
+  const runningJob = await jobPage('OPT13', running);
+  const takeoverButton = runningJob.getByRole('button', { name: 'Manual takeover (simulation)', exact: true });
   await takeoverButton.waitFor({ timeout: 20_000 });
 
   await t.check('Remote install: takeover asks with the simulation wording and names the job; keyboard and Cancel send nothing', async () => {
@@ -732,12 +809,7 @@ export default async function (t) {
     const changed = await rewriteJson(page, `**/api/pxe/jobs/${running}`, json => ({ ...json, can: { ...json.can, takeover: false } }));
     const from = lab.requests.length;
     try {
-      await accept(page);
-      const refusal = confirmDialog(page).getByRole('alert');
-      await refusal.waitFor();
-      assert.match(await refusal.innerText(), /^The job for OPT13 is .+ now; this is no longer possible\. Nothing was sent/);
-      await confirmDialog(page).getByRole('button', { name: 'Close', exact: true }).click();
-      await confirmDialog(page).waitFor({ state: 'detached' });
+      await refused(page, /^The job for OPT13 is .+ now; this is no longer possible\. Nothing was sent/);
     } finally {
       await changed.undo();
     }
@@ -750,26 +822,23 @@ export default async function (t) {
     const from = lab.requests.length;
     await takeoverButton.click();
     await confirmDialog(page).waitFor();
-    await page.keyboard.press('Tab');
-    assert.equal((await focused(page)).action, 'confirm');
-    await sleep(ARMED_MS);
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
+    await enterTwice(page);
     await waitFor(async () => (await jobState(running)) === 'manual_takeover', 15_000, 'the job was not taken over');
     await sleep(1000);
     if (await confirmDialog(page).count()) await cancelWith(page, 'escape');   // the second Enter reached the button again
     assert.deepEqual(pxeWrites(from), [`POST /api/pxe/jobs/${running}/takeover`]);
-    await runningPanel.getByText(/Automation stopped\. Simulation/).waitFor({ timeout: 15_000 });
+    await runningJob.getByText('Taken over by hand', { exact: true }).waitFor({ timeout: 15_000 });
   });
 
   await t.check('Remote install: Acknowledge (Admin) of a failed job asks and names it; the backdrop cancels; a double activation sends it once', async () => {
-    // kvm_disconnect waits for the boot entry (chosen in its panel, as remote-install.cjs does), then fails in GRUB.
+    // kvm_disconnect waits for the boot entry (chosen on its page, as remote-install.cjs does), then fails in GRUB.
     const failed = await startedJob('OPT12', 'kvm_disconnect', job => job.can?.choose_boot, 'its boot menu');
-    const panel = await jobPanel('OPT12', failed);
-    await panel.getByRole('heading', { name: 'Choose the network boot entry' }).waitFor({ timeout: 60_000 });
-    await panel.locator('label').filter({ hasText: /IPv4 Intel/ }).getByRole('radio').check();
-    await panel.getByRole('button', { name: 'Select', exact: true }).click();
-    const acknowledgeButton = panel.getByRole('button', { name: 'Acknowledge (Admin)', exact: true });
+    const job = await jobPage('OPT12', failed);
+    const entry = job.getByRole('list', { name: 'Options on screen' }).getByRole('button', { name: /IPv4 Intel/ });
+    await entry.waitFor({ timeout: 60_000 });
+    await sleep(ARMED_MS);
+    await entry.click();
+    const acknowledgeButton = job.getByRole('button', { name: 'Acknowledge (Admin)', exact: true });
     await acknowledgeButton.waitFor({ timeout: 90_000 });
     assert.equal((await jobOf(failed)).needs_acknowledge, true);
     const from = lab.requests.length;
@@ -792,8 +861,7 @@ export default async function (t) {
     const draft = await pageFetch(page, 'POST', '/api/pxe/jobs', { computer_key: await computerKey('OPT14'), reboot_method: 'kvm_cad' });
     assert.equal(draft.status, 201, JSON.stringify(draft.body));
     const id = draft.body.id;
-    const panel = await jobPanel('OPT14', id);
-    const cancelJob = panel.getByRole('button', { name: 'Cancel job', exact: true });
+    const cancelJob = (await jobPage('OPT14', id)).getByRole('button', { name: 'Cancel job', exact: true });
     await cancelJob.waitFor();
     const from = lab.requests.length;
     await cancelJob.click();
@@ -809,17 +877,21 @@ export default async function (t) {
     assert.deepEqual(pxeWrites(from), [`POST /api/pxe/jobs/${id}/cancel`]);
   });
 
-  // ── Unit window: Open <server> with unsaved unit edits (Tray 53 is on OPT53's floor in the one-place fixture) ─────
-  await page.goto(`${origin}/?tab=racks&open=unit:u-tray53`);
+  // ── Unit window: leaving it with text that is not saved (Tray 53 is on OPT53's floor in the one-place fixture) ────
+  await page.goto(`${origin}/${PAGES.inventory.search}&open=unit:u-tray53`);
   const unitWindow = page.locator('[data-window="unit"]');
   await unitWindow.locator('h2', { hasText: 'Tray 53' }).waitFor();
   const openOwner = unitWindow.locator('[data-action="open-owner-server"]');
   await openOwner.waitFor();
-  const ownerServer = (await openOwner.innerText()).replace(/^Open\s+/, '').trim();
+  const ownerServer = (await openOwner.innerText()).trim();
   const serverWindow = page.locator('[data-window="server"]');
-  const notes = unitWindow.locator('#unit-form-notes');
+  const notes = unitWindow.locator('[data-detail="notes"]');
+  const writeNote = async text => {
+    await unitWindow.locator('[data-edit="notes"]').click();
+    await notes.fill(text);
+  };
 
-  await t.check('Unit window: without unsaved edits Open <server> opens it at once; closing it returns to the unit', async () => {
+  await t.check('Unit window: without unsaved edits the server of its floor opens at once; closing it returns to the unit', async () => {
     const from = lab.requests.length;
     await openOwner.click();
     await serverWindow.locator('h2', { hasText: ownerServer }).waitFor();
@@ -829,9 +901,9 @@ export default async function (t) {
     assert.deepEqual(writesSince(lab.requests, from), []);
   });
 
-  await t.check('Unit window: with unsaved edits Open <server> asks and names both; keyboard and Cancel keep the window and the edit', async () => {
+  await t.check('Unit window: with unsaved edits the server, the map and Close ask and name the unit; keyboard and Cancel keep the window and the edit', async () => {
     const from = lab.requests.length;
-    await notes.fill('F9a unsaved note');
+    await writeNote('F9a unsaved note');
     await openOwner.click();
     const dialog = page.getByRole('alertdialog', { name: `Discard your unsaved changes to Tray 53 and open ${ownerServer}?` });
     await dialog.waitFor();
@@ -839,6 +911,14 @@ export default async function (t) {
     assert.match(a11y.description, new RegExp(`Tray 53: unsaved changes[\\s\\S]*Opens ${ownerServer}[\\s\\S]*Your unsaved changes to Tray 53 are lost\\.`));
     await keyboardCancels(page, openOwner);
     await openOwner.click();
+    await cancelWith(page, 'button');
+    await unitWindow.locator('[data-action="show-on-map"]').click();
+    await page.getByRole('alertdialog', { name: 'Discard your unsaved changes to Tray 53?' }).waitFor();
+    await cancelWith(page, 'escape');
+    await unitWindow.getByRole('button', { name: 'Close', exact: true }).click();
+    const close = page.getByRole('alertdialog', { name: 'Close without saving?' });
+    await close.waitFor();
+    assert.match((await accessible(close)).description, /You changed the notes of Tray 53 and did not save it\./);
     await cancelWith(page, 'button');
     assert.equal(await notes.inputValue(), 'F9a unsaved note', 'the unsaved edit is kept');
     assert.equal(await serverWindow.count(), 0);
@@ -855,19 +935,20 @@ export default async function (t) {
     await unitWindow.waitFor({ state: 'detached' });
     await page.keyboard.press('Escape');
     await unitWindow.locator('h2', { hasText: 'Tray 53' }).waitFor();
-    assert.notEqual(await notes.inputValue(), 'F9a unsaved note');
+    assert.doesNotMatch(await unitWindow.locator('[data-field="notes"]').innerText(), /F9a unsaved note/);
     assert.deepEqual(writesSince(lab.requests, from), [], 'opening the server saves nothing');
   });
 
-  // ── SSH terminal (lazy chunk): a link in the terminal output asks before it opens ───────────────────────────────
+  // ── SSH terminal (lazy chunk): a link in the terminal output, and leaving a session, ask first ───────────────────
   // No SSH session exists: the page is told OPT11 is reachable (GET /api/ssh/status answered here) and its terminal
   // socket is answered by this case (page.routeWebSocket, never connected to the fixture), which prints one OSC 8 link.
-  const linkUrl = `${origin}/?tab=changelog`;
-  const socket = { auth: 0, messages: 0 };
+  const linkUrl = `${origin}/${PAGES.changelog.search}`;
+  const socket = { auth: 0, messages: 0, closed: 0 };
   await page.route('**/api/ssh/status*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
     enabled: true, installed: true, available: true, key_source: 'system', system_ssh: { available: true }, key_exists: false,
     servers: [{ key: 'opt11', name: 'OPT11', host: 'opt11.test', approved_host: 'opt11.test', user: 'qa', allowed: true }] }) }));
   await page.routeWebSocket(/\/api\/ssh\/opt11\/terminal$/, ws => {
+    ws.onClose(() => { socket.closed += 1; });
     ws.onMessage(message => {
       socket.messages += 1;
       if (!String(message).includes('"type":"auth"')) return;
@@ -922,28 +1003,47 @@ export default async function (t) {
     await tab.close();
   });
 
-  // ── Add device (Dashboard): what stops an add is shown in the dialog; no device is created by this case ──────────
-  await page.goto(`${origin}/?tab=dashboard`);
-  const addDevice = page.locator('button.device-add');
-  await addDevice.waitFor();
-  const addDialog = page.getByRole('dialog', { name: 'Add device' });
-  const addNotice = addDialog.locator('[data-notice-for="add-device"][role="alert"]');
+  await t.check('SSH terminal: leaving an open session asks; Cancel keeps the session, the answer ends it once', async () => {
+    const back = page.getByRole('link', { name: 'Back to the server', exact: true });
+    await back.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Leave the terminal of OPT11?' });
+    await dialog.waitFor();
+    assert.match((await accessible(dialog)).description, /The SSH session ends, and a program that still runs in it may stop\./);
+    await keyboardCancels(page, back);
+    assert.equal(socket.closed, 0, 'the session goes on');
+    assert.equal(await page.locator('[data-page="ssh-terminal"] [data-phase="connected"]').count(), 1);
+    await back.click();
+    await accept(page);
+    await page.locator('.dock[data-dock="server"]').getByRole('heading', { name: 'OPT11' }).waitFor();
+    await waitFor(() => socket.closed === 1, 10_000, 'the session did not end');
+  });
 
-  await t.check('Add device: a missing name or IP is shown in the dialog (role=alert) and nothing is sent', async () => {
+  // ── Equipment, Add: what stops an add is said in the dialog; nothing is added by this case ───────────────────────
+  await page.goto(`${origin}/${PAGES.inventory.search}`);
+  await shown(page, 'inventory');
+  const add = page.locator('[data-action="add"]');
+  const addPdu = page.getByRole('dialog', { name: 'Add a PDU', exact: true });
+  const pduField = name => addPdu.locator(`[name="${name}"]`);
+  const addButton = addPdu.getByRole('button', { name: 'Add PDU', exact: true });
+
+  await t.check('Add a PDU: a missing name or address is said at its field (role=alert), which gets the focus; nothing is sent', async () => {
     const from = lab.requests.length;
-    await addDevice.click();
-    await addDialog.waitFor();
-    await addDialog.getByLabel('Display name', { exact: true }).fill('   ');
-    await addDialog.getByLabel('IP address', { exact: true }).fill('192.0.2.170');
-    await addDialog.getByRole('button', { name: 'Add device', exact: true }).click();
-    await addNotice.waitFor();
-    assert.equal(await addNotice.innerText(), 'Name and IP are required.');
-    assert.equal(await addDialog.isVisible(), true, 'the dialog stays open');
-    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), true, 'focus stays in the dialog');
+    await choose(page, add, 'pdu');
+    await addPdu.waitFor();
+    for (const [name, value, text] of [['name', '   ', 'Type a name for the PDU.'], ['ip', '', 'Type the address of the PDU.']]) {
+      await pduField(name).fill(value);
+      await addButton.click();
+      await addPdu.getByRole('alert').filter({ hasText: text }).waitFor();
+      assert.equal(await addPdu.getByRole('alert').count(), 1);
+      assert.equal(await pduField(name).evaluate(el => el === document.activeElement), true, `the focus is on ${name}`);
+      assert.equal(await pduField(name).getAttribute('aria-invalid'), 'true');
+      if (name === 'name') await pduField('name').fill('QA-F9A');
+    }
+    assert.equal(await addPdu.isVisible(), true, 'the dialog stays open');
     assert.deepEqual(writesSince(lab.requests, from), []);
   });
 
-  await t.check('Add device: a refused create shows "Failed to add device: <reason>" in the dialog; the form stays', async () => {
+  await t.check('Add a PDU: a refused add says the reason in the dialog and keeps the form; Escape asks before it is lost', async () => {
     let posted = 0;
     const refuse = route => {
       if (route.request().method() !== 'POST') return route.fallback();
@@ -951,69 +1051,70 @@ export default async function (t) {
       return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'Fixture: a device with this address already exists.' }) });
     };
     const devicesUrl = url => url.pathname === '/api/devices/' || url.pathname === '/api/devices';
+    await pduField('ip').fill('192.0.2.170');
     await page.route(devicesUrl, refuse);
     try {
-      await addDialog.getByLabel('Display name', { exact: true }).fill('QA-F9A');
-      await addDialog.getByRole('button', { name: 'Add device', exact: true }).click();
-      await addNotice.filter({ hasText: 'Failed to add device' }).waitFor();
-      assert.equal(await addNotice.innerText(), 'Failed to add device: Fixture: a device with this address already exists.');
+      await addButton.click();
+      const notice = addPdu.locator('[data-notice-for="add-device"][role="alert"]');
+      await notice.waitFor();
+      assert.equal(await notice.innerText(), 'The PDU was not added: Fixture: a device with this address already exists.');
       assert.equal(posted, 1, 'one request, answered by the simulated refusal');
-      assert.equal(await addDialog.getByLabel('Display name', { exact: true }).inputValue(), 'QA-F9A', 'the form is kept');
-      assert.equal(await addDialog.getByRole('button', { name: 'Add device', exact: true }).isDisabled(), false);
+      assert.deepEqual([await pduField('name').inputValue(), await pduField('ip').inputValue()], ['QA-F9A', '192.0.2.170'], 'the form is kept');
+      assert.equal(await addButton.isDisabled(), false);
     } finally {
       await page.unroute(devicesUrl, refuse);
     }
-    await addDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await addDialog.waitFor({ state: 'detached' });
+    await discards(page, addPdu, 'The new PDU is not added yet.', () => pduField('name').inputValue(), 'QA-F9A');
   });
 
-  // ── Racks › + Equipment: a refused equipment save is shown in the dialog (the save is answered here) ─────────────
-  await page.goto(`${origin}/?tab=racks&rack=Rack-01`);
-  await page.getByRole('button', { name: 'All racks' }).waitFor();
-  if (await page.locator('button.edit-toggle').getAttribute('aria-pressed') !== 'true') await page.locator('button.edit-toggle').click();
-  const equipmentModal = page.locator('div.fixed.inset-0.z-50').filter({ hasText: 'Add Equipment — Rack-01' });
-  const equipmentNotice = equipmentModal.locator('[data-notice-for="add-equipment"][role="alert"]');
+  const addUnit = page.getByRole('dialog', { name: 'Add a unit', exact: true });
+  const unitField = name => addUnit.locator(`[data-field="${name}"]`);
+  const confirmUnit = addUnit.locator('[data-action="confirm-add-unit"]');
   const refuseSave = async (detail, run) => {
-    let refused = 0;
+    let saves = 0;
     const handler = route => {
       if (route.request().method() !== 'PUT') return route.fallback();
-      refused += 1;
+      saves += 1;
       return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail }) });
     };
     await page.route('**/api/rack-items', handler);
     try { await run(); } finally { await page.unroute('**/api/rack-items', handler); }
-    return refused;
+    return saves;
   };
 
-  await t.check('Add Equipment: a taken barcode or serial is shown in the dialog (role=alert), not in a browser alert; the dialog stays', async () => {
+  await t.check('Add a unit: a taken serial number is said at its field (role=alert) with the unit that has it; the dialog stays', async () => {
     const from = lab.requests.length;
-    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
-    await equipmentModal.waitFor();
-    await equipmentModal.locator('input[placeholder="e.g. SW-Lab-01"]').fill('F9A switch');
-    await equipmentModal.locator('input[aria-label="U slot"]').fill('4');
-    const refused = await refuseSave('This barcode or serial number already belongs to another item.', async () => {
-      await equipmentModal.getByRole('button', { name: 'Add', exact: true }).click();
-      await equipmentNotice.waitFor();
-    });
-    assert.equal(refused, 1);
-    assert.equal(await equipmentNotice.innerText(), 'This barcode or serial number already belongs to another item.');
-    assert.equal(await equipmentModal.isVisible(), true, 'the dialog stays open with the typed name');
-    assert.equal(await equipmentModal.locator('input[placeholder="e.g. SW-Lab-01"]').inputValue(), 'F9A switch');
+    await choose(page, add, 'unit');
+    await addUnit.waitFor();
+    await unitField('name').fill('F9A switch');
+    await addUnit.locator('[data-place="Rack-05.4"]').click();
+    for (const [serial, text] of [['F9A-SERIAL', 'This barcode or serial number already belongs to another item.'], ['TEST-001', 'Switch 01 in Rack-01, floor 2 has this serial number.']]) {
+      await unitField('serial_number').fill(serial);
+      const saves = await refuseSave('This barcode or serial number already belongs to another item.', async () => {
+        await confirmUnit.click();
+        await addUnit.getByRole('alert').filter({ hasText: text }).waitFor();
+      });
+      assert.equal(saves, 1);
+      assert.equal(await unitField('serial_number').getAttribute('aria-invalid'), 'true');
+    }
+    assert.equal(await unitField('name').inputValue(), 'F9A switch', 'the dialog stays open with the typed name');
     assert.deepEqual(writesSince(lab.requests, from), [], 'nothing was saved');
   });
 
-  await t.check('Add Equipment: a save refused as stale reloads the list and says so in the dialog', async () => {
+  await t.check('Add a unit: a save refused as stale is said in the dialog; the list is read again for every try', async () => {
+    await unitField('serial_number').fill('F9A-SERIAL-2');
     const from = lab.requests.length;
-    const reloads = lab.requests.length;
-    const refused = await refuseSave('Equipment changed in another session. Refresh, review its location, and try again.', async () => {
-      await equipmentModal.getByRole('button', { name: 'Add', exact: true }).click();
-      await equipmentNotice.filter({ hasText: 'reloaded' }).waitFor();
+    const saves = await refuseSave('Equipment changed in another session. Refresh, review its location, and try again.', async () => {
+      await confirmUnit.click();
+      const notice = addUnit.getByRole('alert').filter({ hasText: 'The unit was not added' });
+      await notice.waitFor();
+      // FINDING: "Refresh, review its location, and try again" are the server's words. A refresh loses what was typed, and
+      // pressing Add again is enough, because the list is read again for every try. v2.48.0 said so (units/AddUnitDialog.jsx).
+      assert.match(await notice.innerText(), /^The unit was not added: Equipment changed in another session\./);
     });
-    assert.equal(refused, 1);
-    assert.equal(await equipmentNotice.innerText(), 'Equipment changed in another session. The equipment list was reloaded; review it and try again.');
-    assert.ok(lab.requests.slice(reloads).some(r => r.method === 'GET' && new URL(r.url).pathname === '/api/rack-items'), 'the list was read again');
+    assert.equal(saves, 1);
+    assert.ok(lab.requests.slice(from).some(r => r.method === 'GET' && new URL(r.url).pathname === '/api/rack-items'), 'the list was read again');
     assert.deepEqual(writesSince(lab.requests, from), [], 'nothing was saved');
-    await page.keyboard.press('Escape');
-    await equipmentModal.waitFor({ state: 'detached' });
+    await discards(page, addUnit, 'The new unit is not added yet.', () => unitField('name').inputValue(), 'F9A switch');
   });
 }

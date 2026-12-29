@@ -25,6 +25,12 @@ export function openConsole(map, open) {
   return { n, kvm, kvmName, port, server, name: server?.name || port?.label || `Port ${n}`, where: `${kvmName} port ${n}` };
 }
 
+// What is said once a tab was asked for, as the arguments of a toast, or null. how: what App's openConsole answered.
+export const newTabWords = (how, name) => ({
+  popup: [`The console of ${name} is in a new tab. Closing that tab frees the port.`],
+  inline: ["The browser did not allow a new tab, so the console opened here.", { tone: "error", timeout: 8000 }],
+}[how] || null);
+
 // ── the servers beside it ──
 // Racks in their order, their servers by floor, what is on no rack last. q leaves what the bar's search finds, by the same
 // words as on the Lab page. here: the open console; inUse: marked by a console somewhere else; why: it has no console port.

@@ -11,7 +11,7 @@ import { Btn, Field, IconBtn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DialogFrame from "./DialogFrame.jsx";
 import { undoMove } from "./MoveDialog.jsx";
-import { moveDataKey, moveError, moveServers, moveSummary, resultLines } from "./moveModel.js";
+import { devicesUnread, moveDataKey, moveError, moveServers, moveSummary, resultLines } from "./moveModel.js";
 import { outletLoad, portChoices, portHolders, portWords, rebasePorts, spotWords, takenWords, undoPorts, unitMoves } from "./moveText.js";
 import { ChangeTable, PortChips, Unchecked, useLastPlan } from "./placeParts.jsx";
 
@@ -116,7 +116,7 @@ export default function PortsMoveDialog({ record, act, close }) {
     }
   }
 
-  const typed = String(draft.slot).trim() !== "";
+  const typed = String(draft.slot).trim() !== "", unread = devicesUnread(data.devices, data.locations);
   const error = refusal?.error ? <>
     <p>{refusal.error}</p>
     {slotOwner && <p data-slot-taken=""><Btn size="sm" icon="swap" disabled={busy} onClick={() => act.openMove({ mode: "swap", swapWith: slotOwner.name })}>Swap with {slotOwner.name} instead</Btn></p>}
@@ -126,8 +126,8 @@ export default function PortsMoveDialog({ record, act, close }) {
     note={!changed || nothing ? "Nothing changes yet." : undo && canApply ? "You can undo it right after." : null}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="apply-ports" disabled={!canApply} onClick={apply}>{busy ? "Saving" : "Save ports"}</Btn></>}>
     <div className="pl-grid">
-      <PortPicker kind="pdu" title="Outlets" options={pduOptions} chosen={draft.pdu} taken={taken} statuses={data.pduStatuses} devices={data.devices} rack={rack} disabled={busy} onChange={pdu => update({ pdu })}/>
-      <PortPicker kind="kvm" title="Console port" options={kvmOptions} chosen={draft.kvm} taken={taken} devices={data.devices} rack={rack} disabled={busy} onChange={kvm => update({ kvm })}/>
+      <PortPicker kind="pdu" title="Outlets" options={pduOptions} chosen={draft.pdu} taken={taken} statuses={data.pduStatuses} devices={data.devices} unread={unread} rack={rack} disabled={busy} onChange={pdu => update({ pdu })}/>
+      <PortPicker kind="kvm" title="Console port" options={kvmOptions} chosen={draft.kvm} taken={taken} devices={data.devices} unread={unread} rack={rack} disabled={busy} onChange={kvm => update({ kvm })}/>
       <Field label="Rack">
         <select className="k-in" value={draft.rack} disabled={busy} onChange={e => update({ rack: e.target.value })}>
           <option value="">{server.rack ? `Keep ${server.rack}` : "None"}</option>
@@ -152,12 +152,13 @@ export default function PortsMoveDialog({ record, act, close }) {
 
 // The ports of one kind the server has, each with its x, and the free ones of one PDU or KVM as numbers: a click adds one.
 // It starts at a device of the server's own rack.
-function PortPicker({ kind, title, options, chosen, taken, statuses = null, devices, rack, disabled, onChange }) {
+function PortPicker({ kind, title, options, chosen, taken, statuses = null, devices, unread, rack, disabled, onChange }) {
   const groups = useMemo(() => groupByDevice(options), [options]);
   const [picked, setPicked] = useState("");
   const near = groups.find(g => chosen.some(p => p.device_id === g.device_id)) || groups.find(g => (devices || []).find(d => d.id === g.device_id)?.rack === rack);
   const group = groups.find(g => g.device_id === picked) || near || groups[0] || null;
   const keys = new Set(chosen.map(portKey)), noun = kind === "kvm" ? "console port" : "outlet";
+  const none = words => <p className="k-dim">{unread ? `Reading the free ${noun}s` : words}</p>;
   const chips = (group?.ports || []).map(p => ({ ...p, value: portKey(p), words: `${group.device_name} ${kind === "kvm" ? "port" : "outlet"} ${p.port}`,
     watts: kind === "kvm" || keys.has(portKey(p)) || p.current ? 0 : outletLoad(p.device_id, p.port, statuses) }));
   return <fieldset className="pl-side" disabled={disabled} data-port-picker={kind}>
@@ -170,9 +171,9 @@ function PortPicker({ kind, title, options, chosen, taken, statuses = null, devi
     {group ? <>
       <label className="pl-add"><span>Free on</span><select className="k-in" value={group.device_id} onChange={e => setPicked(e.target.value)}>
         {groups.map(g => <option key={g.device_id} value={g.device_id}>{g.device_name}</option>)}</select></label>
-      {chips.every(p => p.current && keys.has(p.value)) ? <p className="k-dim">No other {noun} of it is free.</p>
+      {chips.every(p => p.current && keys.has(p.value)) ? none(`No other ${noun} of it is free.`)
         : <PortChips label={`Free ${noun}s of ${group.device_name}`} ports={chips} disabled={disabled} isOn={p => keys.has(p.value)}
           onPick={p => onChange(keys.has(p.value) ? chosen.filter(c => portKey(c) !== p.value) : [...chosen, group.ports.find(x => portKey(x) === p.value)])}/>}
-    </> : <p className="k-dim">No free {noun}.</p>}
+    </> : none(`No free ${noun}.`)}
   </fieldset>;
 }

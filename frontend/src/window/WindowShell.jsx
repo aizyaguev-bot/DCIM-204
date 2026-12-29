@@ -95,7 +95,7 @@ export default function WindowShell({ kind, name, state = null, mark = null, bad
   return <div ref={layerRef} className="lab-window-layer z-[55]" data-size={size}>
     <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="lab-window" onFocus={e => { inside.current = e.target; }}
       data-window={kind} data-size={size}>
-      <header className="lab-window-head">
+      <div className="lab-window-head">
         <div className="lab-window-top">
           <Mark kind={mark || MARKS[state?.tone] || "none"} size={18}/>
           <h2 id={titleId} dir="auto" className="lab-window-name">{name}</h2>
@@ -119,7 +119,7 @@ export default function WindowShell({ kind, name, state = null, mark = null, bad
           </>}
           {hasMenu && <MenuBtn icon="more" caret={false} className="lab-window-more" aria-label={`More for ${name}`} menuLabel={`More for ${name}`} items={menu}><span>More</span></MenuBtn>}
         </div>
-      </header>
+      </div>
       <WindowDraftContext.Provider value={drafts.current}>
         <div className="lab-window-body" data-window-body="">
           {banner}

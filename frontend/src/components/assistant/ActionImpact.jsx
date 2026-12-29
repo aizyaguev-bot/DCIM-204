@@ -2,11 +2,11 @@
 // model's words). What goes dark is said by name first; every outlet stands with its PDU and its number (SEC-ACT-17), a
 // long list folded in the conversation and at the end of the confirmation (full: AllTargets). A change of names and
 // places is one table: what stands there now, and after the change.
-import { actionTone, changesText, clientWarnings, dataChangeCount, dataWarnings, excludedGroups, groupTargets, isDataKind, isWide, keptCount, movedPositions, outletsText, pdusText, RISK_LABELS, riskOf,
+import { actionTone, changesText, clientWarnings, dataChangeCount, dataWarnings, excludedGroups, groupTargets, isDataKind, isWide, keptText, movedPositions, outletsText, pdusText, RISK_LABELS, riskOf,
   serversText, unplacedLines } from "../../api/assistantActions.js";
 import { Mark } from "../../ui/kit.jsx";
 import { isDefaultName } from "../../map/mapModel.js";
-import { changeTable, keptByPdu, needsText, shownWarnings, targetNames, tidy } from "./panelModel.js";
+import { changeTable, keptByPdu, needsText, shownWarnings, targetNames } from "./panelModel.js";
 import { Fold, Names, Say } from "./parts.jsx";
 import { isLow } from "./useAssistantFrame.js";
 
@@ -55,16 +55,16 @@ const KeptLines = ({ whole, pdus }) => <>
   {pdus.map(p => <p key={p.name}><bdi>{p.name}</bdi>: {p.outlets.map((o, i) => <span key={i}>{i > 0 && ", "}שקע {o.outlet}{o.label && <> (<bdi dir="auto">{o.label}</bdi>)</>}</span>)}</p>)}
 </>;
 function Kept({ proposal, full }) {
-  const { excluded } = proposal.impact, groups = excludedGroups(excluded), n = keptCount(excluded);
+  const { excluded } = proposal.impact, groups = excludedGroups(excluded), kept = keptText(excluded);
   if (!groups.length) return null;
-  const named = groups.filter(g => g.tone !== "zinc"), rest = groups.filter(g => g.tone === "zinc");
+  const named = groups.filter(g => !g.quiet), rest = groups.filter(g => g.quiet);
   return <div className="as-part">
-    {n > 0 && <p><b>{KEPT[proposal.sw] || "לא ייכללו"}: {n === 1 ? "רכיב אחד" : `${n} רכיבים`}</b></p>}
+    {kept && <p><b>{KEPT[proposal.sw] || "לא ייכללו"}: {kept}</b></p>}
     {named.length > 0 && <ul className="as-warns">{named.map(g => {
       const { shown, rest, more } = keptByPdu(g.items, full || ALWAYS_NAMED.includes(g.reason) ? Infinity : FEW);
       return <li key={g.reason}><Mark kind="error"/><div>
         <KeptLines {...shown}/>
-        <small>{tidy(g.row)}</small>
+        <small>{g.row}</small>
         {more > 0 && <Fold title={`ועוד ${more}`}><KeptLines {...rest}/></Fold>}
       </div></li>;
     })}</ul>}
@@ -101,7 +101,7 @@ function DataImpact({ proposal, full, past }) {
 // The whole rack or lab going dark is said on a red ground; a small or a safe one in a plain line.
 export function Risk({ proposal }) {
   const risk = riskOf(proposal), quiet = risk === "info" || risk === "data";
-  return <p className="as-risk" data-wide={isWide(proposal) && actionTone(proposal) === "danger" ? "" : undefined}>{!quiet && <Mark kind="error"/>}<span><b>{tidy(RISK_LABELS[risk])}</b>. {needsText(proposal)}</span></p>;
+  return <p className="as-risk" data-wide={isWide(proposal) && actionTone(proposal) === "danger" ? "" : undefined}>{!quiet && <Mark kind="error"/>}<span><b>{RISK_LABELS[risk]}</b>. {needsText(proposal)}</span></p>;
 }
 
 // What the server warns about, and what this page adds from the server's own numbers while it still matters.

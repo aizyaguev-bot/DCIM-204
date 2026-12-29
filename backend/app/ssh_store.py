@@ -871,7 +871,8 @@ def _server_key(value: str) -> str:
     return value
 
 
-def _slug(value: str) -> str:
+def slug(value: str) -> str:
+    """A server's key as the SSH addresses and tables write it."""
     return value if _SERVER_KEY.fullmatch(value) else "s-" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
 
@@ -1166,13 +1167,13 @@ async def known_servers(db) -> list[dict]:
         found[key] = {"key": key, "name": name, "host": host}
     slugs, collisions = {}, set()
     for raw_key, item in found.items():
-        slug = _slug(raw_key)
-        if slug in slugs:
-            collisions.add(slug)
+        short = slug(raw_key)
+        if short in slugs:
+            collisions.add(short)
         else:
-            slugs[slug] = {**item, "key": slug}
+            slugs[short] = {**item, "key": short}
     # Never let a deliberately colliding label inherit an approved identity.
-    return sorted((item for slug, item in slugs.items() if slug not in collisions),
+    return sorted((item for short, item in slugs.items() if short not in collisions),
                   key=lambda item: (item["name"].casefold(), item["key"]))
 
 

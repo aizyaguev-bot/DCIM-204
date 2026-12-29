@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Standalone, loopback-only evidence. Never persist raw LHRs, headers or browser profiles.
 import { fork } from 'node:child_process';
-import { copyFileSync, existsSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,20 +10,24 @@ import { ROOT, killTree } from './lib/common.mjs';
 import { installEgressGuard } from './lib/egress-guard.mjs';
 import { PREVIEW_PASSWORD, PREVIEW_VERSION, startPreview } from './lib/preview.mjs';
 import { extractRelease } from './lib/release.mjs';
+import { PAGES } from './lib/site.mjs';
 
 let blocked = '';
 installEgressGuard(() => { blocked = 'node'; });
 
-// Route -> active navigation label, rendered content (not just the app shell) and the one alert text the page may show.
-// The isolated preview never runs monitoring, and both releases state that in this exact alert; any other alert fails.
+// The pages of the report, as lib/site.mjs has them. `was` is the page of a release with tabs at the top (up to v2.48.0)
+// that did the same, so that both can be compared: its address, its tab and its content (not just the frame of the page).
+// Any alert fails, but for the one that says why no monitoring runs: the isolated preview never runs it.
 const TABS = {
-  dashboard: ['Dashboard', 'main.device-page .device-grid'],
-  racks: ['Racks', 'main.racks-main'],
-  inventory: ['Manage', 'main[data-page="manage"][aria-busy="false"]'],
-  power: ['Power', 'main.device-page .device-grid'],
-  consoles: ['Consoles', 'main.device-page .device-grid'],
-  monitoring: ['Ping Monitor', 'main h1',
-    'Monitoring is turned off in the server configuration, so no checks run. Ask a lab administrator to enable it.'],
+  lab: { was: ['?tab=dashboard', 'Dashboard', 'main.device-page .device-grid'] },
+  inventory: { was: ['?tab=inventory', 'Manage', 'main[data-page="manage"][aria-busy="false"]'] },
+  power: { was: ['?tab=power', 'Power', 'main.device-page .device-grid'] },
+  consoles: { was: ['?tab=consoles', 'Consoles', 'main.device-page .device-grid'] },
+  monitoring: {
+    alert: 'Monitoring is switched off in the server configuration, so no checks run. Ask a lab administrator to switch it on.',
+    was: ['?tab=monitoring', 'Ping Monitor', 'main h1',
+      'Monitoring is turned off in the server configuration, so no checks run. Ask a lab administrator to enable it.'],
+  },
 };
 const MAIN_TABS = Object.keys(TABS);
 const TIMEOUT_MS = 240_000;
@@ -57,6 +61,29 @@ function loopback(value) {
     !url.username && !url.password && url.href === `${url.origin}/`,
   '--target-origin must be a bare loopback HTTP(S) origin');
   return url.origin;
+}
+
+// Whether a build has the tabs at the top: only then its code names them.
+const hasTabs = dist => readdirSync(path.join(dist, 'assets')).some(name =>
+  name.endsWith('.js') && readFileSync(path.join(dist, 'assets', name), 'utf8').includes('app-tabs'));
+
+/** What is measured: { search, name (the active tab, or the heading), content, alert }. */
+function pageOf(tab, old) {
+  const { alert, was: [search, name, content, oldAlert] } = TABS[tab];
+  return old ? { search, name, content, alert: oldAlert } : { search: PAGES[tab].search, name: PAGES[tab].h1, content: PAGES[tab].ready, alert };
+}
+
+// Runs in the page after the measured load: what is on the screen.
+function onScreen({ content, old }) {
+  const text = el => el?.innerText.replace(/\s+/g, ' ').trim() ?? '';
+  const one = selector => document.querySelector(selector);
+  return {
+    name: old ? text(one('.app-tabs [aria-current="page"]')) : one('h1 [aria-label]')?.getAttribute('aria-label') ?? text(one('h1')),
+    content: text(one(content)).length > 0,
+    signedIn: old ? text(one('.account-menu-toggle span')) === 'Admin' : !!one('header.sh-bar'),
+    covered: !!one(old ? '.auth-panel, #whats-new-heading' : '#sign-in-title, [role="dialog"], [role="alertdialog"]'),
+    alerts: [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent.trim()),
+  };
 }
 
 async function session(preview, target) {
@@ -115,7 +142,8 @@ function metrics(lhr, target, url) {
   return { ...values, failingAccessibility };
 }
 
-async function measure({ target, tab, token, profileDir }) {
+async function measure({ target, tab, old, token, profileDir }) {
+  const want = pageOf(tab, old);
   const { default: lighthouse } = await import('lighthouse');
   const { launch } = await import('puppeteer-core');
   const executablePath = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
@@ -150,7 +178,7 @@ async function measure({ target, tab, token, profileDir }) {
     await page.evaluateOnNewDocument((origin, version) => {
       if (location.origin === origin) localStorage.setItem('dcim.seenVersion', version);
     }, target, PREVIEW_VERSION);
-    const url = `${target}/?tab=${tab}`;
+    const url = `${target}/${want.search}`;
     // A newly created incognito context has no disk cache or prior navigations.
     // Evict the in-memory HTTP cache as Lighthouse does, then allow normal
     // deduplication within this single load. Do not clear other browser contexts.
@@ -161,14 +189,10 @@ async function measure({ target, tab, token, profileDir }) {
     const { lhr } = await lighthouse(url, { ...FLAGS }, undefined, page);
     process.send({ stage: 'validating evidence' });
     const sample = metrics(lhr, target, url);
-    const ready = await page.evaluate(([label, selector, expectedAlert]) => {
-      const active = document.querySelector('.app-tabs [aria-current="page"]');
-      const alerts = [...document.querySelectorAll('[role="alert"]')].filter(alert => alert.textContent.trim() !== expectedAlert);
-      return active?.textContent.trim() === label && document.querySelector(selector)?.innerText.trim().length > 0 &&
-        document.querySelector('.account-menu-toggle span')?.textContent === 'Admin' &&
-        !document.querySelector('.auth-panel, #whats-new-heading') && alerts.length === 0;
-    }, TABS[tab]);
-    check(ready && page.url() === url, 'expected signed-in tab not rendered, or modal/error visible');
+    const now = await page.evaluate(onScreen, { content: want.content, old });
+    const named = want.name instanceof RegExp ? want.name.test(now.name) : now.name === want.name;
+    check(named && now.content && now.signedIn && !now.covered && now.alerts.every(alert => alert === want.alert) && page.url() === url,
+      'expected signed-in tab not rendered, or modal/error visible');
     check(!unexpected && !blocked, 'unexpected browser request, page error or blocked egress');
     const { formFactor, screenEmulation, throttlingMethod, throttling, emulatedUserAgent } = lhr.configSettings;
     const profile = {
@@ -234,9 +258,9 @@ function markdown(report) {
     '| Tab | Perf | LCP ms | FCP ms | TBT ms | CLS | SI ms | A11y | Total B | Script B | Requests | Initial JS B | Failed accessibility audits (any run) |',
     '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
   ];
-  for (const [tab, { median: m, samples }] of Object.entries(tabs)) {
+  for (const [tab, { address, median: m, samples }] of Object.entries(tabs)) {
     const failed = [...new Set(samples.flatMap(s => s.failingAccessibility))].sort();
-    lines.push(`| ${tab} | ${m.performance} | ${m.lcpMs.toFixed(1)} | ${m.fcpMs.toFixed(1)} | ${m.tbtMs.toFixed(1)} | ${m.cls.toFixed(4)} | ${m.speedIndexMs.toFixed(1)} | ${m.accessibility} | ${m.totalBytes} | ${m.scriptBytes} | ${m.requests} | ${m.initialJsBytes} | ${failed.join(', ') || '—'} |`);
+    lines.push(`| ${tab} (${address}) | ${m.performance} | ${m.lcpMs.toFixed(1)} | ${m.fcpMs.toFixed(1)} | ${m.tbtMs.toFixed(1)} | ${m.cls.toFixed(4)} | ${m.speedIndexMs.toFixed(1)} | ${m.accessibility} | ${m.totalBytes} | ${m.scriptBytes} | ${m.requests} | ${m.initialJsBytes} | ${failed.join(', ') || '—'} |`);
   }
   return lines.join('\n') + '\n';
 }
@@ -266,6 +290,7 @@ async function run(args) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'verify-lighthouse-'));
   const release = values.release ? extractRelease(values.release, path.join(tmp, 'release')) : null;
   const dist = release ? release.dist : path.resolve(values.dist);
+  const old = hasTabs(dist);
   const report = { label, started, app: release ? `release ${values.release}` : 'this checkout', dist: release ? 'committed frontend/dist' : dist,
     target, fixture: PREVIEW_VERSION, mainTabs: MAIN_TABS, runs, tabs: {} };
   const cleanup = [];
@@ -284,12 +309,12 @@ async function run(args) {
       const samples = [];
       for (let i = 1; i <= runs; i++) {
         console.log(`${tab} ${i}/${runs}`);
-        const result = await timedSample({ target, tab, token, profileDir: path.join(tmp, `${tab}-${i}`) });
+        const result = await timedSample({ target, tab, old, token, profileDir: path.join(tmp, `${tab}-${i}`) });
         report.profile ??= result.profile;
         check(isDeepStrictEqual(report.profile, result.profile), 'browser or Lighthouse profile changed mid-run');
         samples.push(result.sample);
       }
-      report.tabs[tab] = { samples, median: medians(samples) };
+      report.tabs[tab] = { address: pageOf(tab, old).search, samples, median: medians(samples) };
     }
   } finally {
     try {

@@ -88,6 +88,15 @@ export function pinWords(names) {
   return names.length > 1 ? `${shown} are pinned to the floors they show now, so no other server moves.` : `${shown} is pinned to the floor it shows now, so no other server moves.`;
 }
 
+// What goes over with a place: ["place", "outlet", "console port"]. Once the plan is read only what it changes is named:
+// the names on a KVM that does not answer stay as they are, so its port is not promised. target: the key of the other
+// server; loses: it gives its ports up (a take-over), so only the ports its own name is on count.
+export function takenParts(plan, target, loses = false) {
+  const read = asArray(plan?.positions).some(p => windowKey(p?.server) === target);
+  const goes = kvm => !read || asArray(plan.changes).some(c => (c?.kind === "kvm") === kvm && (!loses || windowKey(c.before) === target));
+  return ["place", ...(goes(false) ? ["outlet"] : []), ...(goes(true) ? ["console port"] : [])];
+}
+
 // The units a plan moves, one sentence per server: "Salamandra goes along to Rack-05, floor 4."
 export const unitMoves = plan => asArray(plan?.units).map(m => {
   const names = unitNamesOf(m);
@@ -230,12 +239,13 @@ export function outletWords(outlet, statuses = null) {
 export const kvmWords = port => { const label = text(port.label); return `${port.kvmName} port ${port.port}${label && !/^port\s*\d+$/i.test(label) ? `, named "${label}"` : ""}`; };
 
 // Under the outlet of an empty floor: why it is the one chosen, or that nobody told Lab Manager which one it is.
-// free: serverMove.js freeOutlets; chosen: the value of the first feed; own: the server has an outlet now.
-export function outletHint({ free, floor, rack, chosen, own }) {
+// free: serverMove.js freeOutlets; chosen: the value of the first feed; own: the server has an outlet now; read: the PDUs
+// of the rack were read (one without saved names tells its free outlets only then).
+export function outletHint({ free, floor, rack, chosen, own, read = true }) {
   const word = placeWord(rack);
   const known = free.find(o => o.outlet === floor && chosen === `${o.pduId}:${o.outlet}` && /^(empty|free|spare|n\/a|-+)$/i.test(text(o.label)));
   if (known) return `It is named "${text(known.label)}" and has the number of this ${word}. Choose another one if a different outlet feeds it.`;
-  if (!free.length) return `${rack} has no free outlet${own ? ", so it keeps the one it has" : ""}.`;
+  if (!free.length) return !read ? `The PDU of ${rack} was not read yet, so free outlets may follow.` : `${rack} has no free outlet${own ? ", so it keeps the one it has" : ""}.`;
   return own ? `Lab Manager does not know which outlet feeds this ${word}. Choose it, or keep the one it has.` : `Lab Manager does not know which outlet feeds this ${word}. Choose it.`;
 }
 

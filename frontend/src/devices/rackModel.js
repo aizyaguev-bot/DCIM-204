@@ -1,6 +1,7 @@
 // What the window of a rack says (devices/RackWindow.jsx): its state in words, its power, its consoles, and one row per
 // floor or shelf. Pure (no React, no DOM), on top of the one model of the lab (map/mapModel.js).
 import { MAIN_STORAGE } from "../api/inventory.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { deviceTrouble, freeText, kw, many } from "../map/mapModel.js";
 
 const list = value => (Array.isArray(value) ? value : []);
@@ -51,10 +52,10 @@ export function pduLine(pdu, rackName) {
   const others = pdu.racks.filter(name => name !== rackName);
   return { load: pdu.watts == null ? "" : `${kw(pdu.watts)}${pdu.partial ? " at least" : ""}`, amps: pdu.amps == null ? "" : `${pdu.amps.toFixed(1)} of ${pdu.ratedAmps} A`,
     free: pdu.unknown < pdu.outlets.length ? freeText(pdu) : "",
-    shared: others.length ? `Feeds ${join(others)} too` : "", trouble: deviceTrouble(pdu) };
+    shared: others.length ? `Feeds ${join(others.map(rackLabel))} too` : "", trouble: deviceTrouble(pdu) };
 }
 // One KVM: { free, place, trouble }. place: only when it stands in another rack.
-export const kvmLine = (kvm, rackName) => ({ free: !kvm.ports.length ? "" : kvm.free ? `${kvm.free} of ${many(kvm.ports.length, "port")} free` : `No free port of ${kvm.ports.length}`, place: kvm.rack && kvm.rack !== rackName ? `Stands in ${kvm.rack}` : "", trouble: deviceTrouble(kvm) });
+export const kvmLine = (kvm, rackName) => ({ free: !kvm.ports.length ? "" : kvm.free ? `${kvm.free} of ${many(kvm.ports.length, "port")} free` : `No free port of ${kvm.ports.length}`, place: kvm.rack && kvm.rack !== rackName ? `Stands in ${rackLabel(kvm.rack)}` : "", trouble: deviceTrouble(kvm) });
 
 // What is marked at a server on its floor, by the rule of the map (map/RackMap.jsx seenAs): a problem with its word, or
 // that it is off (its watts say so); nothing when it is fine.

@@ -56,7 +56,7 @@
 /* ── the band ── rows start under their heading; what lights up under the pointer stands 6 px out of the text */
 .pw-x.pw-x { position: absolute; z-index: 1; top: 8px; right: calc(var(--pad) - 6px); }
 .pw-dock > .d-list > .d-b, .pw-fed > .d-b { margin-inline: -6px; padding-inline: 6px; }
-.pw-dock .d-list > h3 { display: block; } .pw-dock h3 small { padding-left: 8px; font-size: 12px; line-height: 1; font-weight: 400; color: var(--ink-3); }
+.pw-dock .d-list > h3 { display: block; } .pw-dock .pw-loads > h3 { white-space: normal; } .pw-dock h3 small { padding-left: 8px; font-size: 12px; line-height: 1; font-weight: 400; color: var(--ink-3); }
 .pw-dock .d-load, .pw-row, .pw-mrow { width: calc(100% + 12px); margin-inline: -6px; }
 .pw-row, .pw-mrow { display: grid; align-items: center; gap: 8px; height: var(--row); padding: 0 6px; border-radius: 4px; color: var(--ink-2); font-size: 13px; line-height: 18px; white-space: nowrap; }
 .pw-row { grid-template-columns: 107px 97px minmax(0, 1fr); font-variant-numeric: tabular-nums; } button.pw-row:hover { background: var(--hover); }
@@ -88,6 +88,7 @@
   .pw .k-page-tools { flex-wrap: nowrap; gap: 6px; }
   .pw-filters { margin-right: 14px; }
   .pw-pdus { min-height: 0; display: grid; align-content: start; gap: 9px; padding: 0 var(--pad) 12px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  .pw-cells { min-height: calc(31px * var(--rows) + 6px); }
   .pw-o { container: outlet / size; }
   @container outlet (max-height: 42.4px) { .pw-o strong { --lh: 12.5px; } }
   @container outlet (max-height: 36.8px) { .pw-o strong { display: block; white-space: nowrap; text-overflow: ellipsis; } }
@@ -115,13 +116,16 @@
   .pw-row { grid-template-columns: 99px 90px minmax(0, 1fr); font-size: 12px; } .pw-row.pw-free { grid-template-columns: 99px 156px auto minmax(0, 1fr); } .pw-two { column-gap: 20px; } .pw-hits .d-load { grid-template-columns: minmax(0, 1fr) 118px 64px; } .pw-all .d-load, .pw-fed .d-load { font-size: 12px; } .pw-all .pw-two { grid-auto-columns: 170px; }
 }
 /* The band is as high as on the Lab page (map.css), so it keeps its place from page to page: eight lines in a high window
-   (HIGH in PowerBand.jsx), tighter in a low one, where a long name needs the height for its second line. */
+   (HIGH in PowerBand.jsx), tighter in a low one, where a long name needs the height for its second line. Under 661 px the
+   map takes 14 px more of it; here it keeps its six lines, one per PDU. */
 @media (min-height: 1000px) and (min-width: 1181px) and (max-width: 1699px) { .pw { --dock: 264px; --n: 8; } }
 @media (min-height: 1060px) and (min-width: 1700px) { .pw { --pw-line: 52px; --dock: 264px; --dock-pad: 18px; --row: 25px; --n: 8; } }
 @media (max-height: 904px) and (min-width: 1181px) { .pw { --pw-line: 42px; --dock: 178px; --dock-pad: 8px; } .pw-pdus { gap: 7px; padding-bottom: 8px; } .pw-o { padding-top: 2px; } .pw-dock .d-list > h3 { line-height: 17px; } }
-@media (max-height: 800px) and (min-width: 1181px) {
+@media (max-height: 810px) and (min-width: 1181px) {
   .pw-l { line-height: 15px; } .pw-l:has(.pw-air) { line-height: 14px; } .pw-l:has(.pw-air) > .pw-bar { margin: 2px 0; } .pw-l h2 { height: 17px; line-height: 17px; font-size: 13px; } .pw-bar { margin: 3px 0; }
 }
+/* Seven PDUs on a 1080p screen, where the browser leaves 905 to 1059 px: tighter labels, no scrolling. */
+@media (min-height: 905px) and (max-height: 1059px) and (min-width: 1700px) { .pw-pdus:has(> :nth-child(7)) .pw-l { line-height: 17px; } .pw-pdus:has(> :nth-child(7)) .pw-l h2 { height: 20px; line-height: 20px; } }
 
 /* ── phone and tablet ── The strips under each other: every outlet in its order, a free one as a small cell with its
    number, a used one twice as wide. What is chosen stands in a sheet at the bottom edge; what a filter or the search

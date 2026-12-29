@@ -30,7 +30,7 @@ import { ownerOf, switchOf } from "./ownerKey.js";
 const asArray = value => (Array.isArray(value) ? value : []);
 const text = value => (value == null ? "" : String(value));
 
-// A unit's floor as Racks draws it (components/racks/serverMove.js unitFloor): a whole number 0-42, else 0.
+// A unit's floor as the map draws it (components/racks/serverMove.js unitFloor): a whole number 0-42, else 0.
 function unitFloor(item) {
   const n = typeof item?.u === "string" && item.u.trim() ? Number(item.u) : item?.u;
   return Number.isInteger(n) && n >= 0 && n <= 42 ? n : 0;
@@ -48,8 +48,8 @@ export function dcimIdsOf(row) {
   return ids.length ? ids : [text(row?.name).trim().toLowerCase()].filter(Boolean);
 }
 
-// Where Racks draws the server: WP-B's drawn field when the backend sends it (null: not drawn), else, for an older
-// backend, its rack and saved U when a PDU outlet names it (Racks draws servers from PDU outlets only).
+// Where the map draws the server: the backend's drawn field when it sends one (null: not drawn), else, for an older
+// backend, its rack and saved U when a PDU outlet names it (a server is drawn by its PDU outlets only).
 export function drawnOf(row) {
   if (!row) return null;
   if (row.drawn !== undefined) {

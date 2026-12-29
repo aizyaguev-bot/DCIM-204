@@ -1,14 +1,15 @@
 // The in-app question before any power switch (never window.confirm), opened by server/useServerPower.js: which server,
 // which outlets of which PDU, what each is now and what happens to it. Cancel has the focus. A server with several feeds
-// can be switched whole or by one feed; feeds that disagree (action null) get both buttons. The PDUs are read again right
-// before the switch: an outlet that was renamed or switched elsewhere in the last moment switches nothing. When an outlet
-// fails, the dialog stays and says what happened to each. Words: powerText.js; which outlets and why not: serverPower.js.
+// can be switched whole or by one feed; feeds that disagree (action null) get both buttons. When the server loses its
+// power, it says whom that cuts off: somebody on its console, its owner. The PDUs are read again right before the switch: an
+// outlet that was renamed or switched elsewhere in the last moment switches nothing. When an outlet fails, the dialog
+// stays and says what happened to each. Words: powerText.js; which outlets and why not: serverPower.js.
 import { useRef, useState } from "react";
 import { api } from "../../api/client.js";
 import DialogFrame from "../../server/DialogFrame.jsx";
 import { plain, refusalWords } from "../../server/serverText.js";
 import { Btn, Mark } from "../../ui/kit.jsx";
-import { changedMeanwhile, CONSEQUENCE, feedChange, feedName, feedStays, feedTitle, outletName, outletNote, resultTitle, resultWords, scopeNote } from "./powerText.js";
+import { changedMeanwhile, CONSEQUENCE, feedChange, feedName, feedStays, feedTitle, noticeWords, outletName, outletNote, resultTitle, resultWords, scopeNote } from "./powerText.js";
 import { planServerPower, powerErrorText, serverDisplayName, otherFeeds } from "./serverPower.js";
 
 const TITLE = { on: "Power on", off: "Power off", cycle: "Power cycle" };
@@ -29,8 +30,9 @@ const Feed = ({ feed, server, what, ...rest }) => <li className="power-feed" {..
 
 // onConfirm({ action, scope, feedId, plan }) resolves to one result per feed ({ ok, error?, notAttempted? }) or throws
 // when the outlet mapping changed meanwhile. onClose(done, results, action, scope): done is true after an all-ok switch.
+// inUse, owners: somebody has its console open; whose server it is.
 export default function PowerConfirmDialog({ serverName, group, action, scope: initialScope = "server", feedId = null,
-  allowScopeChoice = false, onConfirm, onClose }) {
+  allowScopeChoice = false, inUse = false, owners = [], onConfirm, onClose }) {
   const [scope, setScope] = useState(action === "cycle" ? "feed" : initialScope);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);   // { results: [], error: "" }
@@ -58,7 +60,7 @@ export default function PowerConfirmDialog({ serverName, group, action, scope: i
   // Off / Cycle of one feed while another feed is on leaves the server running: it does not lose its power then.
   const losesPower = a => !plans[a].disabledReason && (!feedOnly(a) || !otherFeeds(group, feedId).powered.length);
   const both = { on: scope === "feed" ? "Power on this feed" : "Power on all feeds", off: scope === "feed" ? "Power off this feed" : "Power off all feeds" };
-  const loses = actions.find(a => CONSEQUENCE[a] && losesPower(a));
+  const loses = actions.find(a => CONSEQUENCE[a] && losesPower(a)), notice = loses && noticeWords({ inUse, owners });
 
   async function confirm(a, e) {
     if (busyRef.current || !armed(e)) return;
@@ -113,5 +115,6 @@ export default function PowerConfirmDialog({ serverName, group, action, scope: i
       </div>;
     })}
     {loses && <p className="power-consequence" dir="auto">{CONSEQUENCE[loses](server)}</p>}
+    {notice && <p className="power-note" dir="auto" data-power-notice="">{notice}</p>}
   </DialogFrame>;
 }

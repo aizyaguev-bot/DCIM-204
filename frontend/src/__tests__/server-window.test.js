@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { NON_SERVER_LABEL, isServerLabel, windowKey } from "../server/serverKey.js";
 import { ownerOf, ownerReadKeys, ownerWriteKeys, switchOf, withSwitch } from "../server/ownerKey.js";
 import { buildRecord, dcimIdsOf, drawnOf, placeText, serverList } from "../server/serverRecord.js";
-import { parseWindow, windowSearch } from "../window/windowUrl.js";
+import { ADD_SERVER_KIND, isDocked, legacyViewTarget, parseWindow, sameWindow, windowHref, windowId, windowSearch, windowTarget } from "../window/windowUrl.js";
 import { buildLabIndex, filterRows, PROBLEMS, TYPES } from "../lab/labIndex.js";
 import { storageRacksFromDevices } from "../components/racks/floors.js";
 import { conflictOf, placeConflicts, placePowerBlock } from "../api/shelves.js";
@@ -14,10 +14,12 @@ import { conflictOf, placeConflicts, placePowerBlock } from "../api/shelves.js";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("windowKey: placeholders and default port names open nothing; every feed of a server is one window", () => {
-  for (const label of ["KVM Power", "kvm_power", "Empty", "spare", "PDU", "--", "N/A", "free", "Outlet 3", "Port 3", "", "  ", null, undefined]) {
+  for (const label of ["KVM Power", "kvm_power", "kvm-power", "Empty", " Empty ", "spare", "FREE", "PDU", "-", "--", "---", "N/A", "OptXXX", "OPTXX", "optnxxx", "OPT-XXX", "optn_x", "Outlet 3", "Port 3", "port 12", "Kvm-Power", "KVM  power", "  EMPTY  ", "Pdu", "", "  ", null, undefined]) {
     assert.equal(windowKey(label), null, `${JSON.stringify(label)} is not a server`);
     assert.equal(isServerLabel(label), false);
   }
+  // A placeholder word counts only when it is the whole name.
+  for (const label of ["OPT64", " Opt106 ", "empty box", "KVM-01 host", "PDU2-node", "OPTX1", "Opt", "OPTN", "pdu2", "empty1", "free-opt", "n/a box", "-opt-", "kvm power 2", "spares"]) assert.equal(isServerLabel(label), true, label);
   assert.equal(windowKey("OPTN45 (PSU2)"), "optn45");
   assert.equal(windowKey("OPTN45 (PSU1)"), "optn45");
   assert.equal(windowKey("  OPT11 "), "opt11");
@@ -25,9 +27,8 @@ test("windowKey: placeholders and default port names open nothing; every feed of
   assert.equal(windowKey("Lab printer"), "lab printer");
 });
 
-test("NON_SERVER_LABEL is byte for byte the regex of DcimView, the backend and the 3D twin", () => {
+test("NON_SERVER_LABEL is byte for byte the regex of the backend and the 3D twin", () => {
   const text = NON_SERVER_LABEL.source;
-  assert.match(read("../pages/DcimView.jsx"), new RegExp(`const NON_SERVER_LABEL = /${text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}/i;`));
   const py = read("../../../backend/app/ping_monitor.py").match(/_NON_SERVER_LABEL = re\.compile\(r"([^"]+)", re\.I\)/)?.[1];
   assert.equal(py, text);
   const twin = read("../../../lab-twin/app.js").match(/const NON_SERVER_LABEL = \/(.+)\/i;/)?.[1];
@@ -326,7 +327,7 @@ test("provider v3: data.shelves only after /locations names shelves_revision; ac
   assert.match(provider, /onClose=\{closeAddServer\}/);
   assert.match(provider, /onAdded=\{result => \{ const added = adding\.onAdded; added\?\.\(result\);/);
   assert.match(provider, /showResult, showOnRacks, openAddServer,/);
-  assert.match(provider, /apiRef\.current = \{ open, openServer, close, current, openAddServer \}/);
+  assert.match(provider, /apiRef\.current = \{ open, openServer, close, current, openAddServer, toast \}/);
   assert.match(read("../server/AddServerDialog.jsx"), /export default function AddServerDialog\(/, "the dialog the provider loads");
   assert.match(read("../window/labWindowContext.js"), /openAddServer: noop, adding: null,/);
 });
@@ -338,16 +339,60 @@ test("URL rules: srv= opens a server window over any tab; v1's alias and the win
   assert.match(context, /export const useServerWindow = useLabWindow;/);
   const provider = read("../window/LabWindowProvider.jsx");
   assert.match(provider, /export \{ useLabData, useLabWindow, useServerWindow \};/);
-  // Opening pushes a history entry with the page's own state; closing goes back when this page pushed it.
-  assert.match(provider, /window\.history\.pushState\(\{ \.\.\.state, labWindow: token \}, "", href\)/);
-  assert.match(provider, /if \(token && pushed\.current\.has\(token\)\) \{ window\.history\.back\(\); return "back"; \}/);
-  assert.match(provider, /window\.addEventListener\("popstate", sync\)/);
   assert.match(provider, /server: ServerWindow, dev: DeviceWindow, rack: RackWindow, unit: UnitWindow, cooling: CoolingWindow, twin: TwinItemWindow/);
   const shell = read("../window/WindowShell.jsx");
   assert.match(shell, /role="dialog" aria-modal="true"/);
   assert.match(shell, /data-window=\{kind\}/);
   assert.match(shell, /read only/i, "a Viewer is told why there are no actions");
   assert.match(read("../window/window.css"), /z-index: 55/);
+});
+
+// The provider's own open, close and Back, run on a pretend history whose Back arrives later, as in a browser.
+function pageWithWindows(search, { dock = false } = {}) {
+  const provider = read("../window/LabWindowProvider.jsx");
+  const part = (from, to) => { const at = provider.indexOf(from), end = provider.indexOf(to, at); assert.ok(at >= 0 && end > at, `LabWindowProvider.jsx has ${from}`); return provider.slice(at, end); };
+  const source = `${part("const locationTarget = ", "// The one place every lab window lives")}\n${part("  const [current, setCurrent] = useState(locationTarget);", "  // Show on the map: the Lab page")}`;
+  const entries = [{ state: { tab: "the page's own" }, search }], effects = [], listeners = [], timers = [], calls = { back: 0 }, shown = {};
+  let at = 0;
+  const entry = (state, href) => ({ state, search: new URL(href, "https://lab.test/").search });
+  const window = {
+    location: { get search() { return entries[at].search; }, get href() { return `https://lab.test/${entries[at].search}`; } },
+    history: { get state() { return entries[at].state; }, back() { calls.back++; },
+      pushState(state, _, href) { entries.splice(++at, Infinity, entry(state, href)); }, replaceState(state, _, href) { entries[at] = entry(state, href); } },
+    addEventListener: (type, fn) => { if (type === "popstate") listeners.push(fn); },
+  };
+  const deps = { window, dock, ADD_SERVER_KIND, isDocked, legacyViewTarget, parseWindow, sameWindow, windowHref, windowId, windowTarget, useCallback: fn => fn, useEffect: fn => effects.push(fn), useRef: current => ({ current }),
+    useState: init => [shown.now = init(), value => { shown.now = value; }], setTimeout: (fn, ms) => timers.push({ fn, ms }) };
+  const page = new Function(...Object.keys(deps), `${source}\nreturn { open, openServer, close };`)(...Object.values(deps));
+  effects.forEach(run => run());
+  return { ...page, calls, timers, entries, shown: () => shown.now && windowId(shown.now), search: () => entries[at].search, state: () => entries[at].state, arrive() { at--; listeners.forEach(fn => fn()); } };
+}
+
+test("a window is a history step: Back closes it, a second Close does not leave the page, and what is asked for meanwhile opens after it", () => {
+  const p = pageWithWindows("?tab=monitoring");
+  p.openServer("opt11");
+  assert.deepEqual([p.shown(), p.search(), p.state()], ["server:opt11", "?tab=monitoring&srv=opt11", { tab: "the page's own", labWindow: "server:opt11#1" }]);
+  assert.deepEqual([p.close(), p.close(), p.calls.back], ["back", "back", 1], "Close pressed twice goes back once");
+  p.openServer("opt12");
+  assert.equal(p.search(), "?tab=monitoring&srv=opt11", "nothing is opened over a Back that is still under way");
+  p.arrive();
+  assert.deepEqual([p.shown(), p.search(), p.entries.length], ["server:opt12", "?tab=monitoring&srv=opt12", 2]);
+  p.close(); p.arrive();
+  assert.deepEqual([p.shown(), p.search(), p.state()], [null, "?tab=monitoring", { tab: "the page's own" }], "the page as it was");
+  // Opened by its address (a shared link, a reload): there is no step to go back to, only the address loses the window.
+  const link = pageWithWindows("?tab=monitoring&srv=opt11");
+  assert.equal(link.shown(), "server:opt11");
+  assert.deepEqual([link.close(), link.calls.back, link.shown(), link.search()], ["replaced", 0, null, "?tab=monitoring"]);
+  // A Back that never arrives does not hold the page for ever.
+  const stuck = pageWithWindows("?tab=monitoring");
+  stuck.openServer("opt11"); stuck.close();
+  assert.equal(stuck.timers[0].ms, 3000);
+  stuck.timers[0].fn(); stuck.close();
+  assert.equal(stuck.calls.back, 2);
+  // On the Lab page a selection takes the place of the last one, so Back clears it instead of walking through them all.
+  const lab = pageWithWindows("?tab=lab", { dock: true });
+  lab.openServer("opt11"); lab.openServer("opt12"); lab.open({ kind: "rack", id: "Rack-02" });
+  assert.deepEqual([lab.entries.length, lab.shown(), lab.search()], [2, "rack:Rack-02", "?tab=lab&open=rack:Rack-02"]);
 });
 
 // ── roles: every action the windows offer, read from the backend's reviewed route table ──

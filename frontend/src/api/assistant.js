@@ -123,15 +123,18 @@ export function updateWorkItem(id, patch, options) {
   return req("PATCH", `/work-items/${enc(id)}`, patch || {}, options);
 }
 
-export const assistantApi = { getStatus, sendMessage, listConversations, getConversation, resetConversation, listWorkItems, saveWorkItem, updateWorkItem };
-
 // ---------------------------------------------------------------------------------------------------------------
 // Context sent with a question: only short ids and names; the server re-reads and authorizes everything.
 // Ids follow the server's rule (SEC-AI-6): a letter or digit, then letters, digits, space . _ : / - (max 64).
 // A rack is sent only when it is a known rack (a rack of a device the page already loaded).
 // ---------------------------------------------------------------------------------------------------------------
 export const DETAIL_KINDS = ["pdu", "kvm", "server", "item", "rack"];
-const TABS = ["dashboard", "racks", "inventory", "power", "consoles", "pxe", "scan", "monitoring", "twin", "admin", "changelog", "account"];
+// The site's pages by their address (shell/nav.js), and what the panel calls them.
+export const TAB_LABELS = {
+  lab: "מעבדה", inventory: "ציוד", power: "חשמל", consoles: "קונסולות", scan: "סריקה ומעקב", monitoring: "ניטור", pxe: "התקנה מרחוק",
+  twin: "תאום תלת־ממדי", admin: "ניהול", changelog: "מה חדש", account: "חשבון",
+};
+const TABS = Object.keys(TAB_LABELS);
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}$/;
 
 // The id as a string when it is safe to send or link to; null otherwise (never repaired or trimmed).
@@ -177,48 +180,6 @@ export function mergeContext(appContext, extra, options = {}) {
 export function contextKey(context) {
   const c = cleanContext(context);
   return c ? JSON.stringify([c.tab || "", c.rack || "", c.detail?.kind || "", c.detail?.id || ""]) : "";
-}
-
-const TAB_LABELS = {
-  dashboard: "לוח הבקרה", racks: "ארונות", inventory: "מלאי", power: "חשמל", consoles: "קונסולות", pxe: "התקנה מרחוק",
-  scan: "סריקה", monitoring: "ניטור", twin: "תאום תלת־ממדי", admin: "ניהול", changelog: "יומן שינויים", account: "חשבון",
-};
-const KIND_LABELS = { pdu: "PDU", kvm: "KVM", server: "שרת", item: "פריט", rack: "ארון" };
-
-// Text for the context chip: {prefix, name} so the UI can isolate the LTR name in <bdi>. null = no chip.
-export function contextLabel(context, devices = []) {
-  const c = cleanContext(context);
-  if (!c) return null;
-  if (c.detail) {
-    const device = ["pdu", "kvm"].includes(c.detail.kind) ? (devices || []).find(d => String(d?.id) === c.detail.id) : null;
-    return { prefix: KIND_LABELS[c.detail.kind], name: typeof device?.name === "string" && device.name ? device.name : c.detail.id };
-  }
-  if (c.rack) return { prefix: "ארון", name: c.rack };
-  if (c.tab && c.tab !== "dashboard") return { prefix: "עמוד", name: TAB_LABELS[c.tab] || c.tab };
-  return null;
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Links from an answer's entity refs to site records (SEC-AI-7). A navigation intent is returned only for
-//  - a PDU/KVM whose exact id is a loaded device of that kind -> {tab, detail: {kind, id}} (the device's own id)
-//  - a rack that is a known rack                               -> {tab: "racks", rack}
-// Everything else (servers, items, incidents, unknown or unsafe ids) is null and is shown as plain text.
-// The result is an in-app navigation only: never a URL, href or window.open.
-// ---------------------------------------------------------------------------------------------------------------
-export function entityLink(ref, devices, racks) {
-  if (!ref || typeof ref !== "object") return null;
-  const id = safeId(ref.id);
-  if (!id) return null;
-  const list = Array.isArray(devices) ? devices : [];
-  if (ref.kind === "pdu" || ref.kind === "kvm") {
-    const device = list.find(d => d && d.kind === ref.kind && String(d.id) === id);
-    return device ? { tab: ref.kind === "pdu" ? "power" : "consoles", detail: { kind: ref.kind, id: device.id } } : null;
-  }
-  if (ref.kind === "rack") {
-    const known = Array.isArray(racks) ? racks : knownRacks(list);
-    return known.includes(id) ? { tab: "racks", rack: id } : null;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -270,8 +231,8 @@ export function normalizeAnswer(raw) {
 // ---------------------------------------------------------------------------------------------------------------
 export const STATUS_MAX_AGE_MS = 60_000;
 export const ANSWER_MODES = ["llm", "demo"];
-export const LLM_ANSWER_BADGE = "נענה על ידי מודל שפה (Claude) · הנתונים נשלחו ל-Anthropic";
-export const DEMO_ANSWER_BADGE = "מצב הדגמה — ללא מודל שפה";
+export const LLM_ANSWER_BADGE = "נענה על ידי מודל שפה (Claude). הנתונים נשלחו ל-Anthropic.";
+export const DEMO_ANSWER_BADGE = "מצב הדגמה, ללא מודל שפה";
 
 // True when /status was never loaded successfully or was loaded maxAgeMs or more ago.
 export function statusIsStale(loadedAt, now = Date.now(), maxAgeMs = STATUS_MAX_AGE_MS) {
@@ -301,7 +262,7 @@ export function answerModeBadge(mode, demoReason) {
   return null;
 }
 
-export const SOURCE_STATUS_LABELS ={ ok: "עדכני", stale: "ישן", missing: "חסר", unavailable: "לא זמין", disabled: "כבוי" };
+export const SOURCE_STATUS_LABELS = { ok: "עדכני", stale: "ישן", missing: "חסר", unavailable: "לא זמין", disabled: "כבוי" };
 
 export function sourceStatusLabel(status) {
   return SOURCE_STATUS_LABELS[status] || "לא ידוע";
@@ -310,8 +271,9 @@ export function sourceStatusLabel(status) {
 export function normalizeSources(raw) {
   return objList(raw).map((s, i) => {
     const age = typeof s.age_s === "number" && Number.isFinite(s.age_s) ? s.age_s : null;
+    const name = str(s.name) || str(s.id) || "מקור", ref = str(s.ref);
     return {
-      id: str(s.id) || `source-${i + 1}`, name: str(s.name) || str(s.id) || "מקור", ref: str(s.ref),
+      id: str(s.id) || `source-${i + 1}`, name, ref: ref === name ? "" : ref,
       as_of: str(s.as_of) || null, age_s: age,
       status: Object.prototype.hasOwnProperty.call(SOURCE_STATUS_LABELS, s.status) ? s.status : "unknown",
       note: str(s.note),
@@ -435,27 +397,64 @@ export function isRetryable(err) {
   return [429, 500, 502, 503, 504].includes(err.status);
 }
 
-export function charCountText(length, max = DEFAULT_MAX_CHARS) {
-  return `${Number(length) || 0}/${max}`;
-}
-
-// Splits Hebrew text into plain parts and Latin runs (ids, IPs, names like "Rack-01", "opt207", "10.0.0.5", and
-// English phrases such as "Device is unreachable") so the UI can isolate each run in <bdi> and RTL punctuation does
-// not jump around it. Consecutive Latin words separated by spaces or commas stay one run, as the browser's own
-// bidi algorithm would keep them; plain numbers and dates are left to the browser.
+// ---------------------------------------------------------------------------------------------------------------
+// A Hebrew text as runs, so every Latin piece in it (a name, an address, an English phrase) can stand in a <bdi> and the
+// words and stops around it keep their places: "השרת OPT11 לא ענה" -> [{text: "השרת ", ltr: false}, {text: "OPT11",
+// ltr: true}, {text: " לא ענה", ltr: false}]. Together the runs are the whole text. A text without Hebrew is one run.
+// ---------------------------------------------------------------------------------------------------------------
+const HEBREW = /[\u0590-\u05FF]/, LATIN = /[A-Za-z]/;
 const LTR_WORD = "[A-Za-z0-9](?:[A-Za-z0-9._:/=+#%@\\-]*[A-Za-z0-9])?";
 const LTR_RUN = new RegExp(`${LTR_WORD}(?:(?:[ \\t]+|[ \\t]*[,;][ \\t]*)${LTR_WORD})*`, "g");
-export function bidiSegments(text) {
-  const s = str(text);
-  const out = [];
-  let pos = 0;
-  for (const m of s.matchAll(LTR_RUN)) {
-    const token = m[0];
-    if (!/[A-Za-z]/.test(token) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(token)) continue;   // plain numbers stay inline
-    if (m.index > pos) out.push({ text: s.slice(pos, m.index), ltr: false });
-    out.push({ text: token, ltr: true });
-    pos = m.index + token.length;
+const NUMBER = /^[\d.,:/%]+$/, PLAIN_WORD = /^[a-z][a-z'-]*$/, ADDRESS = /^\d{1,3}(?:\.\d{1,3}){3}$/, COUNTED = /^(?:PDU|KVM)s?$/;
+// A date with its time stays in one piece.
+const WHEN = /(\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?)/;
+const isName = word => LATIN.test(word) && /\d/.test(word);
+// Two names, or a number beside a name, are read in the order of the Hebrew sentence: "Rack-01, opt40", "2 PDU, 5 שקעים",
+// "PDU-Rack-05 16 שקעים". "9 W", "PDU 07" and "no port, link or VLAN data" are one piece.
+const apart = (before, sep, after) => (/[,;]/.test(sep) ? !(PLAIN_WORD.test(before) && PLAIN_WORD.test(after))
+  : (NUMBER.test(before) && (isName(after) || COUNTED.test(after))) || (isName(before) && NUMBER.test(after)));
+// An English sentence between the Hebrew words (what a device answered), with its colons and parentheses: [from, to] or null.
+function englishIn(stretch) {
+  if (stretch.split(/[^\w-]+/).filter(word => /^[a-z]{2,}$/.test(word)).length < 2) return null;
+  const from = stretch.search(/[A-Za-z0-9]/);
+  let to = stretch.length;
+  while (!/[A-Za-z0-9%]/.test(stretch[to - 1])) to--;
+  const inside = stretch.slice(from, to);
+  return [from, stretch[to] === ")" && inside.split("(").length > inside.split(")").length ? to + 1 : to];
+}
+export function bidiSegments(value) {
+  const text = str(value), runs = [];
+  if (LATIN.test(text) && !HEBREW.test(text)) return [{ text, ltr: true }];
+  const add = (piece, ltr) => {
+    const last = runs[runs.length - 1];
+    if (!piece) return;
+    if (!ltr && last && !last.ltr) last.text += piece; else runs.push({ text: piece, ltr });
+  };
+  // Words that follow each other with spaces or commas between them. A number alone is left to the browser.
+  const addWords = found => {
+    const words = found.split(/(\s*[,;]\s*|\s+)/);
+    let piece = words[0];
+    const end = () => add(piece, LATIN.test(piece) || ADDRESS.test(piece));
+    for (let i = 1; i < words.length; i += 2) {
+      if (!apart(words[i - 1], words[i], words[i + 1])) { piece += words[i] + words[i + 1]; continue; }
+      end(); add(words[i], false); piece = words[i + 1];
+    }
+    end();
+  };
+  const addNames = part => part.split(WHEN).forEach((piece, i) => {
+    if (i % 2) { add(piece, true); return; }
+    let at = 0;
+    for (const { 0: found, index } of piece.matchAll(LTR_RUN)) { add(piece.slice(at, index), false); addWords(found); at = index + found.length; }
+    add(piece.slice(at), false);
+  });
+  let at = 0;
+  for (const { 0: stretch, index } of text.matchAll(/[^\u0590-\u05FF]+/g)) {
+    const english = englishIn(stretch);
+    if (!english) continue;
+    addNames(text.slice(at, index + english[0]));
+    add(stretch.slice(...english), true);
+    at = index + english[1];
   }
-  if (pos < s.length) out.push({ text: s.slice(pos), ltr: false });
-  return out;
+  addNames(text.slice(at));
+  return runs;
 }

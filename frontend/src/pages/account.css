@@ -77,7 +77,6 @@ body:has(.ac-notice) .sh-app[data-page="ssh"] { height: calc(100dvh - 44px); min
 .k-page[data-page="users"] th:first-child { min-width: 150px; } .k-page[data-page="engineers"] th:first-child { width: 410px; } .k-page[data-page="engineers"] th:nth-child(3) { width: 130px; }    /* a name that becomes a field moves nothing */
 .ac-owns .k-lk { display: inline-block; margin-right: 12px; }
 .ac-wait { padding: 14px 12px; color: var(--ink-3); }
-.ac-sub { margin: 22px 0 8px; } .ac-sub + p { max-width: 80ch; margin: -4px 0 10px; color: var(--ink-3); }
 
 /* Dialogs of these pages: the shared sheet (index.css .racks-dialog .dlg) with the kit's fields and buttons. */
 .ac-dlg .dlg-body { display: grid; gap: 14px; }
@@ -132,10 +131,6 @@ body:has(.ac-notice) .sh-app[data-page="ssh"] { height: calc(100dvh - 44px); min
 .ac-news p { flex: 1; min-width: 0; display: flex; gap: 10px; } .ac-news b { flex: none; font-weight: 700; color: var(--ink); }
 /* It takes 44 px from the map. Where that leaves no room for a floor's last line, the line is left out instead of cut. */
 @media (min-width: 1181px) and (min-height: 905px) and (max-height: 949px), (min-width: 1181px) and (max-height: 763px) { .sh-app:has(.ac-news) .map-unit > .map-id:last-child { display: none; } }
-
-/* ── The owner field (engineers.jsx OwnerSelect) in windows and tables that still use it ── */
-.ac-owner { min-width: 0; } .ac-owner .k-in { height: 32px; font-size: 13px; }
-.ac-owner p, .ac-owner span { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; }
 
 /* ── A part of a page that loads, or could not (components/LazyPart.jsx) ── */
 .ac-part-wait { padding: 18px var(--pad); color: var(--ink-3); font: 400 13px/19px var(--sans); }

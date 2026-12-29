@@ -57,7 +57,7 @@ export function NetworkBlock({ record, map, can, act, busyRef }) {
             <span className="sv-value"><Lk dir="auto" title={`Open ${p.device_name}`} onClick={() => act.open({ kind: "dev", id: p.device_id, port: Number(p.port) })}>{p.device_name}</Lk> port {p.port}</span>
             {can.operate && i === 0 && <IconBtn icon="edit" size="sm" kind="quiet" iconSize={14} className="sv-pen" label="Choose its ports" data-action="choose-ports" onClick={() => act.openPorts()}/>}
             <span className="sv-facts">
-              {p.inUse && <span className="sv-flag" title="Someone may be working on it">IN USE</span>}
+              {p.inUse && <span className="sv-flag" title="Someone may be working on it">In use</span>}
               {p.label && p.label !== record.name && <span className="k-dim" dir="auto">{p.label}</span>}
               {silent && <span className="k-warn">The KVM gives no reading, so nobody can tell whether it is in use</span>}
             </span>
@@ -96,6 +96,8 @@ export function OwnerBlock({ record, map, can, act, busyRef }) {
     catch (e) { setState({ busy: false, error: e.message || String(e) }); }
     finally { busyRef.current = false; }
   }
+  // While it saves, the button keeps the keyboard's place and opens nothing.
+  const wait = e => { if (state.busy && !["Tab", "Escape"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); } };
   const people = (engineers || data.engineers || []).filter(e => e.active);
   const items = () => [record.units.length > 0 && "The units on its floor get the same owner",
     ...people.map(e => ({ id: e.id, label: e.name, icon: "user", checked: e.name === owner || undefined, onSelect: () => choose(e.id) })),
@@ -104,7 +106,7 @@ export function OwnerBlock({ record, map, can, act, busyRef }) {
   return <Section title="Owner" id="owner" data-owner-block="">
     <div className="sv-line">
       {can.operate && data.owners != null && !listError
-        ? <MenuBtn kind="quiet" className={owner ? "sv-own" : "sv-own k-dim"} data-action="owner" data-owner-value="" items={items} disabled={state.busy || !people.length} menuLabel={`Owner of ${record.name}`}
+        ? <MenuBtn kind="quiet" className={owner ? "sv-own" : "sv-own k-dim"} data-action="owner" data-owner-value="" items={items} disabled={!people.length} aria-disabled={state.busy || undefined} onClickCapture={wait} onKeyDownCapture={wait} menuLabel={`Owner of ${record.name}`}
           aria-label={`${text}. Change the owner of ${record.name}`}><span dir="auto">{state.busy ? "Saving" : text}</span></MenuBtn>
         : <span className={owner ? "sv-value" : "sv-value k-dim"} dir="auto" data-owner-value="">{text}</span>}
     </div>

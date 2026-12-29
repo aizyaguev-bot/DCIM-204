@@ -1,8 +1,12 @@
+// What a page reads by itself, and when. A tab that nobody looks at sends nothing; the first look back reads at once, and
+// once; a read that hangs holds up no other and overwrites nothing newer; a failed one says so and is tried again; a page
+// that is left takes its timers and listeners with it. The clock is Playwright's: nothing here waits for real minutes.
 import assert from 'node:assert/strict';
 import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
-import { waitFor } from '../lib/common.mjs';
+import { sleep, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
+import { goTo, PAGES, shown } from '../lib/site.mjs';
 
 // Install over Playwright's clock before any application code. Track active registrations
 // by identity so a mismatched cleanup cannot appear balanced.
@@ -39,7 +43,7 @@ function instrument() {
   }
   const visible = watch(document, 'visibilitychange'), focus = watch(window, 'focus');
   window.activePolls = () => ({
-    intervals: [...timers.values()].filter(ms => ms === 5000 || ms === 15000).sort(),
+    intervals: [...timers.values()].sort((a, b) => a - b),
     visibility: visible.size, focus: focus.size,
   });
 }
@@ -49,11 +53,23 @@ const show = page => page.evaluate(() => {
   window.setHidden(false);
   window.dispatchEvent(new Event('focus'));
 });
-const nav = (page, name) => page.getByRole('navigation', { name: 'Main navigation' })
-  .getByRole('button', { name, exact: true }).click();
-const row = (page, n) => page.getByRole('button', { name: `View history for Probe ${n}`, exact: true });
+// What the change feed tells the page: these parts of the data changed somewhere.
+const told = (page, ...domains) => page.evaluate(detail => window.dispatchEvent(new CustomEvent('dcim-data-changed', { detail })), { domains });
 const active = page => page.evaluate(() => window.activePolls());
+// The refresh preference is 5 or 30 seconds here: no other timer of the pages below runs at either.
+const every = (polls, seconds) => polls.intervals.filter(ms => ms === seconds * 1000).length;
+const slower = polls => ({ ...polls, intervals: polls.intervals.map(ms => ms === 5000 ? 30_000 : ms).sort((a, b) => a - b) });
+const plus = (polls, n) => ({ intervals: [...polls.intervals, 5000].sort((a, b) => a - b), visibility: polls.visibility + n, focus: polls.focus + n });
 const fail = { status: 503, json: { detail: 'Fixture unavailable' } };
+
+// The nth answer of the Ping monitor's own pair of reads: the failures carry its number, the list the monitors of it.
+const answered = async (page, n) => {
+  await page.getByRole('region', { name: 'Latest failures', exact: true }).getByText(`Probe ${n}`, { exact: true }).waitFor();
+  await monitorRow(page).waitFor();
+};
+const monitorRow = page => page.locator('.pm-list [data-row]:not([data-row^="server:"]) [data-focus]').filter({ hasText: /^Probe \d+/ });
+// The monitors are read once more for the places and the owners beside them: when the page opens, and at a live change.
+const pairs = (n, places = 1) => ({ monitor: n + places, incidents: n });
 
 export default async function visibility(t) {
   const { origin } = await startPreview(t, {
@@ -89,15 +105,16 @@ export default async function visibility(t) {
   const items = await fixture('rack-items');
   const [spare] = items['Storage shelf'];
   assert.ok(spare, 'fixture storage shelf needs an item');
+  const changes = await fixture('changes');
   await context.clock.install();
   await context.clock.pauseAt(new Date(Date.now() + 60000));
 
-  async function scenario(title, tab, run) {
+  async function scenario(title, search, run) {
     await t.check(title, async () => {
       const page = await newPage();
       page.setDefaultTimeout(7000);
       await page.addInitScript(instrument);
-      const state = { seconds: 5, posts: 0, failures: new Set(), hold: new Set() };
+      const state = { seconds: 5, posts: 0, rev: 0, failures: new Set(), hold: new Set() };
       const gate = Promise.withResolvers();
       const reads = { monitor: 0, incidents: 0 };
       const routes = new Map([
@@ -106,15 +123,18 @@ export default async function visibility(t) {
         ['/api/monitoring/incidents', ['incidents', n => [{ ...incident, name: `Probe ${n}` }]]],
         [`/api/${historyPath}`, ['history', n => [{ ...sample, detail: `History ${n}` }]]],
       ]);
-      if (tab === 'dashboard') {
+      const lab = search.startsWith(PAGES.lab.search);
+      if (lab) {
         await page.route(`${origin}/api/devices/`, route => route.request().method() === 'GET'
           ? route.fulfill({ json: devices }) : route.fallback());
         routes.set('/api/pdus/pdu1/status', ['pdu1', n => ({ ...pdu1, total_watts: n * 1000, watts_complete: true })]);
         routes.set('/api/pdus/pdu2/status', ['pdu2', () => pdu2]);
         routes.set('/api/kvms/kvm1/status', ['kvm', n => ({ ...kvm,
-          ports: kvm.ports.map(port => ({ ...port, label: `Port ${n}-${port.number}` })) })]);
+          ports: [...kvm.ports, { ...kvm.ports[0], number: 9, label: `Reading ${n}` }] })]);
         routes.set('/api/pdus/maintenance', ['maintenance', () => maintenance]);
-        routes.set('/api/rack-items', ['storage', n => ({ ...items, 'Storage shelf': [{ ...spare, name: `Spare ${n}` }] })]);
+        routes.set('/api/rack-items', ['units', n => ({ ...items, 'Storage shelf': [{ ...spare, name: `Spare ${n}` }] })]);
+        routes.set('/api/changes', ['changes', () => ({ ...changes, rev: changes.rev + state.rev,
+          domains: { ...changes.domains, inventory: (changes.domains.inventory || 0) + state.rev } })]);
       }
       await page.route(`${origin}/api/auth/status`, route => {
         if (route.request().method() !== 'GET') return route.fallback();
@@ -138,13 +158,15 @@ export default async function visibility(t) {
         return route.fulfill({ status: 202, json: { queued: true } });
       });
       const tick = () => page.clock.fastForward(state.seconds * 1000);
+      // The preference changed in another tab: the account is read again and every timer that follows it starts anew.
       const changeSeconds = async seconds => {
+        const { intervals } = await active(page), n = every({ intervals }, state.seconds);
         state.seconds = seconds;
         await page.evaluate(() => window.dispatchEvent(new Event('dcim-session-check')));
-        await page.locator('.app-footer').filter({ hasText: `every ${seconds}s` }).waitFor();
+        await waitFor(async () => every(await active(page), seconds) === n, 7000, `${n} timers of ${seconds} s`);
       };
       try {
-        await page.goto(`${origin}/?tab=${tab}`);
+        await page.goto(`${origin}/${search}`);
         await page.waitForLoadState('networkidle');
         await run({ page, state, reads, tick, changeSeconds, release: gate.resolve });
       } finally {
@@ -155,105 +177,109 @@ export default async function visibility(t) {
     });
   }
 
-  await scenario('Three hidden ticks skip both reads; one resume, visible failure and retry', 'monitoring',
+  await scenario('Ping monitor: three hidden ticks skip both reads; one resume, visible failure and retry', PAGES.monitoring.search,
     async ({ page, reads, state, tick }) => {
-      await row(page, 1).waitFor();
+      await answered(page, 1);
       await hide(page);
       for (let i = 0; i < 3; i++) await tick();
-      t.measure('hidden', { monitor: reads.monitor - 1, incidents: reads.incidents - 1 });
-      assert.deepEqual(reads, { monitor: 1, incidents: 1 });
+      t.measure('hidden', { monitor: reads.monitor - 2, incidents: reads.incidents - 1 });
+      assert.deepEqual(reads, pairs(1));
       await show(page);
-      await row(page, 2).waitFor();
+      await answered(page, 2);
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await page.clock.fastForward(4999);
-      assert.deepEqual(reads, { monitor: 2, incidents: 2 });
-      t.measure('resume', { monitor: reads.monitor - 1, incidents: reads.incidents - 1 });
+      assert.deepEqual(reads, pairs(2));
+      t.measure('resume', { monitor: reads.monitor - 2, incidents: reads.incidents - 1 });
       state.failures.add('incidents');
       await page.clock.fastForward(1);
       const alert = page.getByRole('main').getByRole('alert').filter({ hasText: 'Fixture unavailable' });
       await alert.waitFor();
-      await row(page, 2).waitFor();
+      await answered(page, 2);
       state.failures.clear();
       await tick();
-      await row(page, 4).waitFor();
+      await answered(page, 4);
       await alert.waitFor({ state: 'detached' });
-      assert.deepEqual(reads, { monitor: 4, incidents: 4 });
+      assert.deepEqual(reads, pairs(4));
       t.measure('afterRetry', reads);
     });
 
-  await scenario('Check all now and live changes still refresh while hidden', 'monitoring',
+  await scenario('Ping monitor: Check all now and live changes still refresh while hidden', PAGES.monitoring.search,
     async ({ page, state, reads }) => {
       await hide(page);
       await page.getByRole('button', { name: 'Check all now', exact: true }).click();
-      await row(page, 2).waitFor();
+      await answered(page, 2);
       assert.equal(state.posts, 1);
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
-        { detail: { domains: ['monitoring'] } })));
-      await row(page, 3).waitFor();
-      assert.deepEqual(reads, { monitor: 3, incidents: 3 });
+      assert.deepEqual(reads, pairs(2));
+      await told(page, 'monitoring');
+      await answered(page, 3);
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(reads, pairs(3, 2));
       t.measure('explicitWhileHidden', { posts: state.posts, ...reads });
     });
 
-  await scenario('Busy polls never overlap; only the return to visible queues a follow-up', 'monitoring',
+  await scenario('Ping monitor: busy polls never overlap; only the return to visible queues a follow-up', PAGES.monitoring.search,
     async ({ page, state, reads, tick, release }) => {
       state.hold = new Set(['monitor', 'incidents']);
       await tick();
-      await waitFor(() => reads.monitor === 2 && reads.incidents === 2, 5000, 'poll not held');
+      await waitFor(() => reads.monitor === 3 && reads.incidents === 2, 5000, 'poll not held');
       await hide(page);
       await show(page);
       await tick();
       await tick();
-      assert.deepEqual(reads, { monitor: 2, incidents: 2 });
+      assert.deepEqual(reads, pairs(2));
       state.hold.clear();
       release();
-      await row(page, 3).waitFor();
+      await answered(page, 3);
       await page.waitForLoadState('networkidle');
-      assert.deepEqual(reads, { monitor: 3, incidents: 3 });
+      assert.deepEqual(reads, pairs(3));
       t.measure('coalesced', reads);
     });
 
-  await scenario('Navigation and a live refresh preference replace timers and listeners', 'consoles',
+  await scenario('Going to another page and a live refresh preference replace timers and listeners', PAGES.consoles.search,
     async ({ page, reads, changeSeconds, tick }) => {
+      await shown(page, 'consoles');
       const base = await active(page);
-      assert.deepEqual(base.intervals, [5000, 5000]); // device list + device statuses
-      await nav(page, 'Ping Monitor');
-      await row(page, 1).waitFor();
+      assert.equal(every(base, 5), 2);               // device list + device statuses
+      await goTo(page, 'monitoring');
+      await answered(page, 1);
+      await page.waitForLoadState('networkidle');
       const mounted = await active(page);
-      assert.deepEqual(mounted, { intervals: [5000, 5000, 5000], visibility: base.visibility + 1, focus: base.focus + 1 });
-      await changeSeconds(15);
-      await row(page, 2).waitFor();
-      assert.deepEqual(await active(page), { ...mounted, intervals: [15000, 15000, 15000] });
-      await page.clock.fastForward(14999);
-      assert.equal(reads.monitor, 2);
+      assert.equal(every(mounted, 5), 3);
+      assert.deepEqual([mounted.visibility, mounted.focus], [base.visibility + 1, base.focus + 1]);
+      await changeSeconds(30);
+      await answered(page, 2);
+      assert.deepEqual(await active(page), slower(mounted));
+      await page.clock.fastForward(29_999);
+      assert.equal(reads.incidents, 2);
       await page.clock.fastForward(1);
-      await row(page, 3).waitFor();
-      await nav(page, 'Consoles');
-      await page.getByRole('heading', { name: 'Remote consoles' }).waitFor();
+      await answered(page, 3);
+      await goTo(page, 'consoles');
+      await shown(page, 'consoles');
       await changeSeconds(5);
       await tick();
-      assert.deepEqual(await active(page), base);
-      assert.deepEqual(reads, { monitor: 3, incidents: 3 });
-      await nav(page, 'Ping Monitor');
-      await row(page, 4).waitFor();
+      assert.deepEqual(await active(page), base, 'every timer and listener of the page is gone');
+      assert.equal(reads.incidents, 3);
+      await goTo(page, 'monitoring');
+      await answered(page, 4);
       assert.deepEqual(await active(page), mounted);
       t.measure('registrations', { base, mounted, remounted: await active(page) });
     });
 
-  await scenario('Check history pauses, accepts hidden live changes, retries and cleans up on close', 'monitoring',
+  await scenario('Recent checks of a monitor pause, take hidden live changes, retry and clean up on close', PAGES.monitoring.search,
     async ({ page, reads, state, tick, changeSeconds, release }) => {
       const base = await active(page);
       const panel = page.locator('[data-monitor-details]');
       const history = n => panel.getByText(`History ${n}`, { exact: true }).waitFor();
-      await row(page, 1).click();
+      await monitorRow(page).click();
+      await panel.getByRole('button', { name: 'List the last 1 checks', exact: true }).click();
       await history(1);
       const mounted = await active(page);
-      assert.deepEqual(mounted, { intervals: [...base.intervals, 5000], visibility: base.visibility + 1, focus: base.focus + 1 });
+      assert.deepEqual(mounted, plus(base, 1));
       await hide(page);
       for (let i = 0; i < 3; i++) await tick();
       const hidden = reads.history - 1;
       assert.equal(hidden, 0);
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
-        { detail: { domains: ['monitoring'] } })));
+      await told(page, 'monitoring');
       await history(2);
       await show(page);
       await history(3);
@@ -261,140 +287,169 @@ export default async function visibility(t) {
       assert.equal(resume, 1);
       state.failures.add('history');
       await tick();
-      await panel.getByRole('alert').filter({ hasText: 'History could not refresh' }).waitFor();
+      await panel.getByRole('alert').filter({ hasText: 'The checks could not be read: Fixture unavailable' }).waitFor();
+      await history(3);
       state.failures.clear();
       await tick();
       await history(5);
       assert.equal(await panel.getByRole('alert').count(), 0);
-      await changeSeconds(15);
+      await changeSeconds(30);
       await history(6);
-      assert.deepEqual(await active(page), { ...mounted, intervals: mounted.intervals.map(() => 15000) });
+      assert.deepEqual(await active(page), slower(mounted));
       state.hold.add('history');
       await tick();
       await waitFor(() => reads.history === 7, 5000, 'history request not held');
       await hide(page);
       await show(page);
-      await page.getByRole('button', { name: 'Close server details' }).click();
+      await page.getByRole('button', { name: 'Close the details', exact: true }).click();
       await panel.waitFor({ state: 'detached' });
       release();
       await tick();
       await page.waitForLoadState('networkidle');
-      assert.deepEqual(await active(page), { ...base, intervals: base.intervals.map(() => 15000) });
+      assert.deepEqual(await active(page), slower(base));
       assert.equal(reads.history, 7);
       t.measure('history', { hidden, resume, mounted, afterClose: await active(page), total: reads.history });
     });
 
-  await scenario('All device statuses and maintenance pause, resume once and recover after a failed poll', 'dashboard',
+  // The Lab page with the band of KVM 01: the power of PDU 01 on the map, a port with the number of the reading in the band.
+  const power = (page, n) => page.locator('[data-device="pdu1"]').getByText(`${n}.00 kW`, { exact: true });
+  const port = (page, n) => page.locator('[data-dock="kvm"]').getByText(`Reading ${n}`, { exact: true });
+  const withKvm = `${PAGES.lab.search}&open=dev:kvm1`;
+
+  await scenario('Lab page: all device statuses and maintenance pause, resume once and recover after a failed poll', withKvm,
     async ({ page, reads, state, tick, changeSeconds }) => {
       const base = await active(page);
       const counts = n => ({ pdu1: n, pdu2: n, kvm: n, maintenance: n });
       const statuses = () => Object.fromEntries(Object.keys(counts()).map(key => [key, reads[key]]));
-      const power = n => page.getByText(`${n}.00 kW`, { exact: true }).waitFor();
-      const consolePort = n => page.getByText(`Port ${n}-1`, { exact: true }).waitFor();
-      await power(1);
-      await consolePort(1);
+      const all = async n => { await power(page, n).waitFor(); await port(page, n).waitFor(); };
+      await all(1);
       await hide(page);
       for (let i = 0; i < 3; i++) await tick();
       const delta = () => Object.fromEntries(Object.entries(statuses()).map(([key, count]) => [key, count - 1]));
       const hidden = delta();
       assert.deepEqual(hidden, counts(0));
       await show(page);
-      await power(2);
-      await consolePort(2);
+      await all(2);
       await page.clock.fastForward(4999);
       const resume = delta();
       assert.deepEqual(resume, counts(1));
       state.failures.add('pdu1');
       await page.clock.fastForward(1);
-      await page.getByText('Status unavailable', { exact: true }).first().waitFor();
-      await consolePort(3);
+      await page.locator('[data-device="pdu1"]').getByText('No reading', { exact: true }).waitFor();
+      await port(page, 3).waitFor();
       state.failures.clear();
       await tick();
-      await power(4);
-      await consolePort(4);
+      await all(4);
       assert.deepEqual(statuses(), counts(4));
-      await changeSeconds(15);
-      await power(5);
-      await consolePort(5);
-      assert.deepEqual(await active(page), { ...base, intervals: [15000, 15000, 15000] });
+      await changeSeconds(30);
+      await all(5);
+      assert.equal(every(base, 5), 2);
+      assert.deepEqual(await active(page), slower(base));
       await tick();
-      await consolePort(6);
-      await power(6);
+      await all(6);
       assert.deepEqual(statuses(), counts(6));
       t.measure('deviceReads', { hidden, resume, total: statuses() });
     });
 
-  await scenario('A slow PDU does not block others or overwrite a hidden live refresh', 'dashboard',
+  await scenario('Lab page: a slow PDU does not block others or overwrite a hidden live refresh', withKvm,
     async ({ page, reads, state, tick, release }) => {
       state.hold.add('pdu1');
       await tick();
-      await page.getByText('Port 2-1', { exact: true }).waitFor();
+      await port(page, 2).waitFor();
       await tick();
-      await page.getByText('Port 3-1', { exact: true }).waitFor();
+      await port(page, 3).waitFor();
       assert.equal(reads.pdu1, 2);
       assert.equal(reads.pdu2, 3);
       assert.equal(reads.maintenance, 3);
       await hide(page);
       state.hold.clear();
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
-        { detail: { domains: ['power'] } })));
-      await page.getByText('3.00 kW', { exact: true }).waitFor();
+      await told(page, 'power');
+      await power(page, 3).waitFor();
       release();
       assert.equal(await (await state.held.response()).finished(), null);
       await tick();
-      assert.equal(await page.getByText('3.00 kW', { exact: true }).count(), 1);
+      assert.equal(await power(page, 3).count(), 1);
       assert.equal(reads.pdu1, 3);
       t.measure('slowDevice', reads);
     });
 
-  await scenario('Dashboard storage pauses, receives live changes and drops old reads on navigation', 'dashboard',
-    async ({ page, state, reads, changeSeconds, tick, release }) => {
-      const card = page.locator('[data-inventory-rack="Storage shelf"]');
-      const item = n => card.getByText(`Spare ${n}`, { exact: true }).waitFor();
-      await item(1);
+  // The Dashboard read the storage again every few seconds. The lab's lists (places, units, owners ...) have no timer now:
+  // the change feed asks every two seconds, while somebody looks, whether anything changed, and only then they are read.
+  await scenario('Lab page: units are read when the change feed names them, also after a hidden time; a failed read says so', PAGES.lab.search,
+    async ({ page, state, reads, tick, release }) => {
+      const unit = n => page.getByRole('region', { name: 'Storage shelf', exact: true }).getByTitle(`Spare ${n}`, { exact: true });
+      const change = () => { state.rev += 1; return page.clock.fastForward(2000); };       // somebody saved a unit elsewhere
+      const alert = page.getByRole('main').getByRole('alert').filter({ hasText: 'Could not be read: units (Fixture unavailable).' });
+      await unit(1).waitFor();
       const mounted = await active(page);
-      assert.deepEqual(mounted.intervals, [5000, 5000, 5000]);
+      await change();
+      await unit(2).waitFor();
       await hide(page);
-      for (let i = 0; i < 3; i++) await tick();
-      const hidden = reads.storage - 1;
-      assert.equal(hidden, 0);
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dcim-data-changed',
-        { detail: { domains: ['inventory'] } })));
-      await item(2);
+      let asked = reads.changes;
+      for (let i = 0; i < 3; i++) await change();
+      const hidden = { changes: reads.changes - asked, units: reads.units - 2 };
+      assert.deepEqual(hidden, { changes: 0, units: 0 });
+      asked = reads.changes;
       await show(page);
-      await item(3);
-      const resume = reads.storage - 2;
-      assert.equal(resume, 1);
-      state.failures.add('storage');
+      await unit(3).waitFor();
+      const resume = reads.units - 2;
+      assert.equal(resume, 1, 'the changes of a hidden time are read once');
+      assert.ok(reads.changes > asked, 'the return asks at once');
       await tick();
-      await card.getByRole('alert').waitFor();
+      assert.equal(reads.units, 3, 'nothing changed, nothing is read');
+      state.failures.add('units');
+      await change();
+      await alert.waitFor();
+      await unit(3).waitFor();                       // the last answer stays
       state.failures.clear();
-      await tick();
-      await item(5);
-      await changeSeconds(15);
-      await item(6);
-      assert.deepEqual(await active(page), { ...mounted, intervals: [15000, 15000, 15000] });
-      state.hold.add('storage');
-      await tick();
-      await waitFor(() => reads.storage === 7, 5000, 'storage poll not held');
-      await nav(page, 'Consoles');
-      await card.waitFor({ state: 'detached' });
-      await tick();
-      const away = await active(page);
-      assert.deepEqual(away, { intervals: [15000, 15000], visibility: mounted.visibility - 1, focus: mounted.focus - 1 });
-      assert.equal(reads.storage, 7);
+      // FINDING: the next poll used to read it again by itself. Now nothing does until somebody presses Try again or the
+      // same list changes once more, so a page that is left open keeps the note and the old list
+      // (window/LabWindowProvider.jsx, loadStore).
+      await alert.getByRole('button', { name: 'Try again', exact: true }).click();
+      await unit(5).waitFor();
+      await alert.waitFor({ state: 'detached' });
+      state.hold.add('units');
+      await change();
+      await waitFor(() => reads.units === 6, 5000, 'the read of the units is not held');
+      await goTo(page, 'help');
+      await shown(page, 'help');
       state.hold.clear();
-      await nav(page, 'Dashboard');
-      await item(8);
+      await goTo(page, 'lab');
+      await unit(7).waitFor();
       release();
       assert.equal(await (await state.held.response()).finished(), null);
       await page.clock.runFor(100);
-      assert.equal(await card.getByText('Spare 8', { exact: true }).count(), 1);
-      assert.deepEqual(await active(page), { ...mounted, intervals: [15000, 15000, 15000] });
-      t.measure('storage', { hidden, resume, mounted, away, total: reads.storage });
+      assert.equal(await unit(7).count(), 1, 'the late answer does not come back');
+      await goTo(page, 'help');
+      await shown(page, 'help');
+      await change();
+      await tick();
+      assert.equal(reads.units, 7, 'a page without the lab does not read it');
+      await goTo(page, 'lab');
+      await unit(8).waitFor();
+      assert.deepEqual(await active(page), mounted);
+      t.measure('units', { hidden, resume, mounted, total: reads.units });
     });
 
-  await scenario('Visible wall display stays live across two 15-second cycles', 'display',
+  await scenario('A tab that nobody looks at sends nothing for four minutes, whatever page it shows', PAGES.lab.search,
+    async ({ page }) => {
+      const sent = [];
+      page.on('request', request => sent.push(`${request.method()} ${new URL(request.url()).pathname}`));
+      for (const key of ['lab', 'inventory', 'power', 'consoles', 'scan', 'monitoring', 'pxe', 'help', 'changelog', 'account']) {
+        await page.goto(`${origin}/${PAGES[key].search}`);
+        await shown(page, key);
+        await page.waitForLoadState('networkidle');
+        await hide(page);
+        sent.length = 0;
+        for (let i = 0; i < 4; i++) await page.clock.fastForward(60_000);
+        await sleep(200);
+        assert.deepEqual(sent, [], key);
+        await show(page);
+        await waitFor(() => sent.includes('GET /api/changes'), 5000, `${key}: the return asks what changed`);
+      }
+    });
+
+  await scenario('Visible wall display stays live across two 15-second cycles', '?tab=display',
     async ({ page, reads }) => {
       for (let n = 1; n <= 3; n++) {
         if (n > 1) await page.clock.fastForward(15000);

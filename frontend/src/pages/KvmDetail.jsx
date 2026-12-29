@@ -1,9 +1,10 @@
 // The window of a KVM (devices/KvmWindow.jsx passes its data and what is done with it): how it is, who is on it, its ports
 // as rows (number, name, in use, Open), and the names that the KVM keeps itself. A name is edited in its row, or all of
 // them together (devices/usePortNames.js). Opening a console marks its port; a port that is marked asks first (App).
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import DeviceNamesPanel from "../components/DeviceNamesPanel";
 import NameSyncBadge, { useNameSync } from "../components/NameSyncBadge";
+import { rackLabel } from "../components/racks/floors.js";
 import { deviceWords, inUseText, markFreeWhy, NEEDS_ADMIN, plainNotes, portRows, portsSentence } from "../devices/deviceModel.js";
 import { NamesBar, PortColumns, PortField, PortName, PortRow, useFirstField } from "../devices/PortRows.jsx";
 import { serverMark } from "../devices/rackModel.js";
@@ -23,6 +24,13 @@ export default function KvmDetail({ device, status, saved, kvm, map, port, devic
   const rows = useMemo(() => portRows(kvm, map), [kvm, map]);
   const words = deviceWords({ kind: "kvm", name: device.name, status, enabled: device.enabled !== false });
   const notes = plainNotes(device.notes), held = rows.filter(p => p.inUse), whyNotFree = markFreeWhy(rows, kvm.reach);
+  // "Mark free" goes away with its note: the focus goes to the first port that was marked.
+  const freed = useRef(0);
+  useEffect(() => {
+    if (held.length) { freed.current = held[0].n; return; }
+    if (freed.current && document.activeElement === document.body) rootRef.current?.querySelector(`[data-n="${freed.current}"] [data-action="open-console"]`)?.focus({ preventScroll: true });
+    freed.current = 0;
+  }, [held.length]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const menu = p => () => [p.name ? `${p.name}, port ${p.n}` : `Port ${p.n}`,
     { id: "tab", label: "Open in a new tab", icon: "external", onSelect: () => onPortClick(p.n, { newTab: true }) },
@@ -44,8 +52,8 @@ export default function KvmDetail({ device, status, saved, kvm, map, port, devic
 
   return <><WindowShell kind="kvm" name={device.name} state={words} can={can} busyRef={names.busyRef} onClose={onClose} deleteTarget={deleteTarget} deleteRole={deleteRole}
     readOnlyText="Read only. Opening a console and changing a name need the Operator role."
-    facts={[device.rack && <button type="button" className="k-lk" onClick={() => onRack(device.rack)}>{device.rack}</button>, device.model, device.ip && <span className="k-mono">{device.ip}</span>]}
-    tools={device.ip && <Btn kind="quiet" icon="external" data-tool="native" href={`https://${device.ip}/`} target="_blank" rel="noopener noreferrer" title={`Open the web page of ${device.name} in a new tab`}>Its own page</Btn>}
+    facts={[device.rack && <button type="button" className="k-lk" onClick={() => onRack(device.rack)}>{rackLabel(device.rack)}</button>, device.model, device.ip && <span className="k-mono">{device.ip}</span>]}
+    tools={device.ip && <Btn kind="quiet" icon="external" data-tool="native" href={`https://${device.ip}/`} target="_blank" rel="noopener noreferrer" title={`Open the web page of ${device.name} in a new tab`}>Web page</Btn>}
     bar={<>
       <Btn icon="edit" data-action="edit-names" aria-pressed={names.all} disabled={!rows.length || names.all} title={rows.length ? undefined : "It has no list of ports yet"} onClick={names.startAll}>Edit names</Btn>
       <Btn icon="map" className="dv-roomy" data-action="show-on-map" onClick={() => onMap(port)}>Show on the map</Btn>

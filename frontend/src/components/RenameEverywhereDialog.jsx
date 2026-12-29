@@ -5,6 +5,7 @@ import Dialog from "../devices/Dialog.jsx";
 import { many } from "../map/mapModel.js";
 import { Btn } from "../ui/kit.jsx";
 import { placeWords } from "../units/unitText.js";
+import { rackLabel } from "./racks/floors.js";
 
 // "Rename OPTN45 to OPTN46?" Lists what the dry run would change: every outlet and port, then what follows the server.
 // Rename everywhere is the default; Only this port changes just the one that was typed; Cancel and Escape save nothing.
@@ -14,7 +15,7 @@ export default function RenameEverywhereDialog({ group, preview, error, portWord
   const from = serverName(group.old_name), to = serverName(group.new_name);
   const d = describeRename(preview);
   // Its floor or shelf, in the words of the windows (describeRename says "Rack-07, U1").
-  const at = preview?.position, place = !at?.rack ? "" : Number(at.slot) >= 1 ? placeWords(at.rack, Number(at.slot)) : at.rack;
+  const at = preview?.position, place = !at?.rack ? "" : Number(at.slot) >= 1 ? placeWords(at.rack, Number(at.slot)) : rackLabel(at.rack);
   const saved = [d.layoutCount && `${many(d.layoutCount, "place")} renamed`, d.pinCount && `${many(d.pinCount, "automatic floor")} saved, so no server moves`].filter(Boolean).join(", ");
   const only = <Btn ref={onlyRef} data-choice="only" onClick={() => onChoose("only")}>Only this {portWord}</Btn>;
   return <Dialog name="rename-everywhere" wide={!!preview} initialRef={preview ? primaryRef : onlyRef} onClose={() => onChoose(null)}

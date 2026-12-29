@@ -9,11 +9,12 @@
 //  M-3  the box in the heading chooses what is shown, at most 50, and says so; Shift takes a range; the bar of the chosen ones
 //  M-4  every row opens its item's window (server, PDU, unit, 3D record, rack, cooling), by its name, by the row and by its menu
 //  M-5  Type = Servers: its columns, power filter, sort, search, count, file; coverage lists equal Connections'
-//  M-6  show=free-ports and show=unplaced
+//  M-6  show=free-ports and show=unplaced; an outlet without a name that draws power is not free, a spare one that draws none is
 //  M-7  Viewer: no checkboxes, no server address, no SSH, no CSV, no Add, no Deleted, nothing to edit; Operator: CSV, and
 //       what needs the Admin role is off and says so
 //  M-8  the owner menu writes every key of the server (ownerWriteKeys); the message about it covers neither the last line
-//       nor the buttons of a question in a low window
+//       nor the buttons of a question in a low window; by keyboard the button keeps its place while the owner is saved, and
+//       when its line leaves the list the next line's button has it
 //  M-9  live: another context moves a server; the table follows
 //  M-10 Admin bulk delete: a monitor, a unit and a stored unit, typed "3"; gone for another account within 5 s; show=deleted
 //       lists them; Restore all brings them back. With the 3D on, also of 5 (cart, ladder, a JSON opt, a JSON equip, optn85):
@@ -21,11 +22,13 @@
 //  M-11 show=deleted: the servers removed before this release with the log; a row opens the removed server's window
 //  M-12 Add, Server adds a server on Rack-05 and its window opens
 //  M-13 no horizontal page scroll at 1440, 1280, 1024, 390 and 375 px
-//  M-14 the address of a server is changed in its line: Escape leaves it, a refusal keeps what was typed, a save is seen by
-//       another account
+//  M-14 the address of a server is changed in its line: Escape leaves it, a refusal (also of an empty field) says why and keeps
+//       what was typed, a save is seen by another account; an address that somebody else saved while the form was open is told
+//       and only replaced by a second Save
 //  M-15 a Restore on a list that another session changed meanwhile is refused, the list is read again, and then it works
 //  M-16 a phone: the lists are behind the title, a row has two lines, its menu changes the owner, several can be chosen; the
 //       message about the owner covers neither their bar nor the buttons of a question
+//  M-17 every button and link with words on it is called by these words first, so it can be pressed by voice
 const { chromium } = require('playwright');
 // The 3D twin is switched off (frontend/src/twinLinks.js TWIN_ENABLED false): the page then has no 3D-only rows and no
 // mismatch banner; the 3D steps below run only while it is on.
@@ -46,6 +49,7 @@ const words = text => text.replace(/\s+/g, ' ').trim();
   assert.equal(new URL(origin).hostname, '127.0.0.1', 'Use the isolated local fixture only');
   const browser = await chromium.launch({ headless: true, channel: 'msedge' });
   const errors = [], passed = [], notes = [];
+  let release = () => {};   // lets a request go that a check holds (M-8)
   async function session(username, viewport = { width: 1440, height: 1000 }) {
     const context = await browser.newContext({ viewport, acceptDownloads: true });
     await context.addInitScript(() => { try { localStorage.setItem('dcim.seenVersion', 'LOCAL PREVIEW - TEST DATA'); } catch { /* ignore */ } });
@@ -87,6 +91,9 @@ const words = text => text.replace(/\s+/g, ' ').trim();
   const items = page => menuOf(page).locator('[role="menuitem"]').evaluateAll(els => els.map(e => ({ id: e.dataset.item.split(':')[0], says: e.innerText.replace(/\s+/g, ' ').trim(), off: e.getAttribute('aria-disabled') === 'true' })));
   const actions = async (page, uid, name) => { await rowOf(page, uid).hover(); await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click(); await menuOf(page).waitFor(); };
   const closed = page => page.locator('[data-window]').waitFor({ state: 'detached', timeout: 10000 });
+  // Buttons and links whose name (aria-label) does not start with the words that are seen on them.
+  const misnamed = page => page.locator('main :is(button, a)[aria-label]').evaluateAll(els => { const say = text => text.replace(/\s+/g, ' ').trim().toLowerCase();
+    return els.filter(e => e.getClientRects().length && !say(e.getAttribute('aria-label')).startsWith(say(e.innerText))).map(e => `"${say(e.innerText)}" is called "${e.getAttribute('aria-label')}"`); });
   const noHScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
   // What the page builds, built here from the same API responses: the record index (frontend/src/lab/labIndex.js) and the
@@ -282,7 +289,11 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     page = await equipment(operator, 'type=server');
     await page.waitForFunction(() => /in use/.test(document.querySelector('[data-uid="server:opt11"] [data-c="console"]')?.innerText), null, { timeout: 10000 });
     assert.equal(await text(cell(page, 'server:opt11', 'console')), 'Port 1 in use');
-    assert.match(await cell(page, 'server:opt11', 'console').getAttribute('title'), /^KVM 01 port 1, marked IN USE$/);
+    assert.equal(await cell(page, 'server:opt11', 'console').getAttribute('title'), 'KVM 01 port 1, in use');
+    await actions(page, 'server:opt11', 'OPT11');
+    assert.equal((await items(page)).find(i => i.id === 'console').says, 'Open console In use KVM 01 port 1', 'its menu says it before the console is opened');
+    await page.keyboard.press('Escape');
+    assert.equal(await rowOf(page, 'server:opt11').getByRole('button', { name: 'Console of OPT11' }).getAttribute('title'), 'Console, KVM 01 port 1, in use');
     assert.equal(await text(cell(page, 'server:opt53', 'power')), '1 of 2 off');
     assert.match(await cell(page, 'server:opt53', 'power').getAttribute('title'), /outlet 3: off\nPDU 05 outlet 4: on, \d+ W$/);
     await choose('power', 'off');
@@ -308,16 +319,23 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     passed.push(`M-5 Type = Servers: ${heads.join(', ')}; the PDU in the outlet's tooltip; power filter (${off.length} off, as on the Lab page), Power sorted both ways, search (switch, both owners, S/N of its unit; q= in the address), "${off.length} of ${total}"; the file has every column; a server with one of two feeds off says so and is found by Power, Off; nothing of that, of a port in use, of +1, of the names or of a sorted heading is cut at 1920 to 1190 px; missing-kvm, missing-pdu and single-feed equal Connections`);
 
     // ── M-6 free ports and unplaced ──
+    // Every outlet of the fixture draws power, the one named Spare on PDU 05 too: it is not free. Then it draws none.
+    page = await equipment(operator, 'show=free-ports');
+    assert.equal(await rowOf(page, 'dev:pdu5').count(), 0, 'PDU 05 outlet 2 has no server, but draws power');
+    const idle = body => { body.outlets.find(o => o.number === 2).watts = 0; return body; };
+    await page.route('**/api/pdus/pdu5/status', async route => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: idle(await answer.json()) }); });
     page = await equipment(operator, 'show=free-ports');
     // the ports without a name that /locations reports; an outlet that draws power, or whose reading is missing, is not free
     const emptyPorts = (await json(operator, '/api/devices/locations')).empty_ports;
     const freeBy = new Map(), drawing = [];
     for (const [kind, list] of Object.entries(emptyPorts)) for (const p of list) {
-      const outlet = kind === 'pdu' ? (await json(operator, `/api/pdus/${p.device_id}/status`)).outlets?.find(o => String(o.number) === String(p.port)) : null;
+      const reading = kind === 'pdu' ? await json(operator, `/api/pdus/${p.device_id}/status`) : null;
+      if (p.device_id === 'pdu5') idle(reading);
+      const outlet = reading?.outlets?.find(o => String(o.number) === String(p.port));
       if (kind === 'pdu' && (!['on', 'off'].includes(outlet?.state) || outlet.watts > 0)) { drawing.push(`${p.device_name} outlet ${p.port}`); continue; }
       freeBy.set(p.device_id, { kind, name: p.device_name, ports: [...(freeBy.get(p.device_id)?.ports || []), String(p.port)] });
     }
-    assert.ok(freeBy.has('kvm2'), 'KVM 02 has free ports');
+    assert.deepEqual([freeBy.get('pdu5')?.ports, freeBy.has('kvm2')], [['2'], true], 'PDU 05 outlet 2 (Spare) and ports of KVM 02 are free');
     await page.waitForFunction(count => document.querySelectorAll('[data-list="free-ports"] [data-uid]').length === count, freeBy.size, { timeout: 15000 });
     for (const [id, f] of freeBy) {
       const line = page.locator(`[data-list="free-ports"] [data-uid="dev:${id}"]`);
@@ -334,6 +352,7 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     await closed(page);
     await page.locator('[data-uid="dev:kvm2"] [data-port="3"]').click();
     await page.waitForFunction(() => new URL(window.location.href).searchParams.get('tab') === 'lab');
+    await page.unroute('**/api/pdus/pdu5/status');
     page = await equipment(operator, 'type=server&show=unplaced');
     assert.deepEqual((await shownUids(page)).sort(), ['server:opt96', 'server:optn85']);
     assert.equal(await chip(page, 'no-location').getAttribute('aria-current'), 'page', 'unplaced is the No location list');
@@ -400,7 +419,42 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     await page.keyboard.press('Escape');
     await page.locator('.racks-dialog').waitFor({ state: 'detached' });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    passed.push(`M-8 a click on the owner of OPT53 (two owners, both said) and on "${person}" writes it under opt53, opt53 (psu1) and opt53 (psu2) (three keyed PUTs); the message about it lies neither on the last line nor on the buttons of a question in a low window`);
+    // By keyboard, down the list of servers without an owner. The save is held, so that there is time to look.
+    page = await equipment(operator, 'show=no-owner');
+    const [here, next] = (await shownUids(page)).slice(0, 2), nameOf = uid => uid.split(':')[1].toUpperCase();
+    const ownerOf = uid => rowOf(page, uid).locator('[data-action="owner"]'), hasFocus = locator => locator.evaluate(el => el === document.activeElement);
+    const held = new Promise(done => { release = done; });
+    await page.route('**/api/opt-owners/**', async route => { await held; await route.continue(); });
+    await ownerOf(here).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menu', { name: `Owner of ${nameOf(here)}` }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.innerText.trim()), person, 'the menu starts at the first engineer');
+    await page.keyboard.press('Enter');
+    await page.locator('[data-action="owner"][aria-busy="true"]').waitFor();
+    assert.deepEqual([await hasFocus(ownerOf(here)), await ownerOf(here).isEnabled(), await ownerOf(here).getAttribute('aria-label')], [true, true, `Saving. Change the owner of ${nameOf(here)}`], 'the button has the focus while the owner is saved');
+    await page.keyboard.press('Enter');
+    assert.equal(await menuOf(page).count(), 0, 'and a press opens nothing meanwhile');
+    release();
+    await rowOf(page, here).waitFor({ state: 'detached', timeout: LIVE_MS });
+    assert.equal(await hasFocus(ownerOf(next)), true, `${nameOf(here)} has an owner and left the list: the focus is on the owner of ${nameOf(next)}, which stands in its place`);
+    await page.unroute('**/api/opt-owners/**');
+    await page.locator('.lab-toast', { hasText: `Owner of ${nameOf(here)} set to ${person}.` }).getByRole('button', { name: 'Undo' }).click();
+    await rowOf(page, here).waitFor({ timeout: LIVE_MS });
+    // In a list sorted by its owners the line goes to its new place, and the focus goes with it.
+    page = await equipment(operator, 'type=server');
+    await page.locator('thead').getByRole('button', { name: 'Owner', exact: true }).click();
+    const place = async uid => (await shownUids(page)).indexOf(uid), was = await place(here);
+    await ownerOf(here).focus();
+    await page.keyboard.press('Enter');
+    await menuOf(page).waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(([uid, i]) => [...document.querySelectorAll('tr[data-uid]')].findIndex(e => e.dataset.uid === uid) !== i, [here, was], { timeout: LIVE_MS });
+    assert.deepEqual([await place(here) < was, await hasFocus(ownerOf(here)), await text(ownerOf(here))], [true, true, person], 'it moved up to the others with an owner');
+    await page.locator('.lab-toast', { hasText: `Owner of ${nameOf(here)} set to ${person}.` }).getByRole('button', { name: 'Undo' }).click();
+    await page.waitForFunction(uid => document.querySelector(`[data-uid="${uid}"] [data-action="owner"]`)?.innerText.trim() === 'No owner', here, { timeout: LIVE_MS });
+    await page.locator('thead').getByRole('button', { name: 'Owner', exact: true }).click();
+    await page.locator('thead').getByRole('button', { name: 'Owner', exact: true }).click();
+    passed.push(`M-8 a click on the owner of OPT53 (two owners, both said) and on "${person}" writes it under opt53, opt53 (psu1) and opt53 (psu2) (three keyed PUTs); the message about it lies neither on the last line nor on the buttons of a question in a low window; by keyboard the button of ${nameOf(here)} keeps the focus and opens nothing while its owner is saved, then ${nameOf(next)} in its place has it (No owner), or it goes along to its new place (sorted by owner)`);
 
     // ── M-9 live: another context moves a server ──
     page = await equipment(viewer, 'type=server');
@@ -592,17 +646,43 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     await edit.waitFor({ state: 'detached' });
     assert.equal(await text(address), 'No address', 'Escape saves nothing');
     await address.locator('[data-action="address"]').click();
+    await edit.fill('');
+    await page.keyboard.press('Enter');
+    await address.getByRole('alert').getByText('Type an address or a DNS name.', { exact: true }).waitFor();
+    assert.deepEqual([await edit.getAttribute('aria-invalid'), await edit.evaluate(el => el === document.activeElement)], ['true', true], 'an empty field is refused, and has the focus');
     await edit.fill('not an address!');
     await page.keyboard.press('Enter');
-    await address.getByRole('alert').waitFor({ timeout: 10000 });
+    await address.getByRole('alert').getByText('Enter a single IP address or DNS hostname', { exact: false }).waitFor({ timeout: 10000 });
     assert.equal(await edit.inputValue(), 'not an address!', 'a refusal keeps what was typed');
     await edit.fill('opt90.lab.test');
     await page.keyboard.press('Enter');
     await edit.waitFor({ state: 'detached', timeout: 10000 });
     assert.equal(await text(address), 'opt90.lab.test');
     await other.waitForFunction(() => document.querySelector('[data-uid="server:opt90"] [data-c="address"]')?.innerText.trim() === 'opt90.lab.test', null, { timeout: LIVE_MS });
-    assert.ok((await json(operator, '/api/monitoring')).targets.some(t => t.server_key === 'opt90' && t.host === 'opt90.lab.test'), 'the ping monitor has it');
-    passed.push('M-14 the address of OPT90 in its line: Escape leaves it, a refusal says why and keeps the text, Enter saves it for the ping monitor, and another account sees it');
+    const monitorOf = async key => (await json(admin, '/api/monitoring')).targets.find(t => t.server_key === key);
+    assert.equal((await monitorOf('opt90')).host, 'opt90.lab.test', 'the ping monitor has it');
+    // Somebody else saves an address while the form is open: for a server that had one, and for one that had no monitor yet.
+    const theirs = async (key, host) => {
+      const now = await monitorOf(key), headers = { 'x-dcim-csrf': admin.csrf };
+      const answer = now ? await admin.context.request.put(`${origin}/api/monitoring/targets/${now.id}`, { headers, data: { host, enabled: true, revision: now.revision } })
+        : await admin.context.request.post(`${origin}/api/monitoring/targets`, { headers, data: { name: key.toUpperCase(), host, rack: '' } });
+      assert.ok(answer.ok(), await answer.text());
+    };
+    assert.equal(await monitorOf('opt96'), undefined, 'nothing checks OPT96 yet');
+    for (const key of ['opt12', 'opt96']) {
+      const line = cell(page, `server:${key}`, 'address'), field = line.getByRole('textbox');
+      await line.locator('[data-action="address"]').click();
+      await field.fill(`${key}.mine.test`);
+      await theirs(key, `${key}.theirs.test`);
+      await page.keyboard.press('Enter');
+      await line.getByRole('alert').getByText(`Its address is ${key}.theirs.test now: somebody else changed it meanwhile. Save again to replace that.`, { exact: true }).waitFor({ timeout: 10000 });
+      assert.deepEqual([(await monitorOf(key)).host, await field.inputValue()], [`${key}.theirs.test`, `${key}.mine.test`], 'nothing was replaced, and the text is still there');
+      await page.keyboard.press('Enter');
+      await field.waitFor({ state: 'detached', timeout: 10000 });
+      assert.equal((await monitorOf(key)).host, `${key}.mine.test`, 'a second Save, now that it was said, replaces it');
+      assert.equal(await line.locator('[data-action="address"]').evaluate(el => el === document.activeElement), true, 'the focus is back on the address');
+    }
+    passed.push('M-14 the address of OPT90 in its line: Escape leaves it, an empty field and a refusal say why and keep the text, Enter saves it for the ping monitor, and another account sees it; an address that somebody else saved for OPT12 and OPT96 while the form was open is told, and replaced only by a second Save');
 
     // ── M-15 the Deleted list changed in another session ──
     const remove = async (s, id) => {
@@ -663,6 +743,18 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     await uncovered(page, '.racks-dialog :is(button, input, select)', 'a question on a phone');
     passed.push(`M-16 on a phone the title is the menu of the lists, a row has two lines, its menu gave OPT22 to ${person}, and several can be chosen; the message about the owner lies neither on their bar nor on the buttons of a question`);
 
+    // ── M-17 what is read out starts with what is seen ──
+    page = await equipment(operator, 'type=server');
+    const called = locator => locator.getAttribute('aria-label');
+    assert.deepEqual([await called(page.locator('[data-action="rack"]')), await called(page.locator('[data-action="power"]'))], ['All racks. Show one rack only', 'Any power. Show by power state']);
+    assert.deepEqual([await called(rowOf(page, 'server:opt14').locator('[data-action="owner"]')), await called(rowOf(page, 'server:opt53').locator('[data-action="owner"]')), await called(rowOf(page, 'server:opt11').locator('[data-action="address"]'))],
+      ['No owner. Change the owner of OPT14', `${person}. Change the owner of OPT53`, 'opt11. Change the address of OPT11']);
+    const seenLists = ['', 'type=server&rack=Rack-05', 'show=unreachable', 'show=free-ports', 'show=deleted'];
+    for (const [s, q] of [...seenLists.map(q => [admin, q]), ...seenLists.map(q => [phone, q])]) assert.deepEqual(await misnamed(await equipment(s, q)), [], `${s === phone ? 'a phone' : 'a wide window'}, ${q || 'All'}`);
+    page = await equipment(phone);
+    assert.equal(await called(page.locator('[data-action="lists"]')), `${await text(page.locator('h1'))}. Choose another list`, 'the title is a button there');
+    passed.push('M-17 the filters, the owners, the addresses, the numbers of the free ports, Restore and the title of a phone are called by the words that are seen on them, and then by what they do');
+
     assert.deepEqual(errors, [], 'no page errors or native dialogs');
     console.log(passed.map(p => `PASS ${p}`).join('\n'));
     if (notes.length) console.log(notes.map(p => `NOTE ${p}`).join('\n'));
@@ -672,6 +764,7 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     console.log(passed.map(p => `PASS ${p}`).join('\n'));
     console.error(e);
     if (errors.length) console.error(errors.join('\n'));
+    release();
     await browser.close();
     process.exit(1);
   }

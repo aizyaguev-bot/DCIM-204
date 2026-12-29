@@ -22,6 +22,7 @@ import { MissingFixture, ROOT, sleep, waitFor } from './lib/common.mjs';
 import { installEgressGuard } from './lib/egress-guard.mjs';
 import { PREVIEW_PASSWORD, PREVIEW_VERSION, startPreview } from './lib/preview.mjs';
 import { RELEASE_V2_47_1, extractRelease } from './lib/release.mjs';
+import { shown } from './lib/site.mjs';
 import {
   EDGE_NAME, deferFinalSweep, edgeAssets, edgeConfig, edgeTmp, logCount, makePki, nginxBinary, renderEdge, request,
   servedBy, startEdge, validate,
@@ -151,12 +152,16 @@ async function firefox(t, pki, label) {
   });
 }
 
-async function signIn(page) {
+// Signed in as the admin: release A has the bar with the tabs, B the one of today (lib/site.mjs).
+const adminOnA = page => page.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
+const adminOnB = page => page.getByRole('button', { name: 'Account: Lab Admin, Admin', exact: true }).waitFor();
+
+async function signIn(page, signedIn) {
   await page.goto(`${EDGE}/`);
   await page.getByLabel('Username', { exact: true }).fill('admin');
   await page.getByLabel('Password', { exact: true }).fill(PREVIEW_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
+  await signedIn(page);
 }
 
 const entryOf = html => html.match(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/)?.[1];
@@ -316,10 +321,10 @@ async function run(t) {
     assert.equal(entryA, '/assets/index-Otr-UkS9.js', 'the committed v2.47.1 bundle');
     const sync = edgeAssets(['sync', '--root', retained, '--dist', distA, '--release', 'v2.47.1']);
     assert.equal(sync.status, 0, sync.output);
-    await signIn(tabA);
+    await signIn(tabA, adminOnA);
     const issuer = (await (await tabA.goto(`${EDGE}/?tab=dashboard`)).securityDetails())?.issuer;
     assert.equal(issuer, 'Lab Manager test CA (temporary)');
-    await tabA.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
+    await adminOnA(tabA);
   });
 
   // ── (b) install B with one restart ──
@@ -355,9 +360,9 @@ async function run(t) {
   const browserB = await firefox(t, pki, 'firefox-b');
   const tabB = await browserB.newPage();
   tabB.setDefaultTimeout(30_000);
-  await t.check('(b) a fresh tab works on B (sign-in over trusted TLS, dashboard); /api/health is 200 {"status":"ok"} and /api/version answers', async () => {
-    await signIn(tabB);
-    await tabB.locator('main').first().waitFor();
+  await t.check('(b) a fresh tab works on B (sign-in over trusted TLS, the Lab page with its map); /api/health is 200 {"status":"ok"} and /api/version answers', async () => {
+    await signIn(tabB, adminOnB);
+    await shown(tabB, 'lab');
     const health = await request(`${EDGE}/api/health`, { ca });
     assert.deepEqual([health.status, health.text, health.headers['cache-control']], [200, '{"status":"ok"}', 'no-store']);
     const version = await request(`${EDGE}/api/version`, { ca });
@@ -396,7 +401,7 @@ async function run(t) {
     const dynamic = Object.values(buildB.manifest ?? {}).filter(chunk => chunk.isDynamicEntry)
       .flatMap(chunk => [chunk.file, ...(chunk.css ?? [])]).map(file => `/${file}`);
     const pending = [...new Set(dynamic)].filter(uri => !loaded.includes(uri));
-    assert.ok(pending.length >= 3, `B has lazy chunks the dashboard did not load: ${pending.length}`);
+    assert.ok(pending.length >= 3, `B has lazy chunks the Lab page did not load: ${pending.length}`);
     const results = await loadFromStaleTab(tabB, edge, pending, `http://127.0.0.1:${APP_PORT}`);
     const live = new Set(assetsA);
     t.measure('stale_tab_b', { files: results.length, servedFromRetained: results.filter(result => result.servedBy === '-/-').length,
@@ -410,7 +415,7 @@ async function run(t) {
   await t.check('(c) the A UI works after the rollback (a fresh tab: sign-in over trusted TLS, two tabs)', async () => {
     const fresh = await browserA.newPage();
     fresh.setDefaultTimeout(30_000);
-    await signIn(fresh);
+    await signIn(fresh, adminOnA);
     const nav = fresh.getByRole('navigation', { name: 'Main navigation' });
     for (const tab of ['Racks', 'Power']) {
       await nav.getByRole('button', { name: tab, exact: true }).click();

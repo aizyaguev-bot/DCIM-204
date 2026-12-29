@@ -5,7 +5,7 @@ import { getConfig } from "../api/assistantActions.js";
 import {
   FORMAT_ERROR, HELP_SITE, KEY_MAX_LENGTH, getKey, keyErrorText, looksLikeKey, normalizeKeyStatus, removeKey, saveKey, saveResultText,
 } from "../api/assistantKey.js";
-import { assistantUseful } from "../components/assistant/useAssistantUseful.js";
+import { assistantUseful, CHANGED_EVENT } from "../components/assistant/useAssistantUseful.js";
 import { Btn, Mark, Page } from "../ui/kit.jsx";
 import { actionsText, connection, keyLine, modelFacts, removedLine } from "./assistantSettings.js";
 
@@ -14,6 +14,9 @@ import { actionsText, connection, keyLine, modelFacts, removedLine } from "./ass
 // component state right after a submit. The words: assistantSettings.js.
 
 const Facts = ({ facts }) => <dl className="k-dl">{facts.flatMap(([label, value]) => [<dt key={label}>{label}</dt>, <dd key={`${label}:`}>{value}</dd>])}</dl>;
+
+// The bar asks again whether the assistant can be used, and shows or hides its button.
+const tellBar = () => window.dispatchEvent(new Event(CHANGED_EVENT));
 
 export default function AssistantKeyView() {
   const { canAdmin, mode: accountMode } = useAccounts();
@@ -89,7 +92,8 @@ export default function AssistantKeyView() {
     setBusy("save");
     try {
       const result = await saveKey(submitted);
-      setSaid(saveResultText(result, submitted.test) + (hidden ? " The Assistant button shows in the bar within five minutes, or at once when the page is loaded again." : ""));
+      tellBar();
+      setSaid(saveResultText(result, submitted.test) + (hidden ? " The Assistant button is in the bar now." : ""));
       await load();
       focusNext.current = statusHeading;   // the result stands there, over the form
     } catch (err) {
@@ -111,6 +115,7 @@ export default function AssistantKeyView() {
     setBusy("remove");
     try {
       const result = await removeKey(submitted);
+      tellBar();
       const next = await load();
       setSaid(removedLine(next || normalizeKeyStatus(result)));
       setRemoving(false);

@@ -167,6 +167,9 @@ def required_role(path, method):
         if path == "/api/ssh/status" and method == "GET": return "Viewer"
         if path == "/api/ssh/key" and method == "GET": return "Operator"
         if method == "GET" and re.fullmatch(r"/api/ssh/[a-z0-9][a-z0-9_-]{0,127}/terminal", path): return "Operator"
+        if path == "/api/ssh/use" and method == "GET": return "Viewer"
+        if path == "/api/ssh/use/addresses" and method in ("GET", "PUT"): return "Operator"
+        if method == "POST" and re.fullmatch(r"/api/ssh/use(/[a-z0-9][a-z0-9_-]{0,127})?/check", path): return "Operator"
         return "Admin"
     if path == "/api/pxe" or path.startswith("/api/pxe/"):
         return "Admin" if re.fullmatch(r"/api/pxe/jobs/[^/]+/acknowledge", path) else "Operator"

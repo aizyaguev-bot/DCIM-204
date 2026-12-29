@@ -15,7 +15,8 @@ export function extractRelease(commit, dir) {
   const git = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=tar', '-o', archive, commit],
     { cwd: ROOT, encoding: 'utf8', timeout: 120_000, windowsHide: true });
   if (git.status !== 0) throw new Error(`git archive ${commit}: ${git.stderr || git.error?.message}`);
-  const tar = spawnSync('tar', ['-xf', archive, '-C', dir], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
+  // A relative name: the tar of Git Bash takes "C:\..." for a file on a computer called C.
+  const tar = spawnSync('tar', ['-xf', `../${path.basename(archive)}`], { cwd: dir, encoding: 'utf8', timeout: 300_000, windowsHide: true });
   rmSync(archive, { force: true });
   if (tar.status !== 0) throw new Error(`extracting ${commit}: ${tar.stderr || tar.error?.message}`);
   if (existsSync(path.join(dir, '.env'))) throw new Error('a release tree must not contain a .env');

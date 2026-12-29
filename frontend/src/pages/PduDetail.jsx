@@ -9,6 +9,7 @@ import { formatMaintenanceTime } from "../components/MaintenanceColumn";
 import { api } from "../api/client";
 import { useConfirm } from "../components/ConfirmDialog";
 import Notice from "../components/Notice";
+import { rackLabel } from "../components/racks/floors.js";
 import { turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
 import { deviceWords, maintenanceText, maintenanceWhy, NEEDS_ADMIN, OUTLET_STATE, outletBlank, outletRows, outletWhy, outletsSentence, outletsToTurnOn, pduFacts, plainNotes, turnOnAllWhy } from "../devices/deviceModel.js";
 import { NamesBar, PortColumns, PortField, PortName, PortRow, useFirstField } from "../devices/PortRows.jsx";
@@ -68,7 +69,7 @@ export default function PduDetail({ device, status, saved, pdu, map, port, maint
   const menu = o => () => {
     const reading = [o.watts != null && `${Math.round(o.watts)} W`, o.amps != null && `${o.amps} A`, o.protected && "protected"].filter(Boolean).join(", ");
     return [`Outlet ${o.n}${reading ? `, ${reading}` : ""}`,
-      ...POWER.map(([action, label, icon]) => { const why = outletWhy(action, { pdu, outlet: o, can, busy: !!busy }); return { id: action, label, icon, tone: action === "on" ? undefined : "danger", disabled: !!why, note: why || undefined, onSelect: () => switchOutlet(o, action) }; }),
+      ...POWER.map(([action, label, icon]) => { const why = outletWhy(action, { pdu, outlet: o, can, busy: !!busy, protection: maintenances?.protection }); return { id: action, label, icon, tone: action === "on" ? undefined : "danger", disabled: !!why, note: why || undefined, onSelect: () => switchOutlet(o, action) }; }),
       "-", { id: "rename", label: o.name ? "Rename" : "Name", icon: "edit", onSelect: () => names.start(o.n) },
       o.server && { id: "server", label: `Show ${o.server.name}`, icon: "server", onSelect: () => onServer(o.server) },
       { id: "link", label: "Copy link", icon: "link", onSelect: () => onCopyLink(o.n) }];
@@ -91,8 +92,8 @@ export default function PduDetail({ device, status, saved, pdu, map, port, maint
 
   return <><WindowShell kind="pdu" name={device.name} state={words} can={can} busyRef={names.busyRef} onClose={onClose} deleteTarget={deleteTarget} deleteRole={deleteRole}
     badges={maintenance && device.enabled === false ? ["Disabled"] : []}
-    facts={[pdu.racks.length > 0 && <>{pdu.racks.map((rack, i) => <span key={rack}>{i > 0 && " and "}<button type="button" className="k-lk" onClick={() => onRack(rack)}>{rack}</button></span>)}</>, device.model, device.ip && <span className="k-mono">{device.ip}</span>]}
-    tools={device.ip && <Btn kind="quiet" icon="external" data-tool="native" href={`https://${device.ip}/`} target="_blank" rel="noopener noreferrer" title={`Open the web page of ${device.name} in a new tab`}>Its own page</Btn>}
+    facts={[pdu.racks.length > 0 && <>{pdu.racks.map((rack, i) => <span key={rack}>{i > 0 && " and "}<button type="button" className="k-lk" onClick={() => onRack(rack)}>{rackLabel(rack)}</button></span>)}</>, device.model, device.ip && <span className="k-mono">{device.ip}</span>]}
+    tools={device.ip && <Btn kind="quiet" icon="external" data-tool="native" href={`https://${device.ip}/`} target="_blank" rel="noopener noreferrer" title={`Open the web page of ${device.name} in a new tab`}>Web page</Btn>}
     bar={<>
       {maintenance ? <Btn icon="power" kind="go" data-action="restore-power" disabled={!!noMaintenance} title={noMaintenance || undefined} onClick={() => onMaintenance("restore")}>Restore power</Btn>
         : <Btn icon="tool" data-action="maintenance" disabled={!!noMaintenance} title={noMaintenance || "Switch every outlet off for maintenance"} onClick={() => onMaintenance("shutdown")}>Maintenance</Btn>}

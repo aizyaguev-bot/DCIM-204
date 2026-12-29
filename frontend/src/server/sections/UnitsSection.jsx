@@ -20,10 +20,11 @@ export default function UnitsSection({ record, floor, can, act, wanted = false }
   const place = scanTarget(record);
   const listRef = useWanted(wanted);
   const entries = floor ? floor.slot : (record.units || []).map(item => ({ kind: "unit", id: String(item.id), name: item.name || String(item.id), pn: item.part_number, sn: item.serial_number, item }));
-  const loading = record.drawn && data.rackItems == null;
+  // The units and the cooling units are two lists: "None" is said when both were read.
+  const unread = !record.drawn ? "" : data.rackItems == null ? "rackItems" : data.chillers == null && !entries.length ? "chillers" : "";
   return <Section title={entries.length === 1 ? "Unit on this floor" : "Units on this floor"} id="units" data-units-section="">
     <div ref={listRef}/>
-    {loading ? <p className="k-dim" data-units-why="">{errors?.rackItems ? `The units could not load: ${errors.rackItems}` : "Reading"}</p>
+    {unread ? <p className="k-dim" data-units-why="">{errors?.[unread] ? `The units could not load: ${errors[unread]}` : "Reading"}</p>
       : !entries.length ? <p className="k-dim" data-units-why="">{place.target ? "None" : place.why}</p>
       : <ul className="sv-units" aria-label={`Units on ${record.name}'s floor`}>
         {entries.map(entry => {

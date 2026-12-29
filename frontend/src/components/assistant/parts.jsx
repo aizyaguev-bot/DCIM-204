@@ -2,7 +2,7 @@
 // that open something, a problem with its way out, a question asked in its place, and the signs ui/Icon.jsx has not.
 import { createContext, forwardRef, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Btn, cx, Icon } from "../../ui/kit.jsx";
-import { textRuns, thingHref } from "./panelModel.js";
+import { isAnswer, textRuns, thingHref } from "./panelModel.js";
 import { useEscape } from "./useAssistantFrame.js";
 
 // What the names open: { find(text), open(thing) }, set by the panel. Without it a name is text like the rest.
@@ -64,16 +64,25 @@ export function Problem({ children, details = [], tone = "bad", action = "נסה
   </div>;
 }
 
+// The buttons that answer a question (key: which one stands there now) hear only a press that was meant for them.
+// answers(event) tells; guard goes on the element around the buttons.
+export function useAnswers(key) {
+  const since = useRef(null);
+  if (since.current?.key !== key) since.current = { key, at: performance.now() };
+  const answers = e => isAnswer(e, since.current.at, performance.now());
+  return { answers, guard: { onClickCapture: e => { if (!answers(e)) { e.preventDefault(); e.stopPropagation(); } } } };
+}
+
 // A button that asks in its own place ("למחוק?") before it does what it says. The focus goes to the button that changes
 // nothing, which is what Escape is too, and comes back to this one.
 export function AskBtn({ question, yes, no: stay = "ביטול", danger = true, onYes, children, ...button }) {
   const [asking, setAsking] = useState(false);
-  const own = useRef(null), back = useRef(false);
+  const own = useRef(null), back = useRef(false), { guard } = useAnswers(asking);
   const no = () => { back.current = true; setAsking(false); };
   useEscape(asking, no);
   useEffect(() => { if (!asking && back.current) { back.current = false; own.current?.focus(); } }, [asking]);
   if (!asking) return <Btn ref={own} {...button} onClick={() => setAsking(true)}>{children}</Btn>;
-  return <span role="group" aria-label={question} className="as-asks">
+  return <span role="group" aria-label={question} className="as-asks" {...guard}>
     <span aria-hidden="true">{question}</span>
     <span><Btn size="sm" kind={danger ? "danger" : "go"} onClick={() => { no(); onYes(); }}>{yes}</Btn><Btn size="sm" autoFocus onClick={no}>{stay}</Btn></span>
   </span>;

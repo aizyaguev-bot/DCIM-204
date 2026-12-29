@@ -33,6 +33,14 @@ export const CONSEQUENCE = {
   cycle: server => `${server} is switched off and on again. Unsaved work on it is lost.`,
 };
 
+// Whom it cuts off, in one line: somebody has its console open, and whose server it is (its feeds may name two owners).
+// "" when neither is known. The mark on a console port does not say who is there, so nobody is named for it.
+export function noticeWords({ inUse = false, owners = [] } = {}) {
+  const whose = owners.length ? `owner${owners.length > 1 ? "s are" : " is"} ${listWords(owners)}` : "";
+  if (inUse) return `Its console is in use now${whose ? `, and its ${whose}` : ": someone may be working on it"}.`;
+  return whose && `Its ${whose}.`;
+}
+
 // What a request for one feed of several leaves: { text, last } or null. last: it is the last feed with power.
 export function scopeNote(server, group, feedId, action) {
   const { others, powered, unpowered } = otherFeeds(group, feedId);

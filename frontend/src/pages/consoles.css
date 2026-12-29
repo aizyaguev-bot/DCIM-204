@@ -18,13 +18,13 @@ html:has(.cs) { scroll-padding: calc(var(--bar) + 44px) 0 12px; }
 .cs-why { padding: 0 12px 10px; color: var(--ink-3); overflow-wrap: anywhere; } .cs-why.k-bad { color: var(--bad-ink); } .cs-why.k-warn { color: var(--warn-ink); }
 
 /* ── one port ── number, server (and that it is in use), place, owner, its buttons */
-.cs-row { display: grid; grid-template-columns: 20px minmax(0, 1.8fr) 110px minmax(0, 1fr) var(--cs-do); align-items: center; column-gap: 12px; min-height: var(--cs-row); padding: 0 8px 0 12px; border-top: 1px solid var(--line); }
+.cs-row { display: grid; grid-template-columns: 20px minmax(0, 1.5fr) minmax(110px, 1.1fr) minmax(0, 1fr) var(--cs-do); align-items: center; column-gap: 12px; min-height: var(--cs-row); padding: 0 8px 0 12px; border-top: 1px solid var(--line); }
 .cs-kvms:not([data-read]) .cs-row:not([data-naming]) { cursor: pointer; }
 .cs-row:last-child { border-radius: 0 0 8px 8px; }
 .cs-row:hover, .cs-row[data-at] { background: var(--hover); }
 .cs-row > i { font-style: normal; color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
 .cs-name { grid-column: 2; display: flex; align-items: center; gap: 8px; min-width: 0; } .cs-name b { font-weight: 700; color: var(--ink); } .cs-name em { flex: none; margin-left: 4px; font-style: normal; }
-.cs-where { display: contents; } .cs-where > :first-child { grid-column: 3; } .cs-owner { grid-column: 4; color: var(--ink-2); }
+.cs-where { display: contents; } .cs-where > :first-child { grid-column: 3; } .cs-where > :only-child { grid-column: 3 / 5; } .cs-owner { grid-column: 4; color: var(--ink-2); }
 .cs-do { grid-column: 5; display: flex; justify-content: flex-end; align-items: center; gap: 4px; opacity: 0; }
 .cs-row:is(:hover, :focus-within, [data-at]) .cs-do { opacity: 1; }
 @media (hover: none) { .cs-do { opacity: 1; } }
@@ -32,9 +32,9 @@ html:has(.cs) { scroll-padding: calc(var(--bar) + 44px) 0 12px; }
 .cs-row[data-naming] { display: flex; align-items: flex-start; gap: 22px; padding-block: calc((var(--cs-row) - 29px) / 2); background: var(--hover); } .cs-row[data-naming] > i { flex: 0 0 20px; line-height: 28px; }
 
 @media (min-width: 1700px) { .cs-kvms { columns: 3; column-gap: 16px; } }
-@media (min-width: 1700px) and (min-height: 1000px) { .cs.k-page { --cs-row: 40px; } .cs-row { font-size: 14px; } .cs-row .k-btn.xs { height: 28px; } .cs-row .k-btn.xs.sq { width: 28px; } }
+@media (min-width: 1700px) and (min-height: 1000px) { .cs.k-page { --cs-row: 40px; } .cs-row { grid-template-columns: 20px minmax(0, 1.25fr) minmax(110px, 1.3fr) minmax(0, 1fr) var(--cs-do); font-size: 14px; } .cs-row .k-btn.xs { height: 28px; } .cs-row .k-btn.xs.sq { width: 28px; } }
 @media (max-height: 800px) and (min-width: 1001px) { .cs.k-page { --cs-row: 30px; } }
-@media (max-width: 1200px) and (min-width: 1001px) { .cs-row { grid-template-columns: 20px minmax(0, 1fr) 110px 0 var(--cs-do); } .cs-owner, .cs-at { visibility: hidden; } }
+@media (max-width: 1200px) and (min-width: 1001px) { .cs-row { grid-template-columns: 20px minmax(0, 1fr) minmax(110px, .8fr) 0 var(--cs-do); } .cs-where > :first-child { grid-column: 3 / 5; } .cs-owner { display: none; } .cs-at { visibility: hidden; } }
 @media (max-width: 1000px) {
   .cs.k-page { --cs-row: 56px; } .cs-updated { display: none; } .cs-only.cs-only { display: flex; max-width: 160px; margin-block: -8px; }
   .cs .k-btn.k-btn { height: 44px; } .cs .k-btn.sq.sq { width: 44px; } .cs-head > .k-btn { margin-block: -2px; }      /* a finger's size, in rows that are high enough for it */

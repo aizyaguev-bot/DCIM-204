@@ -1,9 +1,9 @@
 // What the assistant's panel knows beside the conversation itself: the page a question is about, the things an answer
 // names and what they are now, the drafts it offered, how full the question field is. Pure: no React, no DOM.
-import { bidiSegments, cleanContext, draftFromRecommendation, knownRacks, safeId } from "../../api/assistant.js";
-import { changeRows, movedPositions } from "../../api/assistantActions.js";
+import { bidiSegments, cleanContext, draftFromRecommendation, knownRacks, safeId, TAB_LABELS } from "../../api/assistant.js";
+import { changeRows, movedPositions, spotText } from "../../api/assistantActions.js";
 import { serverIdentity } from "../../api/locations.js";
-import { isStorageRack } from "../racks/floors.js";
+import { ARM_MS } from "../confirmModel.js";
 import { deviceTrouble, floorKey, isDefaultName } from "../../map/mapModel.js";
 import { windowSearch } from "../../window/windowUrl.js";
 
@@ -11,17 +11,10 @@ const text = value => (value == null ? "" : String(value).trim());
 const list = value => (Array.isArray(value) ? value : []);
 
 // ── words ──
-// The site's own texts (api/assistant*.js) join their parts with dashes and dots; in the panel a comma does it, and
-// "PDU-05 · 13" in a list of outlets is an outlet; a prefix has a hyphen before a number or a Latin word, not before a
-// Hebrew one ("ל־שקע אחד"); one PDU is one ("PDU אחד ... בהם"). Never used on what the server or the model wrote.
-export const tidy = value => (value == null ? "" : String(value)).replace(/ · (?=\d+[,.])/g, " שקע ").replace(/\s+[—–·]\s+/g, ", ").replace(/!(?=\s|$)/g, ".").replace(/(^|\s)([בהוכלמש])[־-](?=[א-ת])/g, "$1$2")
-  .replace(/(PDU אחד [^.]*) בהם /g, "$1 בו ");
-// A button says what it does, without dots after it.
-export const buttonText = value => tidy(value).replace(/\s*(?:…|\.\.\.)$/, "");
 export const count = (n, one, more) => (n === 1 ? one : `${n} ${more}`);
 // "PDU PDU-Rack-04" says it twice.
 export const named = (word, name) => (!word || text(name).toLowerCase().startsWith(word.toLowerCase()) ? text(name) : `${word} ${text(name)}`);
-export const placeText = (rack, floor) => (!rack ? "" : !floor ? rack : `${rack}, ${isStorageRack(rack) ? "מדף" : "קומה"} ${floor}`);
+export const placeText = (rack, floor) => (rack ? spotText({ rack, slot: floor }) : "");
 
 export const KIND_WORDS = { server: "שרת", pdu: "PDU", kvm: "KVM", rack: "ארון", item: "פריט", incident: "תקלה", maintenance: "תחזוקה", work_item: "משימה" };
 
@@ -29,12 +22,6 @@ export const KIND_WORDS = { server: "שרת", pdu: "PDU", kvm: "KVM", rack: "א�
 export const gearText = refs => list(refs).map(r => named(KIND_WORDS[r?.kind], r?.label || r?.id)).filter(Boolean).join(", ");
 
 // ── the page a question is about ──
-// The Lab page shows what the old Racks page did, and the server knows it by that name.
-const SERVER_TABS = { lab: "racks" };
-const PAGE_WORDS = { inventory: "ציוד", power: "חשמל", consoles: "קונסולות", pxe: "התקנה מרחוק", scan: "סריקה", monitoring: "ניטור", twin: "תאום תלת־ממדי",
-  admin: "ניהול", changelog: "מה חדש", account: "חשבון" };
-export const pageContext = context => (context && typeof context === "object" && SERVER_TABS[context.tab] ? { ...context, tab: SERVER_TABS[context.tab] } : context || null);
-
 // What the question field says the question is about: { kind, word, name } or null. The whole lab is the default, so
 // the Lab page alone says nothing, and then nothing is sent either.
 export function contextChip(context, { lab = null, devices = [] } = {}) {
@@ -47,7 +34,7 @@ export function contextChip(context, { lab = null, devices = [] } = {}) {
       : kind === "rack" ? id : list(devices).find(d => String(d?.id) === id)?.name;
     return { kind, word: KIND_WORDS[kind], name: text(name) || id };
   }
-  return PAGE_WORDS[c.tab] ? { kind: "page", word: "עמוד", name: PAGE_WORDS[c.tab] } : null;
+  return c.tab && c.tab !== "lab" ? { kind: "page", word: "עמוד", name: TAB_LABELS[c.tab] } : null;
 }
 
 export const EXAMPLES = ["מה נפל במעבדה?", "מה לבדוק קודם?", "אילו רכיבים מושפעים מתקלה במתג?", "איפה אפשר להוסיף שרת חדש?"];
@@ -95,61 +82,12 @@ export function nameFinder(things) {
 const HEBREW = /[\u0590-\u05FF]/, LATIN = /[A-Za-z]/;
 export const textDir = value => (LATIN.test(value || "") && !HEBREW.test(value) ? "ltr" : "rtl");
 
-// bidiSegments keeps Latin words that follow each other in one piece, also over a comma. Inside a Hebrew sentence that
-// turns the order of two names around ("Rack-01, opt40") and gives a number to the wrong word ("2 PDU, 5 שקעים",
-// "PDU-Rack-05 16 שקעים"), so there the piece is cut; a number of PDUs or KVMs is read in the Hebrew order like every
-// other number of things. "9 W" keeps its number, and "2026-12-28 10:38" is one piece.
-const NUMBER = /^[\d.,:/%]+$/, PLAIN_WORD = /^[a-z][a-z'-]*$/, ADDRESS = /^\d{1,3}(?:\.\d{1,3}){3}$/, COUNTED = /^(?:PDU|KVM)s?$/;
-const WHEN = /(\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?)/;
-const isName = word => LATIN.test(word) && /\d/.test(word);
-const apart = (before, sep, after) => (/[,;]/.test(sep) ? !(PLAIN_WORD.test(before) && PLAIN_WORD.test(after))
-  : (NUMBER.test(before) && (isName(after) || COUNTED.test(after))) || (isName(before) && NUMBER.test(after)));
-// An English sentence inside a Hebrew one (what a device answered) is one piece, with its colons and parentheses.
-function englishIn(stretch) {
-  if (stretch.split(/[^\w-]+/).filter(word => /^[a-z]{2,}$/.test(word)).length < 2) return null;
-  const from = stretch.search(/[A-Za-z0-9]/);
-  let to = stretch.length;
-  while (!/[A-Za-z0-9%]/.test(stretch[to - 1])) to--;
-  const inside = stretch.slice(from, to);
-  return [from, stretch[to] === ")" && inside.split("(").length > inside.split(")").length ? to + 1 : to];
-}
-function cutRuns(value) {
-  if (LATIN.test(value) && !HEBREW.test(value)) return [{ text: value, ltr: true }];
-  const runs = [];
-  const add = (piece, ltr) => {
-    const last = runs[runs.length - 1];
-    if (!piece) return;
-    if (!ltr && last && !last.ltr) last.text += piece; else runs.push({ text: piece, ltr });
-  };
-  const addNames = part => part.split(WHEN).forEach((piece, i) => (i % 2 ? add(piece, true) : bidiSegments(piece).forEach(addRun)));
-  const addRun = run => {
-    if (!run.ltr) { add(run.text, false); return; }
-    const words = run.text.split(/(\s*[,;]\s*|\s+)/);
-    let piece = words[0];
-    const end = () => add(piece, LATIN.test(piece) || ADDRESS.test(piece));
-    for (let i = 1; i < words.length; i += 2) {
-      if (!apart(words[i - 1], words[i], words[i + 1])) { piece += words[i] + words[i + 1]; continue; }
-      end(); add(words[i], false); piece = words[i + 1];
-    }
-    end();
-  };
-  let at = 0;
-  for (const { 0: stretch, index } of value.matchAll(/[^\u0590-\u05FF]+/g)) {
-    const english = englishIn(stretch);
-    if (!english) continue;
-    addNames(value.slice(at, index + english[0]));
-    add(stretch.slice(...english), true);
-    at = index + english[1];
-  }
-  addNames(value.slice(at));
-  return runs;
-}
 // Kept on one line: a name (not a very long one), a short amount ("26 W"), a date with its time.
 const WHOLE = /^(?:\S{1,25}|.{1,8}|\d{4}-\d{2}-\d{2}[ T][\d:]{4,8})$/;
 // A text as its runs: Hebrew as it is; every Latin piece (a name, an address, an English phrase) is read left to right,
 // with the known names in it apart. -> [{ text, ltr, whole, parts: [{ text, thing }] }]
 export function textRuns(value, find = null) {
-  return cutRuns(value == null ? "" : String(value)).map(run => {
+  return bidiSegments(value).map(run => {
     const parts = [];
     let at = 0;
     for (const hit of run.ltr && find ? find(run.text) : []) {
@@ -168,13 +106,15 @@ export const thingHref = thing => windowSearch("?tab=lab", { kind: thing.kind ==
 // ── what a thing is now ──
 // The same status the map draws (mapModel.js serverStatus), in Hebrew.
 const SERVER_WORDS = { up: "עונה", down: "לא עונה", error: "הבדיקה נכשלה", stale: "הבדיקה מתעכבת", paused: "הניטור מושהה", noaddr: "אין כתובת", off: "כבוי",
-  unmonitored: "לא מנוטר", pending: "ממתין לבדיקה" };
-const TROUBLE_WORDS = { Maintenance: "בתחזוקה", Disabled: "מושבת", Offline: "לא מחובר", "Sign-in failed": "הכניסה נכשלה", Error: "שגיאה", "No reading": "אין קריאה" };
+  unmonitored: "לא מנוטר", pending: "ממתין לבדיקה", unread: "ממתין לקריאה" };
+const TROUBLE_WORDS = { Maintenance: "בתחזוקה", Disabled: "מושבת", Offline: "לא מחובר", "Sign-in failed": "הכניסה נכשלה", Error: "שגיאה", "No reading": "אין קריאה", Reading: "ממתין לקריאה", "Water leak": "נזילת מים" };
+// A reading over its limit is said with its number: "38 °C", "עומס 82%".
+const troubleWord = word => TROUBLE_WORDS[word] || word.replace(/^(\d+) % load$/, "עומס $1%");
 export const serverState = server => ({ word: SERVER_WORDS[server.status.key] || "לא ידוע", tone: server.status.tone, mark: server.status.mark });
 export function deviceState(device) {
   const trouble = deviceTrouble(device);
   if (!trouble) return { word: "מחובר", tone: "ok", mark: "up" };
-  return { word: TROUBLE_WORDS[trouble.word] || "לא ידוע", tone: trouble.tone || "idle", mark: trouble.tone === "bad" ? "down" : trouble.tone === "warn" ? "error" : "none" };
+  return { word: troubleWord(trouble.word), tone: trouble.tone || "idle", mark: trouble.tone === "bad" ? "down" : trouble.tone === "warn" ? "error" : "none" };
 }
 export function unitPlace(lab, id) {
   for (const place of [...list(lab?.racks), ...list(lab?.storages)]) for (const floor of place.floors) {
@@ -231,7 +171,7 @@ export function equipmentRows(refs, { lab = null, devices = [] } = {}) {
 }
 
 // The first text of an answer and its facts, each said once. A fact that the first text already says word for word is not
-// said again: its sources stand with that text. What an action covers ("היקף ההצעה: 1 שרתים, 1 PDU, ...", the server's
+// said again: its sources stand with that text. What an action covers ("היקף ההצעה: שרת אחד, 1 PDU, ...", the server's
 // count) is on the action's own card, by name, so with a card the count is left out.
 // -> { summary, said: [source id], facts }
 const SCOPE = /\s*היקף ההצעה: [^.]*\.(?=\s|$)/;
@@ -244,6 +184,14 @@ export function answerTexts(answer, withCard = false) {
     return false;
   });
   return { summary, said: [...said], facts };
+}
+// An answer without a source says so, because nothing in it was read from the site. In the demo mode it states nothing
+// then: it refuses, asks back, or says itself that it has no data.
+export const unsourced = message => !list(message?.sources).length && message?.mode !== "demo";
+// What an answer lacks. Why no language model wrote it stands at its end (answerModeBadge), so that line is not said again.
+export function lacks(message) {
+  const why = message?.mode === "demo" ? text(message.demo_reason) : "";
+  return list(message?.answer?.missing_data).filter(line => !why || !text(line).includes(why));
 }
 
 // ── the drafts the assistant offered ──
@@ -277,6 +225,10 @@ export function questionSize(value, max) {
 }
 
 // ── a proposal ──
+// A press on a button that has stood there since then (ms, the page's clock). The second press of a double click, and what
+// comes in the first moment (a quick double Enter), was meant for the button that brought this one up: it answers nothing.
+export const isAnswer = (event, since, now) => !(event.detail > 1) && Math.min(event.timeStamp || now, now) - since >= ARM_MS;
+
 // The proposals of a stored answer, as ids: the server keeps no list of them with the conversation, but it names each one
 // among the answer's sources. Whether the person may see one is the server's answer to the reading of it.
 export const storedProposals = message => (Array.isArray(message?.action_proposals) ? message.action_proposals
@@ -328,21 +280,13 @@ export function shownWarnings(warnings, excluded) {
   const named = new Set(list(excluded).filter(e => e?.reason === "unknown_state").map(e => `${e.outlet}@${e.pdu_name}`));
   return list(warnings).filter(line => { const m = UNSURE.exec(text(line)); return !m || !named.has(`${Number(m[1])}@${m[2]}`); });
 }
-// Outlets that follow each other are said as a range: "2, 3, 4, 5, 7" -> "2 עד 5, 7". For the site's own texts.
-export const rangesText = value => text(value).replace(/\d+(?:, \d+){2,}/g, all => {
-  const runs = [];
-  for (const n of all.split(", ").map(Number)) { const last = runs[runs.length - 1]; if (last && n === last[1] + 1) last[1] = n; else runs.push([n, n]); }
-  return runs.map(([from, to]) => (to - from > 1 ? `${from} עד ${to}` : to > from ? `${from}, ${to}` : `${from}`)).join(", ");
-});
 // A text for a place that takes no elements (a toast, a tooltip): its Latin pieces between Unicode isolates.
 export const isolated = value => textRuns(value).map(run => (run.ltr ? `\u2066${run.text}\u2069` : run.text)).join("");
 // A change of names and places as one table: the ports first, then the servers that move to another floor.
 // -> [{ key, name, what, before, after }]
-const spotWords = spot => placeText(text(spot?.rack), Number.isInteger(spot?.slot) && spot.slot > 0 ? spot.slot : null) || (Number.isInteger(spot?.slot) && spot.slot > 0 ? `קומה ${spot.slot}` : "בלי מיקום");
-const labelWords = label => (label === "(ריק)" ? "ריק" : label);
 export const changeTable = (changes, positions) => [
-  ...changeRows(changes).map(r => ({ key: r.key, name: r.device, what: `${r.word} ${r.port}`, before: labelWords(r.before), after: labelWords(r.after) })),
-  ...movedPositions(positions).map((p, i) => ({ key: `place:${text(p.server)}:${i}`, name: text(p.server), what: "מיקום", before: spotWords(p.before), after: spotWords(p.after) })),
+  ...changeRows(changes).map(r => ({ key: r.key, name: r.device, what: `${r.word} ${r.port}`, before: r.before, after: r.after })),
+  ...movedPositions(positions).map((p, i) => ({ key: `place:${text(p.server)}:${i}`, name: text(p.server), what: "מיקום", before: spotText(p.before), after: spotText(p.after) })),
 ];
 
 // What the bar's button shows while the panel is closed: work goes on ("busy"), something is ready to be read ("done").

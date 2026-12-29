@@ -17,7 +17,6 @@ const sayHere = f => floorName(f.rack, f.n);
 const isHit = (hits, f) => !hits || hits.has(f.key) || [f.server, ...f.more].some(s => s && hits.has(s.key));
 
 export default function RackMap({ map, lab, thing, hits, moving, filling, peek, seat, phone, under, onFloor, onDevice, onRack, onShow, onAddServer, onPeek, onDragServer }) {
-  const root = useRef(null);
   const { can, act } = lab;
   const selectedKey = thing.kind === "server" ? thing.server.key : null;
   const selectedFloor = thing.floor?.key || floorOf(map, thing.server)?.key || null;
@@ -38,7 +37,7 @@ export default function RackMap({ map, lab, thing, hits, moving, filling, peek, 
   const common = f => ({ floor: f, selected: selectedFloor === f.key, hit: isHit(hits, f), moving: !!moving, self: !!moving && [f.server, ...f.more].some(s => s?.key === moving.key), tabStop: tabStop === f.key,
     drag: can.operate && !!onDragServer, adds: can.operate && !moving && !filling, known: map.known.units, on });
   const edges = useMemo(() => [["switch", "Switch"], ["ups", "UPS"], ["cooling", "Cooling"]].filter(([type]) => [...map.racks, ...map.storages].some(r => r.floors.some(f => f.slot[0] && (f.slot[0].kind === "cooling" ? "cooling" : f.slot[0].type) === type))), [map]);
-  return <section className="lab-map" ref={root} data-map="" data-dim={hits ? "" : undefined} data-soft={soft ? "" : undefined} aria-label="Map of the lab" style={{ "--n": columns, "--racks": map.racks.length }}
+  return <section className="lab-map" data-map="" data-dim={hits ? "" : undefined} data-soft={soft ? "" : undefined} aria-label="Map of the lab" style={{ "--n": columns, "--racks": map.racks.length }}
     onPointerOver={trace} onPointerLeave={() => onPeek(null)}>
     <div className="map-grid">
       <div className="map-racks">
@@ -69,7 +68,7 @@ export default function RackMap({ map, lab, thing, hits, moving, filling, peek, 
         <span><i className="map-o" data-kind="anon"/>No name</span><span><i className="map-o" data-kind="unknown"/>No reading</span>
         <span><i className="map-port is-used is-busy"/>Console in use</span>{edges.map(([type, word]) => <span key={type}><i className="map-edge" data-type={type}/>{word}</span>)}
       </div>
-      {!phone && <Wires root={root} map={map} thing={soft ? { kind: "server", server: map.byKey.get(peek) } : thing} seat={soft ? {} : seat} soft={!!soft} under={under}/>}
+      {!phone && <Wires map={map} thing={soft ? { kind: "server", server: map.byKey.get(peek) } : thing} seat={soft ? {} : seat} soft={!!soft} under={under}/>}
     </div>
   </section>;
 }

@@ -1,7 +1,7 @@
 // What happened to a server, and its ping monitor (v1 §1.5).
 //   Activity       ping incidents of its monitor, the removal log (Admin) and moves of the units on its floor
-//                  (server/serverHistory.js), newest first; five of them, the rest on a click. This session's last change
-//                  stands at the top of the window (ServerWindow.jsx), so it is not repeated here.
+//                  (server/serverHistory.js), newest first; five of them, the rest on a click, and at its end what it does
+//                  not have. This session's last change stands at the top of the window (ServerWindow.jsx), not here.
 //   MonitorBlock   a part that opens: MonitorDetails (status, last check, links, recent checks) and TargetSettings for
 //                  Operators (PUT /api/monitoring/targets/{id}: explicit Save, revision conflict, unticking asks first).
 //                  No monitor yet: "Monitor this server" (Operator, POST /api/monitoring/targets).
@@ -20,12 +20,14 @@ import { InlineEdit, Section, useWanted } from "./parts.jsx";
 
 // More, Monitor settings (PowerAction): open the monitor's part and bring it into view, focused on the address (or on
 // "Monitor this server"). The part focuses it itself once its content is final: the monitor list may still be loading.
-// A request is honoured for a few seconds only.
+// The request stands until the person does something else, however long that takes.
 const REVEAL_EVENT = "dcim-server-reveal-monitor";
-let revealWanted = 0;
+let revealWanted = false;
+const forget = () => { revealWanted = false; };
 export function revealMonitor(doc = typeof document !== "undefined" ? document : null) {
   if (!doc?.querySelector('[data-window="server"] [data-section="monitor"]')) return false;
-  revealWanted = Date.now();
+  revealWanted = true;
+  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, forget, { once: true, capture: true });
   window.dispatchEvent(new Event(REVEAL_EVENT));
   return true;
 }
@@ -46,7 +48,10 @@ export default function ActivitySection({ record, can, wanted = false }) {
     units: record.units,
     format: ms => eventTime(ms),
   });
-  const shown = all ? entries : entries.slice(0, FEW), waiting = !loaded || (monitor && !incidents.loaded);
+  // Its lines come from several lists: "Nothing recorded" is said when all of them were read.
+  const unread = [!loaded && "monitoring", record.drawn && lab.data?.rackItems == null && "rackItems", can?.admin && lab.data?.removed == null && "removed"].filter(Boolean);
+  const shown = all ? entries : entries.slice(0, FEW), waiting = unread.length > 0 || (monitor && !incidents.loaded);
+  const failed = !!incidents.error || unread.some(name => lab.errors?.[name]);
   return <Section title="Activity" id="activity">
     <div ref={rootRef} data-activity="" data-activity-timeline="">
       {incidents.error && <p role="alert" className="k-warn">Its ping history could not load: {incidents.error}</p>}
@@ -56,9 +61,9 @@ export default function ActivitySection({ record, can, wanted = false }) {
           <span className={e.tone === "bad" ? "k-bad" : "sv-event"} dir="auto">{e.title}</span>
           {e.detail && <small dir="auto">{eventDetail(e)}</small>}
         </li>)}
-      </ol> : <p className="k-dim">{waiting ? "Reading" : "Nothing recorded for this server yet."}</p>}
+      </ol> : <p className="k-dim">{failed ? "Not all of it could be read" : waiting ? "Reading" : "Nothing recorded for this server yet."}</p>}
       {entries.length > FEW && <Btn size="sm" kind="quiet" className="sv-more" aria-expanded={all} onClick={() => setAll(a => !a)}>{all ? "Show fewer" : `Show all ${entries.length}`}</Btn>}
-      {all && <p className="k-dim">{ELSEWHERE_NOTE}</p>}
+      {!waiting && (all || entries.length <= FEW) && <p className="k-dim">{ELSEWHERE_NOTE}</p>}
     </div>
   </Section>;
 }
@@ -73,21 +78,16 @@ export function MonitorBlock({ record, can, act, busyRef, wanted = false }) {
   const [adding, setAdding] = useState(false);
   const [typed, setTyped] = useState(false);       // something was typed in the settings and not saved yet
   const reload = useCallback(() => lab.reload(["monitoring"]), [lab.reload]);
-  // TargetSettings calls this after a save and after a refused one (409), whose notice keeps the typed values.
-  const saved = useCallback(async () => {
-    try { await reload(); }
-    finally { setTimeout(() => setTyped(!!rootRef.current?.closest("[data-section]")?.querySelector('[data-monitor-settings] [role="alert"]')), 50); }
-  }, [reload]);
-  useWindowDraft("the ping monitor's settings", typed && open);
+  useWindowDraft("the ping monitor's settings", typed);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const again = () => { setOpen(true); setTick(n => n + 1); };
     window.addEventListener(REVEAL_EVENT, again);
-    return () => window.removeEventListener(REVEAL_EVENT, again);
+    return () => { forget(); window.removeEventListener(REVEAL_EVENT, again); };
   }, []);
   useEffect(() => {
-    if (!revealWanted || Date.now() - revealWanted > 5000 || !loaded) return;
-    revealWanted = 0;
+    if (!revealWanted || !loaded) return;
+    forget();
     const part = rootRef.current?.closest("[data-section]");
     if (!part) return;
     part.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
@@ -126,9 +126,9 @@ export function MonitorBlock({ record, can, act, busyRef, wanted = false }) {
         : <div className="sv-line"><span>{monitor.enabled === false ? "Paused" : monitor.checked_at ? <>Last check {eventTime(Date.parse(monitor.checked_at))}</> : "Not checked yet"}</span>
           <Btn size="sm" kind="quiet" className="sv-end sv-fold" aria-expanded={open} aria-label={can?.operate ? "Details: the settings and the recent checks of its ping monitor" : "Details: the recent checks of its ping monitor"} onClick={() => { pressed.current = !open; setOpen(o => !o); }}>Details<Icon name="down" size={14}/></Btn></div>}
     </div>
-    {loaded && monitor && open && <div className="sv-monitor" onInput={() => setTyped(true)}>
+    {loaded && monitor && (open || typed) && <div className="sv-monitor" hidden={!open}>
       <MonitorDetails key={monitor.id} target={monitor} timezone={timezone} compact headingLevel={4}
-        settings={can?.operate ? <TargetSettings key={monitor.id} target={monitor} onSaved={saved} during={act.during}/> : null}/>
+        settings={can?.operate ? <TargetSettings key={monitor.id} target={monitor} onSaved={reload} during={act.during} onDirty={setTyped}/> : null}/>
     </div>}
   </section>;
 }

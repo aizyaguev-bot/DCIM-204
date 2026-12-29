@@ -1,5 +1,5 @@
 // The maintenance of every PDU and what was done with it: two columns of the Power page's band (pages/PowerBand.jsx).
-// The two helpers are also read by the app, the PDU's window and the maintenance dialog, so this file stays light.
+// Its helpers are also read by the app, the PDU's window and the maintenance dialog, so this file stays light.
 import { Mark } from "../ui/kit.jsx";
 import { ActBtn, Column, Lk } from "../map/dockParts.jsx";
 
@@ -14,7 +14,7 @@ export function maintenanceStateFor(maintenance, id) {
   return maintenance?.pdus?.[String(id)] || null;
 }
 
-// For the log and the strips: "14:05" today, else "27 Dec 14:05", or only "27 Dec"; the whole date is in the tooltip.
+// As on the other pages: "14:05" today, else "27 Dec 14:05", or only "27 Dec". The log has the whole date in its tooltip.
 export const shortTime = (epoch, dayOnly = false) => {
   const d = new Date(epoch * 1000), time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   if (d.toDateString() === new Date().toDateString()) return time;
@@ -23,7 +23,7 @@ export const shortTime = (epoch, dayOnly = false) => {
 };
 
 // "since 14:05 by admin: Rack rewiring"
-export const maintenanceText = state => `since ${formatMaintenanceTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}${state.reason ? `: ${state.reason}` : ""}`;
+export const maintenanceText = state => `since ${shortTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}${state.reason ? `: ${state.reason}` : ""}`;
 
 // pdus: [{ id, name, count, trouble, state }] (count: "24 of 24 on"; trouble: why there is no count; state: its
 // maintenance or null). log: [{ id, at, by, what, detail, reason, tone }]. why: why nothing can be done here, "" when it

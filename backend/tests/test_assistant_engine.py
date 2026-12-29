@@ -8,6 +8,7 @@ import copy
 import dataclasses
 import json
 import logging
+import re
 import sys
 import types
 from types import SimpleNamespace
@@ -637,7 +638,7 @@ async def test_demo_capacity_for_rack():
     result = await ask("האם אפשר להוסיף שרת לארון Rack-01?", ctx=make_ctx(assistant_anthropic_api_key=None))
     answer = assert_demo(result)
     assert "Rack-01" in answer["summary"]
-    assert answer["recommendations"] and answer["recommendations"][0]["missing_info"]
+    assert len(answer["recommendations"][0]["missing_info"]) == 5      # without the planning tool: weight, cooling, ports, power
     assert any("הנחה" in f["text"] for f in answer["facts"])  # UI constant labelled as an assumption
     assert any(f["text"] == "קומות פנויות: 3, 4 (קומה 1 היא העליונה)." for f in answer["facts"])     # floors, as on the site's map
     assert {"kind": "rack", "id": "Rack-01", "label": "Rack-01"} in answer["entity_refs"]
@@ -947,8 +948,8 @@ async def test_demo_capacity_passes_stated_power_to_plan_capacity():
     answer = assert_demo(result)
     assert seen == [{"rack": "Rack-01", "power_w": 800}]
     assert "800 W" in answer["summary"] and "מותנה" in answer["summary"]
-    assert "צריכת החשמל של השרת החדש" not in answer["recommendations"][0]["missing_info"]
-    assert "נתוני קירור" in answer["recommendations"][0]["missing_info"]
+    # What the planning tool misses is said once, in its words, and not again in general ones.
+    assert answer["recommendations"][0]["missing_info"] == ["דירוג החשמל האמיתי של ה-PDU (16 A הוא הנחה)", "נתוני קירור"]
 
 
 def test_non_ok_sources_always_carry_a_note():
@@ -957,6 +958,94 @@ def test_non_ok_sources_always_carry_a_note():
                                src("c", status="ok")], []))
     notes = {s.id: s.note for s in ledger.sources()}
     assert notes["a"] and notes["b"] == "file not found" and notes["c"] == ""
+
+
+@pytest.mark.parametrize("seconds,said", [
+    (30, "לפני פחות משתי דקות"), (3600, "לפני 60 דקות"), (5400, "לפני שעה"), (7200, "לפני שעתיים"),
+    (4 * 3600, "לפני 4 שעות"), (2 * 86400, "לפני יומיים"), (9 * 86400, "לפני 9 ימים"),
+])
+def test_demo_says_how_long_ago(seconds, said):
+    assert demo._ago(seconds) == said
+
+
+def test_demo_counts_things_by_kind():
+    event = {"ping": {"kind": "ping_incident"}, "work": {"kind": "pdu_maintenance"}, "new": {"kind": "new_kind"}}
+    assert demo._recorded([event["ping"], event["work"], event["ping"]], "opt207", 7) == (
+        "האירועים של opt207 ב-7 הימים האחרונים: 2 אירועי ping, פעולת תחזוקה אחת ב-PDU.")
+    assert demo._recorded([event["new"]], "opt207", 30) == "האירועים של opt207 ב-30 הימים האחרונים: אירוע אחד (new_kind)."
+    assert demo._recorded([], "opt207", 7) == "אין אירועים רשומים של opt207 ב-7 הימים האחרונים."
+    assert demo._holds("Rack-01", [1, 2], [1], [1], []) == "הציוד הרשום בארון Rack-01: 2 PDU, 1 KVM, שרת אחד."
+    assert demo._holds("Rack-01", [], [], [], []) == "אין ציוד רשום בארון Rack-01."
+
+
+def _cut(value, most):
+    """A tool's answer with at most `most` of everything in it."""
+    if isinstance(value, list):
+        return [_cut(v, most) for v in value[:most]]
+    if isinstance(value, dict):
+        return {k: min(v, most) if k in ("total", "open_incidents", "up", "down", "stale", "unknown") else _cut(v, most)
+                for k, v in value.items()}
+    return value
+
+
+@pytest.mark.parametrize("most", [1, 0])
+async def test_demo_never_says_1_or_0_of_something_in_digits(most):
+    """"1 שרתים" is wrong Hebrew and "0 אירועים" says nothing: one is a word, and what is not there has its own sentence."""
+    async def plan_capacity(ctx, rack):
+        return ToolResult({"rack": rack, "overall": "conditional", "overall_text": "מותנה: חסר מידע על קירור"},
+                          [src("plan:" + rack)], [])
+
+    def small(tool):
+        async def func(ctx, **args):
+            result = await tool.func(ctx, **args)
+            names = tool.name in ("resolve_entity", "get_server_status")     # what the question is about stays known
+            return ToolResult(result.data if names else _cut(result.data, most), result.sources, [])
+        return dataclasses.replace(tool, func=func)
+
+    tools = [small(t) for t in TOOLS] + [spec("plan_capacity", plan_capacity, {"rack": NAME}, ("rack",))]
+    digits = re.compile(r"(?<!קומה )(?<!שקע )(?<!פורט )(?<![\w.:×-])[01] (?=[א-ת])")
+    seen = []
+    for question in ("מה נפל במעבדה?", "למה השרת opt207 לא זמין?", "מה המצב של pdu-rack01?", "מה המצב של ארון Rack-01?",
+                     "אילו שרתים מושפעים מ-pdu-rack01?", "אילו רכיבים מושפעים מתקלה במתג?", "האם אפשר להוסיף שרת לארון Rack-01?",
+                     "האם התקלה של opt207 קרתה בעבר?", "איפה אפשר להוסיף שרת חדש?", "הכן טיוטת עבודה לתחזוקה", "תן לי סקירה כללית"):
+        answer = (await ask(question, ctx=make_ctx(assistant_anthropic_api_key=None), tools=tools))["answer"]
+        texts = [answer["summary"], *(f["text"] for f in answer["facts"]), *answer["checks"], *answer["missing_data"]]
+        seen += texts
+        assert not [t for t in texts if digits.search(t)], question
+    said = " ".join(seen)
+    for words in {1: ("יש כרגע בעיה רשומה אחת", "שרת אחד תלוי", "אחד זמין", "הוכנה טיוטת עבודה אחת"),
+                  0: ("לא נמצאו בעיות רשומות", "אין שרתים שתלויים", "אין אירועים רשומים של opt207")}[most]:
+        assert words in said, words
+
+
+async def test_demo_never_puts_brackets_in_brackets():
+    """A time says in brackets how long ago it was, so it stands in no brackets itself."""
+    nested, seen = re.compile(r"\([^()]*\("), []
+    for question in ("מה נפל במעבדה?", "למה השרת opt207 לא זמין?", "מה המצב של pdu-rack01?", "מה המצב של kvm-1?", "מה המצב של ארון Rack-01?",
+                     "האם התקלה של opt207 קרתה בעבר?", "הכן טיוטת עבודה לתחזוקה", "תן לי סקירה כללית"):
+        answer = (await ask(question, ctx=make_ctx(assistant_anthropic_api_key=None)))["answer"]
+        texts = [answer["summary"], *(f["text"] for f in answer["facts"]), *answer["checks"], *answer["missing_data"],
+                 *(line for h in answer["hypotheses"] for line in h["support"]), *(r["evidence"] for r in answer["recommendations"])]
+        seen += texts
+        assert not [t for t in texts if nested.search(t)], question
+    assert any(re.search(r"חומרה גבוהה, .*נצפה לאחרונה \d{4}-\d\d-\d\d \d\d:\d\d \(לפני [^()]+\)\.", t) for t in seen), seen
+
+
+async def test_demo_says_what_a_proposal_covers_and_a_console_covers_nothing():
+    counts = {"servers": 1, "pdus": 1, "outlets": 1, "excluded": 1, "consoles": 0}
+
+    async def propose_action(ctx, kind, server):
+        return ToolResult({"proposal": {"id": "p1", "status": "pending", "impact": {"counts": counts}}},
+                          [src("action_proposal:p1")], [])
+
+    tools = [spec("propose_action", propose_action, {"kind": NAME, "server": NAME}, ("kind", "server"), role="Operator")]
+    ctx = make_ctx(role="Operator", accounts_enabled=True, assistant_actions_enabled=True, assistant_anthropic_api_key=None)
+    power = (await ask("כבה את opt207", ctx=ctx, tools=tools))["answer"]
+    assert power["summary"].endswith("היקף ההצעה: שרת אחד, 1 PDU, שקע אחד, החרגה אחת.")
+    counts.update(pdus=0, outlets=0, excluded=0, consoles=1)
+    console = (await ask("פתח קונסול של opt207", ctx=ctx, tools=tools))["answer"]
+    assert "בלחיצה על הכפתור בכרטיס" in console["summary"] and "היקף" not in console["summary"]
+    assert console["facts"] == [] and not any("ספירת" in m for m in console["missing_data"])
 
 
 async def test_demo_keeps_verified_findings_when_rendering_fails(monkeypatch, caplog):
@@ -1003,7 +1092,7 @@ async def test_demo_switch_question_without_a_name_lists_known_switches():
     result = await ask("אילו רכיבים מושפעים מתקלה במתג?", ctx=make_ctx(assistant_anthropic_api_key=None))
     answer = assert_demo(result)
     assert "SW-A" in answer["summary"] and "לא זוהה" not in answer["summary"]
-    assert any(f["text"].startswith("מתג SW-A: 1") and "opt207" in f["text"] for f in answer["facts"])
+    assert any(f["text"].startswith("למתג SW-A משויך שרת אחד: opt207") for f in answer["facts"])
     assert any("SW-A" in c for c in answer["checks"])
 
 

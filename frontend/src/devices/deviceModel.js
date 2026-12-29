@@ -4,13 +4,14 @@
 import { deviceState } from "../api/client.js";
 import { isSpareLabel } from "../components/racks/serverMove.js";
 import { buildMap, kw, many } from "../map/mapModel.js";
+import { NEEDS_OPERATOR, outletsToTurnOn, outletWhy as outletRule, turnOnAllWhy as turnOnAllRule } from "../outletRules.js";
 import { ranges } from "./rackModel.js";
 
 const list = value => (Array.isArray(value) ? value : []);
 const finite = value => typeof value === "number" && Number.isFinite(value);
 const text = value => (value == null ? "" : String(value).trim());
 
-export const NEEDS_OPERATOR = "Needs the Operator role";
+export { NEEDS_OPERATOR, outletsToTurnOn };
 export const NEEDS_ADMIN = "Needs the Admin role";
 
 // The lab's model for a window. A device's window also works when the list of servers could not be read: its outlets
@@ -82,36 +83,12 @@ export function outletsSentence(rows, { waiting = false } = {}) {
     unread && !waiting && `${unread} without a reading`].filter(Boolean).join(", ");
 }
 
-// Why nothing of a PDU can be switched while it gives no reading ("" when it does).
-function unreadWhy({ name, reach }) {
-  if (reach === "offline") return `${name} is not reachable, so its outlets cannot be switched`;
-  if (reach === "unavailable") return `Lab Manager cannot read ${name} now, so its outlets cannot be switched`;
-  return reach === "unknown" ? `${name} has not been read yet` : "";
-}
-
-// Why an outlet cannot be switched now ("" when it can): the rules of server/serverPower.js and of the band under the map.
-export function outletWhy(action, { pdu, outlet, can, busy = false }) {
-  if (!can?.operate) return NEEDS_OPERATOR;
-  if (busy) return "A power request is in progress";
-  if (!pdu.enabled) return `${pdu.name} is disabled in Lab Manager`;
-  const unread = unreadWhy(pdu);
-  if (unread) return unread;
-  if (pdu.maintenance && action !== "off") return `${pdu.name} is in maintenance; restore its power first`;
-  if (outlet.protected && action !== "on") return "Protected: it is never switched off from Lab Manager";
-  if (outlet.state === action) return `It is ${action} already`;
-  return action === "cycle" && outlet.state === "off" ? "It is off; switch it on instead" : "";
-}
-
-// Turn on all outlets: every outlet that is not on (one without a reading included), as numbers; and why not.
-export const outletsToTurnOn = status => (status?.reachable ? list(status.outlets) : []).filter(o => o.state !== "on").map(o => o.number);
-export function turnOnAllWhy({ pdu, status, can }) {
-  if (!can?.operate) return NEEDS_OPERATOR;
-  if (pdu.maintenance) return `${pdu.name} is in maintenance; restore its power first`;
-  const unread = unreadWhy({ name: pdu.name, reach: deviceState(status) });
-  if (unread) return unread;
-  if (deviceState(status) !== "online" || !list(status?.outlets).length) return "The state of its outlets is not known";
-  return outletsToTurnOn(status).length ? "" : "Every outlet is on already";
-}
+// Why an outlet, or all of them, cannot be switched now ("" when it can): the rules of the whole site (outletRules.js);
+// only for a disabled PDU its own window says something else. protection: the state of the list of protected outlets.
+const disabled = (pdu, can) => can?.operate && !pdu.enabled && `${pdu.name} is disabled in Lab Manager`;
+export const outletWhy = (action, { pdu, outlet, can, busy = false, protection = null }) =>
+  (!busy && disabled(pdu, can)) || outletRule(action, { pdu, outlet, operate: can?.operate, busy, protection });
+export const turnOnAllWhy = ({ pdu, status, can }) => disabled(pdu, can) || turnOnAllRule({ ...pdu, status, reach: deviceState(status) }, { operate: can?.operate });
 
 // Shut down for maintenance and Restore power need a password that the server knows.
 export function maintenanceWhy(maintenance, can) {
@@ -139,7 +116,7 @@ export function portRows(kvm, map) {
 }
 
 // "5 of 8 free, 2 active now": a port without a name is free; the KVM itself reports a signal on an active port. (Not
-// "3 used", which would read like the IN USE marks.)
+// "3 used", which would read like the In use marks.)
 export function portsSentence(rows) {
   const free = rows.filter(p => !p.label).length, active = rows.filter(p => p.active).length;
   return [free ? `${free} of ${rows.length} free` : `No free port, ${rows.length} named`, active && `${active} active now`].filter(Boolean).join(", ");
@@ -182,6 +159,8 @@ export function neverWritten(ports, word) {
   for (const p of list(ports)) if (p?.state === "not_writable" && text(p.reason)) by.set(text(p.reason), [...(by.get(text(p.reason)) || []), Number(p.port)]);
   return [...by].map(([why, numbers]) => `${word}${numbers.length === 1 ? "" : "s"} ${ranges(numbers)}: ${why}`);
 }
+// Whether a comparison already shows the names that are saved now.
+export const showsNames = (compare, labels) => list(compare?.ports).every(p => text(p.site) === text(labels?.[p.port]));
 // One name, before it is written: 'Outlet 5: "optn44" becomes "optn45"'. "" is the device's own default name.
 const quoted = name => (name == null ? "an unknown name" : name === "" ? "the default name" : `"${name}"`);
 export const writeLine = (row, word) => `${word} ${row.port}: ${quoted(row.device)} becomes ${quoted(row.write)}`;

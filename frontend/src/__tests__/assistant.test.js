@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getStatus, sendMessage, listConversations, getConversation, resetConversation, listWorkItems, saveWorkItem, updateWorkItem,
-  parseRetryAfter, errorText, isRetryable, rateLimitText, formatAge, formatAsOf, sourceStatusLabel, priorityLabel, entityLink,
+  parseRetryAfter, errorText, isRetryable, rateLimitText, formatAge, formatAsOf, sourceStatusLabel, priorityLabel, TAB_LABELS,
   normalizeAnswer, normalizeSources, normalizeMessages, normalizeConversations, draftFromRecommendation, cleanContext,
-  mergeContext, contextKey, contextLabel, charCountText, bidiSegments, knownRacks, safeId, CHAT_TIMEOUT_MS,
+  mergeContext, contextKey, bidiSegments, knownRacks, safeId, CHAT_TIMEOUT_MS,
   statusIsStale, modeChanged, shouldReloadStatus, answerModeBadge, STATUS_MAX_AGE_MS, LLM_ANSWER_BADGE, DEMO_ANSWER_BADGE,
 } from "../api/assistant.js";
+import { PAGES } from "../shell/nav.js";
 
 const realFetch = globalThis.fetch;
 
@@ -179,36 +180,14 @@ test("labels for source status and priority", () => {
   assert.equal(sourceStatusLabel("weird"), "לא ידוע");
   assert.deepEqual(["high", "medium", "low"].map(priorityLabel), ["גבוהה", "בינונית", "נמוכה"]);
   assert.equal(priorityLabel(undefined), "לא צוינה");
-  assert.equal(charCountText(12, 2000), "12/2000");
 });
 
-test("entityLink links only to loaded PDU/KVM ids and known racks (SEC-AI-7)", () => {
-  const devices = [{ id: "7", kind: "pdu", name: "PDU-Rack-01", rack: "Rack-01" }, { id: 9, kind: "kvm", name: "KVM-Unit1", rack: "Rack-02" }];
-  assert.deepEqual(entityLink({ kind: "pdu", id: "7", label: "PDU-Rack-01" }, devices), { tab: "power", detail: { kind: "pdu", id: "7" } });
-  assert.deepEqual(entityLink({ kind: "kvm", id: "9", label: "x" }, devices), { tab: "consoles", detail: { kind: "kvm", id: 9 } });
-  assert.deepEqual(entityLink({ kind: "rack", id: "Rack-01", label: "Rack-01" }, devices), { tab: "racks", rack: "Rack-01" });
-  assert.deepEqual(entityLink({ kind: "rack", id: "Rack-09" }, devices, ["Rack-09"]), { tab: "racks", rack: "Rack-09" });
-  // unknown ids, a name instead of the id, the wrong kind and no device list -> no link
-  assert.equal(entityLink({ kind: "pdu", id: "404", label: "gone" }, devices), null);
-  assert.equal(entityLink({ kind: "pdu", id: "PDU-Rack-01", label: "PDU-Rack-01" }, devices), null);
-  assert.equal(entityLink({ kind: "kvm", id: "7" }, devices), null);
-  assert.equal(entityLink({ kind: "pdu", id: "7" }), null);
-  assert.equal(entityLink({ kind: "rack", id: "Rack-77" }, devices), null);
-  // unsafe ids -> no link
-  assert.equal(entityLink({ kind: "pdu", id: "javascript:alert(1)" }, [...devices, { id: "javascript:alert(1)", kind: "pdu" }]), null);
-  assert.equal(entityLink({ kind: "rack", id: "javascript:alert(1)" }, devices, ["javascript:alert(1)"]), null);
-  assert.equal(entityLink({ kind: "rack", id: "Rack-01\nRack-02" }, devices, ["Rack-01\nRack-02"]), null);
-  assert.equal(entityLink({ kind: "rack", id: "Rack-01\n" }, devices), null);
-  assert.equal(entityLink({ kind: "rack", id: "" }, devices), null);
-  assert.equal(entityLink({ kind: "rack", id: "x".repeat(65) }, devices, ["x".repeat(65)]), null);
-  // kinds without a record page -> plain text
-  for (const kind of ["server", "item", "incident", "maintenance", "work_item", "javascript:alert(1)"]) assert.equal(entityLink({ kind, id: "7" }, devices), null);
-  assert.equal(entityLink(null, devices), null);
+test("only a plain, short id or rack name is ever sent or opened (SEC-AI-7; what opens: assistant-panel.test.js)", () => {
+  const devices = [{ id: "7", kind: "pdu", rack: "Rack-01" }, { id: 9, kind: "kvm", rack: "Rack-02" }];
   assert.deepEqual(knownRacks([...devices, { rack: "Bad\nRack" }, { rack: null }, { rack: "Rack-01" }]), ["Rack-01", "Rack-02"]);
   assert.equal(safeId("opt207"), "opt207");
   assert.equal(safeId(7), "7");
-  assert.equal(safeId(" opt207"), null);
-  assert.equal(safeId("a<b"), null);
+  for (const bad of [" opt207", "a<b", "javascript:alert(1)", "Rack-01\nRack-02", "Rack-01\n", "", "x".repeat(65), null]) assert.equal(safeId(bad), null, JSON.stringify(bad));
 });
 
 test("normalizeAnswer tolerates missing arrays, wrong types and a bare string", () => {
@@ -247,6 +226,8 @@ test("sources, stored messages and the conversation list are normalised", () => 
   ]);
   assert.equal(sources.length, 2);
   assert.equal(sources[0].status, "stale");
+  assert.equal(sources[0].ref, "opt207");
+  assert.equal(normalizeSources([{ id: "ping_targets", name: "ping_targets", ref: "ping_targets" }])[0].ref, "", "a name is not said twice");
   assert.equal(sources[1].id, "source-2");
   assert.equal(sources[1].status, "unknown");
   assert.equal(sources[1].age_s, null);
@@ -287,31 +268,32 @@ test("a recommendation becomes an editable draft, preferring the answer's own dr
   assert.equal(own.priority, "low");
 });
 
-test("context is cleaned, limited to known racks, merged with a page selection and labelled (SEC-AI-6)", () => {
+test("a question can say which page it is about: every page that has the panel, by the address it has now", () => {
+  const pages = PAGES.filter(page => page !== "ssh");       // the SSH terminal is a window of its own
+  assert.deepEqual(Object.keys(TAB_LABELS).sort(), [...pages].sort());
+  for (const page of pages) { assert.deepEqual(cleanContext({ tab: page }), { tab: page }); assert.match(TAB_LABELS[page], /^[א-ת]/); }
+  for (const gone of ["dashboard", "racks", "manage"]) assert.equal(cleanContext({ tab: gone }), null, gone);
+});
+
+test("context is cleaned, limited to known racks and merged with a page selection (SEC-AI-6)", () => {
   const racks = ["Rack-01", "Rack-02"];
   assert.equal(cleanContext(null), null);
-  assert.deepEqual(cleanContext({ tab: "racks", rack: "Rack-01", detail: null }, { racks }), { tab: "racks", rack: "Rack-01" });
-  assert.deepEqual(cleanContext({ tab: "racks", rack: "Rack-99" }, { racks }), { tab: "racks" });
-  assert.deepEqual(cleanContext({ tab: "racks", rack: "Rack-01\n" }, { racks: ["Rack-01\n"] }), { tab: "racks" });
+  assert.deepEqual(cleanContext({ tab: "lab", rack: "Rack-01", detail: null }, { racks }), { tab: "lab", rack: "Rack-01" });
+  assert.deepEqual(cleanContext({ tab: "lab", rack: "Rack-99" }, { racks }), { tab: "lab" });
+  assert.deepEqual(cleanContext({ tab: "lab", rack: "Rack-01\n" }, { racks: ["Rack-01\n"] }), { tab: "lab" });
   assert.deepEqual(cleanContext({ detail: { kind: "rack", id: "Rack-99" } }, { racks }), null);
   assert.deepEqual(cleanContext({ tab: "power", detail: { kind: "pdu", id: 7 } }), { tab: "power", detail: { kind: "pdu", id: "7" } });
   assert.equal(cleanContext({ detail: { kind: "pdu", id: "x".repeat(65) } }), null);
   assert.equal(cleanContext({ rack: "Rack\u0000-01" }), null);
   assert.equal(cleanContext({ tab: "evil", detail: { kind: "server", id: "<img src=x>" } }), null);
-  assert.deepEqual(mergeContext({ tab: "racks", rack: "Rack-01" }, { kind: "server", id: "opt207" }, { racks }),
-    { tab: "racks", rack: "Rack-01", detail: { kind: "server", id: "opt207" } });
-  assert.deepEqual(mergeContext({ tab: "racks" }, { detail: { kind: "item", id: "ci-1" }, rack: "Rack-02" }, { racks }),
-    { tab: "racks", rack: "Rack-02", detail: { kind: "item", id: "ci-1" } });
-  assert.deepEqual(mergeContext({ tab: "racks", rack: "Rack-01" }, { rack: "Unknown" }, { racks }), { tab: "racks", rack: "Rack-01" });
+  assert.deepEqual(mergeContext({ tab: "lab", rack: "Rack-01" }, { kind: "server", id: "opt207" }, { racks }),
+    { tab: "lab", rack: "Rack-01", detail: { kind: "server", id: "opt207" } });
+  assert.deepEqual(mergeContext({ tab: "lab" }, { detail: { kind: "item", id: "ci-1" }, rack: "Rack-02" }, { racks }),
+    { tab: "lab", rack: "Rack-02", detail: { kind: "item", id: "ci-1" } });
+  assert.deepEqual(mergeContext({ tab: "lab", rack: "Rack-01" }, { rack: "Unknown" }, { racks }), { tab: "lab", rack: "Rack-01" });
   assert.deepEqual(mergeContext({ tab: "monitoring" }, null), { tab: "monitoring" });
   assert.equal(contextKey({ tab: "power", detail: { kind: "pdu", id: "7" } }), contextKey({ tab: "power", detail: { kind: "pdu", id: 7 } }));
   assert.notEqual(contextKey({ tab: "power" }), contextKey({ tab: "consoles" }));
-  const devices = [{ id: "7", kind: "pdu", name: "PDU Rack-01" }];
-  assert.deepEqual(contextLabel({ tab: "power", detail: { kind: "pdu", id: "7" } }, devices), { prefix: "PDU", name: "PDU Rack-01" });
-  assert.deepEqual(contextLabel({ tab: "inventory", detail: { kind: "server", id: "opt207" } }), { prefix: "שרת", name: "opt207" });
-  assert.deepEqual(contextLabel({ tab: "racks", rack: "Rack-01" }), { prefix: "ארון", name: "Rack-01" });
-  assert.deepEqual(contextLabel({ tab: "monitoring" }), { prefix: "עמוד", name: "ניטור" });
-  assert.equal(contextLabel({ tab: "dashboard" }), null);
 });
 
 test("requests resolve globalThis.fetch at call time and stay relative to /api/assistant (SEC-AI-18)", async t => {
@@ -338,9 +320,11 @@ test("bidiSegments isolates ids, IPs and names inside Hebrew text", () => {
   // English phrases stay one run (word order is kept in RTL), settings names are not split at "_" or "="
   assert.deepEqual(bidiSegments("פירוט: Device observation is unreachable.").filter(s => s.ltr).map(s => s.text), ["Device observation is unreachable"]);
   assert.deepEqual(bidiSegments("מודל השפה כבוי (ASSISTANT_LLM_ENABLED=false).").filter(s => s.ltr).map(s => s.text), ["ASSISTANT_LLM_ENABLED=false"]);
-  assert.deepEqual(bidiSegments("השרתים OPT71, OPT72 בארון").filter(s => s.ltr).map(s => s.text), ["OPT71, OPT72"]);
+  // Two names are two runs, so the first one is read first; so is a number that counts what follows it.
+  assert.deepEqual(bidiSegments("השרתים OPT71, OPT72 בארון").filter(s => s.ltr).map(s => s.text), ["OPT71", "OPT72"]);
+  assert.deepEqual(bidiSegments("2 PDU, 5 שקעים").filter(s => s.ltr).map(s => s.text), ["PDU"]);
   assert.deepEqual(bidiSegments("PDU 07: בדוק את KVM 01").filter(s => s.ltr).map(s => s.text), ["PDU 07", "KVM 01"]);
-  assert.deepEqual(bidiSegments("נצפה ב־2026-10-18 11:59 לפני 3 דקות").filter(s => s.ltr), []);
+  assert.deepEqual(bidiSegments("נצפה ב־2026-10-18 11:59 לפני 3 דקות").filter(s => s.ltr).map(s => s.text), ["2026-10-18 11:59"], "a date with its time is one run");
 });
 
 test("D1: /status is stale after 60 s and an answer in another mode means it is out of date", () => {
@@ -394,11 +378,11 @@ test("D1: a mode change seen in an answer leads to a fresh /status (stubbed serv
 });
 
 test("D1: every answer gets its own mode badge", () => {
-  assert.equal(LLM_ANSWER_BADGE, "נענה על ידי מודל שפה (Claude) · הנתונים נשלחו ל-Anthropic");
+  assert.equal(LLM_ANSWER_BADGE, "נענה על ידי מודל שפה (Claude). הנתונים נשלחו ל-Anthropic.");
   assert.deepEqual(answerModeBadge("llm"), { tone: "llm", text: LLM_ANSWER_BADGE, reason: "" });
   assert.deepEqual(answerModeBadge("llm", "ignored"), { tone: "llm", text: LLM_ANSWER_BADGE, reason: "" });
   assert.deepEqual(answerModeBadge("demo", "  לא הוגדר מפתח API לשרת.  "), { tone: "demo", text: DEMO_ANSWER_BADGE, reason: "לא הוגדר מפתח API לשרת." });
-  assert.deepEqual(answerModeBadge("demo"), { tone: "demo", text: "מצב הדגמה — ללא מודל שפה", reason: "" });
+  assert.deepEqual(answerModeBadge("demo"), { tone: "demo", text: "מצב הדגמה, ללא מודל שפה", reason: "" });
   assert.equal(answerModeBadge(null), null);
   assert.equal(answerModeBadge("other"), null);
   // stored conversations keep the mode, so reopened answers get the same badge

@@ -4,7 +4,7 @@ import {
   applyResults, COMPARE_TEXT, failedResultPorts, MODE_TEXT, nameSyncErrorText, nameText,
   normalizeCompare, normalizeResults, portNoun, pushBody, resultHeadline, syncSummary, writablePorts, writeBlock,
 } from "../deviceNames";
-import { comparedWords, neverWritten, syncText, writeLine, writtenLine } from "../devices/deviceModel.js";
+import { comparedWords, neverWritten, showsNames, syncText, writeLine, writtenLine } from "../devices/deviceModel.js";
 import { many } from "../map/mapModel.js";
 import { Btn, cx } from "../ui/kit.jsx";
 import { WindowSection } from "../window/WindowShell.jsx";
@@ -34,24 +34,26 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
   const alive = useRef(true);
   const busyRef = useRef(false);
   const compareRef = useRef(null);
-  const revision = useRef(device.labels_revision);
-  revision.current = device.labels_revision;
+  const saved = useRef(device);
+  saved.current = device;
 
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; seq.current++; controller.current?.abort(); };
   }, []);
 
-  // Names saved here since the comparison: it no longer shows what would be written.
+  // Names saved here since the comparison: it no longer shows what would be written. One that was read after them (a
+  // refused write compares again before the page hears of the change) stays.
   const seenRevision = useRef(device.labels_revision);
-  const hasCompare = useRef(false);
-  hasCompare.current = !!compare;
+  const compared = useRef(null);
+  compared.current = compare;
   useEffect(() => {
     if (seenRevision.current === device.labels_revision) return;
     seenRevision.current = device.labels_revision;
-    if (hasCompare.current) setNote(CHANGED_HERE);
+    if (!compared.current || showsNames(compared.current, device.labels)) return;
+    setNote(CHANGED_HERE);
     setCompare(null);
-  }, [device.labels_revision]);
+  }, [device.labels_revision]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const summary = syncSummary(sync.ports), sent = syncText(summary);
   const mode = compare?.mode ?? sync.mode;
@@ -61,6 +63,12 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
   const writableSet = new Set(writable.map(p => p.port));
   const chosen = [...selected].filter(p => writableSet.has(p));
   const working = busy || loading;
+  // Its buttons are switched off while it works and lose the focus; then Compare has it.
+  const worked = useRef(false);
+  useEffect(() => {
+    if (worked.current && !working && document.activeElement === document.body) compareRef.current?.focus({ preventScroll: true });
+    worked.current = working;
+  }, [working]);
   // Names go only to the outlets or ports of the saved number (backend/app/name_sync.py): without one, to none.
   const counted = Number(device.port_count) > 0;
   const canRetrySummary = can.operate && mode !== "off" && device.enabled !== false && summary.failedPorts.length > 0;
@@ -77,7 +85,7 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
     setLoading(true);
     setError(""); setNote(""); setOutcome(null);
     try {
-      const answer = await getDeviceNames(device.id, { signal: ctrl.signal }), next = { ...normalizeCompare(answer), never: neverWritten(answer?.ports, noun) };
+      const next = normalizeCompare(await getDeviceNames(device.id, { signal: ctrl.signal }));
       if (id !== seq.current) return;
       const writableNow = writablePorts(next, options).map(p => p.port);
       const pick = select ? writableNow.filter(p => select.includes(p)) : writableNow;
@@ -98,10 +106,10 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
 
   // Asks with every change in the list, then writes. from: the comparison that the question shows.
   async function write(from, ports) {
-    const body = pushBody(from, ports), rows = from.ports.filter(p => body?.ports.includes(p.port)), read = revision.current;
+    const body = pushBody(from, ports), rows = from.ports.filter(p => body?.ports.includes(p.port)), read = saved.current.labels_revision;
     if (!body) return;
     const accepted = await confirm({ title: `Write ${many(rows.length, "name")} to ${device.name}?`, action: `Write ${many(rows.length, "name")}`, tone: "primary", targets: rows.map(p => writeLine({ ...p, device: p.device == null ? null : p.device && nameText(p.device), write: p.write && nameText(p.write) }, noun)),
-      impact: "Only the names on the device change. Power and every other setting of it stay as they are.", revalidate: () => (revision.current === read ? null : CHANGED_HERE) });
+      impact: "Only the names on the device change. Power and every other setting of it stay as they are.", revalidate: () => (saved.current.labels_revision === read || showsNames(from, saved.current.labels) ? null : CHANGED_HERE) });
     if (accepted) push(body);
   }
 
@@ -132,7 +140,6 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
         setBusy(false);
         sync.watch();
         if (conflict) runCompare({ notice: "A name changed meanwhile, so nothing was written. This is how they are now." });
-        requestAnimationFrame(() => compareRef.current?.focus());
       }
     }
   }
@@ -159,7 +166,7 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
       : <>
         {blocked && compare.mode !== "off" && <p className="k-warn dv-gap">{blocked}</p>}
         <p className={cx("dv-gap", rows.some(p => p.state === "differs") && "k-warn")} data-differ={differ.length}>{comparedWords(rows)} {same > 0 && <button type="button" className="k-lk" aria-expanded={everything} onClick={() => setEverything(v => !v)}>{everything ? "Show only what differs" : `Show all ${rows.length}`}</button>}</p>
-        {counted && compare.never.map(line => <p key={line} className="k-dim">{line}</p>)}
+        {counted && neverWritten(rows, noun).map(line => <p key={line} className="k-dim">{line}</p>)}
         {shown.length > 0 && <table className="dv-diff">
           <caption className="k-sr">The names here beside the names stored on {device.name}</caption>
           <thead><tr>

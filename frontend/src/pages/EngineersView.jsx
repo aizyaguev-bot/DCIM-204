@@ -90,9 +90,9 @@ export function EngineersView() {
         <td className="ac-owns">{map.ready && data.owners ? <Owns row={p} act={act}/> : errors?.owners || errors?.locations ? <span className="k-dim">Could not be read</span> : <span className="k-dim">Reading</span>}</td>
         <td data-usual={p.listed && p.active ? "" : undefined}>{engineerStatus(p)}</td>
         <td className="ac-do"><div>{p.listed ? <>
-          <Btn size="sm" kind="quiet" className="is-quick" aria-disabled={busy || undefined} onClick={() => { if (!busy) setActive(p, !p.active); }}>{p.active ? "Deactivate" : "Activate"}</Btn>
+          <Btn size="sm" kind="quiet" className="is-quick" aria-label={`${p.active ? "Deactivate" : "Activate"} ${p.name}`} aria-disabled={busy || undefined} onClick={() => { if (!busy) setActive(p, !p.active); }}>{p.active ? "Deactivate" : "Activate"}</Btn>
           <MenuBtn icon="more" kind="quiet" size="sm" square label={`Actions for ${p.name}`} items={() => menu(p)}/></>
-          : <Btn size="sm" aria-disabled={busy || undefined} onClick={() => { if (!busy) adopt(p); }}>Add to the list</Btn>}</div></td>
+          : <Btn size="sm" aria-label={`Add to the list: ${p.name}`} aria-disabled={busy || undefined} onClick={() => { if (!busy) adopt(p); }}>Add to the list</Btn>}</div></td>
       </tr>)}</tbody></table>
       {!shown.length && <p className="ac-wait">{q.trim() ? `Nobody and nothing they own matches “${q.trim()}”.` : "The list is empty. Add the first engineer above."}</p>}</div>
       : !loadError && <p role="status" className="ac-wait">Reading the engineers…</p>}

@@ -19,7 +19,7 @@ import Composer from "./Composer.jsx";
 import ConversationList from "./ConversationList.jsx";
 import DraftEditor from "./DraftEditor.jsx";
 import DraftList from "./DraftList.jsx";
-import { closedMark, contextChip, isolated, knownThings, nameFinder, offeredDrafts, suggestions, textDir, tidy } from "./panelModel.js";
+import { closedMark, contextChip, isolated, knownThings, nameFinder, offeredDrafts, suggestions, textDir } from "./panelModel.js";
 import { ActionsContext, Fold, LabContext, Loading, Problem, Say, ThingsContext, useSteady } from "./parts.jsx";
 import useAssistantActions from "./useAssistantActions.js";
 import useAssistantChat from "./useAssistantChat.js";
@@ -40,7 +40,7 @@ export default function AssistantPanel({ open, onOpenChange, context, navigate, 
   const actions = useAssistantActions({
     open: frame.shown, canOperate, devices, onDataChanged, placeProposal: chat.placeProposal,
     onOpenConsole: onOpenConsole && ((id, port) => { const outcome = onOpenConsole(id, port); return typeof outcome?.then === "function" ? outcome.then(frame.coverBy) : frame.coverBy(outcome); }),
-    onFinished: p => { const end = isDataKind(p) ? dataResultView(p) : summarizeResult(p); if (end) act.toast?.(isolated(`${p.title_he}: ${tidy(end.text)}`), { tone: end.tone === "ok" ? "ok" : "error" }); },
+    onFinished: p => { const end = isDataKind(p) ? dataResultView(p) : summarizeResult(p); if (end) act.toast?.(isolated(`${p.title_he}: ${end.text}`), { tone: end.tone === "ok" ? "ok" : "error" }); },
   });
   link.current = { take: actions.take, restore: actions.restore };
   const work = useWorkItems({ open: frame.shown });
@@ -104,7 +104,7 @@ function Panel({ frame, chat, actions, work, context, navigate, openDetail, devi
 
   // ── the four things it holds ──
   const drafts = useMemo(() => offeredDrafts(chat.messages, { savedKeys: chat.savedKeys, items: work.items, conversationId: chat.conversationId }), [chat.messages, chat.savedKeys, work.items, chat.conversationId]);
-  const tabs = [["chat", "שיחה", 0], ["drafts", "טיוטות", drafts.filter(d => !d.saved).length], ["work", "משימות עבודה", work.openCount], actions.enabled && ["actions", "פעולות", actions.waiting]].filter(Boolean);
+  const tabs = [["chat", "שיחה", 0], ["drafts", "טיוטות", drafts.filter(d => !d.saved).length], ["work", "משימות עבודה", work.openCount], actions.enabled && canOperate && ["actions", "פעולות", actions.waiting]].filter(Boolean);
   const at = tabs.some(([id]) => id === tab) ? tab : "chat";
   const { notice, setNotice } = chat;
   // What was just done is said in the view the person is in, and is over with it.

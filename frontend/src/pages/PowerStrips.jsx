@@ -1,16 +1,18 @@
 // The PDUs of the Power page, one strip each: its name and load at the left, every outlet beside it in rows of twelve,
 // the same places as on the PDU and on the Lab page's map (styles: power.css).
 import { maintenanceText, shortTime } from "../components/MaintenanceColumn.jsx";
+import { rackLabel } from "../components/racks/floors.js";
 import { freeText, kw } from "../map/mapModel.js";
 import { cx, Mark } from "../ui/kit.jsx";
 import { ampsText, climate, loadTone, nameWidth, outletId, outletReading, outletSays, outletWord, PER_ROW, pduState } from "./powerModel.js";
 
 const TONE = { bad: "k-bad", warn: "k-warn" };
+const rows = pdu => Math.max(1, Math.ceil(pdu.outlets.length / PER_ROW));
 
 // hits: the ids a search or a filter leaves (null: no search). running: { [outlet id]: "on" | "off" | "cycle" }.
 export default function PowerStrips({ map, pick, hits, running, phone, onPick }) {
-  const rows = pdu => Math.max(1, Math.ceil(pdu.outlets.length / PER_ROW));
-  const sizes = phone ? undefined : { gridTemplateRows: map.pdus.map(p => `minmax(${rows(p) * 31 + 6}px, ${rows(p) * 62}px)`).join(" ") };
+  // They share the height by their rows, up to 62 px a row (92 for the label). Each keeps what its label and its outlets need; a low window scrolls them.
+  const sizes = phone ? undefined : { gridTemplateRows: map.pdus.map(p => `minmax(min-content, ${rows(p)}fr)`).join(" "), maxHeight: map.pdus.reduce((sum, p) => sum + Math.max(rows(p) * 62, 92) + 9, 3) };
   return <div className="pw-pdus" data-pdus="" style={sizes}>
     {map.pdus.map(pdu => <Strip key={pdu.id} pdu={pdu} map={map} pick={pick?.pdu?.id === pdu.id ? pick : null} hits={hits} running={running} onPick={onPick}/>)}
   </div>;
@@ -30,10 +32,10 @@ function Strip({ pdu, map, pick, hits, running, onPick }) {
         : trouble ? <span className={cx("k-cut", TONE[trouble.tone])} title={trouble.detail}><Mark kind={trouble.mark} size={11}/>{trouble.word}</span>
         : amps ? <><span className={TONE[loadTone(pdu.load)]}>{amps}</span><span>{pdu.headroomAmps.toFixed(1)} A left</span></>
         : <span className="k-cut" title="An outlet gave no reading and the PDU does not report the current at its inlet, so its load is not known">Load not known</span>}</p>
-      <p><span className="k-cut">{pdu.racks.join(", ") || "No rack"}</span>{!unread && <span title={freeText(pdu)}>{pdu.free ? `${pdu.free} free` : "none free"}</span>}</p>
+      <p><span className="k-cut">{pdu.racks.map(rackLabel).join(", ") || "No rack"}</span>{!unread && <span title={freeText(pdu)}>{pdu.free ? `${pdu.free} free` : "none free"}</span>}</p>
       {air.length > 0 && <p className="pw-air" title={air.map(a => a.text).join(", ")}>{air.map(a => <span key={a.key} className={TONE[a.tone]}>{a.tone && <Mark kind={a.tone === "bad" ? "down" : "error"} size={11}/>}{(air.length > 2 && a.short) || a.text}</span>)}</p>}
     </header>
-    <div className="pw-cells" role="group" aria-label={`Outlets of ${pdu.name}`}>
+    <div className="pw-cells" role="group" aria-label={`Outlets of ${pdu.name}`} style={{ "--rows": rows(pdu) }}>
       {pdu.outlets.map(o => {
         const at = outletId(pdu.id, o.n), server = map.byKey.get(o.serverKey) || null, now = running[at];
         const reading = now ? "Switching" : trouble && o.state === "unknown" ? "" : o.kind === "free" && o.state === "on" ? "" : outletReading(o);

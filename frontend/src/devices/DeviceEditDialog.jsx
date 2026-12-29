@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { patchDevice } from "../api/devices.js";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
+import { rackLabel } from "../components/racks/floors.js";
 import { Btn, Seg } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import Dialog, { DialogField } from "./Dialog.jsx";
@@ -64,7 +65,7 @@ export default function DeviceEditDialog({ device, onClose }) {
     }
   }
 
-  return <Dialog name="device-edit" title={`Edit ${device.name}`} sub={`${device.rack ? `In ${device.rack}` : "In no rack"}. A ${noun} stays where it is.`} wide busyRef={busy} initialRef={first} onSubmit={save} onClose={onClose}
+  return <Dialog name="device-edit" title={`Edit ${device.name}`} sub={`${device.rack ? `In ${rackLabel(device.rack)}` : "In no rack"}. A ${noun} stays where it is.`} wide busyRef={busy} initialRef={first} onSubmit={save} onClose={onClose}
     typed={changed ? `The changes to ${device.name} are not saved.` : ""}
     foot={<><p>{changed ? "" : "Nothing changed yet"}</p><Btn disabled={state.busy} onClick={onClose}>Cancel</Btn><Btn type="submit" kind="go" data-action="save-device" disabled={state.busy || !changed}>{state.busy ? "Saving" : "Save"}</Btn></>}>
     <div ref={root} className="dv-form">

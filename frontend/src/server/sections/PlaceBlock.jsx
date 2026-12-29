@@ -13,7 +13,7 @@ export default function PlaceBlock({ record, floor, can, act }) {
   return <Section title="Place" id="place" data-place="">
     <div className="sv-line">
       <Value text={placeWords(record)} action={`Move ${record.name}`} data-place-text="" data-action="move-to" onEdit={can.operate ? () => act.openMove({ mode: "move" }) : null}/>
-      {rack && <Btn size="sm" icon="map" className="sv-end sv-map" data-action="show-on-racks" onClick={() => act.showOnRacks(rack)}>Show on the map</Btn>}
+      {rack && !record.removed?.active && <Btn size="sm" icon="map" className="sv-end sv-map" data-action="show-on-racks" onClick={() => act.showOnRacks(rack)}>Show on the map</Btn>}
     </div>
     {drawn?.auto && <p>It stands there only because that is the next free {placeWord(drawn.rack)}.{can.operate && <> <Lk data-action="pin" onClick={() => act.openMove({ mode: "pin" })}>Pin it there</Lk></>}</p>}
     {others.length > 0 && <p data-place-shared="">Shares the {placeWord(rack)} with <Links items={others.map(s => ({ id: s.key, name: s.name }))} onPick={s => act.openServer(s.id)}/></p>}

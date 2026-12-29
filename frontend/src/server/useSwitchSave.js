@@ -4,7 +4,7 @@
 import { useCallback } from "react";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { withSwitch } from "./ownerKey.js";
-import { switchText } from "./serverIdentity.js";
+import { switchWords } from "./serverText.js";
 
 export const SWITCH_CHANGED = "The switch list changed in another session, so nothing was saved. It was read again; check the values and save again.";
 
@@ -25,9 +25,10 @@ export function useSwitchSave(record, act) {
           throw new Error(typeof body.detail === "string" ? body.detail : `The switch port was not saved (HTTP ${response.status}).`);
         }
       });
-      act.toast(value ? `Switch of ${record.name} set to ${switchText(value)}.` : `Switch of ${record.name} cleared.`);
     } finally {
-      await act.reload(["layout"]);
+      await act.reload(["layout"]);   // after a refused save too: the next one is checked against the list as it is now
     }
+    // Said last: until the list is read again the field still counts as not saved, and the browser asks before the page is left.
+    act.toast(value ? `Switch of ${record.name} set to ${switchWords(value)}.` : `Switch of ${record.name} cleared.`);
   }, [record, act, data.switches, data.etags?.switches]);
 }

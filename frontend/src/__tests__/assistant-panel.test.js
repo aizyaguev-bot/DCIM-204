@@ -1,12 +1,14 @@
 // node --test src/__tests__/assistant-panel.test.js
 // What the assistant's panel works out by itself (components/assistant/panelModel.js): what a question is about, which
 // words of an answer open something, what the named equipment is now, the drafts it offered, the state of the question
-// field, and what the bar's button shows while the panel is closed.
+// field, what the bar's button shows while the panel is closed, and when the button is there at all.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMap } from "../map/mapModel.js";
-import { answerTexts, buttonText, changeTable, closedMark, contextChip, count, draftKey, equipmentRows, EXAMPLES, gearText, isolated, keptByPdu, knownThings, looseDrafts, named, nameFinder, needsText, offeredDrafts, pageContext,
-  placeText, questionSize, rangesText, recKey, shownWarnings, storedProposals, suggestions, targetNames, textDir, textRuns, thingHref, tidy, unitPlace } from "../components/assistant/panelModel.js";
+import { readdirSync, readFileSync } from "node:fs";
+import { buildMap, serverStatus } from "../map/mapModel.js";
+import { answerTexts, changeTable, closedMark, contextChip, count, deviceState, draftKey, equipmentRows, EXAMPLES, gearText, isAnswer, isolated, keptByPdu, knownThings, lacks, looseDrafts, named, nameFinder, needsText, offeredDrafts,
+  placeText, questionSize, recKey, serverState, shownWarnings, storedProposals, suggestions, targetNames, textDir, textRuns, thingHref, unitPlace, unsourced } from "../components/assistant/panelModel.js";
+import { CHANGED_EVENT, watchUseful } from "../components/assistant/useAssistantUseful.js";
 import { parseWindow } from "../window/windowUrl.js";
 import { proposalRefs } from "../api/assistantActions.js";
 
@@ -33,19 +35,13 @@ const opened = value => textRuns(value, find).flatMap(run => run.parts).filter(p
 
 // ── words ──
 
-test("the site's own texts lose their dashes, dots between parts and exclamation marks; a button text loses its dots", () => {
-  assert.equal(tidy("סיכון גבוה — ארון שלם"), "סיכון גבוה, ארון שלם");
-  assert.equal(tidy("PDU-05 · 13, PDU-06 · 2."), "PDU-05 שקע 13, PDU-06 שקע 2.");
-  assert.equal(tidy("החיבור חזר!"), "החיבור חזר.");
-  assert.equal(tidy(null), "");
-  // a prefix has its hyphen before a number or a Latin word only
-  assert.equal(tidy("הפעולה תנתק ותחזיר את החשמל ל־שקע אחד ב־PDU אחד."), "הפעולה תנתק ותחזיר את החשמל לשקע אחד ב־PDU אחד.");
-  assert.equal(tidy("החזר חשמל ל־23 שקעים"), "החזר חשמל ל־23 שקעים");
-  assert.equal(tidy("תאום תלת־ממדי"), "תאום תלת־ממדי");
-  assert.equal(tidy("הפעולה תחזיר PDU אחד מתחזוקה ותדליק בהם 23 שקעים."), "הפעולה תחזיר PDU אחד מתחזוקה ותדליק בו 23 שקעים.");
-  assert.equal(tidy("הפעולה תחזיר 5 PDU מתחזוקה ותדליק בהם 23 שקעים."), "הפעולה תחזיר 5 PDU מתחזוקה ותדליק בהם 23 שקעים.");
-  assert.equal(buttonText("החזר חשמל לאותם שקעים…"), "החזר חשמל לאותם שקעים");
-  assert.equal(buttonText("בצע..."), "בצע");
+test("the assistant's own texts have no long dash, no dots between their parts, no dots at the end and no exclamation mark", () => {
+  const src = new URL("../", import.meta.url), panel = readdirSync(new URL("components/assistant/", src)).filter(name => /\.jsx?$/.test(name)).map(name => `components/assistant/${name}`);
+  assert.ok(panel.length > 10);
+  for (const file of ["api/assistant.js", "api/assistantActions.js", "api/assistantActionProgress.js", ...panel]) {
+    const code = readFileSync(new URL(file, src), "utf8").replace(/(^|\s)\/\/.*$/gm, "").replaceAll('"—"', "");     // a dash alone stands for "no value"
+    assert.deepEqual(code.match(/.{0,40}(?:[—·…]|\.\.\."|[א-ת]!).{0,20}/g) || [], [], file);
+  }
 });
 
 test("one is a word, a kind is not said twice, and a storage rack has shelves", () => {
@@ -59,19 +55,14 @@ test("one is a word, a kind is not said twice, and a storage rack has shelves", 
 test("the Lab page alone is not a subject: nothing is shown and nothing is sent; a selected thing and another page are", () => {
   const chip = context => { const c = contextChip(context, all); return c && [c.kind, c.word, c.name]; };
   assert.equal(chip({ tab: "lab", rack: null, detail: null }), null);
-  assert.equal(chip(pageContext({ tab: "lab", rack: null, detail: null })), null);
   assert.equal(chip(null), null);
   assert.deepEqual(chip({ tab: "lab", detail: { kind: "server", id: "opt11" } }), ["server", "שרת", "OPT11"]);
   assert.deepEqual(chip({ tab: "lab", detail: { kind: "pdu", id: "p1" } }), ["pdu", "PDU", "PDU-Rack-01"]);
   assert.deepEqual(chip({ tab: "lab", detail: { kind: "item", id: "u1" } }), ["item", "פריט", "BF3"]);
   assert.deepEqual(chip({ tab: "lab", rack: "Rack-02" }), ["rack", "ארון", "Rack-02"]);
   assert.deepEqual(chip({ tab: "monitoring" }), ["page", "עמוד", "ניטור"]);
-});
-
-test("the server hears the Lab page under the name it knows", () => {
-  assert.deepEqual(pageContext({ tab: "lab", rack: null, detail: null }), { tab: "racks", rack: null, detail: null });
-  assert.deepEqual(pageContext({ tab: "power" }), { tab: "power" });
-  assert.equal(pageContext(null), null);
+  assert.deepEqual(chip({ tab: "inventory" }), ["page", "עמוד", "ציוד"]);
+  assert.deepEqual(chip({ tab: "inventory", detail: { kind: "server", id: "opt99" } }), ["server", "שרת", "opt99"], "one that the site does not know keeps the name it was sent with");
 });
 
 test("four questions are suggested, and the first is about what is selected", () => {
@@ -160,6 +151,37 @@ test("named equipment shows its place and its state now; what cannot be found is
   assert.match(rows[4].place, /Rack-02/);
 });
 
+test("only what the site really has opens: an unknown id, a name instead of an id, another kind or a strange id stays text (SEC-AI-7)", () => {
+  const evil = "javascript:alert(1)", long = "x".repeat(65);
+  const site = { lab, devices: [...devices, { id: evil, kind: "pdu", name: evil, rack: "Rack-01\nRack-02" }, { id: long, kind: "pdu", name: "Long", rack: evil }] };
+  const opens = (kind, id) => equipmentRows([{ kind, id, label: "" }], site)[0]?.thing ?? null;
+  assert.deepEqual([opens("pdu", "p1"), opens("kvm", "k1"), opens("rack", "Rack-01")].map(thing => thing.id), ["p1", "k1", "Rack-01"]);
+  for (const [kind, id] of [["pdu", "404"], ["pdu", "PDU-Rack-01"], ["kvm", "p1"], ["rack", "Rack-77"], ["server", "opt77"], ["item", "ci-9"],
+    ["pdu", evil], ["pdu", long], ["rack", evil], ["rack", "Rack-01\nRack-02"], ["rack", "Rack-01\n"], ["rack", ""],
+    ["incident", "7"], ["work_item", "p1"], [evil, "p1"], [null, "p1"]]) assert.equal(opens(kind, id), null, `${kind} ${JSON.stringify(id)}`);
+  assert.equal(equipmentRows([{ kind: "pdu", id: "p1", label: "PDU-Rack-01" }], {})[0].thing, null, "nothing opens before the list of devices is here");
+  const words = `ראה ${evil} ו-Long`;
+  assert.deepEqual(textRuns(words, nameFinder(knownThings(site))).flatMap(run => run.parts).filter(part => part.thing), [], "nor in a text");
+});
+
+test("every state that the map can give a server has its word in Hebrew", () => {
+  const say = (monitor, more = {}) => serverState({ status: serverStatus({ monitor, ...more }) }).word;
+  assert.deepEqual(["up", "down", "error", "stale", "paused", "unconfigured", "new"].map(status => say({ status, host: "192.0.2.7" })),
+    ["עונה", "לא עונה", "הבדיקה נכשלה", "הבדיקה מתעכבת", "הניטור מושהה", "אין כתובת", "ממתין לבדיקה"]);
+  assert.deepEqual([say(null), say(null, { read: false }), say(null, { power: { state: "off", where: "PDU 01 outlet 1" } })], ["לא מנוטר", "ממתין לקריאה", "כבוי"]);
+});
+
+test("a PDU's state is said in Hebrew, also when it reports water, heat or load itself, and when nobody asked it yet", () => {
+  const say = change => { const { word, tone, mark } = deviceState({ enabled: true, reach: "online", device: { kind: "pdu" }, ...change }); return [word, tone, mark]; };
+  assert.deepEqual(say({}), ["מחובר", "ok", "up"]);
+  assert.deepEqual(say({ reach: "offline" }), ["לא מחובר", "bad", "down"]);
+  assert.deepEqual(say({ reach: "unknown" }), ["ממתין לקריאה", "idle", "none"], "the page asked it a moment ago: that is no trouble");
+  assert.deepEqual(say({ reach: "failed" }), ["אין קריאה", "warn", "error"]);
+  assert.deepEqual([say({ leak: true })[0], say({ temperature: 41 })[0], say({ load: 0.86 })[0]], ["נזילת מים", "41 °C", "עומס 86%"]);
+  assert.deepEqual([say({ maintenance: true })[0], say({ enabled: false })[0]], ["בתחזוקה", "מושבת"]);
+  assert.deepEqual([say({ reach: "error" })[0], say({ reach: "error", device: { kind: "kvm" } })[0]], ["שגיאה", "הכניסה נכשלה"]);
+});
+
 test("an incident and a maintenance stand in the list as the server or the device they are about, once", () => {
   const rows = refs => equipmentRows(refs, all).map(r => [r.word, r.name, r.thing && `${r.thing.kind}:${r.thing.id}`, r.state?.word ?? null]);
   assert.deepEqual(rows([{ kind: "incident", id: "17", label: "OPT11" }, { kind: "server", id: "opt11", label: "OPT11" }, { kind: "incident", id: "18", label: "אירוע ping Opt12" }]),
@@ -181,14 +203,29 @@ test("a fact that the first text already says is not said twice and leaves its s
 });
 
 test("what an action covers is on its card, so with a card the server's count is left out of the text; without one it stays", () => {
-  const scope = "היקף ההצעה: 1 שרתים, 1 PDU, 1 שקעים, 0 החרגות.", facts = [{ text: scope, source_ids: ["action_proposal:7"] }];
+  const scope = "היקף ההצעה: שרת אחד, 1 PDU, שקע אחד, 0 החרגות.", facts = [{ text: scope, source_ids: ["action_proposal:7"] }];
   const answer = { summary: `הוכנה הצעת פעולה. ${scope}`, facts };
   assert.deepEqual(answerTexts(answer, true), { summary: "הוכנה הצעת פעולה.", said: [], facts: [] });
   assert.deepEqual(answerTexts(answer), { summary: answer.summary, said: ["action_proposal:7"], facts: [] });
   // what follows the count stays, and a text that is nothing but the count is kept
-  const moved = "היקף ההצעה: 4 שינויי תוויות של שקעים ויציאות ו-2 שינויי מיקום בארון.";
+  const moved = "היקף ההצעה: 4 שינויי תוויות של שקעים ויציאות, שינוי מיקום אחד בארון.";
   assert.equal(answerTexts({ summary: `הוכנה הצעה לשינוי מיקום. ${moved} שים לב: Opt12 יישאר בלי מיקום.` }, true).summary, "הוכנה הצעה לשינוי מיקום. שים לב: Opt12 יישאר בלי מיקום.");
   assert.equal(answerTexts({ summary: scope }, true).summary, scope);
+});
+
+test("an answer without a source says so; a demo answer without one only refuses or asks back", () => {
+  const source = [{ id: "ping", name: "Ping" }];
+  assert.deepEqual([{ mode: "llm", sources: [] }, { mode: "llm" }, { sources: [] }, { mode: "demo", sources: [] }, { mode: "llm", sources: source }, { mode: "demo", sources: source }].map(unsourced),
+    [true, true, true, false, false, false]);
+});
+
+test("why no language model answered stands at the end of the answer, and is not said again as missing data", () => {
+  const reason = "מודל השפה כבוי בהגדרות השרת.", mode = `התשובה הופקה במצב הדגמה ללא מודל שפה. ${reason}`, other = "אין ניטור ל-UPS.";
+  const said = (message, missing_data) => lacks({ ...message, answer: { missing_data } });
+  assert.deepEqual(said({ mode: "demo", demo_reason: reason }, [mode, other]), [other]);
+  assert.deepEqual(said({ mode: "demo", demo_reason: reason }, [mode]), []);
+  // without the reason at the end, and in an answer of a model, every line stays
+  assert.deepEqual([said({ mode: "demo" }, [mode, other]), said({ mode: "llm", demo_reason: reason }, [mode, other]), lacks(null)], [[mode, other], [mode, other], []]);
 });
 
 test("before the lab's data is here nothing is said about a state", () => {
@@ -238,6 +275,18 @@ test("a stored answer gives its proposals back: from the server's list, or from 
   assert.deepEqual(proposalRefs(storedProposals({ sources: [{ id: `action_proposal:${id}` }, { id: "action_proposal:../me" }] })).ids, [id], "only an id of the server's form is ever asked for");
 });
 
+test("a press that was meant for the button before answers no question: a double click, a quick double Enter", () => {
+  const since = 10_000, press = (after, detail, handledAfter = after + 2) => isAnswer({ detail, timeStamp: since + after }, since, since + handledAfter);
+  assert.equal(press(900, 1), true, "a click");
+  assert.equal(press(900, 0), true, "Enter on the button, or in a field of the form");
+  assert.equal(press(900, 2), false, "the second press of a slow double click");
+  assert.equal(press(120, 0), false, "a second Enter right after the first");
+  assert.equal(press(120, 1), false, "a double tap: every tap is a first one there");
+  assert.equal(press(-30, 1, 700), false, "pressed before the question stood there, and heard only after a slow drawing");
+  assert.equal(isAnswer({ detail: 1 }, since, since + 900), true, "without a time of its own it counts from now");
+  assert.equal(isAnswer({ detail: 1 }, since, since + 100), false);
+});
+
 test("a proposal says what it needs: the role, the password, the typed words", () => {
   assert.equal(needsText({ sw: "off", required_role: "Operator", needs_password: true, phrase: null }), "נדרשים הרשאת Operator וסיסמה");
   assert.equal(needsText({ sw: "off", required_role: "Admin", needs_password: true, phrase: "LAB OFF" }), "נדרשים הרשאת Admin, סיסמה וצירוף אישור");
@@ -272,13 +321,6 @@ test("a warning about an outlet is not repeated when the list of what stays as i
   assert.deepEqual(shownWarnings(undefined, []), []);
 });
 
-test("outlets that follow each other are a range, and what does not follow stays apart", () => {
-  assert.equal(rangesText("כובו: 2, 3, 4, 5, 7, 9, 10"), "כובו: 2 עד 5, 7, 9, 10");
-  assert.equal(rangesText("שקעים שלא כובו: 1, 13, 19"), "שקעים שלא כובו: 1, 13, 19");
-  assert.equal(rangesText("כובו: 1, 2"), "כובו: 1, 2");
-  assert.equal(rangesText(null), "");
-});
-
 test("in a toast the Latin parts of a Hebrew text stand between isolates, and nothing else changes", () => {
   const marked = isolated("כיבוי Rack-01: 3 מתוך 5 PDU, 19 שרתים");
   assert.equal(marked, "כיבוי \u2066Rack-01\u2069: 3 מתוך 5 \u2066PDU\u2069, 19 שרתים");
@@ -305,4 +347,46 @@ test("the bar's button shows work going on or something new, and nothing while t
   const mark = change => closedMark({ open: false, pending: false, running: false, unread: false, ...change });
   assert.deepEqual([mark({}), mark({ pending: true }), mark({ running: true }), mark({ unread: true }), mark({ running: true, unread: true })], [null, "busy", "busy", "done", "busy"]);
   assert.equal(mark({ open: true, pending: true, unread: true }), null);
+});
+
+// ── when the button is there at all ──
+
+// A page with a clock of its own, and a server whose answers come when the test says so.
+function usefulPage() {
+  const page = new EventTarget(), asked = [], told = [];
+  const ask = () => new Promise((resolve, reject) => asked.push({ resolve, reject }));
+  const stop = watchUseful(useful => told.push(useful), { intervalMs: 1_000_000, askStatus: ask, askActions: () => Promise.resolve({ enabled: false }), page });
+  const settle = () => new Promise(resolve => setTimeout(resolve));
+  return { page, asked, told, stop, settle, changed: () => page.dispatchEvent(new Event(CHANGED_EVENT)) };
+}
+const refusal = status => Object.assign(new Error(`HTTP ${status}`), { status });
+
+test("the button comes and goes at once when a key was saved or removed, without a reload", async t => {
+  const { asked, told, stop, settle, changed } = usefulPage();
+  t.after(stop);
+  asked[0].resolve({ mode: "demo" }); await settle();
+  assert.deepEqual(told, [false]);
+  changed();
+  asked[1].resolve({ mode: "llm" }); await settle();
+  assert.deepEqual(told, [false, true]);
+  changed();
+  asked[2].resolve({ mode: "demo" }); await settle();
+  assert.deepEqual(told, [false, true, false]);
+  stop(); changed();
+  assert.equal(asked.length, 3, "after leaving the page nothing is asked");
+});
+
+test("an old answer never replaces a newer one, and without an answer an open panel stays where it is", async t => {
+  const { asked, told, stop, settle, changed } = usefulPage();
+  t.after(stop);
+  changed();
+  asked[1].resolve({ mode: "llm" }); await settle();
+  asked[0].resolve({ mode: "demo" }); await settle();
+  assert.deepEqual(told, [true], "the first question was asked before the key was saved");
+  // Lab Manager starts again: no connection, or a proxy's 502. That says nothing about the assistant.
+  for (const err of [new TypeError("Failed to fetch"), refusal(502)]) { changed(); asked.at(-1).reject(err); await settle(); }
+  assert.deepEqual(told, [true]);
+  // A refusal is an answer: this person may not use it.
+  changed(); asked.at(-1).reject(refusal(403)); await settle();
+  assert.deepEqual(told, [true, false]);
 });

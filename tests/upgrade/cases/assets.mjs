@@ -2,7 +2,8 @@
 // retained files of earlier releases served first (scripts/edge-assets.py), everything else as before. The production
 // templates (deploy/edge) run with loopback values in front of the isolated app and a stub upstream; every HTTPS
 // client validates the test CA for lab-manager.test. Release A is v2.47.1 as the VM serves it (its committed bundle and
-// backend, exact blobs from git); release B is this checkout (backend, frontend built from source). Ports 47900-47949.
+// backend, exact blobs from git, with the pages of that time); release B is this checkout (backend, frontend built from
+// source: every page is a part of its own, the styles are one file). Ports 47900-47949.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,6 +16,7 @@ import { buildFrontend, describeBuild } from '../lib/build.mjs';
 import { ROOT, waitFor } from '../lib/common.mjs';
 import { PREVIEW_PASSWORD, pythonPath, startPreview } from '../lib/preview.mjs';
 import { RELEASE_V2_47_1, extractRelease } from '../lib/release.mjs';
+import { account, shown } from '../lib/site.mjs';
 import {
   EDGE_NAME, NULL_DEVICE, curl, deferFinalSweep, edgeAssets, edgeTmp, findCurl, logCount, makePki,
   nginxBinary, renderEdge, request, servedBy, startEdge, validate, withMeasurementListener, writeArtifact,
@@ -271,9 +273,9 @@ export default async function (t) {
     t.measure('curl_asset', result.stdout.split(/\r?\n/).filter(line => /^(HTTP\/|content-(type|encoding|length)|cache-control|vary):?/i.test(line)).join(' | ') + note);
   });
 
-  await t.check('the test-only measurement listener (plain HTTP, 127.0.0.1:47939) serves the same snippets: Microsoft Edge, signed in, loads the app with every /assets/ file gzip and immutable', async () => {
-    const page = await request(`${MEASURE}/`, { headers: gzip });
-    assert.deepEqual([page.status, page.headers['cache-control'], page.headers['content-encoding']], [200, HTML_POLICY, undefined]);
+  // The app in Microsoft Edge through the measurement listener, as an admin; the /assets/ files it loaded, each of them
+  // gzip and immutable.
+  const loadedInEdge = async (search, ready) => {
     const login = await request(`http://127.0.0.1:${APP_PORT}/api/auth/login`, { method: 'POST', body: JSON.stringify({ username: 'admin', password: PREVIEW_PASSWORD }),
       headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${APP_PORT}` } });
     const token = login.headers['set-cookie'][0].split(';')[0].split('=')[1];
@@ -286,16 +288,23 @@ export default async function (t) {
       tab.on('response', response => {
         if (new URL(response.url()).pathname.startsWith('/assets/')) assets.push(response);
       });
-      await tab.goto(`${MEASURE}/?tab=dashboard`);
-      await tab.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor();
-      assert.ok(assets.length >= 2, `${assets.length} asset responses`);
+      await tab.goto(`${MEASURE}/${search}`);
+      await ready(tab);
       for (const response of assets) {
         const headers = await response.allHeaders();
         assert.deepEqual([response.status(), headers['content-encoding'], headers['cache-control']], [200, 'gzip', IMMUTABLE], response.url());
       }
+      return assets.map(response => new URL(response.url()).pathname);
     } finally {
       await edgeBrowser.browser.close();
     }
+  };
+
+  await t.check('the test-only measurement listener (plain HTTP, 127.0.0.1:47939) serves the same snippets: Microsoft Edge, signed in, loads release A with every /assets/ file gzip and immutable', async () => {
+    const page = await request(`${MEASURE}/`, { headers: gzip });
+    assert.deepEqual([page.status, page.headers['cache-control'], page.headers['content-encoding']], [200, HTML_POLICY, undefined]);
+    const loaded = await loadedInEdge('?tab=dashboard', tab => tab.locator('.account-menu-toggle span').filter({ hasText: 'Admin' }).waitFor());
+    assert.ok(loaded.length >= 2, `${loaded.length} asset responses`);
   });
 
   await t.check('after a release switch (app on release B = this checkout, sync B) release A\'s entry and lazy chunks are still served from the retained copy, the ones B no longer has included; every B file is served with its type', async () => {
@@ -328,6 +337,17 @@ export default async function (t) {
     assert.equal(prune.status, 0, prune.output);
     assert.deepEqual(JSON.parse(prune.stdout).deleted, [], 'the default policy keeps both releases');
     t.measure('retained_files', readdirSync(path.join(retained, 'assets')).length);
+  });
+
+  await t.check('release B in Microsoft Edge the same way: the Lab page loads with its own part and the one stylesheet, every /assets/ file gzip and immutable', async () => {
+    const loaded = await loadedInEdge('?tab=lab', async tab => {
+      await shown(tab, 'lab');
+      assert.equal(await account(tab).getAttribute('aria-label'), 'Account: Lab Admin, Admin');
+    });
+    const labPage = Object.values(buildB.manifest).find(part => part.isDynamicEntry && part.name === 'LabPage');
+    const needed = [buildB.entry, ...buildB.styles, `/${labPage.file}`];
+    assert.equal(buildB.styles.length, 1, 'one stylesheet');
+    assert.deepEqual(needed.filter(uri => !loaded.includes(uri)), [], `loaded: ${loaded}`);
   });
 
   await t.check('rollback: the step 0.1 rules rendered, validated and reloaded stop compression and immutable caching; rendering this step again, validating and reloading brings them back', async () => {

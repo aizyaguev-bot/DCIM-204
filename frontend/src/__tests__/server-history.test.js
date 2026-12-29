@@ -158,7 +158,7 @@ test("power always asks through the provider's PowerConfirmDialog, never window.
   assert.doesNotMatch(code(hook), /confirm_power/);
 });
 
-test("the header tools: Console through App's openKvmConsole (it marks IN USE and asks when in use), SSH read fresh", () => {
+test("the header tools: Console through App's openKvmConsole (it marks the port and asks when it is in use), SSH read fresh", () => {
   const tools = read("../server/HeaderTools.jsx");
   assert.match(tools, /act\.openConsole\(port\)/);
   assert.match(tools, /sshStatusStore\.refresh\(\{ force: true \}\)/);
@@ -167,7 +167,7 @@ test("the header tools: Console through App's openKvmConsole (it marks IN USE an
   const app = read("../App.jsx");
   const consoleSource = app.slice(app.indexOf("  function openKvmConsole("), app.indexOf("\n  }\n", app.indexOf("  function openKvmConsole(")));
   assert.ok(consoleSource.length > 100, "App has openKvmConsole");
-  assert.match(consoleSource, /in_use[\s\S]*?confirm\(\{/, "App asks in the app when the port is IN USE (connections.test.js runs it)");
+  assert.match(consoleSource, /in_use[\s\S]*?confirm\(\{/, "App asks in the app when the port is in use (connections.test.js runs it)");
   assert.match(app, /\/autologin\?port=/);
   assert.match(app, /mark-in-use/);
   assert.match(read("../server/serverParts.jsx"), /openConsole: kvmPort => base\.app\.openConsole\(kvmPort\.device_id, Number\(kvmPort\.port\)\)/, "one act for the window and the details band");
@@ -188,7 +188,12 @@ test("Ping monitor: every monitor opens in the panel beside the list, and a serv
   assert.match(settings, /revision: current\.revision/);
   assert.doesNotMatch(settings, /[֐-׿]/, "English UI text");
   const activity = read("../server/sections/ActivitySection.jsx");
+  assert.match(activity, /for \(const type of \["pointerdown", "keydown"\]\) window\.addEventListener\(type, forget, \{ once: true, capture: true \}\);/, "Monitor settings waits for the list, not for a clock, and lets go when the person does something else");
+  assert.match(activity, /const unread = \[!loaded && "monitoring", record\.drawn && lab\.data\?\.rackItems == null && "rackItems", can\?\.admin && lab\.data\?\.removed == null && "removed"\]\.filter\(Boolean\);/);
+  assert.match(activity, /failed \? "Not all of it could be read" : waiting \? "Reading" : "Nothing recorded for this server yet\."/, "nothing is said to be nothing before every list was read");
+  assert.match(read("../server/sections/UnitsSection.jsx"), /data\.rackItems == null \? "rackItems" : data\.chillers == null && !entries\.length \? "chillers" : ""/, "nor are there no units before the cooling units were read");
   assert.match(activity, /monitorRequest\("\/targets", "POST"/, "Monitor this server");
   assert.match(activity, /can\?\.operate \? <TargetSettings/);
   assert.match(activity, /admin: !!can\?\.admin/, "the removal log for Admins only");
+  assert.match(activity, /\(all \|\| entries\.length <= FEW\) && <p[^>]*>\{ELSEWHERE_NOTE\}/, "a list shown whole says what it does not have, an empty one too");
 });

@@ -43,8 +43,9 @@
 .pm-rows [data-tone="bad"] > .pm-row { background: #2c1713; } .pm-rows [data-tone="warn"] > .pm-row { background: #292211; } .pm-rows > li[data-open] > .pm-row { background: var(--accent-bg); box-shadow: inset 3px 0 var(--accent); }
 .pm-under { padding: 14px 12px 20px; background: var(--sheet); }
 
-/* ── the panel at the right ── */
-.pm-side { position: sticky; top: min(calc(var(--bar) + 16px), calc(100vh - var(--tall, 0px) - 16px)); min-width: 0; }
+/* ── the panel at the right: monitor/useStick.js keeps its head in sight ── */
+.pm-beside { align-self: stretch; min-width: 0; } .pm-beside::before { content: ""; display: block; height: var(--at, 0px); }
+.pm-side { position: sticky; top: min(calc(var(--bar) + 16px), calc(100vh - var(--tall, 0px) - 16px)); bottom: calc(100vh - var(--bar) - 16px - var(--tall, 0px)); min-width: 0; }
 .pm-panel { display: grid; gap: 14px; min-width: 0; } .pm-panel > header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .pm-panel h2 { font-size: 20px; line-height: 26px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; } .pm-panel h2:focus { outline: 0; } .pm-panel h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 3px; } .pm-panel > header p { color: var(--ink-2); overflow-wrap: anywhere; }
 .pm-panel > header .k-btn { margin: -4px -6px 0 0; }
@@ -72,10 +73,13 @@
 }
 /* narrower: the time of the last round is in the page's first line, a server's own check time in its tooltip */
 @media (max-width: 1340px) and (min-width: 1001px) { .pm-t [data-c="checked"] { display: none; } }
+/* narrower still: the name needs the room, and the details beside the list say these too */
+@media (max-width: 1200px) and (min-width: 1001px) { .pm-t :is([data-c="strip"], [data-c="last"]) { display: none; } }
+@media (max-width: 1100px) and (min-width: 1001px) { .pm-t :is([data-c="address"], [data-c="n"]) { display: none; } }
 
 @media (max-width: 1000px) {
   .pm-two { grid-template-columns: minmax(0, 1fr); } .pm-line { gap: 10px; } .pm-line .k-seg { width: 100%; } .pm-line .k-seg button { flex: 1; } .pm-filters { gap: 0; margin-right: -10px; } .pm-filters .k-tg, .pm-filters .k-btn { padding: 0 9px; }
-  .pm-list { margin-inline: -12px; border-radius: 0; } .pm-side { position: static; } .pm-side.is-first { order: -1; }
+  .pm-list { margin-inline: -12px; border-radius: 0; } .pm-beside { display: contents; } .pm-beside::before { content: none; } .pm-side { position: static; } .pm-side.is-first { order: -1; }
   .pm-devs li { grid-template-columns: 14px minmax(0, 1fr); align-items: start; } .pm-devs li > .k-mark { margin-top: 2px; } .pm-devs li > div:not(.pm-why) { grid-column: 2; flex-wrap: wrap; }
   .pm-fails :is(button, div.pm-f) { min-height: 52px; } .pm-con { min-height: 28px; }
   .pm-foot { grid-template-columns: minmax(0, 1fr); gap: 26px; } .pm-mail li { grid-template-columns: 88px minmax(0, 1fr); }

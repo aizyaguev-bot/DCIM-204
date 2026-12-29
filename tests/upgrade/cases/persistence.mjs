@@ -1,10 +1,15 @@
+// "Keep me signed in" and the end of a session. The box starts unticked everywhere (the page, the lab display, a new
+// account, after a session has ended), says what it does and is sent as it stands. A session that ends, in this tab or in
+// another one, puts a fresh sign-in over the page. Microsoft Edge on 47811; the forms get answers made up in the page.
 import assert from 'node:assert/strict';
 import { launchIsolated } from '../lib/browser.mjs';
 import { buildFrontend } from '../lib/build.mjs';
 import { PREVIEW_PASSWORD, startPreview } from '../lib/preview.mjs';
+import { account, signOut } from '../lib/site.mjs';
 
 const remember = scope => scope.getByRole('checkbox', { name: 'Keep me signed in', exact: true });
 const viewerHeading = "Lab display signed out — sign in with the lab's Viewer account";
+const signInAgain = page => page.getByRole('dialog', { name: 'Sign in to Lab Manager again', exact: true });
 const read = response => route => route.request().method() === 'GET' ? route.fulfill(response()) : route.fallback();
 
 export default async function persistence(t) {
@@ -102,7 +107,7 @@ export default async function persistence(t) {
       await context.clock.fastForward(identity.user.preferences.refresh_seconds * 1000);
       const code = (await rejected).status();
       assert.equal(code, 401);
-      const dialog = page.getByRole('dialog', { name: 'Lab Manager' });
+      const dialog = signInAgain(page);
       await dialog.getByRole('alert').filter({ hasText: 'Your session ended:' }).waitFor();
       assert.equal(await dialog.getByLabel('Username').inputValue(), 'viewer');
       assert.equal(await dialog.getByLabel('Password', { exact: true }).evaluate(el => el === document.activeElement), true);
@@ -119,19 +124,18 @@ export default async function persistence(t) {
       for (const page of [first, second]) {
         await page.route(`${origin}/api/auth/status`, read(() => ({ json: current })));
         await page.goto(origin);
-        await page.locator('.account-menu-toggle').waitFor();
+        await account(page).waitFor();
       }
       await second.route(`${origin}/api/auth/logout`, route => {
         if (route.request().method() !== 'POST') return route.fallback();
         current = signedOut;
         return route.fulfill({ json: { ok: true } });
       });
-      await second.locator('.account-menu-toggle').click();
-      await second.getByRole('menuitem', { name: 'Sign out' }).click();
+      await signOut(second);
       await remember(second).waitFor();
       assert.equal(current.user, null);
       assert.equal(await second.getByRole('dialog').count(), 0);
-      const dialog = first.getByRole('dialog', { name: 'Lab Manager' });
+      const dialog = signInAgain(first);
       const alert = dialog.getByRole('alert');
       await alert.waitFor();
       const message = await alert.innerText();

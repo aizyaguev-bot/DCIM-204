@@ -19,7 +19,7 @@ import { Btn, Icon } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { MAX_REASON, applyOrRepreview, confirmRule, confirmed, defaultOptions, groupPlan, hasEvidence, initialSelection,
   optionsFor, restoredText, targetKey, undoText } from "./deletePlan.js";
-import { changeRows, deleteTitle, deleteWords, kindWord, offered, refusedWords, restoreWords, screenWords } from "./deleteText.js";
+import { changeRows, deleteTitle, deleteWords, kindWord, offered, optionWords, refusedWords, restoreWords, screenWords } from "./deleteText.js";
 import "./deleteDialog.css";
 
 const KIND = { dev: "device" };
@@ -94,7 +94,8 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
     repreview(selected || new Set(all.map(targetKey)), next);
   };
 
-  const shown = groupPlan(plan), changes = useMemo(() => changeRows(plan), [plan]);
+  const shown = groupPlan(plan), servers = lab.data?.locations?.servers;
+  const changes = useMemo(() => changeRows(plan, id => (servers || []).find(s => String(s.name).toLowerCase() === id)?.name || id), [plan, servers]);
   const deleting = shown.items;
   // One item is shown as the newest preview knows it; in a list the first preview has every row, ticked or not.
   const rows = ((!bulk && deleting.length ? deleting : first?.items) || []).map(item => ({ ...item, key: targetKey(item) }));
@@ -136,12 +137,12 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
   const option = o => (o.type === "radio"
     ? <div key={o.name} role="radiogroup" aria-label={o.label} className="dl-choice" data-option={o.name}><span>{o.label}</span>
         {o.choices.map(([value, text]) => <label key={value} className="dlg-check"><input type="radio" name={`lab-delete-${o.name}`} value={value} checked={o.value === value} onChange={() => setOption(o.name, value)}/>{text}</label>)}</div>
-    : <label key={o.name} className="dlg-check" data-option={o.name}><input type="checkbox" checked={o.value} onChange={e => setOption(o.name, e.target.checked)}/><span>{deleteWords(bulk ? o.label : o.label.replace(/^Delete their /, "Delete its "))}</span></label>);
+    : <label key={o.name} className="dlg-check" data-option={o.name}><input type="checkbox" checked={o.value} onChange={e => setOption(o.name, e.target.checked)}/><span>{optionWords(o, bulk)}</span></label>);
   const table = (groups, extra = null) => (groups.length > 0 || extra) && <dl className="dl-rows" data-list="also" data-old={loading || undefined}>
     {groups.map(g => <div key={g.key} data-group={g.key}><dt>{g.what}</dt><dd>{g.lines.map((text, i) => <p key={i} dir="auto">{text}</p>)}</dd></div>)}{extra}</dl>;
 
   return <DialogFrame data-dialog="delete" role="alertdialog" wide className="lab-delete" aria-busy={loading || busy} initialRef={cancelRef} busyRef={busyRef} onClose={onClose}
-    title={deleteTitle(all.length, selected ? chosen.length : all.length, rows[0]?.name || all[0]?.id)} sub={restoreWords(selected ? chosen : all, plan)}
+    title={deleteTitle(all.length, selected ? chosen.length : all.length, rows[0]?.name)} sub={restoreWords(selected ? chosen : all, plan)}
     error={error || null} actions={<>
       {rule && rule.mode !== "button" && !blocked && <div className="k-field">
         <label htmlFor="lab-delete-confirm" dir="auto">{rule.prompt}</label>

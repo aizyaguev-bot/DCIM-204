@@ -44,7 +44,7 @@
 .sc-map { display: grid; gap: 14px; }
 .sc-map button { min-width: 0; border: 0; color: var(--ink-2); font: 400 12px/15px var(--sans); cursor: pointer; }
 .sc-racks { display: grid; grid-template-columns: 10px repeat(var(--n), minmax(0, 1fr)); gap: 5px; } .sc-rack, .sc-nums { display: grid; grid-template-rows: 24px; grid-auto-rows: 40px; gap: 4px; min-width: 0; }
-.sc-nums i { font: 400 12px/40px var(--sans); color: var(--ink-3); } 
+.sc-nums i { font: 400 12px/40px var(--sans); color: var(--ink-3); }
 .sc-map .sc-rk { justify-self: start; max-width: 100%; height: 24px; padding: 0 5px; margin-left: -5px; border-radius: 4px; background: none; color: var(--ink-3); font-weight: 500; white-space: nowrap; } .sc-map .sc-rk:hover { background: var(--raised-2); color: var(--ink); }
 .sc-map .sc-cell { display: flex; flex-direction: column; justify-content: center; padding: 0 5px; border-radius: 4px; background: var(--hole); text-align: left; overflow: hidden; } .sc-map .sc-cell:hover { background: var(--srv-hi); }
 .sc-cell b { font-weight: 500; letter-spacing: -.02em; color: inherit; white-space: nowrap; } .sc-cell small { height: 14px; font-size: 11px; line-height: 14px; color: var(--ink-3); white-space: nowrap; }
@@ -56,7 +56,7 @@
 .sc-map button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .sc-key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink-3); } .sc-key span { display: flex; align-items: center; gap: 6px; } .sc-key i { width: 14px; height: 11px; border-radius: 2px; background: var(--hole); } .sc-key i[data-has] { background: var(--key); } .sc-key i[data-at] { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
 .k-btn.sc-other { justify-self: start; margin: -4px 0 -4px -10px; }
-.sc-otherform { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .8fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; } .sc-otherform > p { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); }
+.sc-otherform { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .8fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; } .sc-otherform > p { grid-column: 1 / -1; font-size: 12px; } .sc-otherform > p:not(.k-bad) { color: var(--ink-3); }
 
 /* ── what waits, what was done ── */
 .sc-side > * + * { padding-top: 16px; border-top: 1px solid var(--line); }
@@ -78,6 +78,7 @@
 .sc-units th { padding: 0; } .sc-units th button { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; } .sc-units th button:hover, .sc-units [aria-sort] button { color: var(--ink); }
 .sc-units [data-c="type"] { width: 98px; } .sc-units [data-c="place"] { width: 164px; } .sc-units [data-c="serial"] { width: 120px; } .sc-units [data-c="part"] { width: 146px; } .sc-units [data-c="seen"] { width: 106px; } .sc-units th:last-child { width: 40px; } .sc-units td[data-c="do"] { padding: 0 8px 0 0; text-align: right; overflow: visible; }
 .sc-units [data-c="do"] .k-btn { opacity: 0; } .sc-units tr:is(:hover, :focus-within, [aria-selected="true"]) [data-c="do"] .k-btn { opacity: 1; } @media (hover: none) { .sc-units [data-c="do"] .k-btn { opacity: 1; } }
+.sc-sn { table-layout: fixed; } .sc-sn td { overflow: hidden; text-overflow: ellipsis; } .sc-sn th:nth-child(1) { width: 156px; } .sc-sn th:nth-child(3) { width: 98px; } .sc-sn th:nth-child(4) { width: 146px; } .sc-sn th:nth-child(5) { width: 164px; }
 .sc-none { padding: 28px 16px; color: var(--ink-3); text-align: center; }
 .sc-serialhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 20px; } .sc-serialhead > div:first-child { flex: 1 1 380px; } .sc-serialhead p { max-width: 80ch; }
 .sc-import { display: grid; gap: 12px; } .sc-import > p { max-width: 90ch; } .sc-import small { display: block; font-size: 12px; color: var(--ink-3); }
@@ -101,9 +102,14 @@
   .scan-label-print .scan-label-qr { width: 26mm; height: 26mm; }
 }
 
-@media (min-width: 1700px) { .sc { --side: 580px; } .sc-units [data-c="place"] { width: 230px; } .sc-units [data-c="serial"], .sc-units [data-c="part"] { width: 170px; } .sc-rack, .sc-nums { grid-auto-rows: 46px; } .sc-nums i { line-height: 46px; } .sc-map button { font-size: 13px; } .sc-cell small { font-size: 12px; } .sc-map .sc-cell.is-shelf { height: 32px; } }
+@media (min-width: 1700px) { .sc { --side: 580px; } .sc-units [data-c="place"], .sc-sn th:nth-child(5) { width: 230px; } .sc-units :is([data-c="serial"], [data-c="part"]), .sc-sn th:is(:nth-child(1), :nth-child(4)) { width: 170px; } .sc-rack, .sc-nums { grid-auto-rows: 46px; } .sc-nums i { line-height: 46px; } .sc-map button { font-size: 13px; } .sc-cell small { font-size: 12px; } .sc-map .sc-cell.is-shelf { height: 32px; } }
 @media (max-width: 1360px) and (min-width: 1001px) { .sc { --side: 460px; column-gap: 20px; } .sc-racks { gap: 4px; } .sc-map .sc-cell { padding: 0 3px; } .sc-cell b { letter-spacing: -.035em; } .sc-map .sc-rk { padding: 0 3px; margin-left: -3px; letter-spacing: -.02em; } }
+/* More than eight racks: their names break at the hyphen, in one line they run into each other. */
+@media (min-width: 1001px) { .sc-racks[data-many] :is(.sc-rack, .sc-nums) { grid-template-rows: 32px; } .sc-racks[data-many] .sc-rk { height: 32px; line-height: 15px; text-align: left; white-space: normal; } .sc-racks[data-many] .sc-cell { padding: 0 3px; } }
+/* narrower: the name needs the room, and the unit's own answer above the list says these too */
 @media (max-width: 1430px) and (min-width: 1001px) { .sc-units [data-c="part"] { display: none; } }
+@media (max-width: 1240px) and (min-width: 1001px) { .sc-units [data-c="type"], .sc-sn :is(th, td):nth-child(3) { display: none; } .sc-sn th:nth-child(1) { width: 142px; } .sc-sn th:nth-child(4) { width: 118px; } .sc-sn th:nth-child(5) { width: 124px; } }
+@media (max-width: 1100px) and (min-width: 1001px) { .sc-units [data-c="seen"] { display: none; } }
 @media (max-height: 800px) and (min-width: 1001px) { .sc-side { gap: 12px; } .sc-place { gap: 9px; } .sc-place > header { min-height: 60px; } .sc-rack, .sc-nums { grid-auto-rows: 34px; } .sc-nums i { line-height: 34px; } .sc-side > * + * { padding-top: 12px; } }
 
 /* A phone in the hand at the rack: the field and its answer, the map, what waits (its Save stays in sight), the lists. */
@@ -113,7 +119,7 @@
   .sc-step { font-size: 18px; line-height: 25px; } .sc-field input { padding-left: 48px; font-size: 18px; } .sc-field > .k-i { left: 14px; } .k-btn.sc-find { height: 56px; padding: 0 16px; }
   .sc-result { margin-top: 2px; } .sc-result h2 { font-size: 26px; line-height: 32px; } .sc-result h2.is-code { font-size: 20px; line-height: 32px; } .sc-mark { height: 32px; } .sc-where { font-size: 19px; line-height: 26px; } .sc-result > .k-btn { grid-column: 1 / -1; }
   .sc-opts { gap: 8px; } .sc-opts .k-check { min-height: 44px; align-items: flex-start; padding-top: 12px; } .sc-opts .k-check input { margin-top: 2px; } .sc-guide ol { font-size: 14px; }
-  .sc-racks { grid-template-columns: 8px repeat(var(--n), minmax(0, 1fr)); gap: 3px; } .sc-rack, .sc-nums { grid-template-rows: 40px; grid-auto-rows: 46px; } .sc-nums i { line-height: 46px; } .sc-map .sc-cell { padding: 0 2px; } .sc-map .sc-cell b { font-size: 11px; line-height: 13px; letter-spacing: -.045em; white-space: normal; } .sc-map .sc-rk { height: 40px; padding: 0 2px; margin-left: -2px; font-size: 11px; letter-spacing: -.03em; } .sc-store .sc-rk, .sc-map > .sc-rk { font-size: 13px; letter-spacing: 0; } .sc-map .sc-cell.is-shelf { height: 44px; } .sc-map .sc-cell.is-shelf { font-size: 13px; }
+  .sc-racks { grid-template-columns: 8px repeat(var(--n), minmax(0, 1fr)); gap: 3px; } .sc-rack, .sc-nums { grid-template-rows: 40px; grid-auto-rows: 46px; } .sc-nums i { line-height: 46px; } .sc-map .sc-cell { padding: 0 2px; } .sc-map .sc-cell b { font-size: 11px; line-height: 13px; letter-spacing: -.045em; white-space: normal; } .sc-map .sc-rk { height: 40px; padding: 0 2px; margin-left: -2px; font-size: 11px; line-height: 13px; letter-spacing: -.03em; text-align: left; } .sc-rack .sc-rk { white-space: normal; } .sc-store .sc-rk, .sc-map > .sc-rk { font-size: 13px; letter-spacing: 0; } .sc-map .sc-cell.is-shelf { height: 44px; } .sc-map .sc-cell.is-shelf { font-size: 13px; }
   .sc-otherform { grid-template-columns: 1fr 1fr; } .sc-otherform .k-btn { grid-column: 1 / -1; }
   .sc-wait li, .sc-log li { min-height: 48px; } .sc-name { min-height: 28px; } .sc-new { grid-template-columns: 1fr; } .sc-choices button { grid-template-columns: 1fr 1fr; } .sc-choices code { grid-column: 1 / -1; }
   .sc-savebar { position: fixed; inset: auto 0 0; z-index: var(--lm-z-sticky); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--raised-2); box-shadow: 0 -1px var(--line-2); }

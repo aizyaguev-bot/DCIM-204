@@ -2,15 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getConfig, createProposal, getProposal, listProposals, executeProposal, cancelProposal, cleanRequest,
-  normalizeProposal, normalizeImpact, mergeProposal, upsertProposal, remainingSeconds, formatCountdown, countdownLabel,
-  displayStatus, riskOf, roleChipText, statusLabel, excludedGroups, keptCount, groupTargets, groupByServer,
+  normalizeProposal, normalizeImpact, mergeProposal, remainingSeconds, formatCountdown, countdownLabel,
+  displayStatus, isFinal, riskOf, STATUSES, statusLabel, excludedGroups, EXCLUDE_REASONS, keptText, groupTargets, groupByServer, joined,
   impactSentence, verbLabel, actionTone, clientWarnings, passwordLabelHe, configBlockText, phraseMatches, confirmState,
-  errorCode, actionErrorInfo, actionErrorText, consoleTarget, proposalConsoles, NOTHING_DONE, ACCOUNTS_ONLY_TEXT,
+  errorCode, actionErrorInfo, consoleTarget, CONSOLE_NOTES, proposalConsoles, NOTHING_DONE, ACCOUNTS_ONLY_TEXT,
   EXECUTE_TIMEOUT_MS, insertAfterId, proposalRefs, RISK_LABELS,
-  DATA_KINDS, DATA_CONFIRM_LABEL, DATA_DRIFT_TEXT, EMPTY_LABEL, NO_POSITION, isDataKind, cleanTargetPorts, changeRows, positionRows,
+  DATA_KINDS, DATA_CONFIRM_LABEL, DATA_DRIFT_TEXT, EMPTY_LABEL, NO_POSITION, isDataKind, cleanTargetPorts, changeRows,
   spotText, portWord, unplacedText, dataChangeCount, changesText, dataWarnings, dataResultView, dataChangeFinished, generationGuard,
   movedPositions, unplacedLines,
 } from "../api/assistantActions.js";
+import { MAIN_STORAGE } from "../api/inventory.js";
 
 const realFetch = globalThis.fetch;
 const ID = "0123456789abcdef0123456789abcdef";
@@ -160,10 +161,6 @@ test("mergeProposal ignores stale responses", () => {
   assert.equal(mergeProposal(executing, done), done);
   assert.equal(mergeProposal(done, executing), done);
   assert.equal(mergeProposal(null, done), done);
-  const list = upsertProposal([pending], executing);
-  assert.equal(list[0], executing);
-  assert.equal(upsertProposal(list, older), list);
-  assert.equal(upsertProposal(list, normalizeProposal(raw({ id: ID2 }))).length, 2);
 });
 
 test("countdown: m:ss, amber in the last minute, expired at zero", () => {
@@ -182,18 +179,20 @@ test("countdown: m:ss, amber in the last minute, expired at zero", () => {
   assert.equal(displayStatus(normalizeProposal(raw({ status: "succeeded", expires_in_s: 0 }), 0), 10), "succeeded");
 });
 
-test("risk, role chip and status labels", () => {
+test("risk and status labels", () => {
   assert.equal(riskOf(normalizeProposal(raw())), "critical");
   assert.equal(riskOf(normalizeProposal(raw({ kind: "rack_shutdown", scope: "rack", phrase: "Rack-03 OFF" }))), "high");
   assert.equal(riskOf(normalizeProposal(raw({ kind: "server_cycle", scope: "server", phrase: null }))), "medium");
   assert.equal(riskOf(normalizeProposal(raw({ kind: "open_console", scope: "server", phrase: null }))), "info");
   assert.equal(riskOf(normalizeProposal(raw({ kind: "batch_restore", scope: "batch", phrase: "LAB ON" }))), "critical");
   assert.equal(riskOf(normalizeProposal(raw({ kind: "batch_restore", scope: "batch", phrase: "Rack-03 ON" }))), "batch");
-  assert.equal(roleChipText(normalizeProposal(raw())), "Admin + סיסמה + צירוף אישור");
-  assert.equal(roleChipText(normalizeProposal(raw({ kind: "server_off", scope: "server", phrase: null, required_role: "Operator" }))), "Operator + סיסמה");
-  assert.equal(roleChipText(normalizeProposal(raw({ kind: "open_console", needs_password: false, phrase: null, required_role: "Operator" }))), "Operator (ללא סיסמה)");
-  assert.equal(statusLabel("partial"), "בוצע חלקית");
+  // Every status the server can send has its own Hebrew words; one it cannot send is "not known", never "done".
+  const labels = Object.fromEntries(STATUSES.map(s => [s, statusLabel(s)]));
+  assert.deepEqual(labels, { pending: "ממתינה לאישור", executing: "בביצוע", succeeded: "בוצע", partial: "בוצע חלקית", failed: "נכשל", cancelled: "בוטלה",
+    expired: "פג תוקף", refused: "נדחתה, המצב השתנה", interrupted: "נקטעה", ready: "קונסול זמין" });
   assert.equal(statusLabel("whatever"), "מצב לא ידוע");
+  assert.equal(statusLabel(undefined), "מצב לא ידוע");
+  assert.deepEqual(STATUSES.filter(s => !isFinal(s)), ["pending", "executing"]);
 });
 
 test("grouping: targets by rack and PDU in natural order, excluded by reason, servers", () => {
@@ -204,13 +203,21 @@ test("grouping: targets by rack and PDU in natural order, excluded by reason, se
   const ex = excludedGroups(p.impact.excluded);
   assert.deepEqual(ex.map(g => g.reason), ["unreachable", "protected", "already_off"]);
   assert.equal(ex[0].short, "PDU לא זמין");
-  assert.equal(keptCount(p.impact.excluded), 2);
+  assert.deepEqual(ex.map(g => g.quiet === true), [false, false, true], "what may stay on is spelled out, what is off already is only counted");
+  for (const r of Object.values(EXCLUDE_REASONS)) assert.ok(!/ — |\.\.\.|…/.test(r.row), r.row);
+  assert.equal(keptText(p.impact.excluded), "PDU אחד ושקע אחד", "a whole PDU is not one more outlet, and what is off already is not counted");
+  const [whole, outlet, off] = ["unreachable", "protected", "already_off"].map(reason => p.impact.excluded.find(e => e.reason === reason));
+  assert.deepEqual([[], [off], [outlet], [outlet, outlet], [whole], [whole, whole, outlet, outlet]].map(keptText), ["", "", "שקע אחד", "2 שקעים", "PDU אחד", "2 PDU ו־2 שקעים"]);
   assert.deepEqual(groupByServer(p.impact.targets).map(s => [s.server, s.outlets.length]), [["OPT11", 2], ["OPT12", 1]]);
+});
+
+test("a prefix gets a hyphen only before a number or a Latin word", () => {
+  assert.deepEqual([joined("ל", "23 שקעים"), joined("ב", "PDU אחד"), joined("ל", "שקע אחד")], ["ל־23 שקעים", "ב־PDU אחד", "לשקע אחד"]);
 });
 
 test("impact sentence, verb label, tone and client warnings come from the server impact", () => {
   const lab = normalizeProposal(raw());
-  assert.equal(impactSentence(lab), "הפעולה תעביר 2 PDU לתחזוקה ותכבה בהם 3 שקעים (2 שרתים). 2 רכיבים לא ייכללו (מוגנים, בתחזוקה או לא זמינים).");
+  assert.equal(impactSentence(lab), "הפעולה תעביר 2 PDU לתחזוקה ותכבה בהם 3 שקעים (2 שרתים). לא ייכללו: PDU אחד ושקע אחד.");
   assert.equal(verbLabel(lab), "כבה את כל המעבדה");
   assert.equal(actionTone(lab), "danger");
   const cycle = normalizeProposal(raw({
@@ -230,6 +237,14 @@ test("impact sentence, verb label, tone and client warnings come from the server
   const restore = normalizeProposal(raw({ kind: "batch_restore", scope: "batch", phrase: "LAB ON", request: { kind: "batch_restore", restore_of: ID2 } }));
   assert.equal(verbLabel(restore), "החזר חשמל ל־3 שקעים");
   assert.equal(actionTone(restore), "safe");
+  // One PDU and one outlet: "in it" and "to one outlet", not "in them" and "to 1 outlets".
+  const single = { ...raw().impact, excluded: [], servers: [], counts: { outlets: 1, pdus: 1, servers: 0, excluded: 0 } };
+  const pdu = normalizeProposal(raw({ kind: "pdu_shutdown", scope: "pdu", phrase: null, impact: { ...single, counts: { ...single.counts, outlets: 23 } } }));
+  assert.equal(impactSentence(pdu), "הפעולה תעביר PDU אחד לתחזוקה ותכבה בו 23 שקעים.");
+  const back = normalizeProposal(raw({ kind: "batch_restore", scope: "batch", phrase: "LAB ON", impact: single }));
+  assert.equal(impactSentence(back), "הפעולה תחזיר PDU אחד מתחזוקה ותדליק בו שקע אחד.");
+  assert.equal(verbLabel(back), "החזר חשמל לשקע אחד");
+  assert.equal(impactSentence(normalizeProposal(raw({ kind: "outlet_cycle", scope: "outlet", phrase: null, impact: single }))), "הפעולה תנתק ותחזיר את החשמל לשקע אחד ב־PDU אחד.");
   const outlet = normalizeProposal(raw({ kind: "outlet_off", scope: "outlet", phrase: null, request: { kind: "outlet_off", pdu: "pdu1", outlet: 7 } }));
   assert.equal(verbLabel(outlet), "כבה את שקע 7 ב-PDU 02");
   assert.equal(impactSentence(normalizeProposal(raw({ kind: "open_console" }))), "פתיחת קונסול KVM בלבד. החשמל לא ישתנה.");
@@ -260,6 +275,8 @@ test("phrase check is exact and case-sensitive after trim; readiness lists what 
   assert.equal(confirmState(server, {}).hint, "כדי לבצע: הזן סיסמה.");
 });
 
+const errorText = (err, context) => actionErrorInfo(err, context).text;
+
 test("error codes map to Hebrew; refusals say nothing ran, lost responses never do", () => {
   const lab = normalizeProposal(raw());
   const e = (status, code, extra = {}) => Object.assign(new Error("x"), { status, code, ...extra });
@@ -272,10 +289,11 @@ test("error codes map to Hebrew; refusals say nothing ran, lost responses never 
   assert.equal(errorCode({ code: "network" }), "network");
   assert.equal(errorCode({ code: "timeout" }), "timeout");
 
-  assert.equal(actionErrorText(e(403, "password"), { proposal: lab }), `הסיסמה שגויה. ${NOTHING_DONE}`);
-  assert.equal(actionErrorText(e(403, "phrase"), { proposal: lab }), `הצירוף לא תואם. יש להקליד בדיוק: LAB OFF. ${NOTHING_DONE}`);
-  assert.equal(actionErrorText(e(403, "forbidden"), { proposal: lab }), `הפעולה הזו דורשת הרשאת Admin. ${NOTHING_DONE}`);
-  assert.match(actionErrorText(e(410, "expired"), { proposal: lab }), /^ההצעה פגה לפני האישור \(תוקף של 5 דקות\)/);
+  assert.equal(errorText(e(403, "password"), { proposal: lab }), `הסיסמה שגויה. ${NOTHING_DONE}`);
+  assert.equal(errorText(e(403, "phrase"), { proposal: lab }), `הצירוף לא תואם. יש להקליד בדיוק: LAB OFF. ${NOTHING_DONE}`);
+  assert.equal(errorText(e(403, "forbidden"), { proposal: lab }), `הפעולה הזו דורשת הרשאת Admin. ${NOTHING_DONE}`);
+  assert.match(errorText(e(410, "expired"), { proposal: lab }), /^ההצעה פגה לפני האישור \(תוקף של 5 דקות\)/);
+  assert.match(errorText(e(410, "expired"), { proposal: { ...lab, ttl_s: 60 } }), /^ההצעה פגה לפני האישור \(תוקף של דקה אחת\)/);
   const throttled = actionErrorInfo(e(429, "throttled", { retryAfter: 125 }), { proposal: lab });
   assert.equal(throttled.text, `יותר מדי ניסיונות סיסמה שגויים. אפשר לנסות שוב בעוד 2:05. ${NOTHING_DONE}`);
   assert.equal(throttled.retryAfter, 125);
@@ -283,16 +301,17 @@ test("error codes map to Hebrew; refusals say nothing ran, lost responses never 
   assert.deepEqual(drift.details, ["PDU 01: התוויות השתנו"]);
   assert.ok(drift.text.includes(NOTHING_DONE));
   for (const code of ["password_mode", "disabled", "protected", "protected_unset", "not_resolved", "ambiguous", "no_targets", "invalid", "busy", "not_found"]) {
-    assert.ok(actionErrorText(e(409, code), { proposal: lab, phase: "execute" }).includes(NOTHING_DONE), code);
+    assert.ok(errorText(e(409, code), { proposal: lab, phase: "execute" }).includes(NOTHING_DONE), code);
   }
+  assert.ok(errorText(e(401, undefined), { proposal: lab }).includes(NOTHING_DONE));
   for (const err of [{ code: "network" }, { code: "timeout" }, e(500, undefined), e(503, "whatever")]) {
     const info = actionErrorInfo(err, { proposal: lab, phase: "execute" });
     assert.equal(info.outcomeUnknown, true, JSON.stringify(err));
     assert.ok(!info.text.includes(NOTHING_DONE), info.text);
   }
   assert.equal(actionErrorInfo({ code: "network" }, { phase: "create" }).outcomeUnknown, false);
-  assert.match(actionErrorText(e(409, "busy"), { phase: "create" }), /הצעות פתוחות/);
-  assert.match(actionErrorText(e(409, "not_pending"), { proposal: lab }), /כבר טופלה/);
+  assert.match(errorText(e(409, "busy"), { phase: "create" }), /הצעות פתוחות/);
+  assert.match(errorText(e(409, "not_pending"), { proposal: lab }), /כבר טופלה/);
 });
 
 test("console buttons accept only autologin URLs of a known KVM matching the entry", () => {
@@ -310,6 +329,7 @@ test("console buttons accept only autologin URLs of a known KVM matching the ent
   const open = normalizeProposal(raw({ kind: "open_console", status: "ready", impact: { consoles: [entry] } }));
   assert.equal(proposalConsoles(open).length, 1);
   assert.equal(proposalConsoles(normalizeProposal(raw())).length, 0);
+  assert.equal(CONSOLE_NOTES.inline, "הקונסול נפתח בתוך האתר.");
 });
 
 test("new cards go right after their source; stored messages may carry proposals or ids", () => {
@@ -333,6 +353,11 @@ test("result passes the abort reason and not-included outlets through unchanged"
   assert.deepEqual(p.result.pdus[0].not_included, [5]);
   assert.equal("not_included" in p.result.pdus[1], false);
   assert.deepEqual(normalizeProposal(p), p);
+  // What a restart of Lab Manager did for a reset that it cut.
+  const cut = normalizeProposal(raw({ kind: "server_cycle", status: "interrupted", result: { recovery_targets: [{ pdu_id: "pdu1", outlet: 7, ok: true, state_after: "on" }], pending_on: [] } }));
+  assert.equal(cut.result.recovery_targets[0].outlet, 7);
+  assert.deepEqual(cut.result.pending_on, []);
+  assert.deepEqual(normalizeProposal(cut), cut);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -409,21 +434,24 @@ test("data kinds: execute sends exactly {} (no password key); proposing again ke
   assert.equal(cleanTargetPorts(Array.from({ length: 12 }, (_, i) => ({ device: "PDU-05", port: i + 1 }))).length, 8);
 });
 
-test("data kinds: rows read 'PDU-05 · שקע 7: optn44 → optn45' and 'optn45: Rack-05 U3 → Rack-02 U7'", () => {
+// "PDU-05 שקע 7: optn44 → optn45", as a person reads a row of the table
+const portLines = changes => changeRows(changes).map(r => `${r.device} ${r.word} ${r.port}: ${r.before} → ${r.after}`);
+
+test("data kinds: a row per port with the name before and after; a place is a rack and its floor or shelf", () => {
   const p = normalizeProposal(swapRaw());
-  const rows = changeRows(p.impact.changes);
-  assert.deepEqual(rows.map(r => r.text), [
-    "KVM-2 · פורט 12: optn45 → optn44",
-    "PDU-05 · שקע 7: optn44 → optn45",
-    "PDU-05 · שקע 10: OPTN44 (PSU2) → optn45 (PSU2)",
+  assert.deepEqual(portLines(p.impact.changes), [
+    "KVM-2 פורט 12: optn45 → optn44",
+    "PDU-05 שקע 7: optn44 → optn45",
+    "PDU-05 שקע 10: OPTN44 (PSU2) → optn45 (PSU2)",
   ]);
   assert.equal(changeRows([{ device_name: "PDU-05", kind: "pdu", port: "7", before: "optn12", after: "" }])[0].after, EMPTY_LABEL);
   assert.equal(portWord("KVM"), "פורט");
   assert.equal(portWord("pdu"), "שקע");
-  assert.deepEqual(positionRows(p.impact.positions).map(r => r.text), ["optn45: Rack-05 U3 → Rack-02 U7", "optn44: Rack-02 U7 → Rack-05 U3"]);
+  assert.deepEqual(p.impact.positions.map(x => [spotText(x.before), spotText(x.after)]), [["Rack-05, קומה 3", "Rack-02, קומה 7"], ["Rack-02, קומה 7", "Rack-05, קומה 3"]]);
   assert.equal(spotText(null), NO_POSITION);
-  assert.equal(spotText({ rack: "", slot: 4 }), "U4");
+  assert.equal(spotText({ rack: "", slot: 4 }), "קומה 4");
   assert.equal(spotText({ rack: "Rack-02", slot: null }), "Rack-02");
+  assert.equal(spotText({ rack: MAIN_STORAGE, slot: 5 }), `${MAIN_STORAGE}, מדף 5`);
   assert.equal(unplacedText("optn44"), "optn44 יישאר בלי מיקום");
   assert.equal(unplacedText("optn44", true), "optn44 נשאר בלי מיקום");
   assert.equal(dataChangeCount(p.impact.changes, p.impact.positions), 5);
@@ -431,11 +459,10 @@ test("data kinds: rows read 'PDU-05 · שקע 7: optn44 → optn45' and 'optn45:
   assert.equal(changesText(5), "5 שינויים");
 });
 
-test("data kinds: risk, role chip, verb, tone, sentence and readiness without a password", () => {
+test("data kinds: risk, verb, tone, sentence and readiness without a password", () => {
   const p = normalizeProposal(swapRaw());
   assert.equal(riskOf(p), "data");
   assert.equal(RISK_LABELS[riskOf(p)], "שינוי נתונים (ללא חשמל)");
-  assert.equal(roleChipText(p), "Operator (ללא סיסמה)");
   assert.equal(verbLabel(p), DATA_CONFIRM_LABEL);
   assert.equal(DATA_CONFIRM_LABEL, "אשר שינוי");
   assert.equal(actionTone(p), "data");
@@ -457,7 +484,7 @@ test("data kinds: unplaced warnings are not repeated; drift and no_targets have 
   const drift = actionErrorInfo(e(409, "drift", { details: [DATA_DRIFT_TEXT, "PDU-05 · שקע 7"] }), { proposal: p });
   assert.equal(drift.text, `המיקומים השתנו מאז ההצעה. ${NOTHING_DONE} אפשר להציע שוב ולקבל רשימה מעודכנת.`);
   assert.deepEqual(drift.details, ["PDU-05 · שקע 7"]);
-  assert.match(actionErrorText(e(409, "no_targets"), { proposal: p }), /^אין מה לשנות/);
+  assert.match(errorText(e(409, "no_targets"), { proposal: p }), /^אין מה לשנות/);
   // Proposing again: the planner's English refusal is the only explanation, shown as a detail (create phase only).
   const occupied = actionErrorInfo(e(409, "invalid", { detail: "Port 7 is used by optn46; choose it as target_server to swap" }), { proposal: p, phase: "create" });
   assert.deepEqual(occupied.details, ["Port 7 is used by optn46; choose it as target_server to swap"]);
@@ -473,7 +500,7 @@ test("data kinds: the result says 'בוצע: N שינויים' with the applied 
   assert.equal(done.alert, false);
   assert.deepEqual(done.lines, ["השינויים הוחלו."]);
   assert.equal(done.applied.count, 5);
-  assert.equal(changeRows(done.applied.changes)[1].text, "PDU-05 · שקע 7: optn44 → optn45");
+  assert.equal(portLines(done.applied.changes)[1], "PDU-05 שקע 7: optn44 → optn45");
   // An older server without a list in the result: the proposal's own list is what was applied.
   assert.equal(dataResultView(swapRaw({ status: "succeeded", result: { summary_he: "" } })).text, "בוצע: 5 שינויים");
   const refused = dataResultView(swapRaw({ status: "refused", result: { summary_he: "המצב השתנה; יש לבקש הצעה חדשה." } }));
@@ -497,9 +524,9 @@ test("data kinds follow ACT-12's planner output: unchanged positions, null label
     unplaced: ["optn44"],
     warnings_he: ["optn44 יישאר בלי מיקום: בלי שקעי PDU, בלי יציאות KVM ובלי מקום בארון."] } }));
   assert.deepEqual(movedPositions(p.impact.positions).map(x => x.server), ["optn45", "optn44"]);
-  assert.deepEqual(positionRows(p.impact.positions).map(r => r.text), ["optn45: Rack-05 U3 → Rack-02 U7", "optn44: Rack-02 U7 → בלי מיקום"]);
+  assert.deepEqual(movedPositions(p.impact.positions).map(x => spotText(x.after)), ["Rack-02, קומה 7", "בלי מיקום"]);
   assert.equal(dataChangeCount(p.impact.changes, p.impact.positions), 3);
-  assert.equal(changeRows(p.impact.changes)[0].text, "PDU-05 · שקע 8: optn45 (PSU2) → (ריק)");
+  assert.equal(portLines(p.impact.changes)[0], "PDU-05 שקע 8: optn45 (PSU2) → ריק");
   assert.equal(impactSentence(p), "הפעולה תשנה תווית אחת ב-PDU וב-KVM ו־2 מיקומים בארון. החשמל לא ישתנה.");
   assert.deepEqual(unplacedLines(p.impact.unplaced, p.impact.warnings_he),
     [{ name: "optn44", text: "optn44 יישאר בלי מיקום: בלי שקעי PDU, בלי יציאות KVM ובלי מקום בארון." }]);

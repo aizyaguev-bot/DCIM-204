@@ -135,6 +135,8 @@ def until(socket, state):
     ("/api/ssh/rack/server/terminal", "GET", "Admin"),
     ("/api/ssh/status", "HEAD", "Admin"), ("/api/ssh/key", "HEAD", "Admin"),
     ("/api/ssh/local/terminal", "POST", "Admin"), ("/api/ssh/unknown", "GET", "Admin"),
+    ("/api/ssh/use", "GET", "Viewer"), ("/api/ssh/use", "PUT", "Admin"), ("/api/ssh/use/addresses", "GET", "Operator"), ("/api/ssh/use/addresses", "PUT", "Operator"),
+    ("/api/ssh/use/check", "POST", "Operator"), ("/api/ssh/use/opt11/check", "POST", "Operator"), ("/api/ssh/use/opt11/check", "GET", "Admin"),
 ])
 def test_role_contract(path, method, role):
     assert accounts.required_role(path, method) == role

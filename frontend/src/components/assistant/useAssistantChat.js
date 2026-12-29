@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ANSWER_MODES, contextKey, DEFAULT_MAX_CHARS, errorText, getConversation, getStatus, isRetryable, knownRacks, listConversations, mergeContext, normalizeAnswer, normalizeConversations,
   normalizeMessages, normalizeSources, rateLimitText, resetConversation, sendMessage, shouldReloadStatus } from "../../api/assistant.js";
-import { contextChip, pageContext, questionSize, storedProposals } from "./panelModel.js";
+import { contextChip, questionSize, storedProposals } from "./panelModel.js";
 
 const CONVERSATION_KEY = "dcim-assistant-conversation";
 const NO_LIST = { loading: false, error: null, list: null };
@@ -119,9 +119,9 @@ export default function useAssistantChat({ open, userKey, context, devices, link
     window.addEventListener("dcim-assistant-context", onContext);
     return () => window.removeEventListener("dcim-assistant-context", onContext);
   }, []);
-  const page = pageContext(context), pageKey = contextKey(page);
+  const pageKey = contextKey(context);
   useEffect(() => { setExtra(null); }, [pageKey]);
-  const merged = mergeContext(page, extra, { racks: knownRacks(devices) }), mergedKey = contextKey(merged);
+  const merged = mergeContext(context, extra, { racks: knownRacks(devices) }), mergedKey = contextKey(merged);
   // What the question field shows is what is sent: no word about a context, no context.
   const asked = merged && mergedKey !== without && contextChip(merged, { devices }) ? merged : null;
 

@@ -79,7 +79,7 @@ export default function DeletedItems({ lab, q, lines, onCount }) {
   const restoreAll = batch => {
     const left = openEntries(batch), may = left.every(e => mayRestore(e.kind, can));
     if (!left.length) return null;
-    return <Btn size={size} data-action="restore-batch" disabled={!!busy || !may} title={may ? undefined : ADMIN} aria-label={left.length === 1 ? `Restore ${nameOf(left[0])}` : `Restore all ${left.length} items`} onClick={() => restore(batch, null)}>{busy === batch.id ? "Working" : batch.entries.length > 1 ? "Restore all" : "Restore"}</Btn>;
+    return <Btn size={size} data-action="restore-batch" disabled={!!busy || !may} title={may ? undefined : ADMIN} aria-label={left.length === 1 ? `Restore ${nameOf(left[0])}` : `Restore all ${left.length} items`} onClick={() => restore(batch, null)}>{busy === batch.id ? "Working" : left.length > 1 ? "Restore all" : "Restore"}</Btn>;
   };
   const more = batch => <MenuBtn square size={size} kind="quiet" icon="more" caret={false} label={`Actions for ${batch.entries.length === 1 ? nameOf(batch.entries[0]) : `these ${batch.entries.length} items`}`} disabled={!!busy}
     items={() => [{ id: "purge", label: "Delete for good", icon: "trash", tone: "danger", disabled: !can.admin, note: can.admin ? undefined : "Needs the Admin role", onSelect: () => purge(batch) }]}/>;

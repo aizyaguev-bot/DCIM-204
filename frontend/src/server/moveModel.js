@@ -102,6 +102,11 @@ const splitValue = value => {
   return at > 0 ? { device_id: value.slice(0, at), port: value.slice(at + 1) } : null;
 };
 
+// The places name outlets and console ports, but the list of the PDUs and KVMs did not come yet: it is a request of its
+// own, and a server's window does not wait for it. What is free is not known then, so nothing may be called missing.
+export const devicesUnread = (devices, locations) => !asArray(devices).length && (asArray(locations?.empty_ports?.pdu).length > 0
+  || asArray(locations?.servers).some(s => asArray(s?.pdu).length > 0 || asArray(s?.kvm).length > 0));
+
 // The KVMs of a rack: its own and those shared with it ("shared:<rack>" in the KVM's notes).
 export const rackKvms = (devices, rack) => asArray(devices).filter(d => d && d.kind === "kvm" && (d.rack === rack ||
   String(d.notes || "").split(",").map(s => s.trim()).includes(`shared:${rack}`)));
@@ -154,7 +159,7 @@ export function kvmDefault(record, freeKvm, floor) {
 
 // The server's ports after a move onto an empty floor, from those choices: { ports: [{ device_id, port }], error,
 // noPdu }. error: no port at all (move-server needs one), or the same outlet chosen twice. noPdu: no PDU outlet stays,
-// so Racks will not draw it.
+// so the map will not draw it.
 export function floorPorts(record, feeds, kvm) {
   const ports = [];
   const own = asArray(record?.pdu);

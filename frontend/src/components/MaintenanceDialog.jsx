@@ -5,8 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { cx, IconBtn } from "../ui/kit.jsx";
+import { rackLabel } from "./racks/floors.js";
 import useDialogFocus from "./racks/useDialogFocus.js";
-import { formatMaintenanceTime } from "./MaintenanceColumn";
+import { shortTime } from "./MaintenanceColumn";
 import { doneSoFar, maintenanceOutcome, maintenancePlan, planGroups, planSentence } from "./maintenanceModel.js";
 import "./maintenanceDialog.css";
 
@@ -63,6 +64,7 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
   // Somebody else shut it down or restored it while this was open.
   const late = !busy && !outcome && (shutdown ? !!state : !state);
   const blocked = unavailable || unreachable || unprotected || late;
+  const wrong = late ? "" : error;                  // the last try's error means nothing once somebody else did it
 
   function clearPassword() {
     if (passwordRef.current) passwordRef.current.value = "";
@@ -146,11 +148,11 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
       <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="maint-dialog-title" aria-describedby="maint-dialog-desc" aria-busy={busy || undefined}
         tabIndex={-1} className="racks-dialog racks-dialog-wide dlg" data-dialog="maintenance">
-        <header className="dlg-head">
+        <div className="dlg-head">
           <h2 id="maint-dialog-title" className="racks-dialog-title">{title}</h2>
           <IconBtn kind="quiet" icon="close" label="Close" className="dlg-x" disabled={busy} onClick={close}/>
-          <p className="dlg-sub"><b className="md-pdu" dir="auto">{device?.name || "Unknown PDU"}</b>{[device?.rack, device?.model].filter(Boolean).map(text => `, ${text}`).join("")}</p>
-        </header>
+          <p className="dlg-sub"><b className="md-pdu" dir="auto">{device?.name || "Unknown PDU"}</b>{[rackLabel(device?.rack), device?.model].filter(Boolean).map(text => `, ${text}`).join("")}</p>
+        </div>
 
         {outcome ? <>
           <div id="maint-dialog-desc" className="dlg-body">
@@ -171,13 +173,13 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
           <div className="dlg-body">
             <div id="maint-dialog-desc">
               {late ? <p role="alert" className="dlg-note" data-tone="warn">{shutdown
-                ? `${name} is in maintenance already, since ${formatMaintenanceTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}. Close this and use Restore power.`
+                ? `${name} is in maintenance already, since ${shortTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}. Close this and use Restore power.`
                 : `${name} is not in maintenance any more: its outlets were restored.`}</p>
               : unreachable ? <p role="alert" className="dlg-note" data-tone="warn">This PDU is unreachable, so its outlet states are unknown and no outlet can be switched off. Try again when it is back online.</p>
               : unprotected ? <p role="alert" className="dlg-note" data-tone="warn">The server's list of protected outlets has an error in it, so no outlet can be switched off. Ask an administrator to correct it (POWER_PROTECTED_OUTLETS).</p>
               : shutdown && plan.total === 0 ? <p className="dlg-note" data-tone="warn">Outlet states are not loaded. The server reads them live and switches off only the outlets that are on.</p>
               : <p className="md-now">{planSentence(plan, mode, outletText)}</p>}
-              {!late && !shutdown && state && <p className="racks-dialog-note" dir="auto">In maintenance since {formatMaintenanceTime(state.started_at)}{state.started_by ? ` by ${state.started_by}` : ""}{state.reason ? `: ${state.reason}` : ""}</p>}
+              {!late && !shutdown && state && <p className="racks-dialog-note" dir="auto">In maintenance since {shortTime(state.started_at)}{state.started_by ? ` by ${state.started_by}` : ""}{state.reason ? `: ${state.reason}` : ""}</p>}
               {!blocked && plan.switching.length > 1 && <p className="racks-dialog-note">One after the other, the lowest number first; a slow PDU needs up to a minute.{shutdown && " Restore power switches exactly these outlets on again."}</p>}
               {!late && !unreachable && plan.uncertain.length > 0 && <p role="alert" className="dlg-note" data-tone="warn">{uncertainOutletText(plan.uncertain)}</p>}
               {!late && !unreachable && named.length > 0 && <>
@@ -196,11 +198,11 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
               </label>}
               <label className="k-field"><span>{passwordLabel(passwordMode)}</span>
                 <input ref={passwordRef} className="k-in" type="password" name="maintenance-password" autoComplete="current-password" required maxLength={256} disabled={busy || blocked}
-                  aria-invalid={error ? true : undefined} aria-describedby={error ? "maint-dialog-error" : undefined}/>
+                  aria-invalid={wrong ? true : undefined} aria-describedby={wrong ? "maint-dialog-error" : undefined}/>
               </label>
             </div>
 
-            {error && <p id="maint-dialog-error" role="alert" className="racks-dialog-error">{error}</p>}
+            {wrong && <p id="maint-dialog-error" role="alert" className="racks-dialog-error">{wrong}</p>}
             {busy && <p role="status" className="dlg-note md-run">Switching {count(plan.switching.length)} {shutdown ? "off" : "on"}, one after the other. Leave this open until it is done.
               <span aria-hidden="true">{done > 0 && `${done} of ${plan.switching.length} ${shutdown ? "off" : "on"}, `}{seconds} s</span></p>}
           </div>

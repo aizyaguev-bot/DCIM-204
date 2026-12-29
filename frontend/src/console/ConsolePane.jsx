@@ -134,7 +134,7 @@ export default function ConsolePane({ console: open, onClose, onOpen }) {
         : searching ? <><p>No server matches <bdi>{q.trim()}</bdi></p><Btn size="sm" onClick={() => { setQ(""); pane.current.focus(); }}>Clear the search</Btn></> : <p>No servers yet</p>}
     </Servers>
     <div ref={stage} className="cn-stage" data-full={full.on ? "" : undefined}>
-      <header className="cn-line">
+      <div className="cn-line">
         <IconBtn kind="quiet" icon="racks" label="Servers" className="cn-phone" aria-expanded={listed || searching} onClick={() => { setListed(!listed && !searching); setQ(""); }}/>
         <div className="cn-title">
           <h2>{server && <Mark kind={server.status.mark} size={14}/>}<Name>{at.name}</Name></h2>
@@ -149,10 +149,10 @@ export default function ConsolePane({ console: open, onClose, onOpen }) {
           <MenuBtn ref={more} kind="quiet" icon="more" square label={`More for ${at.name}`} className="cn-phone" items={all}/>
           <Btn kind="quiet" icon="close" className="cn-close" data-action="close-console" title="Closes the console and frees its port" onClick={onClose}>Close</Btn>
         </div>
-      </header>
+      </div>
       <Viewer frame={frame} url={open.url} kvm={at.kvm} kvmName={at.kvmName} tries={tries} onAgain={again}/>
     </div>
-    <footer className="cn-strip" data-naming={naming ? "" : undefined}>
+    <div className="cn-strip" data-naming={naming ? "" : undefined}>
       {naming && at.port ? <PortName kvm={at.kvm} port={at.port} byKey={map.byKey} onDone={named}/> : server ? <>
         <div className="cn-facts"><p>{server.owner ? <><span className="k-dim">Owner</span> <bdi>{server.owner}</bdi></> : <span className="k-dim">No owner</span>}</p><p>{placeOf(server)}</p></div>
         <Power server={server} items={power} pending={pending} reason={reason} onPress={press}/>
@@ -162,7 +162,7 @@ export default function ConsolePane({ console: open, onClose, onOpen }) {
         <div className="cn-do">{can.operate && at.port && <Btn icon="edit" data-action="name-port" onClick={() => setNaming(true)}>Name this port</Btn>}
           <Btn data-action="details" title="The Lab page with this port selected; the console closes" onClick={details}>KVM details</Btn></div>
       </>}
-    </footer>
+    </div>
     {choice && <Menu anchor={choice.el} items={ports(choice.row)} label={`Consoles of ${choice.row.name}`} onClose={back => { const { el } = choice; setChoice(null); if (back) el.focus(); }}/>}
   </section>;
 }

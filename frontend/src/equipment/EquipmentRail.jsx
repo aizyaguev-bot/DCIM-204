@@ -32,11 +32,11 @@ export function Rail({ groups, view, keep, go }) {
   </nav>;
 }
 
-// The phone's title: the list that is shown, and all the others in its menu.
+// The phone's title: the list that is shown (title: the words in it), and all the others in its menu.
 export function ListMenu({ groups, view, keep, go, title, children }) {
   const items = () => groups.flatMap(([heading, list]) => [heading, ...list.map(item => {
     const params = { ...item.search, ...keep };
     return { id: item.id, label: item.label, hint: item.n, checked: same(view, item.search), href: listHref(params), onSelect: () => go(params) };
   })]).filter(Boolean);
-  return <MenuBtn kind="quiet" className="eq-lists" items={items} menuLabel="Lists" caret={false} data-action="lists" aria-label={`${title}, choose another list`}>{children}<Icon name="down" size={18}/></MenuBtn>;
+  return <MenuBtn kind="quiet" className="eq-lists" items={items} menuLabel="Lists" caret={false} data-action="lists" aria-label={`${title}. Choose another list`}>{children}<Icon name="down" size={18}/></MenuBtn>;
 }

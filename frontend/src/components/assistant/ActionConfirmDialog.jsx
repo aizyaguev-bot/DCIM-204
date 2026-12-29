@@ -4,7 +4,7 @@
 // long list. Escape and Tab are caught on the document first, so the panel under it never sees them. The button that acts
 // never has the focus at the start, and stays reachable but inert until everything is filled in.
 // A change of names and places needs neither words nor a password: Enter confirms it (outside other buttons, never on a
-// key that repeats) and Escape closes it.
+// key that repeats) and Escape closes it. The press that opened this never answers it (useAnswers).
 //   onExecuted(proposal, epoch) after a 2xx; onRefresh() reads the proposal again -> it, or null when that failed;
 //   getEpoch(): the session it belongs to (an answer after a sign-out is dropped).
 import { useEffect, useId, useRef, useState } from "react";
@@ -13,8 +13,7 @@ import { actionErrorInfo, actionTone, confirmState, countdownLabel, executePropo
   passwordLabelHe, remainingSeconds, verbLabel } from "../../api/assistantActions.js";
 import { Btn, Field, IconBtn } from "../../ui/kit.jsx";
 import ActionImpact, { AllTargets, proposalWarnings, Risk, Warnings } from "./ActionImpact.jsx";
-import { tidy } from "./panelModel.js";
-import { Say, Spin, useNow, WorkBtn } from "./parts.jsx";
+import { Say, Spin, useAnswers, useNow, WorkBtn } from "./parts.jsx";
 import { isSheet, tabStops } from "./useAssistantFrame.js";
 
 const ENDS_IT = ["expired", "not_found", "drift", "not_pending", "disabled", "password_mode", "forbidden", "protected", "protected_unset"];
@@ -29,7 +28,7 @@ export default function ActionConfirmDialog({ proposal, passwordMode, blockedTex
   const [ended, setEnded] = useState(false);                     // it cannot be confirmed from here any more
   const [waitUntil, setWaitUntil] = useState(0);
   const [announce, setAnnounce] = useState("");
-  const now = useNow(true);
+  const now = useNow(true), { answers, guard } = useAnswers("");
   const panelRef = useRef(null), titleRef = useRef(null), phraseRef = useRef(null), passwordRef = useRef(null), closeRef = useRef(null);
   const busyRef = useRef(false), mounted = useRef(true), warned = useRef(false), onKey = useRef(null);
 
@@ -61,7 +60,7 @@ export default function ActionConfirmDialog({ proposal, passwordMode, blockedTex
     const panel = panelRef.current;
     if (e.key === "Enter" && isData && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const at = e.target;
-      if (panel && (at === document.body || panel.contains(at)) && !(at instanceof Element && at.closest("button, a, input, textarea, select, summary, [role='button']"))) { e.preventDefault(); e.stopPropagation(); submit(); }
+      if (panel && (at === document.body || panel.contains(at)) && !(at instanceof Element && at.closest("button, a, input, textarea, select, summary, [role='button']"))) { e.preventDefault(); e.stopPropagation(); if (answers(e)) submit(); }
       return;
     }
     if (e.key !== "Tab" || !panel) return;
@@ -132,9 +131,9 @@ export default function ActionConfirmDialog({ proposal, passwordMode, blockedTex
 
   const closeWord = error?.unknown ? "סגור" : "סגור בלי לבצע";     // it may have started: nobody knows that nothing was done
   const hint = !ready && !busy && !blocked ? state.hint : "";
-  const errorText = error && (error.code === "throttled" && waitLeft > 0 ? `יותר מדי ניסיונות סיסמה שגויים. אפשר לנסות שוב בעוד ${formatCountdown(waitLeft)}. ${NOTHING_DONE}` : tidy(error.text));
+  const errorText = error && (error.code === "throttled" && waitLeft > 0 ? `יותר מדי ניסיונות סיסמה שגויים. אפשר לנסות שוב בעוד ${formatCountdown(waitLeft)}. ${NOTHING_DONE}` : error.text);
   const wrong = code => (error?.code === code ? { "aria-invalid": "true", "aria-describedby": ids.error } : {});
-  return createPortal(<div className="fixed inset-0 as-over" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+  return createPortal(<div className="fixed inset-0 as-over" onMouseDown={e => { if (e.target === e.currentTarget && answers(e)) close(); }}>
     <div ref={panelRef} role="alertdialog" aria-modal="true" aria-labelledby={ids.title} aria-describedby={ids.what} aria-busy={busy || undefined} dir="rtl" lang="he" className="racks-dialog racks-dialog-wide dlg as-dlg" data-dialog="assistant-action">
       <header className="dlg-head">
         <h2 id={ids.title} ref={titleRef} tabIndex={-1} className="racks-dialog-title">אישור: <Say links={false}>{proposal.title_he}</Say></h2>
@@ -143,9 +142,9 @@ export default function ActionConfirmDialog({ proposal, passwordMode, blockedTex
       </header>
       <form onSubmit={submit} noValidate>
         <div className="dlg-body">
-          <p id={ids.what} className="as-lead"><Say links={false}>{tidy(impactSentence(proposal))}</Say></p>
+          <p id={ids.what} className="as-lead"><Say links={false}>{impactSentence(proposal)}</Say></p>
           <Risk proposal={proposal}/>
-          <ActionImpact proposal={proposal} full/>
+          <ActionImpact proposal={proposal} full past={ended}/>
           <Warnings list={proposalWarnings(proposal)}/>
           {isData && <p className="as-small">שינוי בתוויות ובמיקומים בלבד, ולכן לא נדרשת סיסמה. <span className="as-keys">Enter מאשר, Escape סוגר בלי לשנות.</span></p>}
           {proposal.background && <p className="as-small">הפעולה רצה ברקע, PDU אחרי PDU. אי אפשר לעצור באמצע{tone === "danger" ? "; בסיום אפשר להחזיר חשמל לאותם שקעים." : "."}</p>}
@@ -170,11 +169,11 @@ export default function ActionConfirmDialog({ proposal, passwordMode, blockedTex
           {error.details?.length > 0 && <ul className="as-ul">{error.details.map((d, i) => <li key={i}><Say links={false}>{d}</Say></li>)}</ul>}
           {error.unknown && <div><WorkBtn size="sm" onClick={check} busy={checking} doing="בודק">בדוק מצב</WorkBtn></div>}
         </div>}
-        <footer className="dlg-foot">
+        <footer className="dlg-foot" {...guard}>
           {hint && <p id={ids.hint}><Say links={false}>{hint}</Say></p>}
           <Btn onClick={close} disabled={busy}>{closeWord}</Btn>
           <Btn type="submit" kind={tone === "danger" ? "danger" : "go"} aria-disabled={!ready || busy ? "true" : undefined} aria-describedby={error ? ids.error : hint ? ids.hint : undefined}>
-            {busy ? <><Spin/>מבצע</> : <span><Say links={false}>{tidy(verbLabel(proposal))}</Say></span>}</Btn>
+            {busy ? <><Spin/>מבצע</> : <span><Say links={false}>{verbLabel(proposal)}</Say></span>}</Btn>
         </footer>
       </form>
     </div>

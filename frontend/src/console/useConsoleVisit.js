@@ -33,12 +33,14 @@ const openerNow = (el = document.activeElement) => (usable(el) ? { opener: el, n
 
 // The first thing the focus goes to in the pane: the open server in the list, else the first button that shows.
 const wayIn = pane => [...pane.querySelectorAll('[role="option"][tabindex="0"], .cn-line button')].find(shown) || pane;
+// The last thing Tab reaches in it.
+const wayOut = pane => [...pane.querySelectorAll("a[href], button, input, iframe")].filter(el => el.tabIndex >= 0 && !el.disabled && shown(el)).pop();
 
 // pane, list: refs. found: how many servers the search leaves, or null. onLeft(): the page under the console changed (the
 // bar, a window that opened): the console is over.
 export default function useConsoleVisit({ pane, list, found, onLeft }) {
   const { setQ, owner, claim } = useSearch();
-  const back = useRef(false);                    // the last Tab went backwards
+  const way = useRef("");                        // where Tab is moving the focus just now: "on", "back", or no Tab
 
   useLayoutEffect(() => {
     const next = !!visit;
@@ -86,13 +88,16 @@ export default function useConsoleVisit({ pane, list, found, onLeft }) {
 
   // (a layout effect: gone with the pane, before the focus goes back to the page)
   useLayoutEffect(() => {
-    const onKey = e => { if (e.key === "Tab") back.current = e.shiftKey; };
+    const onKey = e => { if (e.key === "Tab") { way.current = e.shiftKey ? "back" : "on"; setTimeout(() => { way.current = ""; }, 0); } };
     const onFocus = e => {
       const dialog = e.target.closest?.('[aria-modal="true"]');
       if (!pane.current || !e.target.closest?.("[data-window-backdrop], .lab-window-layer") || (dialog && !dialog.closest(".lab-window-layer"))) return;
       if (visit && !visit.opener) Object.assign(visit, openerNow(e.target));      // a question that closes gives the focus to its button
+      // In the document the page comes before the pane and a window after it: Tab goes on to what is on the other side.
       const bar = [...document.querySelectorAll(".sh-bar :is(a, button, input)")].filter(shown);
-      ((back.current && bar.pop()) || wayIn(pane.current)).focus({ preventScroll: true });
+      const after = (pane.current.compareDocumentPosition(e.target) & Node.DOCUMENT_POSITION_FOLLOWING) > 0;
+      const next = way.current === "back" ? (after ? wayOut(pane.current) : bar.pop()) : way.current && after && bar[0];
+      (next || wayIn(pane.current)).focus({ preventScroll: true });
     };
     window.addEventListener("keydown", onKey, true);
     document.addEventListener("focusin", onFocus);

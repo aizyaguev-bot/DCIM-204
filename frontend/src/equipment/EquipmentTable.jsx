@@ -35,7 +35,7 @@ export function useRowMenu({ act, can, data }, onOpen) {
       place && { id: "map", label: "Show on the map", icon: "map", href: windowHref(`${window.location.origin}/?tab=lab`, place), onSelect: () => act.goTo("lab", { target: place }) },
       TWIN_ENABLED && row.in3d && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d(row.in3d) },
       s && "-",
-      ...(s ? s.ports.map(p => ({ id: `console:${p.kvmId}:${p.n}`, label: "Open console", icon: "console", hint: `${shortKvm(p.kvmName)} port ${p.n}`, note: can.operate ? (p.inUse ? "Marked IN USE" : undefined) : NEEDS, disabled: !can.operate, onSelect: () => act.app.openConsole(p.kvmId, p.n) })) : []),
+      ...(s ? s.ports.map(p => ({ id: `console:${p.kvmId}:${p.n}`, label: "Open console", icon: "console", hint: `${shortKvm(p.kvmName)} port ${p.n}`, note: can.operate ? (p.inUse ? "In use" : undefined) : NEEDS, disabled: !can.operate, onSelect: () => act.app.openConsole(p.kvmId, p.n) })) : []),
       s && !s.ports.length && { id: "console", label: "Open console", icon: "console", note: "No console port carries its name", disabled: true },
       s && { id: "ssh", label: "SSH", icon: "ssh", note: reach.enabled ? undefined : reach.reason, disabled: !reach.enabled, href: reach.enabled ? terminalPageUrl(reach.server.key) : undefined, newTab: true },
       s && edit && can.operate && { id: "owner", label: "Change owner", icon: "user", disabled: !mayOwn(data), onSelect: () => edit("owner") },
@@ -80,7 +80,7 @@ function cellOf(key, row, ctx) {
       return { title: (d?.partial ?? row.partial) ? "At least: some outlets gave no reading" : undefined, body: <>{kw(row.watts)}{(d?.partial ?? row.partial) && <span className="eq-plus">+</span>}</> };
     case "outlet": return s.feeds.length ? { title: s.feeds.map(f => `${f.pduName} outlet ${f.n}${f.away ? `, a PDU that does not serve ${rackLabel(s.rack)}` : ""}`).join("\n"), body: row.outlets, className: row.away ? "k-warn" : undefined } : { title: "No PDU outlet carries its name", body: NONE };
     case "console": { const busy = s.ports.find(p => p.inUse);
-      return s.ports.length ? { title: s.ports.map(p => `${p.kvmName} port ${p.n}${p.inUse ? ", marked IN USE" : ""}`).join("\n"), body: busy ? <>Port {busy.n} <span className="k-warn">in use</span></> : <First list={[consoleShort(s), ...s.ports.slice(1)]}/> } : { title: "No console port carries its name", body: NONE }; }
+      return s.ports.length ? { title: s.ports.map(p => `${p.kvmName} port ${p.n}${p.inUse ? ", in use" : ""}`).join("\n"), body: busy ? <>Port {busy.n} <span className="k-warn">in use</span></> : <First list={[consoleShort(s), ...s.ports.slice(1)]}/> } : { title: "No console port carries its name", body: NONE }; }
     case "switch": { const feeds = perFeed(s.record, s.record.switch, v => [v.switch, v.port && `port ${v.port}`].filter(Boolean).join(" "));
       return !row.switches.length ? { body: NONE } : { title: feeds ? `Its feeds have different switch ports. ${feeds}` : row.switches[0], body: <First list={row.switches}/> }; }
     case "address":
@@ -148,7 +148,7 @@ export default function EquipmentTable({ groups, columns, type, sort, onSort, ct
             <b className="k-cut" dir="auto">{row.name}</b>{row.mark && <small>{row.mark}</small>}</a></th>
           {columns.slice(1).map(c => { const cell = cellOf(c.key, row, ctx); return <td key={c.key} data-c={c.key} className={cx(c.num && "eq-n", cell.className) || undefined} title={cell.title || undefined}>{cell.body}</td>; })}
           <td className="eq-do" data-own="">{can.operate && row.server && <div>
-            {port && <IconBtn size="xs" kind="quiet" icon="console" label={`Console of ${row.name}`} title={`Console, ${shortKvm(port.kvmName)} port ${port.n}${port.inUse ? ", marked IN USE" : ""}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}/>}
+            {port && <IconBtn size="xs" kind="quiet" icon="console" label={`Console of ${row.name}`} title={`Console, ${shortKvm(port.kvmName)} port ${port.n}${port.inUse ? ", in use" : ""}`} onClick={() => act.app.openConsole(port.kvmId, port.n)}/>}
             <SshButton name={row.server.name} look="k" className="xs quiet"/></div>}
             <RowMenu row={row} menu={menu}/></td>
         </tr>;

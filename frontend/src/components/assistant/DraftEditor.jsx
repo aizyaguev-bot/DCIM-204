@@ -8,7 +8,7 @@ import { useAccounts } from "../../accounts.jsx";
 import { errorText, normalizeDraft, PRIORITIES, priorityLabel, saveWorkItem } from "../../api/assistant.js";
 import { Btn, Field, IconBtn, Seg } from "../../ui/kit.jsx";
 import { gearText, textDir } from "./panelModel.js";
-import { Problem, Say, useGrow, WorkBtn } from "./parts.jsx";
+import { Problem, Say, useAnswers, useGrow, WorkBtn } from "./parts.jsx";
 import { isSheet, tabStops } from "./useAssistantFrame.js";
 
 // Same caps as the work-item API (SEC-AI-14); over-long text is cut here so the confirmation shows what is stored.
@@ -98,7 +98,7 @@ export default function DraftEditor({ draft, conversationId, onSaved, onCancel }
   const [leaving, setLeaving] = useState(false);                  // "close without saving?"
   const [focusStep, setFocusStep] = useState(null);               // { key, part } after a step moved, came or went
   const panelRef = useRef(null), headRef = useRef(null), titleRef = useRef(null), confirmRef = useRef(null), stayRef = useRef(null), addRef = useRef(null), steps = useRef({});
-  const busyRef = useRef(false), mounted = useRef(true), onKey = useRef(null);
+  const busyRef = useRef(false), mounted = useRef(true), onKey = useRef(null), { answers, guard } = useAnswers(`${confirming} ${leaving}`);
   // Read while drawing for the first time, before the focus moves in here.
   const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
   const base = useId(), id = name => `${base}-${name}`;
@@ -191,13 +191,13 @@ export default function DraftEditor({ draft, conversationId, onSaved, onCancel }
     };
   }, []);
 
-  const foot = leaving ? <footer className="dlg-foot" role="group" aria-labelledby={id("leave")}>
+  const foot = leaving ? <footer className="dlg-foot" role="group" aria-labelledby={id("leave")} {...guard}>
     <p id={id("leave")}>לסגור בלי לשמור? השינויים בטיוטה יאבדו.</p>
     <Btn ref={stayRef} onClick={() => setLeaving(false)}>המשך לערוך</Btn><Btn kind="danger" onClick={onCancel}>סגור בלי לשמור</Btn>
-  </footer> : confirming ? <footer className="dlg-foot"><Btn onClick={toEdit} disabled={busy}>חזור לעריכה</Btn><WorkBtn type="submit" kind="go" busy={busy} doing="שומר">שמור משימה</WorkBtn></footer>
-    : <footer className="dlg-foot">{readOnly && <p>{NO_ROLE}</p>}<Btn onClick={close}>{readOnly ? "סגור" : "ביטול"}</Btn><Btn type="submit" kind="go" disabled={readOnly}>המשך לשמירה</Btn></footer>;
+  </footer> : confirming ? <footer className="dlg-foot" {...guard}><Btn onClick={toEdit} disabled={busy}>חזור לעריכה</Btn><WorkBtn type="submit" kind="go" busy={busy} doing="שומר">שמור משימה</WorkBtn></footer>
+    : <footer className="dlg-foot" {...guard}>{readOnly && <p>{NO_ROLE}</p>}<Btn onClick={close}>{readOnly ? "סגור" : "ביטול"}</Btn><Btn type="submit" kind="go" disabled={readOnly}>המשך לשמירה</Btn></footer>;
 
-  return createPortal(<div className="fixed inset-0 as-over" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+  return createPortal(<div className="fixed inset-0 as-over" onMouseDown={e => { if (e.target === e.currentTarget && answers(e)) close(); }}>
     <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={id("title")} aria-describedby={id("state")} dir="rtl" lang="he" className="racks-dialog racks-dialog-wide dlg as-dlg" data-dialog="assistant-draft">
       <header className="dlg-head">
         <h2 id={id("title")} ref={headRef} tabIndex={-1} className="racks-dialog-title">טיוטת עבודה</h2>

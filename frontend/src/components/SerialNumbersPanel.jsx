@@ -77,8 +77,8 @@ export default function SerialNumbersPanel({ onChanged, filter = "", onFound = n
     <div className="k-table-wrap"><table className="k-table sc-sn" aria-label="Units with serial numbers">
       <thead><tr><th scope="col">Serial number</th><th scope="col">Unit</th><th scope="col">Type</th><th scope="col">Part number</th><th scope="col">Place</th></tr></thead>
       <tbody>{rows.map((item, n) => <tr key={`${item.serial}-${item.barcode}-${n}`}>
-        <td className="k-mono" dir="auto">{item.serial || <>{item.barcode} <span className="k-dim">barcode</span></>}</td><td><Name as="b">{item.name}</Name></td><td>{typeLabel(item.type)}</td>
-        <td className="k-mono" dir="auto">{item.part_number}</td><td dir="auto">{unitPlace(item) || item.place}</td></tr>)}</tbody>
+        <td className="k-mono" dir="auto" title={item.serial || `${item.barcode}, a barcode`}>{item.serial || <>{item.barcode} <span className="k-dim">barcode</span></>}</td><td><Name as="b">{item.name}</Name></td><td>{typeLabel(item.type)}</td>
+        <td className="k-mono" dir="auto" title={item.part_number || undefined}>{item.part_number}</td><td dir="auto" title={unitPlace(item) || item.place || undefined}>{unitPlace(item) || item.place}</td></tr>)}</tbody>
     </table>
       {list && !rows.length && <p className="sc-none">{items.length ? "No serial number fits the search." : "No unit has a serial number or barcode yet."}</p>}</div>
   </section>;

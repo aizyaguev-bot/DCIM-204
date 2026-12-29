@@ -5,6 +5,7 @@
 // The card is built only from the server's public proposal JSON (actions/contracts.py): model text never describes
 // what will switch. Error bodies are {detail, code, details}; `code` is mapped to Hebrew here.
 
+import { isStorageRack } from "../components/racks/floors.js";
 import { parseRetryAfter } from "./assistant.js";
 import { parseConsoleUrl } from "./pxe.js";
 
@@ -180,8 +181,6 @@ export async function cancelProposal(id, options) {
   return req("POST", `/proposals/${idPath(id)}/cancel`, {}, options);
 }
 
-export const assistantActionsApi = { getConfig, createProposal, getProposal, listProposals, executeProposal, cancelProposal };
-
 // ---------------------------------------------------------------------------------------------------------------
 // Normalisation: the UI never trusts the shape. Field names stay those of the public JSON, so normalizing an
 // already normalized proposal changes nothing (other modules may hand one back).
@@ -262,6 +261,9 @@ function normalizeResult(raw) {
     summary_he: str(raw.summary_he),
     // D7: why a batch stopped early (passed through unchanged for ActionProgress).
     ...(raw.aborted !== undefined ? { aborted: raw.aborted } : {}),
+    // A reset that a restart of Lab Manager cut: what it switched on again, and what still waits (for ActionProgress too).
+    ...(Array.isArray(raw.recovery_targets) ? { recovery_targets: raw.recovery_targets } : {}),
+    ...(Array.isArray(raw.pending_on) ? { pending_on: raw.pending_on } : {}),
     // Location changes: what was applied (only when the server sent it).
     ...(Array.isArray(raw.changes) ? { changes: normalizeChanges(raw.changes) } : {}),
     ...(Array.isArray(raw.positions) ? { positions: normalizePositions(raw.positions) } : {}),
@@ -328,19 +330,6 @@ export function mergeProposal(prev, next) {
   }
   if (prev.status === "executing" && next.status === "executing" && (next.progress?.done ?? 0) < (prev.progress?.done ?? 0)) return prev;
   return next;
-}
-
-// Replace by id inside a list (keeps order; unknown ids are appended).
-export function upsertProposal(list, proposal) {
-  const items = Array.isArray(list) ? list : [];
-  if (!proposal) return items;
-  const at = items.findIndex(p => p?.id === proposal.id);
-  if (at < 0) return [...items, proposal];
-  const merged = mergeProposal(items[at], proposal);
-  if (merged === items[at]) return items;
-  const copy = items.slice();
-  copy[at] = merged;
-  return copy;
 }
 
 // A new card (restore, proposal again) goes right after the card it came from; an id is never listed twice.
@@ -411,13 +400,15 @@ export function plural(n, one, many) {
 export const outletsText = n => plural(n, "שקע אחד", "שקעים");
 export const pdusText = n => (n === 1 ? "PDU אחד" : `${n} PDU`);
 export const serversText = n => plural(n, "שרת אחד", "שרתים");
+// A prefix has a hyphen only before a number or a Latin word: "ל־23 שקעים", "ב־PDU אחד", "לשקע אחד".
+export const joined = (prefix, words) => `${prefix}${/^[\dA-Za-z]/.test(words) ? "־" : ""}${words}`;
 
 export const RISK_LABELS = {
   info: "ללא שינוי בחשמל",
   medium: "סיכון בינוני",
-  high: "סיכון גבוה — ארון שלם",
-  batch: "סיכון גבוה — כמה PDU",
-  critical: "סיכון קריטי — כל המעבדה",
+  high: "סיכון גבוה, ארון שלם",
+  batch: "סיכון גבוה, כמה PDU",
+  critical: "סיכון קריטי, כל המעבדה",
   data: "שינוי נתונים (ללא חשמל)",
 };
 
@@ -436,15 +427,9 @@ export function isWide(proposal) {
   return ["rack", "lab", "batch"].includes(proposal?.scope);
 }
 
-export function roleChipText(proposal) {
-  if (!proposal) return "";
-  if (proposal.sw === "none" || !proposal.needs_password) return `${proposal.required_role} (ללא סיסמה)`;
-  return proposal.phrase ? `${proposal.required_role} + סיסמה + צירוף אישור` : `${proposal.required_role} + סיסמה`;
-}
-
 export const STATUS_LABELS = {
-  pending: "", executing: "בביצוע…", succeeded: "בוצע", partial: "בוצע חלקית", failed: "נכשל", expired: "פג תוקף",
-  cancelled: "בוטלה", refused: "נדחתה — המצב השתנה", interrupted: "נקטעה", ready: "קונסול זמין", not_found: "לא זמינה",
+  pending: "ממתינה לאישור", executing: "בביצוע", succeeded: "בוצע", partial: "בוצע חלקית", failed: "נכשל", expired: "פג תוקף",
+  cancelled: "בוטלה", refused: "נדחתה, המצב השתנה", interrupted: "נקטעה", ready: "קונסול זמין", not_found: "לא זמינה",
   unknown: "מצב לא ידוע",
 };
 
@@ -452,7 +437,7 @@ export function statusLabel(status) {
   return STATUS_LABELS[status] ?? STATUS_LABELS.unknown;
 }
 
-// The one-line text for states the card itself explains (ActionProgress explains executing and finished runs).
+// The one sentence for a proposal that never ran.
 export const STATUS_LINES = {
   expired: "ההצעה פגה ולא בוצעה.",
   cancelled: "ההצעה בוטלה. לא בוצעה שום פעולה.",
@@ -460,23 +445,24 @@ export const STATUS_LINES = {
   not_found: "ההצעה כבר לא קיימת בשרת.",
 };
 
+// quiet: nothing to think about, a count is enough.
 export const EXCLUDE_REASONS = {
-  protected: { short: "מוגנים", row: "מוגן — מזין ציוד תשתית ולא ייגע", tone: "amber" },
-  maintenance: { short: "בתחזוקה", row: "ה-PDU כבר בתחזוקה (לא ייגע)", tone: "amber" },
-  disabled: { short: "PDU מושבת", row: "ה-PDU מושבת במערכת", tone: "amber" },
-  unreachable: { short: "PDU לא זמין", row: "ה-PDU לא זמין — לא ייכלל. ייתכן שהשקעים שלו דולקים.", tone: "amber" },
-  unknown_state: { short: "מצב לא ידוע", row: "מצב לא ידוע — ייתכן שהשקע דולק ולא ייכבה.", tone: "amber" },
-  not_in_batch: { short: "לא בפעולה הזו", row: "לא כובה בפעולה המקורית (לא ייגע)", tone: "zinc" },
-  already_off: { short: "כבר כבויים", row: "כבר כבוי", tone: "zinc" },
-  already_on: { short: "כבר דולקים", row: "כבר דולק", tone: "zinc" },
+  protected: { short: "מוגנים", row: "מוגן, כי הוא מזין ציוד תשתית" },
+  maintenance: { short: "בתחזוקה", row: "ה-PDU כבר בתחזוקה" },
+  disabled: { short: "PDU מושבת", row: "ה-PDU מושבת במערכת" },
+  unreachable: { short: "PDU לא זמין", row: "ה-PDU לא זמין. ייתכן שהשקעים שלו דולקים." },
+  unknown_state: { short: "מצב לא ידוע", row: "מצב לא ידוע. ייתכן שהשקע דולק ולא ייכבה." },
+  not_in_batch: { short: "לא בפעולה הזו", row: "לא כובה בפעולה המקורית", quiet: true },
+  already_off: { short: "כבר כבויים", row: "כבר כבוי", quiet: true },
+  already_on: { short: "כבר דולקים", row: "כבר דולק", quiet: true },
 };
 const REASON_ORDER = ["unreachable", "unknown_state", "protected", "maintenance", "disabled", "not_in_batch", "already_off", "already_on"];
 
 export function excludeReason(reason) {
-  return EXCLUDE_REASONS[reason] || { short: "לא ייכלל", row: "לא ייכלל", tone: "amber" };
+  return EXCLUDE_REASONS[reason] || { short: "לא ייכלל", row: "לא ייכלל" };
 }
 
-// [{reason, short, row, tone, items, count}] in a fixed order: the ones that may leave power on come first.
+// [{reason, short, row, quiet, items, count}] in a fixed order: the ones that may leave power on come first.
 export function excludedGroups(excluded) {
   const groups = new Map();
   for (const e of Array.isArray(excluded) ? excluded : []) {
@@ -488,9 +474,12 @@ export function excludedGroups(excluded) {
     .map(([reason, items]) => ({ reason, ...excludeReason(reason), items, count: items.length }));
 }
 
-// Entries left as they are that are not simply "already in the requested state".
-export function keptCount(excluded) {
-  return (Array.isArray(excluded) ? excluded : []).filter(e => e.reason !== "already_off" && e.reason !== "already_on").length;
+// What is left as it is, by kind: "PDU אחד ושקע אחד". "" when that is only what stands in the asked state already.
+export function keptText(excluded) {
+  const kept = (Array.isArray(excluded) ? excluded : []).filter(e => e.reason !== "already_off" && e.reason !== "already_on");
+  const outlets = kept.filter(e => Number.isInteger(e.outlet)).length, whole = kept.length - outlets;
+  if (!whole || !outlets) return whole ? pdusText(whole) : outlets ? outletsText(outlets) : "";
+  return `${pdusText(whole)} ${joined("ו", outletsText(outlets))}`;
 }
 
 const natural = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true, sensitivity: "base" });
@@ -523,29 +512,25 @@ export function groupByServer(targets) {
   return [...servers.entries()].sort((a, b) => natural(a[0], b[0])).map(([server, outlets]) => ({ server, outlets }));
 }
 
-const SWITCH_VERB = { off: "תכבה", on: "תדליק", cycle: "תנתק ותחזיר את החשמל ל־", maintenance_off: "תכבה", maintenance_on: "תדליק" };
+const SWITCH_VERB = { off: "תכבה", on: "תדליק" };
 
 // One sentence that says exactly what the server computed, e.g.
-// "הפעולה תכבה 84 שקעים ב־9 PDU (12 שרתים). 12 שקעים יישארו כמו שהם."
+// "הפעולה תכבה 84 שקעים ב־9 PDU (12 שרתים). לא ייכללו: PDU אחד ו־12 שקעים."
 export function impactSentence(proposal) {
   if (!proposal) return "";
   const { counts, excluded } = proposal.impact;
   if (proposal.sw === "none") return "פתיחת קונסול KVM בלבד. החשמל לא ישתנה.";
   if (isDataKind(proposal)) return dataImpactSentence(proposal);
-  const outlets = outletsText(counts.outlets), pdus = pdusText(counts.pdus);
+  const outlets = outletsText(counts.outlets), pdus = pdusText(counts.pdus), inThem = counts.pdus === 1 ? "בו" : "בהם";
   const servers = counts.servers > 0 ? ` (${serversText(counts.servers)})` : "";
   let text;
   if (counts.outlets === 0) text = "הפעולה לא תשנה אף שקע.";
-  else if (proposal.sw === "cycle") text = `הפעולה ${SWITCH_VERB.cycle}${outlets} ב־${pdus}${servers}.`;
-  else if (proposal.sw === "maintenance_off") text = `הפעולה תעביר ${pdus} לתחזוקה ותכבה בהם ${outlets}${servers}.`;
-  else if (proposal.sw === "maintenance_on") text = `הפעולה תחזיר ${pdus} מתחזוקה ותדליק בהם ${outlets}${servers}.`;
+  else if (proposal.sw === "cycle") text = `הפעולה תנתק ותחזיר את החשמל ${joined("ל", outlets)} ב־${pdus}${servers}.`;
+  else if (proposal.sw === "maintenance_off") text = `הפעולה תעביר ${pdus} לתחזוקה ותכבה ${inThem} ${outlets}${servers}.`;
+  else if (proposal.sw === "maintenance_on") text = `הפעולה תחזיר ${pdus} מתחזוקה ותדליק ${inThem} ${outlets}${servers}.`;
   else text = `הפעולה ${SWITCH_VERB[proposal.sw] || "תשנה"} ${outlets} ב־${pdus}${servers}.`;
-  const kept = keptCount(excluded);
-  if (kept > 0) {
-    const keptText = kept === 1 ? "רכיב אחד לא ייכלל" : `${kept} רכיבים לא ייכללו`;
-    text += ` ${keptText} (מוגנים, בתחזוקה או לא זמינים).`;
-  }
-  return text;
+  const kept = keptText(excluded);
+  return kept ? `${text} לא ייכללו: ${kept}.` : text;
 }
 
 // Label of the dialog's action button: the verb and the object, never a bare "אשר".
@@ -569,7 +554,7 @@ export function verbLabel(proposal) {
     case "pdu_restore": return `החזר את ${pdu} מתחזוקה`;
     case "batch_restore": {
       const n = proposal.impact.counts.outlets;
-      return n > 0 ? `החזר חשמל ל־${outletsText(n)}` : "החזר חשמל";
+      return n > 0 ? `החזר חשמל ${joined("ל", outletsText(n))}` : "החזר חשמל";
     }
     default: return "בצע";
   }
@@ -641,6 +626,7 @@ export function confirmState(proposal, { phraseValue = "", passwordFilled = fals
 // Errors
 // ---------------------------------------------------------------------------------------------------------------
 export const NOTHING_DONE = "שום פעולה לא בוצעה.";
+const SERVER_FAILED = "השרת נכשל בעיבוד הבקשה. לא ידוע אם הפעולה התחילה, לחץ \"בדוק מצב\".";
 
 // The server's code, or one derived from the status and the fixed English texts (older routes, middleware).
 export function errorCode(err) {
@@ -662,10 +648,6 @@ export function errorCode(err) {
   if (err.status === 410) return "expired";
   if (err.status >= 500) return "server";
   return `http_${err.status}`;
-}
-
-function minutesText(seconds) {
-  return formatCountdown(seconds);
 }
 
 // {text, details: [Hebrew], code, outcomeUnknown, retryAfter}
@@ -695,12 +677,12 @@ export function actionErrorInfo(err, { proposal = null, phase = "execute" } = {}
     case "network":
     case "timeout":
     case "bad_response":
-      if (unknownExecute) return out("החיבור לשרת נקטע לפני שהתקבלה תשובה. ייתכן שהפעולה כבר התחילה — בודק את המצב…", { outcomeUnknown: true });
+      if (unknownExecute) return out("החיבור לשרת נקטע לפני שהתקבלה תשובה. ייתכן שהפעולה כבר התחילה. המצב נבדק עכשיו.", { outcomeUnknown: true });
       return out(code === "timeout" ? "השרת לא ענה בזמן. נסה שוב בעוד מעט." : "אין חיבור לשרת. בדוק את החיבור ונסה שוב.");
     case "server":
-      if (unknownExecute) return out("השרת נכשל בעיבוד הבקשה. לא ידוע אם הפעולה התחילה — לחץ \"בדוק מצב\".", { outcomeUnknown: true });
+      if (unknownExecute) return out(SERVER_FAILED, { outcomeUnknown: true });
       return out("אירעה שגיאה בשרת. נסה שוב בעוד מעט.");
-    case "unauthenticated": return out(`ההתחברות לאתר פגה. התחבר מחדש — ${NOTHING_DONE}`);
+    case "unauthenticated": return out(`ההתחברות לאתר פגה. ${NOTHING_DONE} התחבר מחדש.`);
     case "csrf": return out(`הבקשה נדחתה מסיבות אבטחה (ייתכן שההתחברות פגה). רענן את הדף והתחבר מחדש. ${NOTHING_DONE}`);
     case "password": return out(`הסיסמה שגויה. ${NOTHING_DONE}`);
     case "password_required": return out(`יש להזין סיסמה. ${NOTHING_DONE}`);
@@ -711,17 +693,17 @@ export function actionErrorInfo(err, { proposal = null, phase = "execute" } = {}
     case "disabled": return out(`${DISABLED_TEXT} ${NOTHING_DONE}`);
     case "throttled": {
       const wait = Number.isFinite(err?.retryAfter) && err.retryAfter > 0 ? err.retryAfter : 300;
-      return out(`יותר מדי ניסיונות סיסמה שגויים. אפשר לנסות שוב בעוד ${minutesText(wait)}. ${NOTHING_DONE}`, { retryAfter: wait });
+      return out(`יותר מדי ניסיונות סיסמה שגויים. אפשר לנסות שוב בעוד ${formatCountdown(wait)}. ${NOTHING_DONE}`, { retryAfter: wait });
     }
     case "not_found":
       return phase === "load" ? out(STATUS_LINES.not_found)
-        : out(`ההצעה לא נמצאה בשרת (ייתכן שהשרת הופעל מחדש). ${NOTHING_DONE} בקש מהעוזר הצעה חדשה.`);
+        : out(`ההצעה כבר לא קיימת בשרת. ${NOTHING_DONE} בקש מהעוזר הצעה חדשה.`);
     case "expired": {
-      const ttl = proposal?.ttl_s ? ` (תוקף של ${Math.round(proposal.ttl_s / 60) || 1} דקות)` : "";
+      const ttl = proposal?.ttl_s ? ` (תוקף של ${plural(Math.round(proposal.ttl_s / 60) || 1, "דקה אחת", "דקות")})` : "";
       return out(`ההצעה פגה לפני האישור${ttl}. ${NOTHING_DONE}`);
     }
     case "not_pending": return out("ההצעה כבר טופלה (בוצעה, בוטלה או פגה). לא נשלחה פעולה נוספת. המצב העדכני מוצג בכרטיס.");
-    case "drift": return out(`ההשפעה השתנתה מאז שההצעה נוצרה, ולכן הפעולה לא בוצעה. ${NOTHING_DONE} אפשר לבקש הצעה מעודכנת.`);
+    case "drift": return out(`המצב במעבדה השתנה מאז שההצעה נוצרה. ${NOTHING_DONE} אפשר לבקש הצעה מעודכנת.`);
     case "busy":
       return phase === "create"
         ? out(`יש כבר הצעות פתוחות או פעולה רחבה שרצה כרגע. בטל הצעה קודמת או המתן שהפעולה תסתיים. ${NOTHING_DONE}`)
@@ -733,13 +715,9 @@ export function actionErrorInfo(err, { proposal = null, phase = "execute" } = {}
     case "no_targets": return out(`אין שקעים שהפעולה הזו תשנה (כולם כבר במצב המבוקש, מוגנים או לא זמינים). ${NOTHING_DONE}`);
     case "invalid": return out(`הבקשה נדחתה כלא תקינה. ${NOTHING_DONE}`);
     default:
-      if (unknownExecute && (err?.status ?? 0) >= 500) return out("השרת נכשל בעיבוד הבקשה. לא ידוע אם הפעולה התחילה — לחץ \"בדוק מצב\".", { outcomeUnknown: true });
+      if (unknownExecute && (err?.status ?? 0) >= 500) return out(SERVER_FAILED, { outcomeUnknown: true });
       return out(`הבקשה נכשלה${err?.status ? ` (HTTP ${err.status})` : ""}. ${phase === "execute" ? NOTHING_DONE : "נסה שוב."}`);
   }
-}
-
-export function actionErrorText(err, options) {
-  return actionErrorInfo(err, options).text;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -767,13 +745,12 @@ export function consoleTarget(entry, devices) {
 
 export const CONSOLE_NOTES = {
   popup: "הקונסול נפתח בלשונית חדשה.",
-  inline: "הדפדפן חסם חלון חדש, ולכן הקונסול נפתח בתוך האתר.",
+  inline: "הקונסול נפתח בתוך האתר.",
   denied: "פתיחת KVM דורשת הרשאת Operator.",
   // The port was marked in use and the user chose not to open it (App's advisory confirm, KVM-1).
-  cancelled: "הקונסול לא נפתח: הפורט מסומן כבשימוש.",
+  cancelled: "הקונסול לא נפתח: הפורט מסומן בשימוש.",
   invalid: "כתובת הקונסול שהתקבלה אינה תקינה. פתח את ה-KVM מעמוד Consoles.",
 };
-export const AFTER_CYCLE_NOTE = "השרת עולה מחדש; ייתכן שהמסך יהיה שחור עד כדקה.";
 
 // Consoles the card itself offers: the entries of an open_console proposal. Consoles of a finished run are shown by
 // ActionProgress (ACT-9), which calls the same onOpenConsole handler.
@@ -790,7 +767,7 @@ export function proposalConsoles(proposal) {
 export const DATA_CONFIRM_LABEL = "אשר שינוי";
 export const DATA_DRIFT_TEXT = "המיקומים השתנו מאז ההצעה";
 export const DATA_CHANGED_EVENT = "dcim-assistant-data-changed";
-export const EMPTY_LABEL = "(ריק)";
+export const EMPTY_LABEL = "ריק";
 export const NO_POSITION = "בלי מיקום";
 // router._admit's generic text for a refused proposal; the data headline already says it.
 const GENERIC_REFUSED = ["המצב השתנה; יש לבקש הצעה חדשה."];
@@ -805,27 +782,20 @@ export function portWord(kind) {
 
 const labelOrEmpty = v => (typeof v === "string" && v.trim() ? v.trim() : EMPTY_LABEL);
 
-// "Rack-05 U3", "U7" without a rack, or "בלי מיקום".
+// "Rack-05, קומה 3"; "Main storage, מדף 5"; "קומה 2" without a rack; "בלי מיקום".
 export function spotText(spot) {
-  if (!spot || typeof spot !== "object") return NO_POSITION;
-  const parts = [];
-  if (typeof spot.rack === "string" && spot.rack.trim()) parts.push(spot.rack.trim());
-  if (Number.isInteger(spot.slot) && spot.slot >= 1) parts.push(`U${spot.slot}`);
-  return parts.length ? parts.join(" ") : NO_POSITION;
+  const rack = str(spot?.rack).trim(), floor = Number.isInteger(spot?.slot) && spot.slot >= 1 ? `${isStorageRack(rack) ? "מדף" : "קומה"} ${spot.slot}` : "";
+  return [rack, floor].filter(Boolean).join(", ") || NO_POSITION;
 }
 
-// Port label changes by device (natural order) and port number:
-// [{key, device, word, port, before, after, text}], text = "PDU-05 · שקע 7: optn44 → optn45".
+// Port label changes by device (natural order) and port number: [{key, device, word, port, before, after}].
 export function changeRows(changes) {
   return (Array.isArray(changes) ? changes : [])
     .filter(c => c && typeof c === "object")
     .map((c, i) => {
       const device = str(c.device_name) || str(c.device_id);
       const port = str(c.port).trim();
-      const word = portWord(c.kind);
-      const before = labelOrEmpty(c.before), after = labelOrEmpty(c.after);
-      return { key: `${str(c.device_id) || device}:${port}:${i}`, device, word, port, before, after,
-        text: `${device} · ${word} ${port}: ${before} → ${after}` };
+      return { key: `${str(c.device_id) || device}:${port}:${i}`, device, word: portWord(c.kind), port, before: labelOrEmpty(c.before), after: labelOrEmpty(c.after) };
     })
     .filter(r => r.device && r.port)
     .sort((a, b) => natural(a.device, b.device) || natural(a.port, b.port));
@@ -837,22 +807,8 @@ export function movedPositions(positions) {
     .filter(p => p && typeof p === "object" && str(p.server).trim() && spotText(p.before) !== spotText(p.after));
 }
 
-// Rack positions that change: [{key, server, before, after, text}], text = "optn45: Rack-05 U3 → Rack-02 U7".
-export function positionRows(positions) {
-  return movedPositions(positions).map((p, i) => {
-    const server = str(p.server).trim();
-    const before = spotText(p.before), after = spotText(p.after);
-    return { key: `${server}:${i}`, server, before, after, text: `${server}: ${before} → ${after}` };
-  });
-}
-
 // "optn44 יישאר בלי מיקום" before it runs, "optn44 נשאר בלי מיקום" after.
-export function unplacedSuffix(past = false) {
-  return `${past ? "נשאר" : "יישאר"} ${NO_POSITION}`;
-}
-export function unplacedText(name, past = false) {
-  return `${name} ${unplacedSuffix(past)}`;
-}
+export const unplacedText = (name, past = false) => `${name} ${past ? "נשאר" : "יישאר"} ${NO_POSITION}`;
 
 // Label changes plus rack positions that really move.
 export function dataChangeCount(changes, positions) {
@@ -903,7 +859,7 @@ export function dataResultView(proposal) {
   const summary = hasHebrewText(r?.summary_he) ? r.summary_he.trim() : "";
   const view = (text, tone, extra = {}) => ({ text, tone, alert: false, lines: [], applied: null, ...extra });
   switch (p.status) {
-    case "executing": return view("מחיל את השינויים…", "running");
+    case "executing": return view("השינויים מוחלים עכשיו.", "running");
     case "succeeded":
     case "partial": {
       // An older server may not echo the list: the proposal's own (re-checked) list is what was applied.
@@ -924,8 +880,8 @@ export function dataResultView(proposal) {
       const lines = summary && !GENERIC_REFUSED.includes(summary) && !summary.startsWith(DATA_DRIFT_TEXT) ? [summary] : [];
       return view(`${DATA_DRIFT_TEXT}, ולכן שום דבר לא שונה. אפשר להציע שוב ולקבל רשימה מעודכנת.`, "warn", { lines });
     }
-    case "interrupted": return view("השרת הופעל מחדש באמצע השינוי. בדוק את המיקומים לפני שתנסה שוב.", "warn", { alert: true });
-    case "expired": return view("ההצעה פגה ולא בוצעה.", "muted");
+    case "interrupted": return view("Lab Manager הופעל מחדש באמצע השינוי. בדוק את המיקומים לפני שתנסה שוב.", "warn", { alert: true });
+    case "expired": return view(STATUS_LINES.expired, "muted");
     case "cancelled": return view("ההצעה בוטלה. לא בוצע שום שינוי.", "muted");
     default: return null;
   }

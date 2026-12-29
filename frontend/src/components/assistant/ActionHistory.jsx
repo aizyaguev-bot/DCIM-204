@@ -8,7 +8,6 @@ import { actionPoller, HISTORY_LIMIT, HISTORY_TEXT, historyErrorText, historyRet
 import { cx } from "../../ui/kit.jsx";
 import { Bar } from "./ActionProgress.jsx";
 import ActionProposalCard, { statusTone } from "./ActionProposalCard.jsx";
-import { buttonText } from "./panelModel.js";
 import { ActionsContext, Loading, Problem, Say, WorkBtn } from "./parts.jsx";
 
 function Row({ item, proposal, open, onToggle }) {
@@ -18,9 +17,9 @@ function Row({ item, proposal, open, onToggle }) {
     <div className="as-row">
       <div>
         <button ref={button} type="button" className="as-open" aria-expanded={open} aria-controls={open ? `${base}-more` : undefined} onClick={onToggle}><span id={`${base}-title`}><Say links={false}>{row.title}</Say></span></button>
-        <p className="as-meta">על ידי <bdi dir="auto">{row.by}</bdi>, <bdi>{formatAsOf(row.createdAt)}</bdi>{row.progress && progress.total !== 1 && <>, <Say links={false}>{row.progress}</Say></>}</p>
+        <p className="as-meta">על ידי <bdi dir="auto">{row.by}</bdi>, <bdi>{formatAsOf(row.createdAt)}</bdi>{row.progress && <>, <Say links={false}>{row.progress}</Say></>}</p>
       </div>
-      <span className="as-state" data-tone={statusTone(row.status)}>{buttonText(row.chip.label)}</span>
+      <span className="as-state" data-tone={statusTone(row.status)}>{row.label}</span>
     </div>
     {row.running && !open && <Bar progress={progress} label={`התקדמות: ${row.title}`}/>}
     {open && proposal && <div id={`${base}-more`}><ActionProposalCard proposal={proposal} row={{ ref: button, id: `${base}-title` }}/></div>}

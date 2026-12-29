@@ -19,7 +19,7 @@ export function feedNotes(feed, maintenance) {
     const why = m?.reason ? `: ${String(m.reason).trim()}` : "";
     const since = momentWords(m?.started_at);
     const who = m?.started_by ? ` by ${m.started_by}` : "";
-    notes.push({ pdu: true, tone: "warn", text: `${feed.pduName} is in maintenance${why}${since || who ? ` (started${who}${since ? ` ${since}` : ""})` : ""}. Power on and cycle are refused until it is restored.` });
+    notes.push({ pdu: true, tone: "warn", text: `${feed.pduName} is in maintenance${why}${since || who ? ` (started${who}${since ? ` ${since}` : ""})` : ""}. Power on and cycle are refused until its power is restored.` });
   }
   if (feed.protected) notes.push({ tone: "warn", text: "Protected outlet: it is never switched off from Lab Manager." });
   const b = feed.blocked || {};

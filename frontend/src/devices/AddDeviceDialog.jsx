@@ -4,6 +4,7 @@
 // Props: { kind?: "pdu" | "kvm" | "rack", rack?: string, racks: [rack name], onClose(), onAdded(device) }
 import { useRef, useState } from "react";
 import { api, errorMessage } from "../api/client.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { Btn, Seg } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import Dialog, { DialogField } from "./Dialog.jsx";
@@ -50,7 +51,7 @@ export default function AddDeviceDialog({ kind: asked = null, rack = "", racks =
       <DialogField label="Name" error={wrong("name")} wide={isRack}><input ref={first} {...input("name", { maxLength: 80, placeholder: { pdu: "PDU-Rack-08", kvm: "KVM-Unit-4", rack: "Rack-08" }[kind] })}/></DialogField>
       {isRack ? <DialogField as="div" wide label="Kind"><Seg label="Kind of rack" value={form.model} options={RACK_KINDS} onChange={value => set("model", value)}/></DialogField> : <>
         <DialogField label="Address" error={wrong("ip")}><input {...input("ip", { maxLength: 253, placeholder: "10.7.30.x", inputMode: "url" })}/></DialogField>
-        <DialogField label="Rack"><select {...input("rack")}><option value="">No rack</option>{racksNow.map(r => <option key={r} value={r}>{r}</option>)}</select></DialogField>
+        <DialogField label="Rack" hint={`A ${noun} stays in the rack it is added to`}><select {...input("rack")}><option value="">No rack</option>{racksNow.map(r => <option key={r} value={r}>{rackLabel(r)}</option>)}</select></DialogField>
         <DialogField label="Model"><select {...input("model")}>{modelChoices(kind).map(m => <option key={m} value={m}>{m}</option>)}</select></DialogField>
         {kind === "kvm" ? <DialogField as="div" wide label={countLabel(kind)} hint={countHint(kind, form.port_count)}><Seg label="Number of ports" value={form.port_count} options={["8", "16", "32"].map(n => [n, n])} onChange={value => set("port_count", value)}/></DialogField>
           : <DialogField wide label={countLabel(kind)} error={wrong("port_count")} hint={countHint(kind, form.port_count)}><input {...input("port_count", { inputMode: "numeric", maxLength: 3, className: "k-in dv-few" })}/></DialogField>}

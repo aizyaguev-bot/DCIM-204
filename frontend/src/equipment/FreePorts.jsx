@@ -16,7 +16,7 @@ export default function FreePorts({ devices, act, lines }) {
   const name = d => <a className="eq-name" href={windowHref(window.location.href, d.row.open)} onClick={e => open(e, () => act.open(d.row.open))}><b className="k-cut" dir="auto">{d.row.name}</b></a>;
   const cells = d => <div className="eq-cells">{d.cells.map(c => {
     const target = { kind: "dev", id: d.row.id, port: c.n }, what = `${word(d)[0].toUpperCase()}${word(d).slice(1)} ${c.n}`;
-    return <a key={c.n} className={cx("eq-cell", c.free && "is-free")} data-port={c.n} href={windowHref(`${window.location.origin}/?tab=lab`, target)} title={`${what}: ${c.why}`} aria-label={`${what} of ${d.row.name}: ${c.why}`} onClick={e => open(e, () => act.goTo("lab", { target }))}>{c.n}</a>;
+    return <a key={c.n} className={cx("eq-cell", c.free && "is-free")} data-port={c.n} href={windowHref(`${window.location.origin}/?tab=lab`, target)} title={`${what}: ${c.why}`} aria-label={`${c.n}, ${word(d)} of ${d.row.name}: ${c.why}`} onClick={e => open(e, () => act.goTo("lab", { target }))}>{c.n}</a>;
   })}</div>;
   const rest = [full.length > 0 && `No free ${[...new Set(full.map(word))].join(" or ")}: ${andNames(full.map(d => d.row.name))}.`, not("unknown", "Without a reading"), not("dark", "Off without a name"),
     missing.length > 0 && `Nothing is known yet of the ${[...new Set(missing.map(d => `${word(d)}s`))].join(" or ")} of ${andNames(missing.map(d => d.row.name))}.`].filter(Boolean);

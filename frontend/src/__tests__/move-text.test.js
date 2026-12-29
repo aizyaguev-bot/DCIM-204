@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setStorageRacks } from "../components/racks/floors.js";
 import { changeGroups, consoleChoices, firstPlace, floorChanged, floorRows, floorSays, floorWord, freeFloors, freePlaces, kvmWords, listWords, lostWords, outletHint, outletLoad, outletWords, pinWords, portChoices,
-  portHolders, portWords, rebasePorts, renameRows, spotWords, standsWords, staysNote, takenWords, uncheckedWords, undoPorts, unitMoves } from "../server/moveText.js";
+  portHolders, portWords, rebasePorts, renameRows, spotWords, standsWords, staysNote, takenParts, takenWords, uncheckedWords, undoPorts, unitMoves } from "../server/moveText.js";
 
 // The words and rows of the dialogs that change where a server stands. What is decided is moveModel.js and the server's
 // dry run; these turn a plan into a "Now / After" table in which nothing of the plan is left unsaid.
@@ -41,6 +41,19 @@ test("a swap: one group per server, the outlet and the console port change hands
       ["Console port", ["KVM-Unit-1 port 7"], ["KVM-Unit-1 port 8"], false]]],
   ]);
   assert.deepEqual(other, []);
+});
+
+test("what goes over with a place: the rule until the plan is read, then only what the plan changes", () => {
+  const all = ["place", "outlet", "console port"], places = ["Opt94", "Opt60"].map(name => ({ server: name }));
+  assert.deepEqual(takenParts(null, "opt60"), all);
+  const swap = { positions: places, changes: [change("pdu", pdu(18), "Opt94", "Opt60"), change("pdu", pdu(9), "Opt60", "Opt94")], unchecked: [{ device_name: "KVM-Unit-1", kind: "kvm", ports: ["7", "8"] }] };
+  assert.deepEqual(takenParts(swap, "opt60"), ["place", "outlet"], "a KVM that does not answer: its port is not promised");
+  assert.deepEqual(takenParts({ ...swap, changes: [...swap.changes, change("kvm", kvm(8), "Opt94", "Opt60")] }, "opt60"), all);
+  assert.deepEqual(takenParts({ ...swap, changes: [] }, "opt60"), ["place"]);
+  assert.deepEqual(takenParts(swap, "opt12"), all, "the last plan was about another server");
+  // A take-over: what the other server gives up, not what the one that comes leaves behind.
+  const over = { positions: places, changes: [change("pdu", pdu(9), "Opt60", "Opt94"), change("kvm", kvm(8), "Opt94", "Port 8")] };
+  assert.deepEqual(takenParts(over, "opt60", true), ["place", "outlet"]);
 });
 
 test("a server on an automatic floor that gets another port stays where it is", () => {
@@ -233,6 +246,7 @@ test("why an outlet is chosen, or that nobody told which one feeds the floor", (
   assert.match(outletHint({ free, floor: 4, rack: "Rack-05", chosen: "p5:4", own: true }), /^It is named "empty" and has the number of this floor\./);
   assert.match(outletHint({ free, floor: 2, rack: "Rack-05", chosen: "p5:7", own: true }), /does not know which outlet feeds this floor\. Choose it, or keep the one it has\.$/);
   assert.equal(outletHint({ free: [], floor: 2, rack: "Rack-05", chosen: "", own: true }), "Rack-05 has no free outlet, so it keeps the one it has.");
+  assert.equal(outletHint({ free: [], floor: 2, rack: "Rack-05", chosen: "keep", own: true, read: false }), "The PDU of Rack-05 was not read yet, so free outlets may follow.", "a PDU without saved names");
   assert.equal(staysNote("Rack-04", { chillers: { units: [{ rack: "Rack-04" }] }, rackItems: { "Rack-04": [{ u: 0 }] } }), "Cooling units and units of the whole rack stay.");
   assert.equal(staysNote("Rack-04", {}), "");
 });

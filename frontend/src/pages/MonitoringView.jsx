@@ -111,9 +111,10 @@ export default function MonitoringView() {
   // ── the open server: one step in the history, so Back closes it ──
   const unsaved = useRef(false), opener = useRef(null);          // opener: the line of the failures that opened it
   const headRef = useRef(null), sideRef = useRef(null), addRef = useRef(null);
-  useStick(sideRef, !phone);
+  const headAt = useStick(sideRef, !phone);
   const focusNext = find => requestAnimationFrame(() => find()?.focus({ preventScroll: true }));      // when it is drawn
   const lineOf = id => rowEl(id)?.querySelector("[data-focus]");
+  const stays = () => (opener.current?.isConnected && opener.current !== document.body ? opener.current : null);
   async function mayLeave() {
     if (!unsaved.current) return true;
     const yes = await confirm({ title: "Close without saving?", action: "Close without saving", impact: `The settings of ${open?.name || "this monitor"} have changes that are not saved.` });
@@ -130,14 +131,14 @@ export default function MonitoringView() {
     if (!latest.current.focus) write(next, true);
     setState({ view: next.view, show: next.show, focus: next.focus });
     if (phone && !listView) setQ("");
-    if (!phone) lineOf(row.id)?.focus({ preventScroll: true });
+    focusNext(() => lineOf(row.id) || (stays() ? null : headRef.current));      // a failure whose server the filter hides has no line
   }
   async function closePanel(e, refocus = true) {
     if (!(await mayLeave())) return;
     const id = open?.id;
     if (window.history.state?.monitorPanel) { holding.current = true; window.history.back(); }
     setState(s => ({ ...s, focus: "" }));
-    if (refocus) focusNext(() => (id && lineOf(id)) || (opener.current?.isConnected && opener.current !== document.body ? opener.current : document.querySelector(".pm-list [data-focus]")));
+    if (refocus) focusNext(() => (id && lineOf(id)) || stays() || document.querySelector(".pm-list [data-focus]") || document.querySelector(".pm-list button"));
   }
   const popped = useRef(null);
   popped.current = async () => {
@@ -156,16 +157,17 @@ export default function MonitoringView() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  // A server opened from a link, or on a phone from further down, is brought into view.
+  // A server opened from a link, a failure or, on a phone, further down is brought into view, and so is the head of its details.
   const openId = open?.id || null, wanted = useRef(false);       // wanted: a monitor was just made, its line takes the focus
   useEffect(() => { if (openId && wanted.current) { wanted.current = false; focusNext(() => lineOf(openId)); } }, [openId]);
   useEffect(() => {
-    const el = openId && rowEl(openId);
-    if (!el) return;
-    const { top, bottom } = el.getBoundingClientRect(), calm = prefersReducedMotion() ? "auto" : "smooth";
-    if (phone && (top < 52 || top > window.innerHeight * .4)) el.scrollIntoView({ block: "start", behavior: calm });
-    else if (!phone && (bottom < 90 || top > window.innerHeight)) el.scrollIntoView({ block: "center", behavior: calm });
-  }, [openId, phone]);
+    const el = openId && rowEl(openId), box = el?.getBoundingClientRect(), calm = prefersReducedMotion() ? "auto" : "smooth";
+    if (phone) { if (el && (box.top < 52 || box.top > window.innerHeight * .4)) el.scrollIntoView({ block: "start", behavior: calm }); return; }
+    const far = el && (box.bottom < 90 || box.top > window.innerHeight);
+    const to = Math.max(0, window.scrollY + (far ? Math.round((box.top + box.bottom - window.innerHeight) / 2) : 0));
+    headAt(to);
+    if (far) window.scrollTo({ top: to, behavior: calm });
+  }, [openId, phone, headAt]);
 
   const show = key => setState(s => ({ ...s, show: s.show === key ? "all" : key }));
   const seeAll = () => { setQ(""); setState(s => ({ ...s, show: "all" })); };
@@ -254,12 +256,12 @@ export default function MonitoringView() {
             : shown.length ? <FailureTable incidents={shown} time={time} rowOf={rowOf} selected={openId} onPick={pick} phone={phone}/>
               : <div className="pm-empty"><p>{!failures.length ? "No failed ping check is recorded yet." : "No failure matches."}</p>{failures.length > 0 && <Btn size="sm" onClick={seeAll}>Show all failures</Btn>}</div>}
         </section>
-        {(listView || open || adding || failures.length > 0) && <aside ref={sideRef} className={cx("k-card pm-side", adding && "is-first")} aria-label={adding ? "Add a monitor" : open && !phone ? `Details of ${open.name}` : "Failures"}>
+        {(listView || open || adding || failures.length > 0) && <div className="pm-beside"><aside ref={sideRef} className={cx("k-card pm-side", adding && "is-first")} aria-label={adding ? "Add a monitor" : open && !phone ? `Details of ${open.name}` : "Failures"}>
           {adding && can.operate ? <AddPanel racks={(map?.racks || []).map(r => r.name)} onAdded={added} onClose={stopAdding}/>
             : open && !phone ? details
               : listView ? <LatestFailures incidents={failures} time={time} known={incidents != null} failed={!!error} onPick={i => { const row = rowOf(i); return row ? () => pick(row) : null; }} onAll={() => { setView("failures"); window.scrollTo({ top: 0 }); }}/>
                 : <OftenFailing incidents={failures} onPick={e => { const row = rowOf(e); return row ? () => pick(row) : null; }}/>}
-        </aside>}
+        </aside></div>}
       </div>
       {!listView && (incidents?.length || 0) >= FAILURES_READ && <p className="k-dim pm-older">The latest {FAILURES_READ} failures are listed. The CSV file has the older ones too, up to 90 days back.</p>}
       {overview && <MonitorFoot overview={overview} time={time}/>}

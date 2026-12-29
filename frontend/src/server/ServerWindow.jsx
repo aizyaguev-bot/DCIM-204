@@ -113,7 +113,7 @@ export default function ServerWindow({ target, onClose }) {
   const last = lab.lastChange(key);
   return <WindowShell kind="server" name={record.name} onClose={onClose} can={can} busyRef={busyRef}
     mark={status.mark} state={{ word: status.key === "off" ? offWords(server?.feeds, status.detail) : status.detail, tone: { ok: "ok", bad: "bad", warn: "warn" }[status.tone] || "off" }}
-    badges={[inUse && { text: "IN USE", tone: "warn", title: "Its console port is marked IN USE: someone may be working on it" }, maintenance && { text: "Maintenance", tone: "warn", title: "One of its PDUs is in maintenance" }]}
+    badges={[inUse && { text: "In use", tone: "warn", title: "Its console port is in use: someone may be working on it" }, maintenance && { text: "Maintenance", tone: "warn", title: "One of its PDUs is in maintenance" }]}
     readOnlyText={removedActive ? "It cannot be changed until it is restored." : undefined}
     bar={<><HeaderTools {...ctx}/><PowerAction.Bar {...ctx}/><PlaceActions.Bar {...ctx}/></>}
     more={more} deleteTarget={{ kind: "server", id: key }} deleteRole="admin"
