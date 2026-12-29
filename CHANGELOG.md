@@ -2,6 +2,84 @@
 
 ---
 
+## v4.0.0 — 2026-12-29 — A new layout: the whole lab on one screen
+
+### Changed
+- **One bar with four places: Lab, Equipment, Power and Admin.** The Dashboard, Racks and Manage pages
+  are gone; what they did is on these pages, and old links and bookmarks open the right one.
+  `docs/layout.md` lists where each thing is now.
+- **Lab** shows every rack, server, unit, PDU and KVM on one screen. A click on a server, a floor, a PDU,
+  a KVM or a rack opens its details in a band under the map, with everything you can do there: Console,
+  SSH, Power, Move, owner, address, switch port, units and history. The map stays in view, and a selected
+  server lights up its outlet and its console port.
+- **The counts above the map are filters:** no reply, check failed, no address, no power reading. A click
+  shows only those servers. **More** has the rest: off, in maintenance, no owner, no console port, not
+  monitored, not on a floor.
+- **Moving a server works at once, without an Edit mode:** choose Move and then a floor, or drag the server
+  to it. A floor with a server swaps the two. Every move is shown first and saved only when you confirm.
+- **The console opens inside the page.** The servers stand beside it, so the next console is one click
+  away, and the outlet of the server is under the picture. **Open in new tab** is above it. A port that is
+  in use still asks first, and closing the console frees it.
+- **Consoles** shows every port of every KVM on one screen. A click on a server opens its console; a click
+  on a free port names it.
+- **Equipment** is one list of every record: servers, units, PDUs, KVMs, racks and cooling units, with
+  filters, the owner and the address changed in the line itself, and the deleted items. Its menu also holds Consoles,
+  Scan & Track, Ping monitor and Remote install.
+- **Power** shows every outlet of every PDU on one screen: what it feeds, what it draws, and what is left
+  on each PDU. Below stand where a new unit can be connected, the outlets that draw power without a name,
+  and the maintenance of a PDU.
+- **Scan & Track** has one large field that says what to scan next, a map to choose the place on, and one
+  Save for the whole list.
+- **Scanning units into a floor shows a list first.** **+** on a floor or a shelf opens it. Every code is looked
+  up and the list says what will happen to the unit: added, moved from where, or here already. **Save**, or
+  Enter in the empty field, writes the list, and each unit can still be undone. Before, every scan was saved
+  at once.
+- **Ping monitor** lists every server with what needs a look first; its checks, failures and settings open
+  beside the list.
+- **Remote install** is the list of computers with one job beside it. A failed job says why it stopped and
+  what to do now.
+- **The assistant** is a panel beside the page. The servers, PDUs, KVMs and racks in its answers are links.
+- **Search** is in the bar of every page; press **/** to go to it. On Lab and Power it finds servers,
+  devices, units, owners, part numbers, serial numbers and barcodes, on the lists it filters the list.
+- **On a phone** the lab is a grid of racks, a touch opens the details in a sheet, and one menu has every
+  page.
+
+### Added
+- **Who uses a server over SSH, and which servers are free.** An option that an Admin turns on in Admin, SSH,
+  **SSH use**. Every few minutes Lab Manager signs in to each server that SSH is allowed for and only reads. The
+  map, the table and the server's details then say **In use**, **Running a job**, **Idle session**, **Free** or
+  **Not known**, with who is connected and what runs. People sign in with the same account, so they are told apart
+  by the address of the VM they come from; an address can be given a name. The question before a server loses
+  power says who is connected, the filters show only the free servers, and the assistant answers it too.
+- **The lab as a table,** sorted by any column, that can be saved as a CSV file.
+- **Connections on the map:** the console port, the outlet and the switch port under each server.
+- **Add a server on a free floor:** the form offers the outlets and console ports that are free there.
+- **An address for everything:** a server, a rack, a floor, an outlet or a port, a filter and a search can
+  be sent as a link. Back closes what was opened.
+- **Keyboard:** the arrow keys walk over the floors, Enter opens the console, Escape goes back a step.
+- **The question before a server, an outlet or a whole PDU loses power** asks the servers again while it is open, and
+  says when somebody is connected to one of them or something still runs there.
+- **The lists of Equipment can be sorted on a phone and in a narrow window too:** the button Sort, on a phone in the
+  "..." menu.
+- **Undo** in the message after a move, a new owner, a name of a port or a scan.
+
+### Fixed
+- The assistant tells the floor of a server as the map shows it, and answers about the equipment that the
+  question names.
+- A server that is only busy is no longer reported as "SSH is not installed".
+- Clearing the marks "in use" of a KVM says so when it fails.
+- An answer that arrives late no longer replaces a newer one.
+- A PDU that is disabled can no longer be shut down for maintenance. Restore power works always.
+- A water leak, heat and a high load are red in the lists, with the reason, also when the PDU could not be read since.
+- A list that could not be read says so instead of "0", and it is asked for again by itself.
+- An error message stays until it is closed.
+
+### Unchanged
+- The lab display for the TV, roles and sign-in, every question before power is switched, and the data
+  itself: nothing is converted.
+
+---
+
 ## v2.48.0 — 2026-12-21 — Confirmations in the app, a faster first load, an HTTPS edge ready to switch on
 
 ### Changed
