@@ -12,7 +12,7 @@
 //       If-Match). The new server is selected; another account's Power page and map show it within 5 s.
 //  AS-4 The same name again is refused; its floor has no button any more; floor 4 says why no server fits there now.
 //  AS-5 A 390 px phone: the dialog fits, lists only free places and says why the other racks have none; the outlet is
-//       asked for, never guessed; a console port and an owner go along; the new server's window opens.
+//       asked for, never guessed; a console port and an owner go along; the new server is selected.
 //  AS-6 A Viewer can add a server nowhere: not on the Lab page, in a rack, in the menu, in Equipment or by a link, and
 //       the API answers 403.
 // Fixture: tests/browser/preview-server.py with DCIM_TEST_ACCOUNTS=1 DCIM_FIXTURE_ONE_PLACE=1 (Rack-05: PDU 05 outlet 2
@@ -226,10 +226,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await ask.getByRole('combobox', { name: /^Owner/ }).selectOption({ label: OWNER });
     await fits('filled in');
     await save.click();
-    await window_(m).getByRole('heading', { name: NAME, exact: true }).waitFor({ timeout: 30000 });
+    await m.locator('.dock').getByRole('heading', { name: NAME, exact: true }).waitFor({ timeout: 30000 });
     assert.equal(await ask.count(), 0, 'the dialog closed');
     assert.equal(param(m, 'srv'), KEY);
-    await m.waitForFunction(owner => ['Rack-05, floor 4', 'PDU 05 outlet 2', 'KVM 03 port 2', owner].every(x => document.querySelector('[data-window="server"]').innerText.replace(/\s+/g, ' ').includes(x)), OWNER);
+    await m.waitForFunction(owner => ['Rack-05, floor 4', 'PDU 05 Outlet 2', 'KVM 03 port 2', owner].every(x => document.querySelector('.dock').innerText.replace(/\s+/g, ' ').includes(x)), OWNER);
     assert.deepEqual(phone.writes, ['PUT /api/rack-slots', 'PATCH /api/devices/pdu5/labels', 'PATCH /api/devices/kvm3/labels', `PUT /api/opt-owners/${KEY}`], 'the floor, its outlet, then what is optional');
     assert.deepEqual([(await slots())['Rack-05'][KEY], await names('pdu5'), await names('kvm3'), (await owners())[KEY]], [4, { ...start.pdu5, 2: NAME }, { ...start.kvm3, 2: NAME, 4: 'OPT51' }, OWNER]);
     await phone.c.close(); await putBack();

@@ -56,7 +56,9 @@ function Map({ groups, place, at, onChoose }) {
   const stop = (rack, u) => { const on = known ? is(rack, u) : first; first = false; return on ? 0 : -1; };
   const cell = (r, f) => {
     const chosen = is(r.name, f.n), now = !!at && samePlace({ ...at, position: "" }, { rack: r.name, u: f.n });
-    const said = [placeName({ rack: r.name, u: f.n }), f.server?.name || (!r.storage && "Free"), f.units.length ? many(f.units.length, "unit") : "empty"].filter(Boolean).join(", ");
+    // What stands on the button comes first: "OPT12 1 unit, Rack-01, floor 2", "15, Storage shelf, shelf 15, empty".
+    const units = f.units.length ? many(f.units.length, "unit") : "", where = placeName({ rack: r.name, u: f.n });
+    const said = (r.storage ? [f.n, where, f.server?.name, units || "empty"] : [[f.server?.name || "Free", units].filter(Boolean).join(" "), where, !units && "empty"]).filter(Boolean).join(", ");
     return <button key={f.key} type="button" data-place={f.key} className={cx("sc-cell", r.storage && "is-shelf")} data-has={f.units.length ? "" : undefined} data-at={now ? "" : undefined} aria-pressed={chosen}
       tabIndex={stop(r.name, f.n)} aria-label={said} title={[f.server?.name, ...f.units.map(u => u.name)].filter(Boolean).join("\n") || undefined} onClick={() => onChoose({ rack: r.name, u: f.n, position: "" })}>
       {r.storage ? f.n : <><TileName name={f.server?.name}/><small>{f.units.length ? many(f.units.length, "unit") : ""}</small></>}</button>;

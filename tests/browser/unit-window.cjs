@@ -225,11 +225,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.ok(await saved('u-old-nic'), 'restored from its window');
     await op.goto(origin + '/?tab=power&open=unit:no-such-unit');
     await uw.getByText('There is no unit with the id no-such-unit.', { exact: true }).waitFor();
-    await uw.getByLabel('Find another unit', { exact: true }).fill('old nic');
+    await uw.getByRole('heading', { name: 'Open another unit', exact: true }).waitFor();
     await uw.getByRole('button', { name: 'Old NIC', exact: true }).click();
     await titled(uw, 'Old NIC').waitFor(); await uw.locator('[data-unit-form]').waitFor();
     assert.equal(param(op, 'open'), 'unit:u-old-nic');
-    checks.push('UW-5 an Operator deletes Old NIC with the Delete in its bar (a dry run and a delete of {kind: unit, id: u-old-nic}); Undo brings it back; deleted again, its window is still called Old NIC, says when (to an Admin also "by operator") and Restore brings it back; an unknown id says so and its search opens Old NIC');
+    checks.push('UW-5 an Operator deletes Old NIC with the Delete in its bar (a dry run and a delete of {kind: unit, id: u-old-nic}); Undo brings it back; deleted again, its window is still called Old NIC, says when (to an Admin also "by operator") and Restore brings it back; an unknown id says so, and the list of the units there are opens Old NIC');
 
     // ── UW-6 a cooling unit ──
     const cw = win(op, 'cooling'), where = cw.locator('[data-action="place"]');

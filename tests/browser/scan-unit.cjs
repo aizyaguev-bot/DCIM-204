@@ -416,7 +416,7 @@ const PASSWORD='test-password-123';
   await page.getByRole('button',{name:'Add',exact:true}).click();await page.getByRole('menuitem',{name:'Unit',exact:true}).click();
   const instead=form.getByRole('button',{name:'Scan it instead',exact:true});await instead.waitFor();
   assert.deepEqual([await instead.isDisabled(),await instead.getAttribute('title')],[true,'Choose the place first']);
-  await form.getByRole('button',{name:/^Rack-06, floor 3,/}).click();await instead.click();
+  await form.locator('[data-place="Rack-06.3"]').click();await instead.click();
   await goesTo(page,'They go to Rack-06, floor 3');await escape(page);
   passed.push('SCAN-6 a free floor, a storage, "+", the server, rack and unit windows and the Equipment page each scan into their own place; a floor is chosen by a click or by its label');
   await dropOurs(i=>[F,G].includes(i.serial_number));

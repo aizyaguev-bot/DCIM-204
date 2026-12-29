@@ -230,26 +230,28 @@ const LIVE_MS = 7500;   // "within 5 s", and the page's own poll of the change f
     d = await ask(op, 'open=unit:u-pc300', 'OPT300');
     assert.match((await group(op, 'notes')).join(), /^OPT300 stays .*Ping monitor; an Admin can delete it$/, 'the server of this name stays');
     assert.equal(await words(button(op)), 'Delete OPT300');
-    // Somebody writes a note on the unit while the question is open.
-    const items = await operator.context.request.get(origin + '/api/rack-items'), noted = await items.json(), note = 'Changed in another session';
-    for (const rack of Object.keys(noted)) noted[rack] = noted[rack].map(u => (u.id === 'u-pc300' ? { ...u, notes: note } : u));
-    assert.equal((await admin.context.request.put(origin + '/api/rack-items', { data: noted, headers: { ...admin.headers, 'If-Match': items.headers().etag } })).status(), 200);
+    // Somebody renames the unit while the question is open.
+    const items = await operator.context.request.get(origin + '/api/rack-items'), renamed = await items.json(), name = 'Bench computer';
+    for (const rack of Object.keys(renamed)) renamed[rack] = renamed[rack].map(u => (u.id === 'u-pc300' ? { ...u, name } : u));
+    assert.equal((await admin.context.request.put(origin + '/api/rack-items', { data: renamed, headers: { ...admin.headers, 'If-Match': items.headers().etag } })).status(), 200);
     await button(op).click();
     await d.getByRole('alert').filter({ hasText: 'The lab changed meanwhile, so nothing was deleted. What stands here is up to date now: check it and press Delete again.' }).waitFor();
-    assert.equal((await unit())?.notes, note, 'nothing was deleted');
-    await previewed(op); await button(op).click();
-    await gone(op, 'Deleted OPT300');
+    assert.equal((await unit())?.name, name, 'nothing was deleted');
+    await previewed(op);
+    assert.equal(await words(button(op)), `Delete ${name}`, 'the question names what it is now');
+    await button(op).click();
+    await gone(op, `Deleted ${name}`);
     assert.equal(await unit(), undefined, 'the unit is deleted');
-    await undo(op, 'Deleted OPT300').click();
-    await toast(op, 'Restored OPT300').waitFor();
-    assert.deepEqual([(await unit())?.rack, (await unit())?.u, (await unit())?.notes], ['Rack-03', 2, note], 'Undo brings the unit back as it was');
+    await undo(op, `Deleted ${name}`).click();
+    await toast(op, `Restored ${name}`).waitFor();
+    assert.deepEqual([(await unit())?.rack, (await unit())?.u, (await unit())?.name], ['Rack-03', 2, name], 'Undo brings the unit back as it was');
     const off = await openWindow(op, 'open=dev:pdu8', 'PDU-Rack-08');
     assert.deepEqual([await words(off), await off.getAttribute('aria-disabled')], ['Delete Needs the Admin role', 'true']);
     await off.click({ force: true }); await op.waitForTimeout(300);
     assert.equal(await dialog(op).count(), 0, 'and it opens nothing');
     const refused = await post(operator, '/api/lab/delete', { targets: [{ kind: 'device', id: 'pdu8' }], dry_run: true });
     assert.deepEqual([refused.status(), (await refused.json()).detail], [403, 'Only an Admin can delete servers, PDUs, KVMs, racks and cooling units.']);
-    checks.push('8 an Operator deletes the unit OPT300: changed meanwhile, nothing is deleted and the question is read again; then it is deleted, and Undo brings it back; in the window of a PDU Delete "Needs the Admin role", and POST /api/lab/delete answers 403');
+    checks.push('8 an Operator deletes the unit OPT300: renamed meanwhile, nothing is deleted and the question names it anew; then it is deleted, and Undo brings it back; in the window of a PDU Delete "Needs the Admin role", and POST /api/lab/delete answers 403');
 
     // ── 9. OPT74 was removed from the lab before ── its name is on PDU 07 outlet 4; here also on KVM 01 port 2 and on a
     // 3D record. The older removal (POST /api/removed-servers) records both ports, as on a site that used it.

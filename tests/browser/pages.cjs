@@ -91,7 +91,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9742';
     await rack('Rack-03').click(); await shows('rack', 'Rack-03');
     await bar(page).getByRole('link', { name: 'Lab', exact: true }).click(); await shows('list'); assert.equal(at(page).open, undefined, 'Lab in the bar clears the selection');
     for (const [search, kind, name] of [['open=rack:Rack-02', 'rack', 'Rack-02'], ['srv=opt11', 'server', 'OPT11'], ['open=dev:pdu1', 'pdu', 'PDU 01'], ['open=dev:kvm1', 'kvm', 'KVM 01'], ['open=floor:Rack-05.4', 'free', 'Rack-05, floor 4'],
-      ['open=rack:Nope', 'missing', 'Nope'], ['srv=opt999', 'missing', 'opt999'], ['open=dev:nope', 'missing', 'nope'], ['open=floor:Rack-01.9', 'missing', 'Rack-01.9']]) {
+      ['open=rack:Nope', 'missing', 'Nope'], ['srv=opt999', 'missing', 'opt999'], ['open=dev:nope', 'missing', 'nope'], ['open=floor:Rack-01.9', 'missing', 'Rack-01, floor 9']]) {
       await page.goto(`${origin}/?tab=lab&${search}`); await lab(); await shows(kind, name);
     }
     checks.push('PG-3 what is selected is in the address: Back, Forward, Close, a shared link, a name that is gone');
