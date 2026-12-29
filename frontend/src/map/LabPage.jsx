@@ -80,8 +80,8 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
   const keepText = useRef(false);                   // … and the text on the screen counts (shell/searchContext.js hold)
   const look = useRef(state), words = useRef(text);
   look.current = state; words.current = text;
-  const write = useCallback(q => {
-    const next = labSearch(window.location.search, { ...look.current, q });
+  const write = useCallback((own, q) => {
+    const next = labSearch(window.location.search, { ...own, q });
     if (next !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
   }, []);
   const leave = useCallback((withText = false) => {
@@ -90,11 +90,14 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
     if (withText) keepText.current = true;
   }, [close]);
   const patch = useCallback(next => setState(old => ({ ...old, ...next })), []);
-  useEffect(() => { write(text); }, [state, text, write]);
+  // Each writes its own part of the address: another Back brings the text first (shell/searchContext.js), and the view and
+  // the filter of that address must still be in it when this page reads it.
+  useEffect(() => { write(state, parseLabState(window.location.search).q); }, [state, write]);
+  useEffect(() => { write(parseLabState(window.location.search), text); }, [text, write]);
   useEffect(() => {
     const onPop = () => {
       if (!back.current) { setState(parseLabState(window.location.search)); setMoving(null); setFilling(null); return; }
-      write(keepText.current ? words.current : parseLabState(window.location.search).q);
+      write(look.current, keepText.current ? words.current : parseLabState(window.location.search).q);
       setTimeout(() => { back.current = false; keepText.current = false; }, 0);      // after every other listener of this Back
     };
     window.addEventListener("popstate", onPop);

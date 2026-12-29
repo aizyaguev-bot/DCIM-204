@@ -285,7 +285,11 @@ test("a page that is open already follows the address when it is asked for again
   assert.match(read("../pages/ScanView.jsx"), /if \(seen !== visit\) \{ setSeen\(visit\); setView\(fromAddress\(\)\); \}/);
   // As after a Back: the Ping monitor asks about unsaved settings, and only then takes the address; Remote install opens the list.
   const monitor = read("../pages/MonitoringView.jsx"), again = monitor.indexOf("asked.current = visit; popped.current(); }, [visit]);");
-  assert.ok(again > 0 && again < monitor.indexOf("useEffect(() => { write({ ...state, q }); }, [state, q]);"), "before the effect that writes the address");
+  assert.ok(again > 0 && again < monitor.indexOf("useEffect(() => { write({ ...state, q: new URLSearchParams(window.location.search).get(\"q\")"), "before the effect that writes the address");
+  // A Back brings the text first: it is written alone, or the page's old filter would replace the one of that address.
+  assert.match(monitor, /write\(\{ \.\.\.monitorState\(window\.location\.search\), q \}\); \}, \[q\]\);/);
+  assert.match(read("../map/LabPage.jsx"), /write\(parseLabState\(window\.location\.search\), text\); \}, \[text, write\]\);/);
+  assert.match(read("../pages/ScanView.jsx"), /write\("q", q\.trim\(\)\); \}, \[q\]\);/);
   assert.match(read("../pages/RemoteInstallView.jsx"), /asked\.current = visit; followAddress\(\); \}, \[visit\]\);/);
 });
 
