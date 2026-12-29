@@ -211,7 +211,7 @@ const SHELVES=Array.from({length:16},(_,i)=>i+1);
    const others=main.locator('.map-other');
    assert.match(await others.innerText(),/^\+2/);assert.equal(await others.getAttribute('title'),'Spare, Old U20');
    await others.click();
-   const outside=page.locator('.dock .d-list',{hasText:'Saved outside its shelves'});
+   const outside=page.locator('.dock .d-list',{hasText:'Without a shelf'});
    assert.deepEqual((await outside.locator('.d-place').evaluateAll(els=>els.map(e=>[e.children[1].textContent,e.children[3].textContent]))),[['Spare','Whole storage'],['Old U20','U 20']]);
    pass('LOC-3 Main storage always has shelves 1 to 16, one line per shelf ("+1" for the NIC beside OPT72), each offers Scan barcode and Add unit; Spare (whole storage) and the old U 20 are counted at its name and listed in its details');
 
@@ -227,7 +227,7 @@ const SHELVES=Array.from({length:16},(_,i)=>i+1);
    assert.match(await at(page,'Rack-01.1').locator('.map-ln').first().getAttribute('title'),/This floor is not saved/);
    assert.match(await (await pick(page,'Rack-01.2')).locator('.d-who').innerText(),/Rack-01, floor 2 \(automatic\)/);
    assert.doesNotMatch(await (await pick(page,'Storage-Main.3')).locator('.d-who').innerText(),/automatic/);
-   const rows=(await pick(page,'Rack-01')).locator('.d-list',{hasText:'Saved outside its floors'}).locator('.d-place');
+   const rows=(await pick(page,'Rack-01')).locator('.d-list',{hasText:'Without a floor'}).locator('.d-place');
    assert.deepEqual(await rows.evaluateAll(els=>els.map(e=>[e.children[1].textContent,e.children[3].textContent])),[['OPT13','U 7']]);
    // The table says the same.
    await lab(page,'&view=table');

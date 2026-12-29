@@ -249,7 +249,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    const seen=new Set(),reading=l.locator('[data-device="pdu3"] .map-trouble',{hasText:'Reading'});
    for(let i=0;i<20&&await reading.count();i++){seen.add((await l.locator('.lab-line, .lab-map, .dock').allInnerTexts()).join(' ').replace(/\s+/g,' '));await sleep(150);}
    assert.ok(seen.size>0);
-   for(const t of seen)assert.doesNotMatch(t,/\b0 W\b|\b0 no power reading|\b0 off\b|does not answer|Offline/,'nothing is claimed while the PDUs are read');
+   // (PDU 07 is the one that never answers: its refusal may come before the reading of PDU 03.)
+   for(const t of seen)assert.doesNotMatch(t.replace(/PDU 07 Offline/g,''),/\b0 W\b|\b0 no power reading|\b0 off\b|does not answer|Offline/,'nothing is claimed while the PDUs are read');
    await settled(l);await floor(l,'Rack-01',2).locator('.map-w',{hasText:'110 W'}).waitFor();
    await l.close();
    // two lists that could not be read: one note names both, nothing is claimed about them, Try again clears it
@@ -261,7 +262,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    assert.match(await note.innerText(),/Could not be read: units, cooling units \(.+\)\. What is shown of them may be old or missing\./);
    assert.equal(await floor(e,'Rack-01',2).locator('.map-unit').getAttribute('title'),'The units are not read yet');
    assert.match(await rackOf(e,'Storage shelf').locator('header').innerText(),/– of 16/);
-   assert.match(await band(e).locator('.d-units').innerText(),/The units are not read yet/);assert.doesNotMatch(await band(e).innerText(),/No unit/);
+   assert.match(await band(e).locator('.d-units').innerText(),/The units could not load/);assert.doesNotMatch(await band(e).innerText(),/No unit/);
    await shot(e,'load-errors');
    // a cooling unit is not added on top of a list that could not be read
    const f=await operator.c.newPage();watch(f,'operator');await f.route(lists,fail);
@@ -510,7 +511,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    // what stands on no floor is named beside the map and in its rack
    assert.match((await p.locator('.map-key p').first().innerText()).replace(/\s+/g,' '),/^Not on a floor: Chiller-3 and 2 more$/);
    await rackOf(p,'Rack-04').locator('h2 button').click();await bandOf(p,'Rack-04');
-   assert.match(await band(p).innerText(),/Saved outside its floors\s+–\s*Chiller-3\s+Cooling unit\s+Whole rack/);
+   assert.match(await band(p).innerText(),/Without a floor\s+–\s*Chiller-3\s+Cooling unit\s+Whole rack/);
    // Equipment lists every one, with its place
    await p.goto(origin+'/?tab=inventory&type=cooling');await p.locator('[data-uid]').first().waitFor();
    assert.equal(await p.locator('[data-uid]').count(),UNITS,'every cooling unit is listed');
