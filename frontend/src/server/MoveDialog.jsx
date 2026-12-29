@@ -39,10 +39,10 @@ import "./place.css";
 // The toast's Undo of a swap, a move, a change of ports or a clear (body: undoBody; moved: the answer it got): the reverse
 // move, previewed and applied with that preview's plan revision (the Undo click is the confirmation). When one of these
 // ports or places was changed again meanwhile, or the server refuses it, nothing moves and the toast says so.
-export async function undoMove(act, body, name, moved) {
+export async function undoMove(act, body, name, moved, cleared = false) {
   try {
     const plan = await api.moveServer({ ...body, dry_run: true });
-    if (!undoes(plan, moved)) { act.toast(`Undo failed: ${name} or one of its ports was changed since then, so nothing was moved back.`, { tone: "error" }); return; }
+    if (!undoes(plan, moved, cleared)) { act.toast(`Undo failed: ${name} or one of its ports was changed since then, so nothing was moved back.`, { tone: "error" }); return; }
     const result = await act.during(() => api.moveServer({ ...body, dry_run: false, plan_revision: plan.plan_revision }));
     act.showResult({ title: `Undone: ${name} is back where it was.`, lines: resultLines(result) });
     act.toast(`Undone: ${name} is back where it was.`);

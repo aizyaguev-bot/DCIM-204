@@ -957,7 +957,12 @@ def _dcim_units(devices, labels, layouts):
     # A server an Admin removed from the lab (routers/removed_servers.py) is not drawn by the pages, so it takes no U.
     from .removed_servers import hidden_for_labels
     hidden = hidden_for_labels({d.id: labels.get(d.id) or {} for d in devices})
+    saved = layouts["rack_slots.json"]
+    with_u = {rack: {_key_of(i) for i, u in entries.items() if u is not None}
+              for rack, entries in saved.items() if isinstance(entries, dict)}
     shown = {}  # DCIM id -> (name, rack); the first PDU (in device-list order) that carries a label wins
+    home = {}   # server -> its rack, as _position says: the first of its PDUs' racks in which it has a U. A feed from
+    #             another rack's PDU stands there too, also when that PDU comes first and carries the same label.
     for dev in sorted((d for d in devices if d.kind == "pdu"), key=lambda d: (not d.rack, d.rack or "", d.name or "")):
         for label in (labels.get(dev.id) or {}).values():
             if not isinstance(label, str) or _DEFAULT_OUTLET_LABEL.fullmatch(label.strip()):
@@ -966,11 +971,11 @@ def _dcim_units(devices, labels, layouts):
             if key not in shown:
                 override = overrides.get(key)
                 shown[key] = (label.strip(), override if isinstance(override, str) and override else dev.rack or None)
-    saved = layouts["rack_slots.json"]
-    home = {}   # server -> the rack in which one of its labels has a U: a second feed from another rack's PDU stands there too
-    for key, (name, rack) in shown.items():
-        if rack is not None and isinstance(saved.get(rack), dict) and saved[rack].get(key) is not None:
-            home.setdefault(_key_of(name), rack)
+            if dev.rack and _key_of(label) in with_u.get(dev.rack, ()):
+                home.setdefault(_key_of(label), dev.rack)
+    for key, (name, rack) in shown.items():   # an override of one of its labels comes before that
+        if key in overrides and rack is not None and _key_of(name) in with_u.get(rack, ()):
+            home[_key_of(name)] = rack
     for key, (name, rack) in shown.items():
         if key not in overrides and not (isinstance(saved.get(rack), dict) and saved[rack].get(key) is not None):
             shown[key] = (name, home.get(_key_of(name), rack))

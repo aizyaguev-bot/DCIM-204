@@ -200,13 +200,22 @@ export function moveBody({ mode, record, other = null, rack = null, u = null, po
 // ids: what else lies on the floor the server leaves stays there. null when not everything would be as it was: the server
 // had no port or no place a move can send it to, or a port had a name that would not come back (the server gets its plain
 // name on a port again, so the feed of "OPT53 (PSU2)" is lost, and a port it gives back its default name, so "Spare" is).
+// A swap keeps what follows a name on a port, but not always ("Optn114 (VM)" for a name with a space in it).
 // A take-over and a pin have none: their preview says so.
 const NO_NAME = /^((outlet|port)\s*\d+)?$/i;
+const losesEnding = plan => {
+  const names = asArray(plan.positions).map(p => text(p?.server).trim()).filter(Boolean);
+  return asArray(plan.changes).some(c => {
+    const before = text(c?.before).trim(), name = names.find(n => before.toLowerCase().startsWith(n.toLowerCase()) && windowKey(n) === windowKey(before));
+    const ending = name ? before.slice(name.length).trim() : "";
+    return !!ending && !text(c?.after).trim().endsWith(ending);
+  });
+};
 export function undoBody(mode, record, body, plan) {
   if (!plan) return null;
   const ids = asArray(plan.units).flatMap(m => asArray(m?.units)).map(u => text(u?.id)).filter(Boolean);
   const units = ids.length ? { units_follow: true, unit_ids: ids } : { units_follow: false };
-  if (mode === "swap") return body ? { ...body, ...units } : null;
+  if (mode === "swap") return body && !losesEnding(plan) ? { ...body, ...units } : null;
   const ports = ownPorts(record), d = record?.drawn, places = movedPlaces(plan);
   if (!["move", "ports", "clear"].includes(mode) || !ports.length) return null;
   if (asArray(plan.changes).some(c => (windowKey(c?.before) ? text(c.before) !== text(record.name) : !NO_NAME.test(text(c?.before).trim())))) return null;
@@ -223,15 +232,16 @@ export function undoBody(mode, record, body, plan) {
 
 // Whether the dry run of an Undo (plan) takes back exactly what the move did (moved: its answer): the same ports, each
 // with the name the move left on it, and every server where the move left it. If not, somebody changed one of them since
-// then and the Undo would write over that. A place without a number is an automatic floor; a cleared server has none.
-export function undoes(plan, moved) {
+// then and the Undo would write over that. A place without a number is an automatic floor. cleared: it was a Clear location,
+// so the server stood nowhere on the map: what is left is an older saved place, and that is no change by somebody else.
+export function undoes(plan, moved, cleared = false) {
   const id = c => `${c?.device_id}:${c?.port}`, changes = asArray(plan?.changes);
   const did = new Map(asArray(moved?.changes).map(c => [id(c), c])), left = new Map(asArray(moved?.positions).map(p => [windowKey(p?.server), p?.after]));
   return changes.length === did.size && changes.every(c => did.has(id(c)) && text(c.before) === text(did.get(id(c)).after))
-    && asArray(plan?.positions).every(p => {
+    && (cleared || asArray(plan?.positions).every(p => {
       const now = p?.before, then = left.get(windowKey(p?.server));
       return !now?.rack || (now.rack === then?.rack && (then.slot == null || now.slot === then.slot));
-    });
+    }));
 }
 
 // ── the preview key ──

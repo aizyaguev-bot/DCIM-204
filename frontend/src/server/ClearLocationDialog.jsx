@@ -44,7 +44,7 @@ export default function ClearLocationDialog({ record, act, close }) {
       busyRef.current = false;
       const title = moveSummary("clear", record), undo = undoOf(result);
       act.showResult({ title, lines: resultLines(result) });
-      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name, result) } : {});
+      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name, result, true) } : {});
       act.reload?.();
       close();
     } catch (e) {

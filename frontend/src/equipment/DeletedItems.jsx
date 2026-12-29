@@ -69,7 +69,7 @@ export default function DeletedItems({ lab, q, lines, onCount }) {
   async function restoreLegacy(server) {
     const id = `legacy:${server.key}`;
     setBusy(id); say(id, null);
-    try { await act.during(() => restoreServer(server.key, data.etags?.removed || null)); act.toast(`${server.name} is back in the lab. Its rack place, switch port and owner did not come back.`); act.openServer(server.key); }
+    try { await act.during(() => restoreServer(server.key, data.etags?.removed || null)); act.toast(`${server.name} is back in the lab. Its rack place, switch port, owner and assignment did not come back.`); act.openServer(server.key); }
     catch (e) { say(id, { tone: "bad", text: `${server.name} was not restored. ${e.message}` }); }
     finally { setBusy(""); window.dispatchEvent(new Event("dcim-removed-servers")); }
   }

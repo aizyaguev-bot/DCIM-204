@@ -64,12 +64,12 @@ test("saved places: a server's entries and a rack's lists in words, not by the n
 
 test("under the question: it can come back, and what a restored server does not get back", () => {
   const server = id => ({ kind: "server", id });
-  assert.equal(restoreWords([server("opt94")]), "You can restore it for 90 days in Equipment, Deleted. Its place, switch port and owner do not come back.");
-  assert.equal(restoreWords([server("opt94"), server("opt34")]), "You can restore them for 90 days in Equipment, Deleted. Their places, switch ports and owners do not come back.");
+  assert.equal(restoreWords([server("opt94")]), "You can restore it for 90 days in Equipment, Deleted. Its place, switch port, owner and assignment do not come back.");
+  assert.equal(restoreWords([server("opt94"), server("opt34")]), "You can restore them for 90 days in Equipment, Deleted. Their places, switch ports, owners and assignments do not come back.");
   assert.equal(restoreWords([{ kind: "unit", id: "u1" }]), "You can restore it for 90 days in Equipment, Deleted.");
   assert.equal(restoreWords([{ kind: "rack", id: "Rack-05" }], { consequences: { servers_deleted: rows("Opt94 (only on this rack)") } }),
-    "You can restore it for 90 days in Equipment, Deleted. A server comes back without its switch port and owner.");
-  assert.equal(restoreWords([{ kind: "unit", id: "u1" }, server("opt94")]), "You can restore them for 90 days in Equipment, Deleted. A server comes back without its switch port and owner.");
+    "You can restore it for 90 days in Equipment, Deleted. A server comes back without its switch port, owner and assignment.");
+  assert.equal(restoreWords([{ kind: "unit", id: "u1" }, server("opt94")]), "You can restore them for 90 days in Equipment, Deleted. A server comes back without its switch port, owner and assignment.");
 });
 
 test("an option that would change nothing is not offered; one that was switched off stays", () => {
@@ -139,7 +139,8 @@ test("DeleteDialog: Cancel is focused, blockers and a missing preview keep Delet
 test("DeleteDialog: the Undo says what did not come back and shows what was open; a preview that failed can be read again", () => {
   const source = readFileSync(new URL("../lab/DeleteDialog.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(source, /const \{ text, lost \} = restoredResult\(undone\.plan\);\n\s*act\.toast\(deleteWords\(\[text, \.\.\.lost\]\.join\(" "\)\)/, "the words of Deleted items");
-  assert.match(source, /if \(was && here === tab\(\) && !parseWindow\(window\.location\.search\)\) act\.open\(\{ kind: was\.kind, id: was\.id \}\);/, "never over what was opened since");
+  assert.match(source, /if \(was && here === tab\(\) && !parseWindow\(window\.location\.search\) && !otherModalOpen\(null\)\) act\.open\(\{ kind: was\.kind, id: was\.id, unit \}\);/, "never over what was opened since, a scan for one");
+  assert.match(source, /unit = only\?\.kind === "unit" \? only\.id : only\?\.kind === "cooling" \? `cooling:\$\{only\.id\}` : was\?\.unit;/, "of several units of one name it is the one that came back");
   assert.match(source, /about: `delete:\$\{batch\}`/);
   assert.match(source, /\{error && !plan && !loading && <Btn data-action="read-again"/, "not only before the first preview");
   const items = readFileSync(new URL("../equipment/DeletedItems.jsx", import.meta.url), "utf8");

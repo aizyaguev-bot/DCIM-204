@@ -1,9 +1,11 @@
 // Small parts of the details band shared by its views (map/Dock.jsx).
 import { useEffect, useRef } from "react";
+import { floorName } from "../components/racks/floors.js";
 import { useEngineers } from "../engineers.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { copyText } from "../ui/copyText.js";
 import { Btn, cx } from "../ui/kit.jsx";
+import { targetOf } from "./selection.js";
 
 // One column: its title, its facts, its buttons. onSubmit makes it a form (its buttons then are Save and Cancel; Escape
 // anywhere in it is onCancel, and stays in it).
@@ -64,6 +66,10 @@ export function Links({ items, onPick, most = 4, onMore = null }) {
   return <>{shown.map((item, i) => <span key={item.id}>{i > 0 && ", "}<Lk dir="auto" onClick={() => onPick(item)}>{item.name}</Lk></span>)}
     {left > 0 && <> and {onMore ? <Lk onClick={onMore}>{left} more</Lk> : `${left} more`}</>}</>;
 }
+
+// The unit that was chosen left this floor (mapModel unitAway): where it is now.
+export const UnitAway = ({ away, unit, word, onSelect }) => <p role="status" className="k-warn">{away.floor
+  ? <>The unit you chose is on <Lk onClick={() => onSelect({ ...targetOf(away.floor), unit })}>{floorName(away.floor.rack, away.floor.n)}</Lk> now</> : `The unit you chose is not on this ${word} any more`}</p>;
 
 // The address of one thing, to send to somebody: it opens the Lab page with it selected.
 export const linkTo = query => `${window.location.origin}/?tab=lab&${query}`;

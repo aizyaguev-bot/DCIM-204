@@ -21,6 +21,7 @@ import { Btn, Icon } from "../ui/kit.jsx";
 import { findUnit } from "../units/unitModel.js";
 import { unitWhere } from "../units/unitText.js";
 import { useLabWindow } from "../window/labWindowContext.js";
+import { otherModalOpen } from "../window/useWindowFocus.js";
 import { parseWindow } from "../window/windowUrl.js";
 import { MAX_REASON, applyOrRepreview, confirmRule, confirmed, defaultOptions, groupPlan, hasEvidence, initialSelection,
   optionsFor, targetKey, undoText } from "./deletePlan.js";
@@ -142,8 +143,9 @@ export default function DeleteDialog({ targets = [], options: given = null, onCl
             window.dispatchEvent(new Event("dcim-removed-servers"));
             await act.reload?.();
             // What was open shows it again, so its place and its owner can be given back at once: not on another page, nor over
-            // what was opened since.
-            if (was && here === tab() && !parseWindow(window.location.search)) act.open({ kind: was.kind, id: was.id });
+            // what was opened since. Of several units on a floor it is the one that came back.
+            const only = chosen.length === 1 ? chosen[0] : null, unit = only?.kind === "unit" ? only.id : only?.kind === "cooling" ? `cooling:${only.id}` : was?.unit;
+            if (was && here === tab() && !parseWindow(window.location.search) && !otherModalOpen(null)) act.open({ kind: was.kind, id: was.id, unit });
             return;
           }
           act.toast(`Nothing was restored: ${deleteWords(undone.plan.blockers[0]?.text || "something blocks it.")} The delete stays in Equipment, Deleted.`, { tone: "error" });

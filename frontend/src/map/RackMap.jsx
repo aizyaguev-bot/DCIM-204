@@ -131,7 +131,7 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
   const s = floor.server, { bad, off, tone, mark, use } = seenAs(s);
   const units = floor.slot, unit = units[0], others = floor.more.length, drop = moving && !self, place = sayHere(floor);
   const long = !!s && s.name.length > LONG, label = s?.feeds.find(f => f.label && f.label !== s.name)?.label;        // "Optn114 (VM)" as its outlet names it
-  const draw = s && (s.power.off ? `${s.power.off} of ${s.feeds.length} off` : s.power.state === "unknown" ? "– W" : wattsText(s)), given = s?.assigned, who = s && (given ? `${given.name}${given.late ? ", late" : ""}` : s.owner || (s.noOwner ? "No owner" : ""));
+  const draw = s && (s.power.off ? `${s.power.off} of ${s.feeds.length} off` : s.power.state === "unknown" ? "– W" : wattsText(s)), given = s?.assigned, who = s && (given ? `${given.name}${given.late ? " late" : ""}` : s.owner || (s.noOwner ? "No owner" : ""));
   const watts = s && <span className={cx("map-w", s.power.off > 0 && "k-warn")} title={s.power.waiting ? "Its outlet is being read now" : s.power.state === "unknown" ? "The PDU gave no reading for its outlet" : s.power.off ? wattsText(s) : s.power.partial ? "At least: one of its outlets gave no reading" : undefined}>{draw}</span>;
   const auto = s?.auto && <span className="map-auto">auto</span>, tip = s && [label || s.name, ...givenTip(s), use?.text, s.auto && autoTip("floor")].filter(Boolean).join("\n");
   const feeds = s && feedWords(s), word = !bad && use?.short;        // on a phone the tile shows the name and this word, nothing else

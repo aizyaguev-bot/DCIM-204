@@ -98,7 +98,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   dockRef.current = dock;
   const adopt = useCallback(next => {
     const prev = currentRef.current;
-    if (prev && next && sameWindow(prev, next) && prev.sec === next.sec && prev.port === next.port) return;
+    if (prev && next && sameWindow(prev, next) && prev.sec === next.sec && prev.port === next.port && prev.unit === next.unit && prev.outlet === next.outlet) return;
     currentRef.current = next;
     setCurrent(next);
   }, []);

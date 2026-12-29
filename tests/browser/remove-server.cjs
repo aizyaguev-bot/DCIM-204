@@ -160,7 +160,7 @@ const TWIN = /export const TWIN_ENABLED = true;/.test(readFileSync(path.join(__d
     await p.goto(origin + '/?tab=lab');
     await onMap(p).locator('.map-srv').click();
     let dialog = await askDelete(p, band(p));
-    assert.equal(await words(dialog.locator('.dlg-head')), `Delete ${SERVER}? You can restore it for 90 days in Equipment, Deleted. Its place, switch port and owner do not come back.`);
+    assert.equal(await words(dialog.locator('.dlg-head')), `Delete ${SERVER}? You can restore it for 90 days in Equipment, Deleted. Its place, switch port, owner and assignment do not come back.`);
     assert.equal(await p.evaluate(() => document.activeElement?.textContent), 'Cancel', 'Cancel has the focus');
     assert.match(await words(dialog.locator(`[data-item="server:${KEY}"] [data-evidence]`)), new RegExp(`^${SERVER} is still in use .*PDU 01 outlet 1 is on, drawing \\d+ W`));
     const group = async name => (await dialog.locator(`[data-group="${name}"] dd p`).allInnerTexts()).map(t => t.trim()).sort();
@@ -294,7 +294,7 @@ const TWIN = /export const TWIN_ENABLED = true;/.test(readFileSync(path.join(__d
     await p.unroute(origin + '/api/changes');
     await restore.click();
     await said.filter({ hasText: `Restored ${SERVER}.` }).waitFor({ timeout: 15000 });
-    assert.match(await words(said.filter({ hasText: `Restored ${SERVER}.` })), /Its rack place, switch port and owner did not come back\. Open OPT11\.$/, 'what did not come back, and a way to it');
+    assert.match(await words(said.filter({ hasText: `Restored ${SERVER}.` })), /Its rack place, switch port, owner and assignment did not come back\. Open OPT11\.$/, 'what did not come back, and a way to it');
     await restore.waitFor({ state: 'detached' });
     assert.match(await words(row), /Restored on /);
     await entry(twelfth.id).getByRole('button', { name: 'Restore OPT12', exact: true }).click();
@@ -324,7 +324,7 @@ const TWIN = /export const TWIN_ENABLED = true;/.test(readFileSync(path.join(__d
     await w.getByRole('button', { name: 'Restore', exact: true }).click();
     const back = p.locator('[data-dialog="restore-server"]');
     await back.getByRole('heading', { name: `Restore ${SERVER}?`, exact: true }).waitFor();
-    await back.getByText('Its place on the map, its switch port and its owner do not come back.', { exact: true }).waitFor();
+    await back.getByText('Its place on the map, its switch port, its owner and its assignment do not come back.', { exact: true }).waitFor();
     await back.locator('[data-action="confirm-restore"]:not([disabled])').click({ timeout: 20000 });
     await back.waitFor({ state: 'detached', timeout: 15000 });
     await toast(p, `Restored ${SERVER}`).waitFor();
@@ -333,7 +333,7 @@ const TWIN = /export const TWIN_ENABLED = true;/.test(readFileSync(path.join(__d
     assert.deepEqual((await removed()).hidden, []);
     assert.equal((await monitor('t11')).enabled, true, 'Restore starts the monitor again');
     assert.deepEqual(await ports(), [SERVER, SERVER]);
-    checks.push('?srv=opt11&sec=delete opens the question only, in the band and in the window; the deleted window\'s Restore ("Its place on the map, its switch port and its owner do not come back.") brings OPT11 back with its names and monitor, and the window can change it again');
+    checks.push('?srv=opt11&sec=delete opens the question only, in the band and in the window; the deleted window\'s Restore ("Its place on the map, its switch port, its owner and its assignment do not come back.") brings OPT11 back with its names and monitor, and the window can change it again');
 
     // ── 7. Operator and Viewer: no way to delete; the APIs ──
     for (const s of [operator, viewer]) {

@@ -3,7 +3,8 @@
 // part of the address (map/mapState.js) and the table view (map/tableModel.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bandCells, buildMap, devicesNeedLook, deviceTrouble, feedWords, FILTERS, findInMap, floorKey, foundRows, foundTitle, freeText, kw, needLookText, parseFloorKey, pduAlarm, pduFigures, portsText, racksText, searchWords, serversNeedLook, serverStatus, foundBy, wattsText, whyFound, unitFirst, unitName, unitTip } from "../map/mapModel.js";
+import { readFileSync } from "node:fs";
+import { bandCells, buildMap, devicesNeedLook, deviceTrouble, feedWords, FILTERS, findInMap, floorKey, foundRows, foundTitle, freeText, kw, needLookText, parseFloorKey, pduAlarm, pduFigures, portsText, racksText, searchWords, serversNeedLook, serverStatus, foundBy, wattsText, whyFound, unitAway, unitFirst, unitName, unitTip } from "../map/mapModel.js";
 import { floorAt, floorOf, floorTarget, freeFloors, selectedThing, stepFloor, targetOf } from "../map/selection.js";
 import { labSearch, parseLabState, sortOf, sortText } from "../map/mapState.js";
 import { columnsFor, csvTable, groupRows, placeLong, placeText, sortRows } from "../map/tableModel.js";
@@ -342,6 +343,24 @@ test("of several units in one place the search names the one it found: a row eac
   assert.deepEqual(shelf.slot.map(u => unitName(u, shelf.slot)), ["Switch, S/N MT2700A001", "Switch, S/N MT2700A002", "Switch, S/N MT2700A003"]);
   const own = floorAt(m, "Rack-01.1").slot;
   assert.deepEqual(own.map(u => unitName(u, own)), ["BF3", "Cable", "Switch"], "a name that stands alone stays short");
+});
+
+test("a chosen unit that left its floor is said, with its new place; no other unit of that name takes its place", () => {
+  const spare = (n, u) => ({ id: `s${n}`, name: "Switch", type: "switch", u, serial_number: `MT2700A00${n}` });
+  const now = list => { const d = lab(); d.rackItems[STORE] = [...d.rackItems[STORE], ...list]; const m = buildMap(d, { operate: true }); return { m, slot: floorAt(m, `${STORE}.6`).slot }; };
+  const here = now([spare(1, 6), spare(2, 6)]), moved = now([spare(1, 6), spare(2, 7)]), gone = now([spare(1, 6)]);
+  assert.equal(unitAway(here.m, here.slot, "s2"), null);
+  assert.equal(unitAway(here.m, here.slot, undefined), null, "none was chosen");
+  assert.equal(unitAway(moved.m, moved.slot, "s2").floor.key, `${STORE}.7`);
+  assert.deepEqual(unitAway(gone.m, gone.slot, "s2"), {}, "deleted, or on no floor");
+  assert.deepEqual(unitAway(here.m, here.slot, "cooling:s2"), {}, "a cooling unit is not the unit with that id");
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  for (const file of ["DockPlace", "DockServer"]) assert.match(read(`../map/${file}.jsx`), /const \[first, \.\.\.rest\] = away \? \[undefined, \.\.\.(all|entries)\] : \1/, `${file}: Open, Move and Delete never mean another one`);
+  // The table: a line shows the unit that was found, and a click on it keeps it.
+  assert.match(read("../map/LabPage.jsx"), /units=\{found\?\.units\} onSelect=\{next => choose\(results\.find\(r => r\.server\?\.key === next\.id\)\?\.target \|\| next\)\}/);
+  assert.match(read("../map/TableView.jsx"), /unit=\{units\?\.get\(s\.key\) \|\| s\.units\[0\]\}/);
+  // The address is the truth: another unit of the same floor is another selection.
+  assert.match(read("../window/LabWindowProvider.jsx"), /prev\.unit === next\.unit && prev\.outlet === next\.outlet\) return;/);
 });
 
 test("a server is found by the name on its outlet or port, and a device never by an id that nobody sees", () => {

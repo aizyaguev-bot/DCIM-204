@@ -383,6 +383,13 @@ export const hasWords = (value, words) => words.every(w => (typeof w === "string
 // Which of several units on a floor is meant, in an address ("&unit=") and in a selection; that one comes first.
 export const unitRef = entry => (entry.kind === "unit" ? entry.id : `${entry.kind}:${entry.id}`);
 export const unitFirst = (slot, ref) => (ref ? [...slot].sort((a, b) => (unitRef(b) === ref) - (unitRef(a) === ref)) : slot);
+// The unit that a selection names (ref) and that is not among these entries any more: { floor } where it stands now, or {}
+// when it stands on no floor or was deleted. null: it is here, or none is named. No other unit is ever shown in its place.
+export function unitAway(map, entries, ref) {
+  if (!ref || entries.some(e => unitRef(e) === ref)) return null;
+  const floor = [...map.racks, ...map.storages].flatMap(r => r.floors).find(f => f.slot.some(e => unitRef(e) === ref));
+  return floor ? { floor } : {};
+}
 // A unit beside others: its S/N (or P/N) where another one has the same name.
 export const unitName = (entry, all) => (all.some(e => e !== entry && e.name === entry.name) && (entry.sn || entry.pn) ? `${entry.name}, ${entry.sn ? `S/N ${entry.sn}` : `P/N ${entry.pn}`}` : entry.name);
 

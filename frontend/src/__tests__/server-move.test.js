@@ -153,6 +153,9 @@ test("Undo: back to the ports and the floor, and only the units that went along 
   const swapped = { changes: [label("pdu1", 1, "OPT11", "OPT13"), label("pdu1", 3, "OPT13", "OPT11")], positions: [place("OPT11", ["Rack-01", 1], ["Rack-01", 3]), place("OPT13", ["Rack-01", 3], ["Rack-01", 1])] };
   assert.deepEqual(undoBody("swap", record("opt11"), swap, swapped), { ...swap, units_follow: false }, "no unit went along, so none goes back");
   assert.deepEqual(undoBody("swap", record("opt11"), swap, { ...swapped, units: [went("OPT11", "a", "b"), went("OPT13", "c")] }), { ...swap, units_follow: true, unit_ids: ["a", "b", "c"] });
+  const both = [place("OPT11", ["Rack-01", 1], ["Rack-01", 3]), place("OPT13", ["Rack-01", 3], ["Rack-01", 1])];
+  assert.ok(undoBody("swap", record("opt11"), swap, { changes: [label("pdu1", 1, "OPT11 (PSU2)", "OPT13 (PSU2)")], positions: both }), "the ending stays on the port");
+  assert.equal(undoBody("swap", record("opt11"), swap, { changes: [label("pdu1", 1, "OPT11 (VM)", "OPT13 lab spare")], positions: both }), null, "the ending is lost, so the same swap would not bring it back");
   const moved = { changes: [label("pdu1", 1, "OPT11", "Outlet 1"), label("pdu5", 2, "Outlet 2", "OPT11")], positions: [place("OPT11", ["Rack-01", 1], ["Rack-05", 2])] };
   const back = { server: "OPT11", target_ports: [{ device_id: "pdu1", port: "1" }, { device_id: "kvm1", port: "1" }], target_rack: "Rack-01", target_slot: 1, swap: false };
   assert.deepEqual(undoBody("move", record("opt11"), {}, moved), { ...back, units_follow: false }, "a unit that lay on the new floor before stays there");
@@ -200,7 +203,10 @@ test("Undo moves nothing back when one of the ports or the places was changed ag
   assert.equal(undoes({ ...back, changes: [label("pdu1", 1, "Spare", "OPT11"), back.changes[1]] }, moved), false, "the outlet it left got a name");
   assert.equal(undoes({ changes: [], positions: [place("OPT11", ["Rack-05", 2], ["Rack-01", 1])] }, { changes: [], positions: [place("OPT11", ["Rack-01", 1], ["Rack-05", null])] }), true, "an automatic floor is named only in the next dry run");
   assert.equal(undoes({ changes: [], positions: [place("OPT11", [null, null], ["Rack-01", 1])] }, { changes: [], positions: [place("OPT11", ["Rack-01", 1], ["Rack-01", 1])] }), true, "a cleared server stands nowhere");
-  assert.match(read("../server/MoveDialog.jsx"), /const plan = await api\.moveServer\(\{ \.\.\.body, dry_run: true \}\);\n    if \(!undoes\(plan, moved\)\) \{ act\.toast\(`Undo failed: /);
+  const older = [{ changes: [], positions: [place("OPT11", ["Rack-03", 2], ["Rack-02", null])] }, { changes: [], positions: [place("OPT11", ["Rack-02", null], ["Rack-02", null])] }];
+  assert.deepEqual([undoes(...older), undoes(...older, true)], [false, true], "or on an older saved place, which nobody changed");
+  assert.match(read("../server/MoveDialog.jsx"), /const plan = await api\.moveServer\(\{ \.\.\.body, dry_run: true \}\);\n    if \(!undoes\(plan, moved, cleared\)\) \{ act\.toast\(`Undo failed: /);
+  assert.match(read("../server/ClearLocationDialog.jsx"), /undoMove\(act, undo, record\.name, result, true\)/);
 });
 
 test("a preview is tied to the lab data: /locations, the units, the switch ports and every PDU/KVM labels_revision", () => {

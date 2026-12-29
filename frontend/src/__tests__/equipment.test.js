@@ -504,7 +504,7 @@ test("a restore says what did not come back", () => {
   const { text, lost } = restoredResult(plan);
   assert.doesNotMatch(lost.join(" "), /[·—→]/);
   assert.equal(text, "Restored OPT40.");
-  assert.deepEqual(lost, ["Not written back: PDU-Rack-01 outlet 3 now says OPT41.", "CX7 is in Main storage now, because Rack-09 is gone.", "Its rack place, switch port and owner did not come back."]);
+  assert.deepEqual(lost, ["Not written back: PDU-Rack-01 outlet 3 now says OPT41.", "CX7 is in Main storage now, because Rack-09 is gone.", "Its rack place, switch port, owner and assignment did not come back."]);
   assert.deepEqual(restoredResult({ items: [{ kind: "unit", id: "u", name: "CX7" }], consequences: {} }).lost, []);
 });
 

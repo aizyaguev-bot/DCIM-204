@@ -1032,6 +1032,11 @@ def test_the_feeds_of_one_server_stand_on_one_floor():
     assert dcim_u(rows, saved) == {"Rack-04": {"opt41": 1}, "Rack-05": {"opt51": 1, "opt53": 3, "opt53 (psu2)": 3}}
     assert dcim_u(rows, {**saved, "rack_overrides.json": {"opt53 (psu2)": "Rack-04"}}) == {
         "Rack-04": {"opt41": 1, "opt53 (psu2)": 2}, "Rack-05": {"opt51": 1, "opt53": 3}}
+    # The same when the second outlet carries the plain name and its rack comes first.
+    rows = [pdu_row("pdu-4", "Rack-04", ["OPT53", "OPT41"]), pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53"])]
+    assert dcim_u(rows, saved) == {"Rack-04": {"opt41": 1}, "Rack-05": {"opt51": 1, "opt53": 3}}
+    assert dcim_u(rows, {**saved, "rack_overrides.json": {"opt53": "Rack-04"}}) == {
+        "Rack-04": {"opt41": 1, "opt53": 2}, "Rack-05": {"opt51": 1}}
     # Without a saved floor both feeds share the one the server is numbered with.
     assert dcim_u([pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT53 (PSU1)", "OPT53 (PSU2)", "OPT54"])], {}) == {
         "Rack-05": {"opt51": 1, "opt53 (psu1)": 2, "opt53 (psu2)": 2, "opt54": 3}}
@@ -1087,13 +1092,14 @@ async def dcim_view(lab):
             for rack, entries in devices._dcim_units(rows, {d.id: d.labels for d in rows}, layouts).items()}
 
 
+@pytest.mark.parametrize("name", ["OPT53 (PSU2)", "OPT53"])
 @pytest.mark.parametrize("pdu, outlet, others", [("pdu-5", "1", {"2": "OPT52", "3": "OPT53"}),
                                                  ("pdu-4", "8", {"1": "OPT41", "2": "OPT42", "3": "OPT43", "4": "OPT44"})])
-async def test_a_second_outlet_never_moves_its_server(auto_lab, pdu, outlet, others):
-    """Named on a lower outlet of the rack's own PDU, or on another rack's PDU that comes before it: the server stays on
-    its saved floor, also after another server of these racks moved."""
+async def test_a_second_outlet_never_moves_its_server(auto_lab, pdu, outlet, others, name):
+    """Named on a lower outlet of the rack's own PDU, or on another rack's PDU that comes before it, with "(PSU2)" or by
+    its plain name: the server stays on its saved floor, also after another server of these racks moved."""
     write_layout(auto_lab.folder, {"rack_slots.json": {"Rack-05": {"opt53": 3}}})
-    r = await auto_lab.client.patch(f"/api/devices/{pdu}/labels", json={**others, outlet: "OPT53 (PSU2)"})
+    r = await auto_lab.client.patch(f"/api/devices/{pdu}/labels", json={**others, outlet: name})
     assert r.status_code == 200, r.text
     stands = {"rack": "Rack-05", "slot": 3, "drawn": {"rack": "Rack-05", "u": 3, "auto": False}}
     row = (await location_rows(auto_lab))["opt53"]
@@ -1103,6 +1109,29 @@ async def test_a_second_outlet_never_moves_its_server(auto_lab, pdu, outlet, oth
     row = (await location_rows(auto_lab))["opt53"]
     assert {k: row[k] for k in stands} == stands
     assert {i for entries in read_layout(auto_lab.folder)["rack_slots.json"].values() for i in entries if "psu2" in i} == set()
+
+
+async def test_choosing_an_outlet_of_an_earlier_rack_leaves_the_server_on_its_floor(auto_lab):
+    """Choose ports: what the preview says of the place is what the map shows after it, with a saved floor and without."""
+    write_layout(auto_lab.folder, {"rack_slots.json": {"Rack-05": {"opt53": 3}}})
+    for server, u, auto, free in (("OPT53", 3, False, "7"), ("OPT54", 4, True, "8")):
+        place = {"rack": "Rack-05", "slot": None if auto else u}
+        ports = [{"device_id": "pdu-5", "port": str(u)}, {"device_id": "pdu-4", "port": free}]
+        r = await move(auto_lab, server=server, target_ports=ports)
+        assert r.status_code == 200, r.text
+        assert [p["after"]["rack"] for p in r.json()["positions"]] in ([], ["Rack-05"])
+        rows = await location_rows(auto_lab)
+        row = rows[server.lower()]
+        assert (row["rack"], row["drawn"]["rack"], row["drawn"]["u"], len(row["pdu"])) == ("Rack-05", "Rack-05", u, 2), row
+        assert not place["slot"] or row["slot"] == place["slot"]
+        assert {k: (rows[k]["drawn"]["rack"], rows[k]["drawn"]["u"]) for k in ("opt41", "opt44", "opt51", "opt52")} == {
+            "opt41": ("Rack-04", 1), "opt44": ("Rack-04", 4), "opt51": ("Rack-05", 1), "opt52": ("Rack-05", 2)}
+    r = await move(auto_lab, server="opt52", target_server="opt41")     # a move of others saves the floors of these racks
+    assert r.status_code == 200, r.text
+    rows = await location_rows(auto_lab)
+    assert [(rows[k]["rack"], rows[k]["drawn"]["rack"], rows[k]["drawn"]["u"]) for k in ("opt53", "opt54")] == [
+        ("Rack-05", "Rack-05", 3), ("Rack-05", "Rack-05", 4)]
+    assert not {"opt53", "opt54"} & set(read_layout(auto_lab.folder)["rack_slots.json"]["Rack-04"])
 
 
 async def test_a_swap_keeps_every_automatic_u_in_both_racks(auto_lab):

@@ -12,8 +12,8 @@ import { useSearch } from "../shell/searchContext.js";
 import { rackRef, TWIN_ENABLED } from "../twinLinks.js";
 import { unitTypeText } from "../units/unitModel.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ActBtn, Column, Links, Lk, NoEngineers, seenMonitors, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
-import { kw, many, unitFirst, unitName, wattsText } from "./mapModel.js";
+import { ActBtn, Column, Links, Lk, NoEngineers, seenMonitors, UnitAway, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
+import { kw, many, unitAway, unitFirst, unitName, unitRef, wattsText } from "./mapModel.js";
 import { floorTarget, freeFloors, targetOf } from "./selection.js";
 
 const ReadOnly = () => <p className="k-dim">Read only</p>;
@@ -137,10 +137,11 @@ export function DockFree({ floor, thing, map: mapNow, lab, focusForm, draft, onS
 }
 
 // ── a storage shelf ──
-export function DockShelf({ floor, thing, map, lab, onLabels }) {
+export function DockShelf({ floor, thing, map, lab, onSelect, onLabels }) {
   const { act, can, data } = lab, unread = map.known.units ? "" : "The units are not read yet";
   const copyLink = useCopyLink();
-  const [first, ...rest] = unitFirst(floor.slot, thing?.unit), cooling = first?.kind === "cooling";      // the one that was searched for
+  const all = unitFirst(floor.slot, thing?.unit), away = unread ? null : unitAway(map, all, thing?.unit);      // the one that was searched for comes first
+  const [first, ...rest] = away ? [undefined, ...all] : all, cooling = first?.kind === "cooling";
   const open = (entry, sec) => act.open({ kind: entry.kind, id: entry.id, ...(sec ? { sec } : {}) });
   const owner = first && !cooling ? data.owners?.[`item:${first.id}`] || "" : "";
   const place = { rack: floor.rack, u: floor.n, position: "", label: "" };
@@ -148,9 +149,10 @@ export function DockShelf({ floor, thing, map, lab, onLabels }) {
     <ActBtn icon="scan" data-action="scan-unit" kind={first || unread ? "" : "go"} why={unread} onClick={() => act.openDialog("scan-unit", { target: place })}>Scan barcode</ActBtn>
     <ActBtn icon="plus" data-action="add-unit" why={unread} onClick={() => act.openDialog("add-unit", { rack: floor.rack, u: floor.n })}>Add unit</ActBtn>
   </>;
+  const list = rest.map(u => <p key={u.id}><Lk dir="auto" onClick={() => open(u)}>{u.name}</Lk>{(u.sn || u.pn) && <span className="k-dim"> {u.sn ? `S/N ${u.sn}` : u.pn}</span>}</p>);
   const more = () => [
-    first && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: floor.rack, u: floor.n }) },
-    { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=floor:${encodeURIComponent(floor.key)}`, floorName(floor.rack, floor.n)) },
+    first && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: floor.rack, u: floor.n, unit: unitRef(first) }) },
+    { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`open=floor:${encodeURIComponent(floor.key)}${first && thing?.unit ? `&unit=${encodeURIComponent(unitRef(first))}` : ""}`, floorName(floor.rack, floor.n)) },
     first && { id: "delete", label: "Delete", icon: "trash", tone: "danger", disabled: !can.operate, note: can.operate ? undefined : "Needs the Operator role", onSelect: () => act.openDelete([{ kind: first.kind, id: first.id }]) },
   ];
   return <>
@@ -161,14 +163,16 @@ export function DockShelf({ floor, thing, map, lab, onLabels }) {
       {!can.operate && <ReadOnly/>}
       <MenuBtn icon="more" square className="d-more" label="More" items={more}/>
     </>}>
-      <p>{first ? floorName(floor.rack, floor.n) : unread || "Free"}</p>
+      {!(away && rest.length > 0) && <p>{first ? floorName(floor.rack, floor.n) : unread || "Free"}</p>}
+      {away && <UnitAway away={away} unit={thing.unit} word="shelf" onSelect={onSelect}/>}
       {first && <p className="k-dim">{cooling ? "Cooling unit" : unitTypeText(first.type)}{owner && <>, <span dir="auto">{owner}</span></>}</p>}
     </Who>
     {first && <>
       <Column title="P/N" className="d-two"><p className="d-f1 k-mono">{first.pn || "–"}</p></Column>
       <Column title="S/N" className="d-two" rail={can.operate && add}><p className="d-f1 k-mono">{first.sn || "–"}</p></Column>
-      <Column title={rest.length ? `${many(rest.length, "more unit")} here` : "Notes"} className="d-two">{rest.length ? rest.map(u => <p key={u.id}><Lk dir="auto" onClick={() => open(u)}>{u.name}</Lk>{(u.sn || u.pn) && <span className="k-dim"> {u.sn ? `S/N ${u.sn}` : u.pn}</span>}</p>) : <p dir="auto">{first.item?.notes || <span className="k-dim">None</span>}</p>}</Column>
+      <Column title={rest.length ? `${many(rest.length, "more unit")} here` : "Notes"} className="d-two">{rest.length ? list : <p dir="auto">{first.item?.notes || <span className="k-dim">None</span>}</p>}</Column>
     </>}
+    {away && rest.length > 0 && <Column title={`${many(rest.length, "unit")} here`} className="d-two">{list}</Column>}
   </>;
 }
 

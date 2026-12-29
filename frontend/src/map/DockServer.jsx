@@ -22,8 +22,8 @@ import { useSearch } from "../shell/searchContext.js";
 import { TWIN_ENABLED } from "../twinLinks.js";
 import { windowHref } from "../window/windowUrl.js";
 import { Btn, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
-import { ActBtn, Column, Links, Lk, NoEngineers, seenMonitors, shortTime, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
-import { unitFirst, unitName } from "./mapModel.js";
+import { ActBtn, Column, Links, Lk, NoEngineers, seenMonitors, shortTime, UnitAway, useCopyLink, useFocusHold, Who } from "./dockParts.jsx";
+import { unitAway, unitFirst, unitName } from "./mapModel.js";
 import { floorOf } from "./selection.js";
 
 const ICONS = { assign: "user", pin: "check", "take-over": "swap", "choose-ports": "plug", "clear-location": "close", "monitor-settings": "pulse", "ssh-settings": "ssh" };
@@ -274,8 +274,9 @@ function Network({ server, record, map, act, can, data, lab, onSelect }) {
 }
 
 // ── the unit under it ──
-function Units({ server, record, floor, unit, act, can, data, lab }) {
-  const entries = unitFirst(floor ? floor.slot : server.units, unit), [first, ...rest] = entries;                    // unit: the one that was searched for
+function Units({ server, record, floor, unit, map, act, can, data, lab, onSelect }) {
+  const entries = unitFirst(floor ? floor.slot : server.units, unit), away = map.known.units ? unitAway(map, entries, unit) : null;      // unit: the one that was searched for
+  const [first, ...rest] = away ? [undefined, ...entries] : entries;
   // The units and the cooling units are two lists: what stands here is all of it only when both were read.
   const missing = data.rackItems == null ? "rackItems" : data.chillers == null ? "chillers" : "";
   const unread = missing && `${!first ? "The units" : missing === "chillers" ? "The cooling units" : "The other units"} ${lab.errors?.[missing] ? "could not load" : "are not read yet"}`;
@@ -288,12 +289,13 @@ function Units({ server, record, floor, unit, act, can, data, lab }) {
       <Btn icon="plus" data-action="add-unit" onClick={() => act.openDialog("add-unit", { rack: place.target.rack, u: place.target.u })}>Add unit</Btn>
     </>}
   </>}>
+    {away && <UnitAway away={away} unit={unit} word={word} onSelect={onSelect}/>}
     {first ? <>
       <p className="d-f1 k-cut" dir="auto" title={first.name}>{first.name}</p>
       {first.kind === "cooling" ? <p>Cooling unit</p> : <><p>P/N <span className="k-mono">{first.pn || "–"}</span></p><p>S/N <span className="k-mono">{first.sn || "–"}</span></p></>}
       {rest.length > 0 && <p>And <Links items={rest.map(e => ({ ...e, name: unitName(e, entries) }))} most={3} onPick={open}/></p>}
       {unread && <p className="k-dim">{unread}</p>}
-    </> : <p className="k-dim">{place.target ? unread || "No unit" : place.why}</p>}
+    </> : rest.length > 0 ? <p>Here: <Links items={rest.map(e => ({ ...e, name: unitName(e, entries) }))} most={3} onPick={open}/></p> : <p className="k-dim">{place.target ? unread || "No unit" : place.why}</p>}
   </Column>;
 }
 

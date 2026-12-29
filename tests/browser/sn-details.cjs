@@ -196,7 +196,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
     await confirm(27).waitFor();
     await moveElsewhere(other, SN_D, 26);
     await importModel(SN_A, 'SN2700');
-    await status(page, 'Rack-02, U 26', 'This unit was changed in another session. Check its saved place before you save.').waitFor();
+    await status(page, 'Rack-02, U 26', 'This unit has changed. Check its saved place before you save.').waitFor();
     assert.equal(await confirm(27).count(), 0, 'the old place is not offered any more');
     await confirm(26).click();
     await status(page, 'Rack-02, U 26', 'Confirmed and saved.').waitFor();

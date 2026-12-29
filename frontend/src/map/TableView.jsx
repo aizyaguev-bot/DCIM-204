@@ -13,8 +13,9 @@ import "./use.css";
 
 const ORDER = { key: "", dir: 1 };                 // the lab's own
 
-// sort { key, dir }, onSort(next): kept by the page, so the CSV file has the order on the screen.
-export default function TableView({ map, lab, thing, rows, sort: asked, onSort, filtered, phone, onSelect }) {
+// sort { key, dir }, onSort(next): kept by the page, so the CSV file has the order on the screen. units: server key -> the
+// unit that was searched for (mapModel findInMap), shown instead of the first one on that floor.
+export default function TableView({ map, lab, thing, rows, sort: asked, onSort, filtered, phone, units, onSelect }) {
   const { can, act } = lab;
   const [folded, setFolded] = useState(() => new Set());
   const root = useRef(null);
@@ -54,7 +55,7 @@ export default function TableView({ map, lab, thing, rows, sort: asked, onSort, 
         {g.title && <tr className="tb-g"><th scope="rowgroup" colSpan={sums}>
           <button type="button" aria-expanded={!folded.has(g.key)} onClick={() => fold(g.key)}><Icon name="down" size={14}/><b>{g.title}</b>{many(g.rows.length, "server")}{g.problems > 0 && <span className="k-bad">{g.problems} to look at</span>}</button></th>
           <td className="tb-n" title={g.missing ? `At least: ${many(g.missing, "server")} gave no reading, or only a part of it` : undefined}>{kw(g.watts)}{g.missing > 0 && g.watts != null ? "+" : ""}</td><td colSpan={columns.length - sums - (can.operate ? 0 : 1)}/></tr>}
-        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} use={map.known.use} given={given} switches={columns.some(c => c.key === "switch")} onPick={() => pick(s)}/>)}
+        {!folded.has(g.key) && g.rows.map(s => <Line key={s.key} server={s} unit={units?.get(s.key) || s.units[0]} selected={selected === s.key} grouped={!sort.key} max={max} can={can} act={act} use={map.known.use} given={given} switches={columns.some(c => c.key === "switch")} onPick={() => pick(s)}/>)}
       </tbody>)}
     </table>
   </section>;
@@ -63,9 +64,9 @@ export default function TableView({ map, lab, thing, rows, sort: asked, onSort, 
 // On a phone, after the status: ", in use". Nothing is said when it is not known.
 const Used = ({ of }) => of && of.state !== "unknown" && <>, <span className="use-word" data-use={of.state}>{of.word.toLowerCase()}</span></>;
 
-function Line({ server: s, selected, grouped, max, can, act, use: uses, given, switches, onPick }) {
+function Line({ server: s, unit, selected, grouped, max, can, act, use: uses, given, switches, onPick }) {
   const use = seenUse(s);
-  const unit = s.units[0], port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone), feeds = feedWords(s), where = placeText(s);
+  const port = s.ports[0], bad = s.problem && ["bad", "warn"].includes(s.status.tone), feeds = feedWords(s), where = placeText(s);
   return <tr data-row={s.key} data-tone={bad ? s.status.tone : undefined} aria-selected={selected} onClick={e => { if (!e.target.closest("[data-own]")) onPick(); }}>
     <th scope="row"><button type="button" data-focus="" onClick={e => { e.stopPropagation(); onPick(); }}><Mark kind={s.status.mark}/><Name as="b">{s.name}</Name></button></th>
     <td title={s.problem ? whyFound(s).text : s.status.detail} className={bad ? (s.status.tone === "bad" ? "k-bad" : "k-warn") : "k-dim"}>{s.status.word}</td>

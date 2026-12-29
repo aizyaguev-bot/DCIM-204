@@ -267,7 +267,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
       onExport={() => saveText(`lab-204-servers-${new Date().toISOString().slice(0, 10)}.csv`, csvTable(sortRows(rows, state.sort), can.operate, map.known.use))}/>
     {missed && <div role="alert" className="k-note lab-note" data-tone="warn"><p>{missed}</p>
       <Btn size="xs" onClick={() => lab.reload()}>Try again</Btn></div>}
-    {table ? <TableView {...shared} rows={rows} sort={state.sort} onSort={sort => patch({ sort })} filtered={!!found} onSelect={choose}/>
+    {table ? <TableView {...shared} rows={rows} sort={state.sort} onSort={sort => patch({ sort })} filtered={!!found} units={found?.units} onSelect={next => choose(results.find(r => r.server?.key === next.id)?.target || next)}/>
       : <RackMap {...shared} under={state.under} onFloor={onFloor} onDevice={choose} onRack={rack => choose({ kind: "rack", id: rack })} onShow={show => setLook({ show })} onAddServer={addHere} onPeek={setPeek} onDragServer={can.operate ? drag : null}/>}
     <Dock {...shared} found={found} results={results} q={text} show={state.show} at={at} folded={strip} view={state.view} remoteInstall={remoteInstall} focusForm={thing.kind === "free" && addAt.key === thing.floor.key ? addAt.n : 0} onFold={fold} onClose={() => leave()} onSelect={choose} onAddServer={addHere}
       onMove={startMove} onCancelMove={stopMove} onFill={floor => { whole(); setMoving(null); setFilling(floor); }} onSeat={setSeat} onHold={setHeld} onInside={inside => { inBand.current = inside; }} draft={draft} onShow={show => setLook({ show })} isStorage={isStorageRack}/>
