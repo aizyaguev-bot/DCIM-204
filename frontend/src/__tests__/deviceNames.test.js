@@ -119,7 +119,7 @@ test("status rows: unknown statuses are dropped, the others are counted, and the
     devices: {
       "pdu-a": {
         "1": { status: "synced", desired: "optn1", reason: "", updated_at: "t", synced_at: "t" },
-        "3": { status: "failed", desired: "optn3", reason: "Device unreachable — retry later", updated_at: "t", synced_at: null },
+        "3": { status: "failed", desired: "optn3", reason: "The device did not answer. Try again later", updated_at: "t", synced_at: null },
         "12": { status: "failed", desired: "optn12", reason: "Device refused the name (code 1)" },
         "4": { status: "pending", desired: "optn4" },
         "5": { status: "weird" },
@@ -173,7 +173,7 @@ test("not_sent shows the server's reason as a warning and is never 'Sent to devi
 test("push results: sorted, unknown status = failed, retry list and compare update", () => {
   const r = normalizeResults({ ok: false, results: [
     { port: "5", status: "synced", device: "optn45", reason: "" },
-    { port: "2", status: "failed", device: null, reason: "Device unreachable — retry later" },
+    { port: "2", status: "failed", device: null, reason: "The device did not answer. Try again later" },
     { port: "9", status: "???" },
   ] });
   assert.equal(r.ok, false);

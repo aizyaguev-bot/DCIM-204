@@ -207,7 +207,7 @@ openPorts()  → dialog { type: "ports", key }      openClear() → dialog { typ
 rekey(newKey)            // replaceState to srv=<newKey> (after a rename, before the reload)
 showResult(result)       // bound to this server's key
 power: { group, pending, request(action, opener, { scope, feedId }) }   // bound to this server
-openConsole(kvmPort)     // kvmPort from record.kvm: asks when the port is IN USE (App's openKvmConsole)
+openConsole(kvmPort)     // kvmPort from record.kvm: asks when the port is in use (App's openKvmConsole)
 showIn3d(ref?)           // default serverRef(record.dcim_ids[0] ?? record.name); leaves for the Twin tab
 showOnRacks(rack?)       // default the record's rack
 ```

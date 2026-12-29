@@ -24,7 +24,7 @@ export function ServerPanel({ row, can, act, headRef, onClose, phone, children }
       <Btn size="sm" onClick={() => act.openServer(row.key)}>Open server</Btn>
       {row.rack && <Btn size="sm" kind="quiet" icon="map" onClick={() => act.showOnRacks(row.rack, { kind: "server", id: row.key })}>Show on the map</Btn>}
     </div>}
-    {port?.inUse && <p className="k-warn">Its console port is marked IN USE: someone may be working on it.</p>}
+    {port?.inUse && <p className="k-warn">Its console port is marked in use: someone may be working on it.</p>}
     {linked.map(reason => <p key={reason} className="k-warn">{reason}</p>)}
     {children}
   </section>;

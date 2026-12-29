@@ -19,7 +19,7 @@ const FALLBACK_ERRORS = {
   409: "The maintenance state changed. It has been read again.",
   422: "The request was rejected. Check the reason and password.",
   429: "Too many attempts. Wait a few minutes and try again.",
-  502: "The PDU is unreachable. No outlets were switched.",
+  502: "The PDU does not answer. No outlets were switched.",
 };
 
 export const isNamedOutlet = o => !!o?.label && !/^Outlet \d+$/.test(o.label);
@@ -175,7 +175,7 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
               {late ? <p role="alert" className="dlg-note" data-tone="warn">{shutdown
                 ? `${name} is in maintenance already, since ${shortTime(state.started_at)}${state.started_by ? ` by ${state.started_by}` : ""}. Close this and use Restore power.`
                 : `${name} is not in maintenance any more: its outlets were restored.`}</p>
-              : unreachable ? <p role="alert" className="dlg-note" data-tone="warn">This PDU is unreachable, so its outlet states are unknown and no outlet can be switched off. Try again when it is back online.</p>
+              : unreachable ? <p role="alert" className="dlg-note" data-tone="warn">This PDU does not answer, so its outlet states are unknown and no outlet can be switched off. Try again when it answers.</p>
               : unprotected ? <p role="alert" className="dlg-note" data-tone="warn">The server's list of protected outlets has an error in it, so no outlet can be switched off. Ask an administrator to correct it (POWER_PROTECTED_OUTLETS).</p>
               : shutdown && plan.total === 0 ? <p className="dlg-note" data-tone="warn">Outlet states are not loaded. The server reads them live and switches off only the outlets that are on.</p>
               : <p className="md-now">{planSentence(plan, mode, outletText)}</p>}

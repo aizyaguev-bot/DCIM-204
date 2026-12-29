@@ -3,9 +3,9 @@
 // recorded now. The arrow keys walk the places; Enter or Space chooses.
 import { useMemo, useRef, useState } from "react";
 import { MAIN_STORAGE } from "../api/inventory.js";
-import { STORAGE_SHELVES, floorsFor, isStorageRack, placeWord } from "../components/racks/floors.js";
+import { STORAGE_SHELVES, floorsFor, isStorageRack, placeWord, rackLabel } from "../components/racks/floors.js";
 import { Btn, Field, cx } from "../ui/kit.jsx";
-import { atPlace, placeName, rackLabel, samePlace, unitNames, validPlace } from "./places.js";
+import { atPlace, placeName, samePlace, unitNames, validPlace } from "./places.js";
 
 const many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // A name in a tile: its first word. On a phone it may break before its number, whose last digit tells two servers apart.

@@ -18,7 +18,7 @@
 //   stateTone ("ok" | "warn" | "bad" | "off" | "unknown").
 import { buildRecord, drawnOf, placeText } from "../server/serverRecord.js";
 import { serverIdentity } from "../api/locations.js";
-import { placeWord, validFloor } from "../components/racks/floors.js";
+import { placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { unitOwner, unitPlace, unitTypeText, NOT_SEEN_DAYS } from "../units/unitModel.js";
 import { classifyTwin } from "./twinRecords.js";
 
@@ -251,7 +251,7 @@ function coolingRows(data, who, linksTo) {
     if (!unit || unit.id == null) continue;
     const id = String(unit.id);
     const u = Number(unit.u);
-    const place = !unit.rack ? "No location" : validFloor(u, unit.rack) ? `${unit.rack} · ${placeWord(unit.rack)} ${u}` : String(unit.rack);
+    const place = !unit.rack ? "No location" : validFloor(u, unit.rack) ? `${rackLabel(unit.rack)} · ${placeWord(unit.rack)} ${u}` : rackLabel(String(unit.rack));
     const problems = new Set();
     if (!unit.rack || !hasRack(data, unit.rack)) problems.add("no-location");
     const twinIds = linksTo.get(`cooling:${id}`) || [];

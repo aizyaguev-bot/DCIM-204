@@ -17,7 +17,6 @@
 // one. auto: it has no saved U (it sits on the next free floor).
 // moves: [{ id, toRack, toU }]: one for a move, two for a swap (swapMoves).
 // isFloor(rack, u): u is one of that rack's floors 1-4 or storage shelves 1-16 (floors.js validFloor).
-import { placeWord } from "./floors.js";
 
 // A unit's floor as the rack card draws it: a whole number from 0 to 42, anything else is the rack level (0).
 export function unitFloor(item) {
@@ -131,14 +130,6 @@ export function firstFreeFloor(placements, rack, count, except = []) {
   const taken = new Set(Object.keys(placements || {}).filter(id => !skip.has(id) && placements[id]?.rack === rack).map(id => placements[id].u));
   for (let u = 1; u <= count; u++) if (!taken.has(u)) return u;
   return null;
-}
-
-// "Rack-02 · floor 3", "Storage shelf · shelf 9", "Rack-02 · rack level", "Storage-Main · whole storage".
-export function placeText(rack, u) {
-  if (!rack) return "no rack";
-  const word = placeWord(rack);
-  if (Number.isInteger(u) && u > 0) return `${rack} · ${word} ${u}`;
-  return `${rack} · ${word === "shelf" ? "whole storage" : "rack level"}`;
 }
 
 // The names the confirmation lists after "Moves with …".

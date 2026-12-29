@@ -91,7 +91,7 @@ test("an in-use port asks first in the app; Cancel opens and marks nothing", asy
   assert.equal(h.calls.confirm.length, 1);
   const question = h.calls.confirm[0];
   assert.match(question.title, /OPT11/);
-  assert.match(question.impact, /OPT11 on KVM 01 is marked IN USE/);
+  assert.match(question.impact, /OPT11 on KVM 01 is marked in use/);
   assert.deepEqual(question.targets, ["OPT11 (P1) on KVM 01"]);
   assert.deepEqual([h.calls.open, h.calls.fetch, h.calls.shown], [[], [], []]);
   const free = consoleHarness({ inUse: false });
@@ -154,7 +154,7 @@ test("mark-in-use refreshes the KVM status and resolves to the lease", async () 
   assert.equal(h.calls.fetch[0].url, "/api/kvms/kvm1/ports/1/mark-in-use");
   const shown = h.calls.shown[0];
   assert.equal(await shown.leaseP, "a".repeat(32));
-  assert.deepEqual(h.calls.status, ["kvm1"], "IN USE shows without waiting for the next poll");
+  assert.deepEqual(h.calls.status, ["kvm1"], "In use shows without waiting for the next poll");
   const chain = slice("    const leaseP = fetch(", "    if (popup) {");
   assert.match(chain, /loadKvmStatus\(deviceId\)/);
 

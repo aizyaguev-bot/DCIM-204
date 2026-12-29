@@ -19,7 +19,7 @@
 // decided elsewhere (a click or a drag on the map) and cannot be changed here.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client.js";
-import { placeWord, placesWord } from "../components/racks/floors.js";
+import { floorName, placeWord, placesWord, rackLabel } from "../components/racks/floors.js";
 import { freeOutlets, rackPdus } from "../components/racks/serverMove.js";
 import { focusableIn } from "../components/racks/useDialogFocus.js";
 import { Btn, Field } from "../ui/kit.jsx";
@@ -33,7 +33,7 @@ import {
 } from "./moveModel.js";
 import { consoleChoices, floorChanged, floorRows, freeFloors, kvmWords, listWords, lostWords, outletHint, outletWords, portWords, standsWords, staysNote, takenParts, unitMoves } from "./moveText.js";
 import { ChangeTable, FloorChoice, Unchecked, useLastPlan } from "./placeParts.jsx";
-import { placeName, plain } from "./serverText.js";
+import { plain } from "./serverText.js";
 import "./place.css";
 
 // The toast's Undo of a swap or a move: the reverse move, previewed and applied with that preview's plan revision (the
@@ -189,11 +189,11 @@ export default function MoveDialog({ dialog, record, act, close }) {
   // ── the words ──
   const name = <bdi>{record.name}</bdi>, second = target ? <bdi>{target.name}</bdi> : null;
   const parts = takenParts(shown, target?.key, effective === "takeover"), taken = listWords(parts.map(part => `the ${part}`));
-  const pinPlace = record.drawn ? placeName(record.drawn.rack, record.drawn.u) : "";
+  const pinPlace = record.drawn ? floorName(record.drawn.rack, record.drawn.u) : "";
   const title = effective === "pin" ? <>Pin {name} to {pinPlace}</>
     : effective === "takeover" ? (second ? <>{name} takes over the place of {second}</> : <>Take over a place for {name}</>)
     : effective === "swap" ? (second ? <>Swap {name} and {second}</> : <>Swap {name} with another server</>)
-    : fixed ? <>Move {name} to {placeName(rack, floor)}</> : <>Move {name}</>;
+    : fixed ? <>Move {name} to {floorName(rack, floor)}</> : <>Move {name}</>;
   const sub = effective === "pin" ? "It keeps this place when servers before it move or leave. No server moves."
     : effective === "takeover" ? `It takes ${taken} of the server you choose, and that server loses ${parts.length > 1 ? "them" : "it"}.`
     : effective === "swap" ? `Each takes over ${taken} of the other.`
@@ -229,7 +229,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
     </div>
     <div className="pl-col" data-floor-kvm="">
       <Field label={`Console port of ${word} ${floor}`} hint={!kvmChoice ? <span role="alert" className="k-bad" data-lost="port" dir="auto">{lostWords("Port", kvm, { locations: data.locations, kind: "kvm" })}</span>
-        : consoles.all.length ? null : `${rack} has no free console port.`}>
+        : consoles.all.length ? null : `${rackLabel(rack)} has no free console port.`}>
         <select className="k-in" value={kvmChoice} disabled={busy} aria-invalid={!kvmChoice || undefined} onChange={e => { setKvm(e.target.value); setError(""); }}>
           {!kvmChoice && <option value="" disabled>Choose a console port</option>}
           {record.kvm.length > 0 && <option value="keep">{`Keep ${record.kvm.map(p => portWords(p, "kvm")).join(", ")}`}</option>}
@@ -244,7 +244,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
   // What stands on the chosen floor, when it is not free.
   const notes = moving && <>
     {!chosen && <div data-choose-floor="">
-      <p role="status">Every {word} of {rack} has a server. Choose the one to swap places with{room.length ? ", or a free place:" : ". No other rack has a free floor."}</p>
+      <p role="status">Every {word} of {rackLabel(rack)} has a server. Choose the one to swap places with{room.length ? ", or a free place:" : ". No other rack has a free floor."}</p>
       {room.length > 0 && <div className="pl-swaps">{room.slice(0, 8).map(p => <Btn key={p.words} size="sm" disabled={busy} onClick={() => { choose(p.rack, p.u); refocus(); }}>{p.words}</Btn>)}</div>}
     </div>}
     {changed && <div data-floor-changed="">
@@ -270,7 +270,7 @@ export default function MoveDialog({ dialog, record, act, close }) {
     {moving && !fixed && <div className="pl-pick">
       <Field label="Rack">
         <select className="k-in" value={rack} disabled={busy} onChange={e => choose(e.target.value)}>
-          {racks.map(r => <option key={r} value={r}>{r}</option>)}
+          {racks.map(r => <option key={r} value={r}>{rackLabel(r)}</option>)}
         </select>
       </Field>
       <FloorChoice rack={rack} rows={floorRows(servers, record, rack)} value={floor} disabled={busy} onPick={u => choose(rack, u)}/>

@@ -38,7 +38,7 @@ test("Cancel job, Acknowledge and manual takeover ask in the app with the old qu
   assert.match(takeover, /\{ title: "Stop the simulated job\?", action: "Stop the job", impact: "No real console is opened in simulation\." \}/);
   assert.match(takeover, /title: "Stop the automation and continue manually in the KVM console\?"/);
   assert.match(takeover, /const decision = takeoverConsole\(jobBefore, result\);/, "the console decision still uses the job shown");
-  assert.match(takeover, /onOpenConsole\(decision\.open\.deviceId, decision\.open\.port\)/, "a real console may still ask IN USE afterwards");
+  assert.match(takeover, /onOpenConsole\(decision\.open\.deviceId, decision\.open\.port\)/, "a real console in use still asks afterwards");
   const act = between("  async function act(fn", "  function choose(");
   assert.match(act, /if \(e\.status === 409\) \{ await loadJob\(id\); setActionError\(conflict \|\| e\.detail \|\| "The job state changed\. It has been reloaded\."\); \}/);
   assert.match(act, /if \(\[403, 404, 502\]\.includes\(e\.status\)\) loadJob\(id\);/);

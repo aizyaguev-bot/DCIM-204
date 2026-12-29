@@ -301,7 +301,7 @@ const ALLOWED_WRITES = [
         await closeMenu(page);
       }
       // PDU 07 never answers in this fixture.
-      const desk = page.viewportSize(), UNREACHED = 'PDU 07 is not reachable, so its outlets cannot be switched';
+      const desk = page.viewportSize(), UNREACHED = 'PDU 07 does not answer, so its outlets cannot be switched';
       for (const size of [{ width: 390, height: 844 }, desk]) {
         await page.setViewportSize(size);
         const w = await openDetail(page, 'pdu7');

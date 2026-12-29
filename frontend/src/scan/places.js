@@ -1,7 +1,7 @@
 // Places as Scan & Track names and draws them: { rack, u, position }. u 0 is a whole rack or storage; in a rack u 1-4 is
 // a floor (1 at the top), in a storage rack a shelf 1-16; a higher number is an old "U" record. Pure (no React).
 import { MAIN_STORAGE } from "../api/inventory.js";
-import { RACK_FLOORS, STORAGE_SHELVES, floorsFor, isStorageRack } from "../components/racks/floors.js";
+import { RACK_FLOORS, STORAGE_SHELVES, floorsFor, isStorageRack, rackLabel } from "../components/racks/floors.js";
 
 const text = value => (value == null ? "" : String(value).trim());
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
@@ -12,8 +12,6 @@ export const samePlace = (a, b) => Boolean(a && b) && a.rack === b.rack && Numbe
 // A place the server accepts: a rack of the inventory, 0-42 (Main storage: 0-16 and no position).
 export const validPlace = (place, racks) => Boolean(place) && racks.includes(place.rack) && Number.isInteger(place.u) && place.u >= 0 && place.u <= 42
   && (place.rack !== MAIN_STORAGE || (place.u <= STORAGE_SHELVES && !text(place.position)));
-
-export const rackLabel = rack => (rack === MAIN_STORAGE ? "Main storage" : rack);
 
 // "Rack-04, floor 2, left", "Rack-04, U 7", "Storage shelf, shelf 3", "Main storage". whole: say that no floor is named.
 export function placeName(place, { whole = false } = {}) {

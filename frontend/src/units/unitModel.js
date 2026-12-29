@@ -3,7 +3,7 @@
 // (__tests__/server-identity.test.js); units/UnitWindow.jsx, UnitForm.jsx, AddUnitDialog.jsx and the server window's
 // Units section use it.
 import { MAIN_STORAGE } from "../api/inventory.js";
-import { placeWord, rackHasFloors, validFloor } from "../components/racks/floors.js";
+import { placeWord, rackHasFloors, rackLabel, validFloor } from "../components/racks/floors.js";
 import { itemOwnerKey } from "../unitOwner.js";
 import { drawnOf } from "../server/serverRecord.js";
 import { ownerOf } from "../server/ownerKey.js";
@@ -32,12 +32,12 @@ export function unitU(item) {
   return Number.isInteger(n) && n >= 0 && n <= 42 ? n : 0;
 }
 
-// "Rack-01 · floor 3", "Storage-Main · shelf 3", "Storage-Main", "Rack-01 · rack level", "Rack-01 · U 7".
+// "Rack-01 · floor 3", "Main storage · shelf 3", "Main storage", "Rack-01 · rack level", "Rack-01 · U 7".
 export function unitPlace(item, rack) {
-  const u = unitU(item);
-  if (validFloor(u, rack)) return `${rack} · ${placeWord(rack)} ${u}`;
-  if (u === 0) return rackHasFloors(rack) ? `${rack} · rack level` : rack;
-  return `${rack} · U ${u}`;
+  const u = unitU(item), name = rackLabel(rack);
+  if (validFloor(u, rack)) return `${name} · ${placeWord(rack)} ${u}`;
+  if (u === 0) return rackHasFloors(rack) ? `${name} · rack level` : name;
+  return `${name} · U ${u}`;
 }
 
 // The server whose owner a unit on (rack, u) takes (unitOwner.js rule): the first server Racks draws on that floor or

@@ -49,7 +49,7 @@ test("a PDU or a rack: the servers that stay and the ones that lose a port, with
     units_moved: rows("Portia tray: Rack-05 · floor 3 → Storage-Main"),
   }));
   assert.deepEqual(main.flatMap(g => g.lines), ["PDU-Rack-05 (PDU on Rack-05)", "Optn108: still answers, stays listed as unplaced",
-    "Opt94: still on KVM-Unit-1 port 8, stays on Rack-04", "Opt34: PDU-Rack-04 outlet 21", "Portia tray: Rack-05, floor 3 to Storage-Main"]);
+    "Opt94: still on KVM-Unit-1 port 8, stays on Rack-04", "Opt34: PDU-Rack-04 outlet 21", "Portia tray: Rack-05, floor 3 to Main storage"]);
 });
 
 test("saved places: a server's entries and a rack's lists in words, not by the name of their file", () => {

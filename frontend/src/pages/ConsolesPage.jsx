@@ -34,7 +34,7 @@ export default function ConsolesPage({ lastUpdated = null }) {
   const rowOf = id => root.current?.querySelector(`[data-row="${CSS.escape(id)}"]`);
 
   async function open(row, newTab = false) {
-    if (!can.operate) { act.toast(READ_ONLY, { tone: "error", timeout: 6000 }); return; }
+    if (!can.operate) { act.toast(READ_ONLY, { tone: "info", timeout: 6000 }); return; }
     const how = await act.app.openConsole(row.kvm.id, row.n, { newTab });      // (a new tab opens inside the click)
     const words = newTab && newTabWords(how, row.name || `${row.kvm.name} port ${row.n}`);
     if (words) act.toast(...words);

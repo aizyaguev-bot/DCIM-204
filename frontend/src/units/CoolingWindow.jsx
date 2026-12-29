@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { saveLayout } from "../api/layout.js";
 import { assertKeepsUnits, coolingChange, normalizeChillers, undoCoolingChange, updateChiller, validShelf } from "../components/racks/chillers.js";
-import { isStorageRack, placeWord, validFloor } from "../components/racks/floors.js";
+import { isStorageRack, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { hasRack } from "../lab/labIndex.js";
 import { Lk, useCopyLink } from "../map/dockParts.jsx";
 import { ownerOf } from "../server/ownerKey.js";
@@ -80,7 +80,7 @@ export default function CoolingWindow({ target, onClose }) {
   }
   const showOnMap = () => act.showOnRacks(unit.rack, mapTarget(unit.rack, unit.u));
   const move = to => save({ rack: to.rack || null, u: to.rack && to.u ? to.u : null }, to.rack ? `Moved ${name} to ${placeWords(to.rack, to.u)}.` : `${name} is in no rack now.`);
-  const takeOff = () => save({ u: null }, `${name} is in ${unit.rack} now, on no ${word}.`).catch(e => act.toast(`Not saved: ${e.message || e}`, { tone: "error" }));
+  const takeOff = () => save({ u: null }, `${name} is in ${rackLabel(unit.rack)} now, on no ${word}.`).catch(e => act.toast(`Not saved: ${e.message || e}`, { tone: "error" }));
   async function rename({ name: typed }) {
     const next = typed.trim();
     if (!next) throw new Error("A cooling unit needs a name.");
@@ -107,8 +107,8 @@ export default function CoolingWindow({ target, onClose }) {
         <Value text={place} action={`Move ${name}`} className={unit.rack ? "" : "k-dim"} data-action="place" onEdit={can.operate ? () => setDialog("move") : null}/>
         {unit.rack && !lost && <Btn size="sm" icon="map" className="sv-end sv-map" data-action="show-on-map" onClick={showOnMap}>Show on the map</Btn>}
       </div>
-      {lost && <p className="k-warn">{unit.rack} is not in the lab any more. Move the cooling unit to where it stands now.</p>}
-      {onFloor && !lost && !validFloor(unit.u, unit.rack) && <p className="k-dim">{unit.rack} has no {isStorageRack(unit.rack) ? "shelf" : "floor"} {unit.u}. The old number is kept until it is moved.</p>}
+      {lost && <p className="k-warn">{rackLabel(unit.rack)} is not in the lab any more. Move the cooling unit to where it stands now.</p>}
+      {onFloor && !lost && !validFloor(unit.u, unit.rack) && <p className="k-dim">{rackLabel(unit.rack)} has no {isStorageRack(unit.rack) ? "shelf" : "floor"} {unit.u}. The old number is kept until it is moved.</p>}
     </Section>
     {server && <Section title={word === "floor" ? "On this floor" : "On this shelf"} id="floor">
       <div className="sv-line"><Lk dir="auto" onClick={() => act.openServer(server.key)}>{server.name}</Lk><span className="k-dim" dir="auto">{ownerOf(server, data.owners).value || (data.owners ? "No owner" : "")}</span></div>

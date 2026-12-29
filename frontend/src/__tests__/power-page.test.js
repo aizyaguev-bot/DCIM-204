@@ -150,7 +150,7 @@ test("a new unit goes where the most current is left; an unknown current is said
   const shut = buildMap(lab({ maintenance: { password_mode: "account", pdus: { p3: { started_at: 1, started_by: "Dana", reason: "x", outlets_off: [1], failed: [] } }, log: [], protected: {} } }));
   assert.deepEqual(connectList(shut).map(c => [c.pdu.id, c.why]), [["p1", ""], ["p2", ""], ["p3", "in maintenance"]]);
   const gone = buildMap(lab({ pduStatuses: { ...lab().pduStatuses, p1: { reachable: false, outlets: [], error: "Cannot reach device" }, p2: { requestFailed: true, outlets: [], error: "HTTP 500" } } }));
-  assert.deepEqual(connectList(gone).map(c => [c.pdu.id, c.why]), [["p3", ""], ["p1", "not reachable"], ["p2", "no reading now"]]);
+  assert.deepEqual(connectList(gone).map(c => [c.pdu.id, c.why]), [["p3", ""], ["p1", "offline"], ["p2", "no reading now"]]);
 });
 
 test("a new server fits only in the rack its PDU belongs to, not in one that shares the PDU", () => {
@@ -180,7 +180,7 @@ test("the total says at least when a part is missing, how many PDUs answered and
 
 test("a failed request is not offline, and a PDU that answers has nothing to explain", () => {
   const state = (status, rest) => pduState(buildMap(lab({ pduStatuses: { p1: status }, ...rest })).pduById.get("p1"));
-  assert.equal(state({ reachable: false, outlets: [], error: "Cannot reach device" }).detail, "Not reachable: Cannot reach device");
+  assert.equal(state({ reachable: false, outlets: [], error: "Cannot reach device" }).detail, "Does not answer: Cannot reach device");
   assert.equal(state({ requestFailed: true, outlets: [], error: "HTTP 500" }).word, "Could not be read");
   assert.equal(state(undefined).word, "No reading yet");
   assert.equal(state(reading(outlets(24), { error: "sensor" })).tone, "warn");

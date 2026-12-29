@@ -50,7 +50,7 @@ function Bar({ record, act }) {
   // The confirmation returns the focus to the element that had it when it opened: the Power button (the menu gives it back).
   function choose(item) {
     const asked = act.power?.request?.(item.action, buttonRef.current, { scope: item.scope, feedId: item.feedId });
-    if (asked === false) act.toast?.(`${record.name}: no PDU outlet to switch.`, { tone: "error" });
+    if (asked === false) act.toast?.(`${record.name}: no PDU outlet to switch.`, { tone: "info" });
   }
   return <MenuBtn ref={buttonRef} icon="power" caret={false} data-power="" data-action="power" disabled={!items.length || !!pending}
     title={items.length ? undefined : record.pdu?.length ? "Its outlets are being read now" : "No PDU outlet carries this server's name"} menuLabel={`Power of ${record.name}`}

@@ -60,7 +60,7 @@ test("option labels carry the preview's counts; unit_server is for Admins only",
   assert.ok(optionsFor(unit, unitPlan, { admin: true }).some(o => o.name === "unit_server" && /OPT300/.test(o.label)));
   assert.ok(!optionsFor(unit, unitPlan, { admin: false }).some(o => o.name === "unit_server"));
   const rack = optionsFor([{ kind: "rack", id: "Rack-07" }], { consequences: { twin_deleted: [{ key: "SETUP-007", text: "x" }] } }, {});
-  assert.deepEqual(rack.find(o => o.name === "rack_units").choices, [["storage", "Move to Storage-Main"], ["delete", "Delete them"]]);
+  assert.deepEqual(rack.find(o => o.name === "rack_units").choices, [["storage", "Move to Main storage"], ["delete", "Delete them"]]);
   assert.equal(rack.find(o => o.name === "twin_frame").label, "Also delete its 3D frame (SETUP-007)");
 });
 

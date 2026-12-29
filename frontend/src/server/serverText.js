@@ -1,7 +1,8 @@
 // The words of the server window and of the dialogs about a server: short, plain, without separators. Pure (no React, no
 // DOM), so node --test imports it (__tests__/server-text.test.js). The models it reads (serverRecord.js, serverHistory.js,
 // serverIdentity.js) keep their own texts for the pages that still use them.
-import { placeWord } from "../components/racks/floors.js";
+import { MAIN_STORAGE } from "../api/inventory.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { BLOCK } from "../components/racks/serverPower.js";
 import { perKeyText } from "./serverIdentity.js";
 import { placeText } from "./serverRecord.js";
@@ -9,12 +10,12 @@ import { placeText } from "./serverRecord.js";
 const text = value => (value == null ? "" : String(value).trim());
 const lowerFirst = value => (/^[A-Z][a-z]/.test(value) ? value[0].toLowerCase() + value.slice(1) : value);
 
-// "Rack-04 · floor 3" -> "Rack-04, floor 3"; "a → b" -> "a to b"; "by X — why" -> "by X: why".
-export const plain = value => text(value).replaceAll(" · ", ", ").replaceAll(" → ", " to ").replaceAll(" — ", ": ");
+// "Rack-04 · floor 3" -> "Rack-04, floor 3"; "a → b" -> "a to b"; "by X — why" -> "by X: why". The server's own sentences
+// name Main storage by its key.
+export const plain = value => text(value).replaceAll(" · ", ", ").replaceAll(" → ", " to ").replaceAll(" — ", ": ").replaceAll(MAIN_STORAGE, rackLabel(MAIN_STORAGE));
 // A button's words: "Choose ports…" -> "Choose ports".
 export const plainLabel = value => text(value).replace(/…$/, "");
 
-export const placeName = (rack, n) => `${rack}, ${placeWord(rack)} ${n}`;
 export const placeWords = record => plain(placeText(record));
 
 // Its name stands on outlets of two floors (serverRecord.js placeConflict): where, and what follows.
@@ -59,7 +60,7 @@ export function blockWords(reason, pdu) {
 // The same on a button or in a menu, in a few words (planServerPower's reason names the outlet first):
 // "PDU-Rack-04 outlet 2: PDU is in maintenance mode; restore it first" -> "PDU-Rack-04 is in maintenance".
 const REFUSED = {
-  offline: pdu => `${pdu} does not answer`, noStatus: pdu => `${pdu} could not be read`, maintenance: pdu => `${pdu} is in maintenance`,
+  offline: pdu => `${pdu} does not answer`, waiting: pdu => `Waiting for the first reading of ${pdu}`, noStatus: pdu => `${pdu} could not be read`, maintenance: pdu => `${pdu} is in maintenance`,
   disabled: pdu => `${pdu} is disabled. An Admin can enable it in its window`, unknown: (pdu, n) => `Outlet ${n} gave no reading`,
   protected: (pdu, n) => `Outlet ${n} is protected and is never switched off from here`, protectionInvalid: () => "The list of protected outlets is not valid, so nothing is switched off",
 };

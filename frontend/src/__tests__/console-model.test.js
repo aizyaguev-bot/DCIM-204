@@ -67,7 +67,7 @@ test("a console still has a name while the lab is not read yet, or when its KVM 
 
 test("the list goes rack by rack and floor by floor, the storage after them, what is on no rack last", () => {
   const groups = consoleGroups(map, at("k1", 2));
-  assert.deepEqual(groups.map(g => [g.name, g.rows.map(r => r.key)]), [["Rack-01", ["opt11", "opt12"]], ["Rack-02", ["opt21"]], ["Rack-10", ["opt101"]], [STORE, ["opt55"]], ["Not on a rack", ["opt99"]]]);
+  assert.deepEqual(groups.map(g => [g.name, g.rows.map(r => r.key)]), [["Rack-01", ["opt11", "opt12"]], ["Rack-02", ["opt21"]], ["Rack-10", ["opt101"]], ["Main storage", ["opt55"]], ["Not on a rack", ["opt99"]]]);
   assert.ok(!rowsOf(groups).some(r => r.key === "opt74"), "a removed server shows nowhere");
   assert.deepEqual(consoleGroups(nothing, at("k1", 2)), []);
 });
@@ -108,7 +108,7 @@ test("the arrows, Home and End walk the list and stop at its ends", () => {
 });
 
 test("where a server stands and what its outlet does, in words; a missing reading is never told as off or 0 W", () => {
-  assert.deepEqual(["opt11", "opt55", "opt99"].map(key => placeOf(map.byKey.get(key))), ["Rack-01, floor 1", `${STORE}, shelf 3`, "Not on a rack"]);
+  assert.deepEqual(["opt11", "opt55", "opt99"].map(key => placeOf(map.byKey.get(key))), ["Rack-01, floor 1", "Main storage, shelf 3", "Not on a rack"]);
   assert.equal(placeOf({ rack: "Rack-01", floor: null }), "Rack-01, no floor");
   assert.deepEqual([map.byKey.get("opt11"), map.byKey.get("opt12")].map(s => feedText(s.feeds[0])), ["PDU-Rack-01 outlet 1, on, 100 W", "PDU-Rack-01 outlet 2, off"]);
   assert.equal(feedText({ pduName: "PDU-Rack-02", n: 4, state: "on", watts: null }), "PDU-Rack-02 outlet 4, on");
@@ -188,6 +188,7 @@ test("a KVM says where it stands and which racks it serves", () => {
   assert.equal(kvmPlace({ rack: "Rack-05", racks: ["Rack-05"] }, order), "Rack-05");
   assert.equal(kvmPlace({ rack: null, racks: ["Rack-01"] }, order), "Serves Rack-01");
   assert.equal(kvmPlace({ rack: null, racks: [] }, order), "Not on a rack");
+  assert.equal(kvmPlace({ rack: STORE, racks: ["Rack-01", STORE] }, [...order, STORE]), "Main storage, serves Rack-01 and Main storage", "its name, not its key");
 });
 
 test("how many ports are free; a KVM without a list of ports is not told as full", () => {

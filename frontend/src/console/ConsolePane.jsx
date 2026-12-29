@@ -53,7 +53,7 @@ export default function ConsolePane({ console: open, onClose, onOpen }) {
   // ── what can be done ──
   const toViewer = () => { setListed(false); setQ(""); frame.current?.focus(); };
   function pick(row, el) {
-    if (row.why) act.toast(`${row.name}: ${row.why}`, { tone: "error", timeout: 8000 });
+    if (row.why) act.toast(`${row.name}: ${row.why}`, { tone: "info", timeout: 8000 });
     else if (row.ports.length > 1) setChoice({ row, el });
     else if (row.here) toViewer();
     else onOpen(row.ports[0].kvmId, row.ports[0].n);

@@ -52,7 +52,7 @@ const Q = {
   swap: 'תחליף בין OPT21 ל-OPT22',
 };
 const RESTORE = 'החזר חשמל לאותם שקעים';
-const SIX = ['pdu1', 'pdu2', 'pdu3', 'pdu4', 'pdu5', 'pdu6'];      // PDU 07 is not reachable
+const SIX = ['pdu1', 'pdu2', 'pdu3', 'pdu4', 'pdu5', 'pdu6'];      // PDU 07 does not answer
 const ALLOWED_WRITES = [
   /^POST \/api\/auth\/login$/,
   /^POST \/api\/assistant\/chat$/,

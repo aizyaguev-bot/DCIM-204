@@ -5,7 +5,7 @@ import { createLiveReload } from "../api/liveReload.js";
 import { answerOrder } from "../window/answerOrder.js";
 import {
   unitFloor, unitsOnFloor, serversOnFloor, swapMoves, firstFreeFloor,
-  placeText, unitNames, isFreeOutletLabel, rackPdus, freeOutlets, floorOutlet, moveServerBody,
+  unitNames, isFreeOutletLabel, rackPdus, freeOutlets, floorOutlet, moveServerBody,
   labelChangeText, unitsConflict, uncheckedText, takesOverText,
 } from "../components/racks/serverMove.js";
 
@@ -207,14 +207,11 @@ test("labelChangeText says which outlet or port gets which server", () => {
   assert.equal(labelChangeText({ device_name: "KVM 01", kind: "kvm", port: "3", before: null, after: "OPT11" }), "KVM 01 port 3: — → OPT11");
 });
 
-test("firstFreeFloor and placeText", () => {
+test("firstFreeFloor", () => {
   assert.equal(firstFreeFloor(placements, "Rack-01", 4), 4);
   assert.equal(firstFreeFloor(placements, "Rack-01", 4, ["opt12"]), 2);
   assert.equal(firstFreeFloor(placements, "Rack-01", 3), null);
   assert.equal(firstFreeFloor(placements, "Rack-09", 4), 1);
-  assert.equal(placeText("Rack-02", 3), "Rack-02 · floor 3");
-  assert.equal(placeText("Rack-02", 0), "Rack-02 · rack level");
-  assert.equal(placeText(null, null), "no rack");
 });
 
 // ── wiring: the feed starts once in App and the lab display; every view listens; the twin gets each change ──

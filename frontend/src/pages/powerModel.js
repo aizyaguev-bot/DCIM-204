@@ -145,7 +145,7 @@ export const spareWatts = pdu => (pdu.headroomAmps == null ? null : (pdu.headroo
 // What a person has to know about a PDU before its outlets, or null when it answers. A failed request is not "offline".
 export function pduState(pdu) {
   const why = pdu.error ? `: ${pdu.error}` : "";
-  if (pdu.reach === "offline") return { word: "Not reachable", tone: "bad", mark: "down", detail: `Not reachable${why}` };
+  if (pdu.reach === "offline") return { word: "Offline", tone: "bad", mark: "down", detail: `Does not answer${why}` };
   if (!pdu.enabled) return { word: "Disabled", tone: "warn", mark: "error", detail: "Disabled: an Admin can enable it in its window" };
   if (pdu.reach === "error") return { word: "Reports an error", tone: "warn", mark: "error", detail: `Answers with an error${why}` };
   if (pdu.reach === "unavailable") return { word: "Could not be read", tone: "warn", mark: "error", detail: `Lab Manager could not read it now${why}` };
@@ -196,7 +196,7 @@ export function totalText(map) {
 export function connectList(map) {
   return map.pdus.map(pdu => {
     const free = pdu.outlets.filter(o => o.kind === "free");
-    const why = !pdu.enabled ? "disabled" : pdu.reach === "offline" ? "not reachable" : !["online", "error"].includes(pdu.reach) ? "no reading now" : pdu.maintenance ? "in maintenance" : !free.length ? "no free outlet" : "";
+    const why = !pdu.enabled ? "disabled" : pdu.reach === "offline" ? "offline" : !["online", "error"].includes(pdu.reach) ? "no reading now" : pdu.maintenance ? "in maintenance" : !free.length ? "no free outlet" : "";
     return { pdu, why, free: free.map(o => o.n), first: (free.find(o => o.state === "on") || free[0])?.n ?? null, amps: pdu.headroomAmps, watts: spareWatts(pdu), full: nearlyFull(pdu.load) };
   }).sort((a, b) => !!a.why - !!b.why || (a.amps == null) - (b.amps == null) || (b.amps ?? 0) - (a.amps ?? 0) || natural(a.pdu.name, b.pdu.name));
 }

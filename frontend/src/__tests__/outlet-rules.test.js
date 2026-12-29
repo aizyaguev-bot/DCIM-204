@@ -23,7 +23,7 @@ test("the role, a request on its way, a disabled PDU and one that was not read r
     assert.equal(why(action, outlet, {}, { operate: false }), NEEDS_OPERATOR);
     assert.match(why(action, outlet, {}, { busy: true }), /in progress/);
     assert.match(why(action, outlet, { enabled: false }), /disabled/);
-    assert.match(why(action, outlet, { reach: "offline" }), /not reachable/);
+    assert.match(why(action, outlet, { reach: "offline" }), /does not answer/);
     assert.match(why(action, outlet, { reach: "unavailable" }), /^Lab Manager cannot read/, "a failed request is not told as an offline PDU");
     assert.match(why(action, outlet, { reach: "unknown" }), /not been read yet/);
   }
@@ -52,7 +52,7 @@ test("Turn on all outlets and maintenance", () => {
   assert.match(all({ status: { reachable: true, outlets: [] } }), /not known/);
   assert.match(all({ maintenance: {} }), /in maintenance/);
   assert.match(all({ enabled: false }), /disabled/);
-  assert.match(all({ reach: "offline" }), /not reachable/);
+  assert.match(all({ reach: "offline" }), /does not answer/);
   assert.equal(all({}, { operate: false }), NEEDS_OPERATOR);
   assert.match(all({}, { busy: true }), /being switched on/);
   assert.equal(maintenanceWhy({ password_mode: "account" }, { operate: true }), "");

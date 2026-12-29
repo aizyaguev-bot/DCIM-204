@@ -11,7 +11,7 @@ import { useMediaQuery } from "../components/racks/hooks.js";
 import AddDeviceDialog from "../devices/AddDeviceDialog.jsx";
 import { mismatchShown, mismatchText, rackNames } from "../lab/labIndex.js";
 import { buildMap } from "../map/mapModel.js";
-import { rackLabel } from "../scan/places.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import AddUnitDialog from "../units/AddUnitDialog.jsx";
 import { Btn, MenuBtn, Page } from "../ui/kit.jsx";

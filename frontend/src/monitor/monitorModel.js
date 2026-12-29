@@ -3,6 +3,7 @@
 // A server of the lab keeps the status the Lab page gives it (map/mapModel.js serverStatus), so two pages never tell
 // two stories; what needs a look follows monitorAttention.js. Nothing here guesses: a time that is not known is "".
 import { hasWords, searchWords, serverStatus, shortKvm, wattsText } from "../map/mapModel.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { consoleShort, placeText } from "../map/tableModel.js";
 import { attentionReasons, matchesMonitorFilter } from "../monitorAttention.js";
 import { toMs } from "../server/serverHistory.js";
@@ -120,7 +121,7 @@ export function consoleCell(row, time) {
   const text = port ? consoleShort(row.server) : links.length ? `${shortKvm(links[0].device_name)} port ${links[0].port}` : "";
   return { text: text || "No port", short: port ? `Port ${port.n}` : "", tone: empty ? "warn" : text ? null : "dim", port, inUse: !!port?.inUse, empty, tip: row.target ? linkTip(links, "kvm", time) : "" };
 }
-export const placeCell = row => (row.server ? placeText(row.server) : row.target?.rack || "");
+export const placeCell = row => (row.server ? placeText(row.server) : rackLabel(row.target?.rack) || "");
 
 // ── filters ──
 // main: always shown, small: on a phone too; the others are in the More menu. attention, device and unlinked are

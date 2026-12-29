@@ -2,7 +2,7 @@
 // location, Rename and Add server. What is decided comes from moveModel.js and addServerModel.js, what changes from the
 // server's own dry run; here it becomes a "Now / After" table and short sentences. Pure (no React, no DOM), so
 // node --test imports it (__tests__/move-text.test.js).
-import { floorsFor, isStorageRack, placeWord, validFloor } from "../components/racks/floors.js";
+import { floorName, floorsFor, isStorageRack, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { freeOutlets } from "../components/racks/serverMove.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
 import { freeKvmPorts, kvmValue, occupants, undoBody, unitNamesOf, whereText } from "./moveModel.js";
@@ -20,7 +20,7 @@ export const spotWords = place => (place?.rack ? plain(whereText(place)) : "Not 
 // Where a server is drawn now, inside a sentence: "Rack-04, floor 3", "Rack-04 (not drawn)", "no place".
 export function standsWords(server) {
   if (server?.drawn?.rack) return spotWords({ rack: server.drawn.rack, slot: server.drawn.u });
-  return server?.rack ? `${server.rack} (not drawn)` : "no place";
+  return server?.rack ? `${rackLabel(server.rack)} (not drawn)` : "no place";
 }
 
 // "PDU-Rack-04 outlet 18", "KVM-Unit-1 port 8", with the feed its name carries: "PDU-Rack-04 outlet 18 (PSU1)".
@@ -178,7 +178,7 @@ export function portHolders(chosen, { locations, key, kind, inUse = null }) {
 export function takenWords({ slotTaken = null, inUse = null } = {}) {
   if (slotTaken) {
     const floor = validFloor(slotTaken.slot, slotTaken.rack), word = floor ? placeWord(slotTaken.rack) : "place";
-    return `${slotTaken.owner} is on ${floor ? `${word} ${slotTaken.slot}` : `U ${slotTaken.slot}`} of ${slotTaken.rack}. Swap with it, or choose a free ${word}.`;
+    return `${slotTaken.owner} is on ${floor ? `${word} ${slotTaken.slot}` : `U ${slotTaken.slot}`} of ${rackLabel(slotTaken.rack)}. Swap with it, or choose a free ${word}.`;
   }
   return inUse ? `Port ${inUse.port} of ${inUse.device_name} is used by ${inUse.owner} now. Swap with it, or take off that port.` : "";
 }
@@ -204,7 +204,7 @@ export function floorRows(servers, record, rack) {
 // The free floors of the racks a server could move to (never a storage shelf): [{ rack, u, words }].
 export function freeFloors(servers, record, racks) {
   return asArray(racks).filter(r => !isStorageRack(r)).flatMap(rack => floorRows(servers, record, rack).filter(f => !f.own && !f.names.length)
-    .map(f => ({ rack, u: f.u, words: `${rack}, ${placeWord(rack)} ${f.u}` })));
+    .map(f => ({ rack, u: f.u, words: floorName(rack, f.u) })));
 }
 export const floorWord = rack => (placeWord(rack) === "shelf" ? "Shelf" : "Floor");
 // What a row of that list says beside its number.
@@ -242,10 +242,10 @@ export const kvmWords = port => { const label = text(port.label); return `${port
 // free: serverMove.js freeOutlets; chosen: the value of the first feed; own: the server has an outlet now; read: the PDUs
 // of the rack were read (one without saved names tells its free outlets only then).
 export function outletHint({ free, floor, rack, chosen, own, read = true }) {
-  const word = placeWord(rack);
+  const word = placeWord(rack), where = rackLabel(rack);
   const known = free.find(o => o.outlet === floor && chosen === `${o.pduId}:${o.outlet}` && /^(empty|free|spare|n\/a|-+)$/i.test(text(o.label)));
   if (known) return `It is named "${text(known.label)}" and has the number of this ${word}. Choose another one if a different outlet feeds it.`;
-  if (!free.length) return !read ? `The PDU of ${rack} was not read yet, so free outlets may follow.` : `${rack} has no free outlet${own ? ", so it keeps the one it has" : ""}.`;
+  if (!free.length) return !read ? `The PDU of ${where} was not read yet, so free outlets may follow.` : `${where} has no free outlet${own ? ", so it keeps the one it has" : ""}.`;
   return own ? `Lab Manager does not know which outlet feeds this ${word}. Choose it, or keep the one it has.` : `Lab Manager does not know which outlet feeds this ${word}. Choose it.`;
 }
 
@@ -276,13 +276,13 @@ export function freePlaces({ racks, asked = null, floorsOf, outletsOf, hasPdu, s
   let blocked = "";
   for (const rack of racks) {
     const free = floorsOf(rack).filter(f => !f.taken.length), own = hasPdu(rack), other = shares(rack);
-    if (own && free.length && outletsOf(rack).length) { for (const f of free) places.push({ id: `${rack}.${f.u}`, rack, u: f.u, words: `${rack}, ${placeWord(rack)} ${f.u}` }); continue; }
+    if (own && free.length && outletsOf(rack).length) { for (const f of free) places.push({ id: `${rack}.${f.u}`, rack, u: f.u, words: floorName(rack, f.u) }); continue; }
     if (!own && rack !== asked && !other) continue;       // a rack without power (the storage) is no place for a server
-    const why = !free.length ? "" : own ? `${rack} has no free outlet that Lab Manager knows of.`
-      : other ? `${rack} has no PDU of its own (it shares ${other.name} with ${other.rack}). Add the server on ${other.rack}, then move it here.` : `${rack} has no PDU, so a server there has no outlet. Add a PDU to it in Equipment first.`;
-    if (rack === asked) blocked = why || `${rack} has no free ${placeWord(rack)}.`;
+    const where = rackLabel(rack), why = !free.length ? "" : own ? `${where} has no free outlet that Lab Manager knows of.`
+      : other ? `${where} has no PDU of its own (it shares ${other.name} with ${other.rack}). Add the server on ${other.rack}, then move it here.` : `${where} has no PDU, so a server there has no outlet. Add a PDU to it in Equipment first.`;
+    if (rack === asked) blocked = why || `${where} has no free ${placeWord(rack)}.`;
     else if (why) not.push(why);
-    else full.push(rack);
+    else full.push(where);
   }
   if (full.length) not.unshift(`${listWords(full)} ${full.length > 1 ? "have" : "has"} no free floor.`);
   return { places, blocked, not };

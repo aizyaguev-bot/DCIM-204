@@ -24,7 +24,7 @@ test("a typed phrase matches only the identifier shown: NFC, surrounding spaces 
 test("the count line and the refusal texts", () => {
   assert.equal(countText(1, "outlet"), "1 outlet");
   assert.equal(countText(3, "outlet"), "3 outlets");
-  assert.equal(countText(2, "port", "ports marked IN USE"), "2 ports marked IN USE");
+  assert.equal(countText(2, "port", "ports marked in use"), "2 ports marked in use");
   for (const ok of [null, undefined, "", true]) assert.equal(refusalText(ok), "");
   assert.equal(refusalText("OPT13 is Off now."), "OPT13 is Off now.");
   assert.equal(refusalText(false), CHANGED);

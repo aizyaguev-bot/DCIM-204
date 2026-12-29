@@ -1,7 +1,7 @@
 // What the console screens show, read from the one model of the lab (map/mapModel.js buildMap): the console that is open
 // and the list of servers beside it (ConsolePane.jsx), what its viewer answered, and the ports of the Consoles page
 // (pages/ConsolesPage.jsx). Pure: no React and no DOM, so the tests read it as it is.
-import { placeWord } from "../components/racks/floors.js";
+import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { findInMap, hasWords, many, searchWords, serverText } from "../map/mapModel.js";
 
 export const NO_PORT = "No KVM port carries this server's name. Choose one on the Lab page: More, Choose ports.";
@@ -11,7 +11,7 @@ export const IN_USE = "Marked in use: somebody may be working on it now. Lab Man
 const text = value => (value == null ? "" : String(value).trim());
 const listed = names => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] || "");
 
-export const placeOf = server => (!server.rack ? "Not on a rack" : server.floor ? `${server.rack}, ${placeWord(server.rack)} ${server.floor}` : `${server.rack}, no ${placeWord(server.rack)}`);
+export const placeOf = server => (!server.rack ? "Not on a rack" : server.floor ? floorName(server.rack, server.floor) : `${rackLabel(server.rack)}, no ${placeWord(server.rack)}`);
 export const portText = port => `${port.kvmName} port ${port.n}`;
 export const feedText = feed => `${feed.pduName} outlet ${feed.n}, ${feed.state === "on" ? `on${feed.watts != null ? `, ${Math.round(feed.watts)} W` : ""}` : feed.state === "off" ? "off" : "no reading"}`;
 
@@ -41,7 +41,7 @@ export function consoleGroups(map, open, q = "") {
     if (found && !found.has(server.key)) continue;
     const rack = server.rack || "";
     let group = groups.find(g => g.rack === rack);
-    if (!group) { group = { rack, name: rack || "Not on a rack", rows: [] }; groups.push(group); }
+    if (!group) { group = { rack, name: rackLabel(rack) || "Not on a rack", rows: [] }; groups.push(group); }
     const here = server.ports.some(p => p.kvmId === open?.deviceId && p.n === Number(open?.port));
     const inUse = server.ports.some(p => p.inUse && !(p.kvmId === open?.deviceId && p.n === Number(open?.port)));
     group.rows.push({ key: server.key, name: server.name, server, floor: server.floor, ports: server.ports, here, inUse, why: server.ports.length ? "" : NO_PORT,
@@ -83,15 +83,15 @@ export function shownOnLab(search, key) {
 // ── the Consoles page ──
 // "Rack-01 to Rack-04" for racks that stand side by side, else "Rack-01, Rack-03 and Rack-05". order: every rack's name.
 export function rackSpan(racks, order = []) {
-  const at = racks.map(rack => order.indexOf(rack));
+  const at = racks.map(rack => order.indexOf(rack)), names = racks.map(rackLabel);
   const side = racks.length > 2 && at.every((i, k) => i >= 0 && (!k || i === at[k - 1] + 1));
-  return side ? `${racks[0]} to ${racks[racks.length - 1]}` : listed(racks);
+  return side ? `${names[0]} to ${names[names.length - 1]}` : listed(names);
 }
 // Where a KVM stands and which racks its servers are in.
 export function kvmPlace(kvm, order = []) {
   const others = kvm.racks.filter(rack => rack !== kvm.rack);
   if (!kvm.rack) return kvm.racks.length ? `Serves ${rackSpan(kvm.racks, order)}` : "Not on a rack";
-  return others.length ? `${kvm.rack}, serves ${rackSpan(kvm.racks, order)}` : kvm.rack;
+  return others.length ? `${rackLabel(kvm.rack)}, serves ${rackSpan(kvm.racks, order)}` : rackLabel(kvm.rack);
 }
 // "5 of 32 ports free": a port is free while it has no name. ("used" would read like "in use now", which is something else.)
 export function freeText(kvms) {
@@ -109,7 +109,7 @@ export function clearText(kvm) {
   return `Clears the In use mark of ${marked.length === 1 ? "port" : "ports"} ${listed(marked.map(String))}`;
 }
 
-const rowText = row => [row.kvm.name, row.kvm.ip, row.kvm.rack, `port ${row.n}`, row.port.label, row.server && serverText(row.server), row.free && "free"]
+const rowText = row => [row.kvm.name, row.kvm.ip, row.kvm.rack, rackLabel(row.kvm.rack), `port ${row.n}`, row.port.label, row.server && serverText(row.server), row.free && "free"]
   .filter(Boolean).join(" ").toLowerCase();
 
 // Every KVM with its ports, or what the search leaves of them: a server's own words, its KVM, "port 5", "free", "in use".

@@ -5,7 +5,7 @@
 // The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A new server is a name on an
 // outlet (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor is pinned in
 // rack_slots first, so it lands on the floor chosen and no other server's floor changes.
-import { floorsFor, placeWord, validFloor } from "../components/racks/floors.js";
+import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { floorKvmPort, freeKvmPorts, kvmValue, moveServers, occupants } from "./moveModel.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
 
@@ -114,8 +114,8 @@ export function nameProblem(name, locations, removed = null) {
     return { key, removed: true, name: shown, text: `${shown} was removed from the lab. Restore it, or choose another name.` };
   }
   if (row) {
-    const where = row.drawn?.rack ? `${row.drawn.rack}${validFloor(row.drawn.u, row.drawn.rack) ? ` · ${placeWord(row.drawn.rack)} ${row.drawn.u}` : ""}`
-      : row.rack ? row.rack : "not on a rack";
+    const where = row.drawn?.rack ? `${rackLabel(row.drawn.rack)}${validFloor(row.drawn.u, row.drawn.rack) ? ` · ${placeWord(row.drawn.rack)} ${row.drawn.u}` : ""}`
+      : rackLabel(row.rack) || "not on a rack";
     return { key, name: row.name, text: `${row.name} already exists (${where}). Open it to change its place or ports.` };
   }
   return null;
@@ -129,7 +129,7 @@ export function withPin(doc, rack, id, floor) {
   const slots = doc && typeof doc === "object" && !Array.isArray(doc) ? { ...doc } : {};
   const entry = slots[rack];
   if (entry != null && (typeof entry !== "object" || Array.isArray(entry))) {
-    throw new Error(`The saved floors of ${rack} cannot be read, so nothing was added.`);
+    throw new Error(`The saved floors of ${rackLabel(rack)} cannot be read, so nothing was added.`);
   }
   slots[rack] = { ...(entry || {}), [id]: floor };
   return slots;

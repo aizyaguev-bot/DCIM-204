@@ -1,5 +1,6 @@
 // The words of the power question (PowerConfirmDialog.jsx): which outlet, what it is now and what happens to it, and what
 // one feed of several leaves. The rules are serverPower.js. Pure, so node --test imports it (__tests__/power-text.test.js).
+import { rackLabel } from "./floors.js";
 import { otherFeeds } from "./serverPower.js";
 
 const text = value => (value == null ? "" : String(value).trim());
@@ -17,7 +18,7 @@ export const feedTitle = (verb, feed, server) => (ownLabel(feed, server) ? `${ve
 // name does not say it. "" when both are plain.
 export function outletNote(feed, server) {
   const rack = text(feed?.rack);
-  return [ownLabel(feed, server), rack && !text(feed?.pduName).toLowerCase().includes(rack.toLowerCase()) ? `in ${rack}` : ""].filter(Boolean).join(", ");
+  return [ownLabel(feed, server), rack && !text(feed?.pduName).toLowerCase().includes(rack.toLowerCase()) ? `in ${rackLabel(rack)}` : ""].filter(Boolean).join(", ");
 }
 
 const NOW = { on: "On", off: "Off" };

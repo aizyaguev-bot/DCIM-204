@@ -2,7 +2,7 @@
 // Remove / Restore. Pure helpers (no React, no DOM), so node --test imports them (__tests__/server-identity.test.js);
 // RenameAction.jsx, RemoveAction.jsx, sections/OwnerNetworkBlock.jsx and sections/UnitsSection.jsx use them.
 import { serverName } from "../api/renameEverywhere.js";
-import { validFloor, placeWord } from "../components/racks/floors.js";
+import { placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { windowKey } from "./serverKey.js";
 
 const text = value => (value == null ? "" : String(value).trim());
@@ -131,7 +131,7 @@ export function scanTarget(record) {
   }
   if (!validFloor(drawn.u, drawn.rack)) {
     const where = drawn.u == null ? "has no floor number" : drawn.u === 0 ? "is on the rack level" : `is at U ${drawn.u}, above the ${placeWord(drawn.rack) === "shelf" ? "shelves" : "floors"}`;
-    return { why: `${name} ${where} in ${drawn.rack}, so it has no floor for units.` };
+    return { why: `${name} ${where} in ${rackLabel(drawn.rack)}, so it has no floor for units.` };
   }
   return { target: { rack: drawn.rack, u: drawn.u, position: "", label: placeWord(drawn.rack) === "floor" ? record.name : "" } };
 }

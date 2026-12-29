@@ -28,7 +28,7 @@ export function deviceWords({ kind, name, status, maintenance = null, enabled = 
   const saved = `The names below are the saved ones${kind === "pdu" ? "; its outlets cannot be switched now" : ""}.`;
   const found = {
     online: alarm ? { word: alarm.word, tone: "bad", say: `${name} reports ${alarm.word === "Water leak" ? "a water leak" : alarm.word}.` } : { word: "Online", tone: "ok", say: "" },
-    offline: { word: "Not reachable", tone: "bad", say: `${name} does not answer${because} ${saved}` },
+    offline: { word: "Offline", tone: "bad", say: `${name} does not answer${because} ${saved}` },
     error: { word: kind === "kvm" ? "Sign-in failed" : "Reports an error", tone: "bad", say: `${name} answers with an error${because}` },
     unavailable: { word: "No reading", tone: "unknown", say: `Lab Manager could not read ${name}${because} This says nothing about the ${kind === "kvm" ? "KVM" : "PDU"} itself.` },
     unknown: { word: "No reading yet", tone: "unknown", say: enabled ? `Reading the ${noun} of ${name}.` : "" },

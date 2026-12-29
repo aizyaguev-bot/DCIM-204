@@ -120,7 +120,7 @@ const WARNING = /unknown or cycling state and will not be switched off/;
     dialog = await openDialog('Shut down all outlets', 'PDU 07', 'Shut down all outlets');
     const alerts = dialog.getByRole('alert');
     assert.equal(await alerts.count(), 1);
-    assert.match(await alerts.innerText(), /^This PDU is unreachable/);
+    assert.match(await alerts.innerText(), /^This PDU does not answer/);
     assert.doesNotMatch(await dialog.innerText(), WARNING);
     await cancel(dialog);
     checks.push('Unreachable PDU: only the existing unreachable message');

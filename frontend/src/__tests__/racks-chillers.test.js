@@ -95,8 +95,8 @@ test("describePlace and describeFloor: floors 1-4 as the rack card numbers them,
   assert.equal(describePlace({ rack: "Rack-04", u: null }), "Rack-04 · not on a floor");
   assert.equal(describePlace({ rack: "Rack-04", u: "3" }), "Rack-04 · not on a floor");
   assert.equal(describePlace({ rack: "Rack-04", u: 17 }), "Rack-04 · U17", "old data above floor 4 is shown as it is");
-  assert.equal(describePlace({ rack: "Storage-Main", u: 7 }), "Storage-Main · Shelf 7");
-  assert.equal(describePlace({ rack: "Storage-Main", u: null }), "Storage-Main · not on a shelf");
+  assert.equal(describePlace({ rack: "Storage-Main", u: 7 }), "Main storage · Shelf 7");
+  assert.equal(describePlace({ rack: "Storage-Main", u: null }), "Main storage · not on a shelf");
   assert.equal(describePlace({ rack: null, u: 3 }), "No rack");
   assert.equal(describePlace({}), "No rack");
   assert.equal(describeFloor({ rack: "Rack-04", u: 4 }), "Floor 4");

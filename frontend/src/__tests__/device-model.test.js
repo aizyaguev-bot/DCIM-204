@@ -30,7 +30,7 @@ test("the state is a word and, when something is wrong, one sentence with the re
   const words = (status, over = {}) => deviceWords({ kind: "pdu", name: "PDU-Rack-01", status, ...over });
   assert.deepEqual([words(reading).word, words(reading).tone, words(reading).say], ["Online", "ok", ""]);
   const offline = words({ reachable: false, error: "timed out" });
-  assert.deepEqual([offline.word, offline.tone], ["Not reachable", "bad"]);
+  assert.deepEqual([offline.word, offline.tone], ["Offline", "bad"]);
   assert.equal(offline.say, "PDU-Rack-01 does not answer: timed out. The names below are the saved ones; its outlets cannot be switched now.");
   const failed = words({ requestFailed: true, error: "HTTP 502" });
   assert.equal(failed.word, "No reading", "a failed request of Lab Manager is not an offline PDU");
@@ -78,7 +78,7 @@ test("why an outlet cannot be switched: the role first, then the PDU, then the o
   assert.equal(why("cycle", off), "It is off; switch it on instead");
   assert.equal(why("off", on, { busy: true }), "A power request is in progress");
   assert.equal(why("off", on, { pdu: { enabled: false } }), "PDU-Rack-01 is disabled in Lab Manager");
-  assert.match(why("off", on, { pdu: { reach: "offline" } }), /is not reachable/);
+  assert.match(why("off", on, { pdu: { reach: "offline" } }), /does not answer/);
   assert.match(why("off", on, { pdu: { reach: "unavailable" } }), /^Lab Manager cannot read/, "not told as offline");
   assert.match(why("off", on, { pdu: { reach: "unknown" } }), /has not been read yet/);
   const inMaintenance = { pdu: { maintenance: { started_at: 1 } } };
@@ -93,7 +93,7 @@ test("Turn on all outlets takes every outlet that is not on, the unread ones too
   assert.equal(why(reading), "");
   assert.equal(why(reading, { can: viewer }), "Needs the Operator role");
   assert.match(why(reading, { pdu: { maintenance: { started_at: 1 } } }), /restore its power first/);
-  assert.match(why({ reachable: false }), /is not reachable/);
+  assert.match(why({ reachable: false }), /does not answer/);
   assert.match(why({ requestFailed: true }), /cannot read/);
   assert.equal(why({ reachable: true, outlets: [] }), "The state of its outlets is not known");
   assert.equal(why({ reachable: true, outlets: [{ number: 1, state: "on" }] }), "Every outlet is on already");
@@ -195,5 +195,5 @@ test("a PDU that answers and reports water or heat is not simply online", () => 
   assert.deepEqual([words({ word: "Water leak", tone: "bad" }).word, words({ word: "Water leak", tone: "bad" }).tone, words({ word: "Water leak", tone: "bad" }).say], ["Water leak", "bad", "PDU-Rack-01 reports a water leak."]);
   assert.equal(words({ word: "38 °C", tone: "bad" }).say, "PDU-Rack-01 reports 38 °C.");
   // No answer now: the last alarm says nothing, what counts is that it does not answer.
-  assert.equal(deviceWords({ kind: "pdu", name: "PDU-Rack-01", status: { reachable: false, error: "timed out" }, alarm: { word: "Water leak", tone: "bad" } }).word, "Not reachable");
+  assert.equal(deviceWords({ kind: "pdu", name: "PDU-Rack-01", status: { reachable: false, error: "timed out" }, alarm: { word: "Water leak", tone: "bad" } }).word, "Offline");
 });

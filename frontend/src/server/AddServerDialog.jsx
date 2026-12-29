@@ -10,7 +10,7 @@
 // Props: { rack?: string, u?: number, name?: string, onClose(), onAdded?({ key, name, rack, u }) }
 import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { isStorageRack } from "../components/racks/floors.js";
+import { isStorageRack, rackLabel } from "../components/racks/floors.js";
 import { floorOutlet, rackPdus } from "../components/racks/serverMove.js";
 import { Btn, Field } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
@@ -119,7 +119,7 @@ export default function AddServerDialog({ rack: askedRack = null, u: askedU = nu
         {outlet && outletChoice == null && <p className="k-dim pl-hint">{outletHint({ free: outlets, floor: at.u, rack: at.rack, chosen: outletId, own: false })}</p>}</div>}
       {at && <div className="pl-side" role="group" aria-label="Console port, optional" data-ask="port"><p className="pl-label">{ports.length ? `Console port${device(ports, p => p.kvmName)}, optional` : "Console port"}</p>
         {lostPort && <p className="k-bad pl-ask" role="alert" dir="auto">{lostPort} <button type="button" className="k-lk" onClick={() => setKvm("")}>Add it without a console port</button></p>}
-        {ports.length ? chips(ports, p => p.kvmName, "Free ports", kvmId, v => setKvm(kvmId === v ? "" : v)) : <p className="k-dim">{at.rack} has no {lostPort && "other "}free console port.</p>}</div>}
+        {ports.length ? chips(ports, p => p.kvmName, "Free ports", kvmId, v => setKvm(kvmId === v ? "" : v)) : <p className="k-dim">{rackLabel(at.rack)} has no {lostPort && "other "}free console port.</p>}</div>}
     </div>
   </DialogFrame>, document.body);
 }

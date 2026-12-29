@@ -271,7 +271,7 @@ test("buildRecord v3: an empty map reads exactly as today (decision 3); a storag
   const withStorage = { ...base, locations: { ...base.locations, servers: [...base.locations.servers, storageRow] }, shelves: mapped };
   const storage = buildRecord("opt200", withStorage);
   assert.equal(storage.shelfSeat.mapped, false);
-  assert.equal(placeText(storage), "Storage-Main · shelf 3");
+  assert.equal(placeText(storage), "Main storage · shelf 3");
   assert.match(placeText(buildRecord("opt11", withStorage)), new RegExp(`^Rack-01 · ${W} 1 · outlets not assigned to this ${W}$`), "a compute shelf with a map does");
 });
 
@@ -302,7 +302,7 @@ test("useServerPower: whole-server power is refused for a server on two seats, b
   assert.match(hook, /import \{ conflictOf, placePowerBlock, withPlaceConflict \} from "\.\.\/api\/shelves\.js";/);
   const run = hook.slice(hook.indexOf("const run = useCallback("), hook.indexOf("const request = useCallback("));
   const request = hook.slice(hook.indexOf("const request = useCallback("), hook.indexOf("const groupNow"));
-  assert.match(request, /const placeBlock = placePowerBlock\(conflictOf\(conflictsRef\.current, group\.key\), scope\);\n\s*if \(placeBlock\) \{ toast\?\.\(`\$\{serverDisplayName\(name\)\}: \$\{placeBlock\}`, \{ tone: "error" \}\); return "blocked"; \}\n\s*setDialog\(/,
+  assert.match(request, /const placeBlock = placePowerBlock\(conflictOf\(conflictsRef\.current, group\.key\), scope\);\n\s*if \(placeBlock\) \{ toast\?\.\(`\$\{serverDisplayName\(name\)\}: \$\{placeBlock\}`, \{ tone: "info", timeout: 8000 \}\); return "blocked"; \}\n\s*setDialog\(/,
     "no confirmation opens: the reason is a toast");
   assert.ok(run.indexOf("placePowerBlock(") > 0 && run.indexOf("placePowerBlock(") < run.indexOf("planServerPower("), "checked on the latest map first");
   assert.match(run, /if \(placeBlock\) throw new Error\(`\$\{placeBlock\} — nothing was switched\.`\);/);

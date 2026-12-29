@@ -358,7 +358,7 @@ function PduView({ pdu, map, lab, select, busyAll, turnOnAll, maintenance, copyL
 // ── maintenance ──
 function Maintenance({ map, lab, select, maintenance }) {
   const { act, can } = lab, down = map.pdus.filter(p => p.maintenance);
-  const pdus = map.pdus.map(p => ({ id: p.id, name: p.name, state: p.maintenance, trouble: p.reach === "offline" ? "Not reachable" : "", count: p.on || p.reach === "online" ? `${p.on} of ${p.outlets.length} on` : "No reading" }));
+  const pdus = map.pdus.map(p => ({ id: p.id, name: p.name, state: p.maintenance, trouble: p.reach === "offline" ? "Offline" : "", count: p.on || p.reach === "online" ? `${p.on} of ${p.outlets.length} on` : "No reading" }));
   return <>
     <Who name="Maintenance">
       {maintenance.error && <p role="alert" className="k-bad">What is in maintenance could not be read: {maintenance.error}</p>}

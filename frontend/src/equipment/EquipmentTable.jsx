@@ -8,7 +8,7 @@ import { TWIN_ENABLED } from "../twinLinks.js";
 import { sameWindow, windowHref } from "../window/windowUrl.js";
 import { cx, Icon, IconBtn, Mark, MenuBtn } from "../ui/kit.jsx";
 import { kw, many, shortKvm } from "../map/mapModel.js";
-import { rackLabel } from "../scan/places.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { AddressCell, AddressForm, First, mayAddress, mayOwn, OwnerCell, OwnerMenu, perFeed } from "./EditCells.jsx";
 import { canSelect, consoleShort, dayText, mapTarget, rowLines } from "./equipmentModel.js";
 

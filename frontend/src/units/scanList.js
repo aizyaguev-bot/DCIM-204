@@ -10,6 +10,7 @@
 import { UNIT_DETAILS, detailText, loadInventory, parseLocationCode } from "../api/inventory.js";
 import { parseUnitBarcode, unitTypeLabel } from "../api/scanParse.js";
 import { canUndo, claimsFor, filledFields, identityConflict, placeOf, placeScannedUnit, samePlace, scanDetails, undoScannedUnit } from "../api/unitScan.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { placeWords } from "./unitText.js";
 
 const OPEN = ["new", "move", "here"];
@@ -31,7 +32,7 @@ export const detailNames = fields => join(UNIT_DETAILS.filter(([field]) => field
 // What saving this code would do now: { status, item, from, fills, matches, why }.
 export function judge(parsed, matches, place, racks) {
   const none = { item: null, from: null, fills: [], matches: null, why: "" };
-  if (racks && !racks.includes(place.rack)) return { ...none, status: "bad", why: `${place.rack} is not in the equipment list. Add the rack first.` };
+  if (racks && !racks.includes(place.rack)) return { ...none, status: "bad", why: `${rackLabel(place.rack)} is not in the equipment list. Add the rack first.` };
   if (matches.length > 1) return { ...none, status: "several", matches: matches.map(m => ({ id: m.id, name: m.name || m.id, serial: detailText(m, "serial_number"), place: where(placeOf(m)) })), why: `This code fits ${matches.length} units. Correct the barcode or the serial number of one of them first.` };
   if (!matches.length) return { ...none, status: "new" };
   const item = matches[0], conflict = identityConflict(item, parsed);

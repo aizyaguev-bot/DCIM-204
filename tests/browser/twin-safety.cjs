@@ -253,7 +253,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
     const lease1 = await leaseOf(await marked);
     await page.locator('#kvmInline:not(.hidden)').waitFor();
     await page.frameLocator('#kvmInlineFrame').getByRole('heading', { name: 'Console preview' }).waitFor();
-    await port1Is(true);   // KVM-4: IN USE shows right after mark-in-use, not at the next 15 s poll
+    await port1Is(true);   // KVM-4: In use shows right after mark-in-use, not at the next 15 s poll
     const free = page.waitForRequest(r => isPortCall(r, 'mark-free'));
     await page.keyboard.press('Escape');
     assert.deepEqual(freeBody(await free), lease1 ? { lease: lease1 } : null, 'mark-free frees exactly this console\'s lease');
@@ -264,7 +264,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
     await port1Is(true);
     const free2 = page.waitForRequest(r => isPortCall(r, 'mark-free')); await page.locator('#kvmInlineClose').click(); await free2;
     await port1Is(false);
-    pass(`KVM: blocked or throwing popup opens an inline console; IN USE shows at once; closing frees the port (${lease1 ? 'own lease in the body' : 'server without leases: no body'})`);
+    pass(`KVM: blocked or throwing popup opens an inline console; In use shows at once; closing frees the port (${lease1 ? 'own lease in the body' : 'server without leases: no body'})`);
 
     // 8b — a port someone else uses asks first (advisory dialog); Cancel opens and marks nothing
     await page.evaluate(() => { window.__opened = []; window.open = url => { const w = { closed: false, url }; window.__opened.push(w); return w; }; });
@@ -297,14 +297,14 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8770';
     await page.evaluate(() => { window.__opened[0].closed = true; });   // the twin checks closed tabs every 2 s
     await firstFreed;
     // KVM-1: with per-console leases, closing one console never frees the port while the other one is still open
-    if (lease1) { assert.equal(await serverInUse(), true, 'the second console keeps the port IN USE'); await port1Is(true, 4000); }
+    if (lease1) { assert.equal(await serverInUse(), true, 'the second console keeps the port In use'); await port1Is(true, 4000); }
     await page.evaluate(() => { window.__opened[1].closed = true; });
     for (let i = 0; i < 60 && bothFreed.length < 2; i++) await page.waitForTimeout(100);
     await page.waitForTimeout(2500);   // a third mark-free would come at the next check
     page.off('request', onFree);
     assert.equal(bothFreed.length, 2, 'each closed console tab frees its own lease once');
     await port1Is(false, 4000);
-    pass(`KVM: an in-use port asks first (Cancel focused); Cancel / Escape open and mark nothing; "Open anyway" opens; each tab frees once${lease1 ? '; one closed console keeps the port IN USE for the other' : ''}`);
+    pass(`KVM: an in-use port asks first (Cancel focused); Cancel / Escape open and mark nothing; "Open anyway" opens; each tab frees once${lease1 ? '; one closed console keeps the port In use for the other' : ''}`);
 
     // 8c — the mark-free body carries the lease from mark-in-use and the URL still ends in mark-free (no query string)
     const LEASE = '0123456789abcdef0123456789abcdef';

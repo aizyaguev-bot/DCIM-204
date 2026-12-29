@@ -5,7 +5,7 @@
 // The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A server that lands on a floor
 // takes over that floor's outlet and port (the labels are rewritten; the PDU and KVM devices never move), and the units
 // on the floor it leaves go with it (units_follow). Every change is a dry run first, applied with its plan_revision.
-import { floorsFor, placeWord, validFloor } from "../components/racks/floors.js";
+import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
 import { floorOutlet, isFreeOutletLabel, labelChangeText } from "../components/racks/serverMove.js";
 import { drawnOf } from "./serverRecord.js";
 import { windowKey } from "./serverKey.js";
@@ -61,20 +61,20 @@ export function moveRacks(locations) {
   return [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-// "Rack-05 · floor 2", "Storage-Main · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
+// "Rack-05 · floor 2", "Main storage · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
 // move-server plan ({ rack, slot }) or of a picker row ({ drawn } / { rack }).
 export function whereText(place) {
   const rack = place?.rack || null;
   if (!rack) return "not on a rack";
-  const u = place.slot ?? place.u;
-  if (validFloor(u, rack)) return `${rack} · ${placeWord(rack)} ${u}`;
-  return Number.isInteger(u) && u > 0 ? `${rack} · U ${u}` : rack;
+  const u = place.slot ?? place.u, name = rackLabel(rack);
+  if (validFloor(u, rack)) return `${name} · ${placeWord(rack)} ${u}`;
+  return Number.isInteger(u) && u > 0 ? `${name} · U ${u}` : name;
 }
 
 // Where a picker row is: its drawn floor, else its rack ("not drawn"), else "not on a rack".
 export function serverPlaceText(server) {
   if (server?.drawn?.rack) return whereText({ rack: server.drawn.rack, slot: server.drawn.u });
-  return server?.rack ? `${server.rack} · not drawn` : "not on a rack";
+  return server?.rack ? `${rackLabel(server.rack)} · not drawn` : "not on a rack";
 }
 
 // The picker's hits for what was typed: exact names first, then names that start with it, then the rest that contain

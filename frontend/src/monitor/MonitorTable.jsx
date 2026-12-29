@@ -58,7 +58,7 @@ function Line({ row: r, selected, columns, wide, time, onPick, onConsole }) {
   function owner() { return <td key="owner" data-c="owner" dir="auto" title={r.owner || undefined}>{r.owner || (r.server && <span className="k-dim">No owner</span>)}</td>; }
   function power() { const c = powerCell(r, time); return <td key="power" data-c="power" title={c.tip || undefined}><span className={TONE[c.tone]}>{c.short || "–"}</span></td>; }
   function consoleOf() {
-    const c = consoleCell(r, time), tip = [c.inUse && `${c.port.kvmName} port ${c.port.n} is marked IN USE: someone may be working on it.`, c.tip].filter(Boolean).join("\n");
+    const c = consoleCell(r, time), tip = [c.inUse && `${c.port.kvmName} port ${c.port.n} is marked in use: someone may be working on it.`, c.tip].filter(Boolean).join("\n");
     const text = c.inUse ? <>{wide ? c.text : c.short}<span className="k-warn"> in use</span></> : c.text;       // both do not fit on a small screen
     return <td key="console" data-c="console" title={tip || undefined}>{c.port && onConsole
       ? <button type="button" className="pm-con" data-own="" aria-label={`Open the console of ${r.name}, ${c.text}${c.inUse ? ", in use" : ""}`} title={`Open the console\n${tip}`} onClick={() => onConsole(c.port)}>{text}</button>

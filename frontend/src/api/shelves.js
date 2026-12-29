@@ -15,7 +15,7 @@
 // A refusal throws an Error whose message is the server's text, with `status`; a 409 / 422 / 403 whose detail is an
 // object ({ code, text, …}) also gets `code` and `info` (the whole object). A backend without these routes answers 404:
 // the error then has `unavailable: true` and says so.
-import { placeWord, placesWord } from "../components/racks/floors.js";
+import { placeWord, placesWord, rackLabel } from "../components/racks/floors.js";
 import { isServerLabel } from "../server/serverKey.js";
 
 export const SHELVES_PATH = "/api/shelves";
@@ -89,16 +89,7 @@ export function placeText(place, { seats = null } = {}) {
   const p = normalizePlace(place);
   if (!p) return "";
   const lettered = p.seat > 1 || (toInt(seats) ?? 0) > 1;
-  return `${p.rack} · ${placeWord(p.rack)} ${p.shelf}${lettered ? ` · ${seatLetter(p.seat)}` : ""}`;
-}
-
-// The short tag of a PDU / KVM tile (§8.8): "R05·S3" (the rack's last number), "Storage-Main·S3" for a rack without
-// digits, "R06·S1·B" for a second seat. "" for no place.
-export function shelfTag(place) {
-  const p = normalizePlace(place);
-  if (!p) return "";
-  const digits = /(\d+)(?!.*\d)/.exec(p.rack)?.[1];
-  return `${digits ? `R${digits}` : p.rack}·S${p.shelf}${p.seat > 1 ? `·${seatLetter(p.seat)}` : ""}`;
+  return `${rackLabel(p.rack)} · ${placeWord(p.rack)} ${p.shelf}${lettered ? ` · ${seatLetter(p.seat)}` : ""}`;
 }
 
 // The place of one PDU outlet or KVM port from GET /api/devices (device.places { "<port>": { rack, shelf, seat, feed } },

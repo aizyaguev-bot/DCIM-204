@@ -138,8 +138,8 @@ test("unit model: find, place, owner by the lab owner's rule (the server's on it
   assert.equal(findUnit(rackItems, "nope"), null);
   assert.equal(unitPlace(rackItems["Rack-05"][0], "Rack-05"), "Rack-05 · floor 3");
   assert.equal(unitPlace(rackItems["Rack-05"][1], "Rack-05"), "Rack-05 · rack level");
-  assert.equal(unitPlace(rackItems["Storage-Main"][0], "Storage-Main"), "Storage-Main · shelf 2");
-  assert.equal(unitPlace({ u: 0 }, "Storage-Main"), "Storage-Main");
+  assert.equal(unitPlace(rackItems["Storage-Main"][0], "Storage-Main"), "Main storage · shelf 2");
+  assert.equal(unitPlace({ u: 0 }, "Storage-Main"), "Main storage");
   assert.equal(unitPlace({ u: 9 }, "Rack-05"), "Rack-05 · U 9");
   assert.equal(unitU({ u: "3" }), 3);
   assert.equal(unitU({ u: "x" }), 0);

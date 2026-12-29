@@ -67,7 +67,7 @@ test("servers and floors come from /locations alone: drawn floors, removed serve
 test("places read as floors and shelves", () => {
   setStorageRacks(["Storage shelf"]);
   assert.equal(whereText({ rack: "Rack-05", slot: 2 }), "Rack-05 · floor 2");
-  assert.equal(whereText({ rack: "Storage-Main", slot: 9 }), "Storage-Main · shelf 9");
+  assert.equal(whereText({ rack: "Storage-Main", slot: 9 }), "Main storage · shelf 9");
   assert.equal(whereText({ rack: "Rack-01", slot: 7 }), "Rack-01 · U 7");
   assert.equal(whereText({ rack: "Rack-02", slot: null }), "Rack-02");
   assert.equal(whereText(null), "not on a rack");

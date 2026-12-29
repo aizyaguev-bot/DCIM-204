@@ -9,7 +9,7 @@ import { devicesNeedLook, deviceTrouble, feedWords, FILTERS, floorKey, freeText,
 import { placeWord, validFloor } from "../components/racks/floors.js";
 import { floorServer, unitTypeText, unitU } from "../units/unitModel.js";
 import { placeWords } from "../units/unitText.js";
-import { rackLabel } from "../scan/places.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { sumKnown } from "../power.js";
 import { itemRef, rackRef, serverRef } from "../twinLinks.js";
 
@@ -225,7 +225,7 @@ export function equipmentRows(index, map, data = {}) {
     } else if (row.type === "cooling") {
       const unit = cooling.get(row.id) || {}, n = Number(unit.u) || 0, rack = text(unit.rack);
       const server = rackAt.get(rack)?.floors.find(f => f.n === n)?.server || null;
-      const lost = rack && !hasRack(data, rack) ? `${rack} is not in the lab` : "";      // its rack was deleted or renamed
+      const lost = rack && !hasRack(data, rack) ? `${rackLabel(rack)} is not in the lab` : "";      // its rack was deleted or renamed
       Object.assign(r, { unit, rack, racks: rack ? [rack] : [], floor: n || null, place: unitPlace(rack, unit), serverKey: server?.key || "", serverName: server?.name || "", model: text(unit.model), sn: text(unit.serial_number), notes: text(unit.notes),
         lost: !!lost, marks: lost ? [lost] : [], mark: lost });
       r.details = [server && `On the floor of ${server.name}`, r.model].filter(Boolean).join(", ");

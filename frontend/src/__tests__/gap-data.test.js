@@ -204,7 +204,7 @@ test("inventory: equipment edits based on a list that was not loaded here are re
   // A structurally equal copy has no known revision either: only the loaded object carries one.
   for (const previous of [{ "Rack-01": [] }, structuredClone(loaded)]) {
     const error = await rejection(saveRackItems({ "Rack-01": [{ id: "ci-1" }] }, previous));
-    assert.match(error?.message, /Reload DCIM before editing equipment/);
+    assert.match(error?.message, /Reload Lab Manager before editing equipment/);
     assert.equal(error.reloaded, undefined);
   }
   assert.deepEqual(shown, [], "the caller shows the reason; the helper never alerts");

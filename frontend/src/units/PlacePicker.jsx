@@ -3,6 +3,7 @@
 // "Another place or a position" under the map takes any number and a position on the shelf.
 import { useId, useMemo, useState } from "react";
 import { parseLocationCode } from "../api/inventory.js";
+import { rackLabel } from "../components/racks/floors.js";
 import { buildMap } from "../map/mapModel.js";
 import PlaceMap from "../scan/PlaceMap.jsx";
 import { placeGroups } from "../scan/places.js";
@@ -36,7 +37,7 @@ export default function PlacePicker({ data, place, at = null, cooling = false, b
     let found = null;
     try { found = parseLocationCode(code); } catch { /* said below */ }
     if (!found) setError("This is not the label of a place. Scan the label of a floor or a shelf, or tap it on the map.");
-    else if (!racks.includes(found.rack)) setError(`${found.rack} is not in the lab.`);
+    else if (!racks.includes(found.rack)) setError(`${rackLabel(found.rack)} is not in the lab.`);
     else { setError(""); onChoose(found); }
   }
   return <div className="un-place" data-none={place ? undefined : ""} data-cooling={cooling ? "" : undefined}>

@@ -45,7 +45,7 @@ const PASSWORD = 'test-password-123', MARKER = 'LOCAL PREVIEW - TEST DATA';
     assert.equal(await page.locator('.pw-o').count(), 28);
     const total = page.locator('.k-page-head > p');
     await total.filter({ hasText: /^At least .+ from 6 of 7 PDUs, 24 of 28 outlets on$/ }).waitFor();
-    await page.locator('.pw-pdu').filter({ hasText: 'PDU 07' }).getByText('Not reachable', { exact: true }).waitFor();
+    await page.locator('.pw-pdu').filter({ hasText: 'PDU 07' }).getByText('Offline', { exact: true }).waitFor();
     assert.equal(await outlet(page, 'pdu7', 1).getAttribute('data-kind'), 'unknown', 'an outlet that was not read is not called free or off');
     checks.push('PW-1 every outlet, the total says what it misses');
 

@@ -4,7 +4,6 @@ import { serverVisualState, rackSummary, withCoolingRows, compactRows, buildSear
   rackFloors, RACK_FLOORS, STORAGE_SHELVES, floorsFor, FLOOR_UNIT_SLOTS, SHELF_SLOTS, slotOverflow, splitSlots, moreText, serverFacts, midSplit } from "../components/racks/rackView.js";
 import { setStorageRacks, storageRackNames, isStorageRack, rackHasFloors, validFloor, placeWord, placesWord } from "../components/racks/floors.js";
 import { describeFloor, validPlace } from "../components/racks/chillers.js";
-import { floorText, placeText } from "../api/unitScan.js";
 
 const server = (name, state = "on", pduId = "pdu4") => ({ id: name.toLowerCase(), name, state, pduId, pduName: `PDU ${pduId.slice(3)}`, outlet: 1, watts: 100 });
 const row = (u, names = [], kind = "server") => ({ u, items: names.map(name => ({ kind, data: { id: name.toLowerCase(), name } })), auto: false });
@@ -223,8 +222,6 @@ test("storage typing: every rack whose type is Storage has 16 shelves, by type a
     assert.match(options[0].label, /Not on a shelf/);
     assert.match(options[16].label, /^Shelf 16 · empty$/);
     assert.equal(describeFloor({ rack: "Storage shelf", u: 12 }), "Shelf 12");
-    assert.deepEqual([floorText(7, "Storage shelf"), floorText(0, "Storage shelf"), placeText({ rack: "Storage shelf", u: 7 }, "OPT1")],
-      ["shelf 7", "whole storage", "Storage shelf · shelf 7"], "the scan dialog names its shelves");
     // A rack whose type changed back to compute has floors again; Main storage always has shelves.
     setStorageRacks(storageRackNames([{ rack: "Storage shelf", rackType: "compute" }]));
     assert.deepEqual([floorsFor("Storage shelf"), rackHasFloors("Storage shelf"), floorsFor("Storage-Main")], [4, true, 16]);

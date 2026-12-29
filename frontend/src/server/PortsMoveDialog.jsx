@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client.js";
 import { applyBody, buildMoveRequest, groupByDevice, moveResultIsEmpty, normalizeLocations, normalizeMoveResult, parsePortInUse, portKey } from "../api/locations.js";
-import { floorsFor } from "../components/racks/floors.js";
+import { floorsFor, rackLabel } from "../components/racks/floors.js";
 import { Btn, Field, IconBtn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DialogFrame from "./DialogFrame.jsx";
@@ -130,8 +130,8 @@ export default function PortsMoveDialog({ record, act, close }) {
       <PortPicker kind="kvm" title="Console port" options={kvmOptions} chosen={draft.kvm} taken={taken} devices={data.devices} unread={unread} rack={rack} disabled={busy} onChange={kvm => update({ kvm })}/>
       <Field label="Rack">
         <select className="k-in" value={draft.rack} disabled={busy} onChange={e => update({ rack: e.target.value })}>
-          <option value="">{server.rack ? `Keep ${server.rack}` : "None"}</option>
-          {racks.filter(r => r !== server.rack).map(r => <option key={r} value={r}>{r}</option>)}
+          <option value="">{server.rack ? `Keep ${rackLabel(server.rack)}` : "None"}</option>
+          {racks.filter(r => r !== server.rack).map(r => <option key={r} value={r}>{rackLabel(r)}</option>)}
         </select>
       </Field>
       <Field label="Floor or U" hint={typed ? <span data-slot-hint="">{`1 to ${floorsFor(rack || null)} are the ${rack && floorsFor(rack) > 4 ? "shelves" : "floors"}, a higher U is above them. It must be free: to take the place of another server, swap with it.`}</span> : null}>

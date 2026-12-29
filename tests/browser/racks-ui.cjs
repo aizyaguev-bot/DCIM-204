@@ -212,7 +212,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    await pdu7.click();await bandOf(p,'PDU 07');
    assert.match(await band(p).innerText(),/Offline: Fixture: PDU unavailable\s+4 outlets, none with a reading/);
    await band(p).locator('.d-cell[data-n="1"]').click();
-   assert.equal(await refused(band(p).locator('[data-power="off"]')),'PDU 07 is not reachable, so its outlets cannot be switched');
+   assert.equal(await refused(band(p).locator('[data-power="off"]')),'PDU 07 does not answer, so its outlets cannot be switched');
    await p.goto(origin+'/?tab=lab&srv=opt71&sec=full');
    const dark=p.locator('[data-window="server"] li.srv-feed[data-feed="pdu7:1"]');await dark.filter({hasText:'No reading'}).waitFor();
    assert.match(await dark.innerText(),/PDU 07 outlet 1\s+No reading[\s\S]*PDU 07 does not answer, so nothing is switched there\./,'its window says the same');

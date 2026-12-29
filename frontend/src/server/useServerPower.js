@@ -82,7 +82,7 @@ export function useServerPower({ devices, pduStatuses, maintenance, switchFeeds,
     const group = serverPowerGroup(name, latest.current);
     if (!group || !enabled) return false;
     const placeBlock = placePowerBlock(conflictOf(conflictsRef.current, group.key), scope);
-    if (placeBlock) { toast?.(`${serverDisplayName(name)}: ${placeBlock}`, { tone: "error" }); return "blocked"; }
+    if (placeBlock) { toast?.(`${serverDisplayName(name)}: ${placeBlock}`, { tone: "info", timeout: 8000 }); return "blocked"; }
     setDialog({ serverName: name, key: group.key, snapshot: group, action, scope, feedId: feedId || group.feeds[0]?.id || null,
       allowScopeChoice: group.feeds.length > 1 && scope === "server", opener });
     return true;

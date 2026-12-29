@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseUnitBarcode } from "../api/scanParse.js";
-import { placeScannedUnit, undoScannedUnit, canUndo, placeText, floorText, scanDetails, identityConflict, claimsFor, LOOKUP_ATTEMPTS } from "../api/unitScan.js";
+import { placeScannedUnit, undoScannedUnit, canUndo, scanDetails, identityConflict, claimsFor, LOOKUP_ATTEMPTS } from "../api/unitScan.js";
 
 // A small stand-in for backend/app/routers/inventory.py and PUT /api/rack-items: revisions (If-Match), exact
 // case-insensitive matches on id / serial / barcode / MAC, the 409 for a code that already belongs to another unit, and
@@ -151,18 +151,6 @@ test("an unknown rack is refused before anything is written", async t => {
   const state = fakeServer(t, { "Rack-01": [] });
   await assert.rejects(placeScannedUnit(parseUnitBarcode("X-1"), { rack: "Rack-99", u: 1 }), /not in the inventory/);
   assert.equal(state.requests.filter(r => r.startsWith("POST")).length, 0);
-});
-
-test("place text names the server and its floor", () => {
-  assert.equal(placeText({ rack: "Rack-01", u: 2 }, "OPT12"), "OPT12 · floor 2");
-  assert.equal(placeText({ rack: "Rack-01", u: 0 }), "Rack-01 · rack level");
-  assert.equal(placeText({ rack: "Rack-01", u: 7 }), "Rack-01 · U7");
-  assert.equal(placeText({ rack: "Storage-Main", u: 0 }, "x"), "Main storage");
-  assert.equal(placeText({ rack: "Storage-Main", u: 7 }, "x"), "Main storage · shelf 7");
-  assert.equal(floorText(4), "floor 4");
-  assert.equal(floorText(7, "Storage-Main"), "shelf 7");
-  assert.equal(floorText(0, "Storage-Main"), "whole storage");
-  assert.equal(floorText(7, "Rack-01"), "U7");
 });
 
 const LABEL = "SN: MT2614X09999; PN: MQM8790-HS2F; Model: QM8790; MAC: b8-ce-f6-00-11-22";

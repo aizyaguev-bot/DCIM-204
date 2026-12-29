@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { addServer, addServerBody, conflictBannerText, conflictOf, conflictPowerReason, findSeat, freeShelfCandidates, hasShelfMap,
   isFreePortLabel, loadShelves, normalizePlace, placeConflicts, placePowerBlock, placeText, portKey, portPlace, previewAddServer,
-  previewShelfPorts, saveShelfPorts, seatLetter, seatPortsText, serverSeat, shelfError, shelfPortChanges, shelfTag, shelvesAvailable,
+  previewShelfPorts, saveShelfPorts, seatLetter, seatPortsText, serverSeat, shelfError, shelfPortChanges, shelvesAvailable,
   unavailableShelves, withPlaceConflict, UNAVAILABLE_TEXT } from "../api/shelves.js";
 
 // v3 shelves (C:/t/one-place-spec-v3-shelf-ports.md, window/CONTRACT.md §11): the pure helpers and the request helpers of
@@ -34,19 +34,9 @@ test("placeText: rack · word shelf, the seat letter only on a shared shelf", ()
   assert.match(placeText({ rack: "Rack-05", shelf: 3, seat: 1, source: "shelf" }), re(`Rack-05 · ${W} 3`));
   assert.match(placeText({ rack: "Rack-06", shelf: 1, seat: 2 }), re(`Rack-06 · ${W} 1 · B`));
   assert.match(placeText({ rack: "Rack-06", shelf: 1, seat: 1 }, { seats: 2 }), re(`Rack-06 · ${W} 1 · A`), "seat A of a shared shelf");
-  assert.equal(placeText({ rack: "Storage-Main", shelf: 12 }), "Storage-Main · shelf 12", "a storage rack has shelves");
+  assert.equal(placeText({ rack: "Storage-Main", shelf: 12 }), "Main storage · shelf 12", "a storage rack has shelves");
   assert.equal(placeText(null), "");
   assert.equal(placeText({ rack: "Rack-05" }), "");
-});
-
-test("shelfTag: R05·S3; a rack without digits keeps its name; a second seat gets its letter", () => {
-  assert.equal(shelfTag({ rack: "Rack-05", shelf: 3 }), "R05·S3");
-  assert.equal(shelfTag({ rack: "Rack-5", shelf: 3 }), "R5·S3");
-  assert.equal(shelfTag({ rack: "Lab2-Rack-07", shelf: 1 }), "R07·S1", "the rack's last number");
-  assert.equal(shelfTag({ rack: "Storage-Main", shelf: 12 }), "Storage-Main·S12");
-  assert.equal(shelfTag({ rack: "Rack-06", shelf: 1, seat: 2 }), "R06·S1·B");
-  assert.equal(shelfTag({ rack: "Rack-06", shelf: 1, seat: 1 }), "R06·S1");
-  assert.equal(shelfTag(null), "");
 });
 
 test("portPlace: device.places of GET /api/devices, by the port's decimal key", () => {

@@ -6,8 +6,7 @@
 // The serial number, part number, model and MAC the barcode carries are saved as the unit's own fields: on a new unit
 // all of them, on a known unit only those it does not have yet (a stored value is never overwritten). A label whose
 // serial number or MAC address contradicts the unit it found is refused, like a code that matches two units.
-import { MAIN_STORAGE, loadInventory, updateInventory, loadRackItems, saveRackItems, UNIT_DETAIL_FIELDS, UNIT_DETAIL_LIMITS, normalizeMac, detailText } from "./inventory.js";
-import { floorsFor, rackHasFloors } from "../components/racks/floors.js";
+import { loadInventory, updateInventory, loadRackItems, saveRackItems, UNIT_DETAIL_FIELDS, UNIT_DETAIL_LIMITS, normalizeMac, detailText } from "./inventory.js";
 import { GENERIC_UNIT_NAME, isGenericUnit, serialUnitType, unitTypeLabel } from "./scanParse.js";
 
 export function placeOf(item) {
@@ -16,22 +15,6 @@ export function placeOf(item) {
 
 export function samePlace(a, b) {
   return !!a && !!b && a.rack === b.rack && a.u === b.u && (a.position || "") === (b.position || "");
-}
-
-// "floor 2", "rack level", "U7" in a rack (no rack given: a rack); "shelf 7" or "whole storage" in a storage rack.
-export function floorText(u, rack = null) {
-  if (!rackHasFloors(rack)) return Number.isInteger(u) && u > 0 ? `shelf ${u}` : "whole storage";
-  if (!Number.isInteger(u) || u === 0) return "rack level";
-  return u <= floorsFor(rack) ? `floor ${u}` : `U${u}`;
-}
-
-// "OPT12 · floor 2", "Rack-01 · rack level"; Main storage: "Main storage · shelf 7", or "Main storage" (the whole unit);
-// another storage rack: "Storage shelf · shelf 7", or "Storage shelf · whole storage".
-export function placeText(place, label = "") {
-  if (!place?.rack) return "no rack";
-  if (place.rack === MAIN_STORAGE) return Number.isInteger(place.u) && place.u > 0 ? `Main storage · ${floorText(place.u, place.rack)}` : "Main storage";
-  if (!rackHasFloors(place.rack)) return `${place.rack} · ${floorText(place.u, place.rack)}`;
-  return `${label || place.rack} · ${floorText(place.u)}`;
 }
 
 function failure(message, extra = {}) {

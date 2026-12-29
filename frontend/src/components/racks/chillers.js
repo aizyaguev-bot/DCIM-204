@@ -3,7 +3,7 @@
 // A rack has floors 1-RACK_FLOORS, Main storage shelves 1-STORAGE_SHELVES (floors.js). A saved u above them
 // (old data, e.g. 17) is kept as it is and drawn under the rack card's "Other" line, never moved without a choice.
 // Cooling units are never deleted here: there is no delete helper, and assertKeepsUnits refuses an edit that drops one.
-import { rackHasFloors, validFloor, floorsFor, placeWord, placesWord } from "./floors.js";
+import { rackHasFloors, rackLabel, validFloor, floorsFor, placeWord, placesWord } from "./floors.js";
 
 export { placeWord };
 
@@ -101,7 +101,7 @@ export function floorLabel(u, rack) {
 export function describePlace(unit) {
   const rack = unit?.rack ?? null;
   if (rack === null || rack === "") return "No rack";
-  return validShelf(unit.u) ? `${rack} · ${floorLabel(unit.u, rack)}` : `${rack} · not on a ${placeWord(rack)}`;
+  return `${rackLabel(rack)} · ${validShelf(unit.u) ? floorLabel(unit.u, rack) : `not on a ${placeWord(rack)}`}`;
 }
 
 // The floor part of a unit's place, as the dialog shows it: "Floor 3", "Not on a floor", "U17 (not one of floors

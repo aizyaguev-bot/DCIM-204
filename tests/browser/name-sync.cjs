@@ -17,7 +17,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8840';
 const MARKER = 'LOCAL PREVIEW - TEST DATA';
 const PASSWORD = 'test-password-123';
 // The server's own texts.
-const UNREACHABLE = 'Device unreachable — retry later';
+const UNREACHABLE = 'The device did not answer. Try again later';
 const BAD_CHARS = 'Name has characters the device cannot store';
 const TOO_LONG = 'Name is too long for this device (max 64)';
 const OTHER_SETTINGS = 'Other outlet settings changed during the write — check the PDU';

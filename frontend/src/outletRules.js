@@ -9,7 +9,7 @@ export const NEEDS_OPERATOR = "Needs the Operator role";
 
 // A PDU that answers with an error can still be switched (it answers); one that was not read cannot.
 export function unreadWhy({ name, reach }) {
-  if (reach === "offline") return `${name} is not reachable, so its outlets cannot be switched`;
+  if (reach === "offline") return `${name} does not answer, so its outlets cannot be switched`;
   if (reach === "unavailable") return `Lab Manager cannot read ${name} now, so its outlets cannot be switched`;
   return reach === "unknown" ? `${name} has not been read yet` : "";
 }

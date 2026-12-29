@@ -5,7 +5,7 @@
 import { useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../api/client.js";
 import { loadLayout, saveLayout } from "../api/layout.js";
-import { STORAGE_SHELVES, RACK_FLOORS } from "../components/racks/floors.js";
+import { STORAGE_SHELVES, RACK_FLOORS, rackLabel } from "../components/racks/floors.js";
 import { many } from "../map/mapModel.js";
 import { Btn, Seg } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
@@ -66,7 +66,7 @@ export default function EditRackDialog({ rack, onClose, onRenaming, onRenamed })
       if (renamed) onRenamed(from, next);
     } catch (e) { busy.current = false; onRenaming(false); act.app.refresh?.(); act.reload(); setState({ busy: false, wrong: "", error: errorMessage(e) }); }
   }
-  return <Dialog name="edit-rack" title={`Edit ${rack.name}`} busyRef={busy} initialRef={input} onSubmit={save} onClose={onClose} typed={changed ? `The changes to ${rack.name} are not saved.` : ""}
+  return <Dialog name="edit-rack" title={`Edit ${rackLabel(rack.name)}`} busyRef={busy} initialRef={input} onSubmit={save} onClose={onClose} typed={changed ? `The changes to ${rack.name} are not saved.` : ""}
     foot={<><p>{changed ? "" : "Nothing changed yet"}</p><Btn disabled={state.busy} onClick={onClose}>Cancel</Btn><Btn type="submit" kind="go" data-action="save-rack" disabled={state.busy || !changed}>{state.busy ? (renamed ? "Renaming" : "Saving") : "Save"}</Btn></>}>
     <div className="dv-form">
       <DialogField wide label="Name" error={state.wrong} hint={renamed ? `Its ${[servers && many(servers, "server"), "units", "outlets and consoles"].filter(Boolean).join(", ")} stay where they are. Printed labels keep the old name; print them again.` : null}>

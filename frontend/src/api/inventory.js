@@ -50,7 +50,7 @@ export function duplicateField(error) {
 export async function saveRackItems(updated, previous) {
   try {
     const revision = versions.get(previous);
-    if (!revision) throw new Error("Reload DCIM before editing equipment.");
+    if (!revision) throw new Error("Reload Lab Manager before editing equipment.");
     const saved = await parse(await fetch("/api/rack-items", {
       method: "PUT",
       headers: { "Content-Type": "application/json", "If-Match": revision },

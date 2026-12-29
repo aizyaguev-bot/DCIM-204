@@ -369,7 +369,7 @@ export function maintenanceEntries({ devices = [], maintenance = null }) {
   return rows.sort((a, b) => naturalCompare(a.rack, b.rack) || naturalCompare(a.name, b.name));
 }
 
-// KVM ports with an open console from this site ("IN USE"): who is working now, by server.
+// KVM ports with an open console from this site ("In use"): who is working now, by server.
 export function consolesInUse(devices = [], kvmStatuses = {}) {
   const rows = [];
   for (const kvm of devices) {

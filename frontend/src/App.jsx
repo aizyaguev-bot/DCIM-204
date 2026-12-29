@@ -287,7 +287,7 @@ function LabManagerApp() {
   const [loading, setLoading] = useState(true);
   // The console opens inside the page; newTab: true opens it in a tab of its own (window.open then runs inside the click).
   // Returns "popup" | "inline" | "denied" | "cancelled" (the assistant's console button shows it), or a promise of one
-  // while an IN USE port asks first; other callers ignore it.
+  // while a port in use asks first; other callers ignore it.
   function openKvmConsole(deviceId, portNumber, { newTab = false } = {}) {
     setKvmOpenError("");
     if (!canOperate) {
@@ -308,7 +308,7 @@ function LabManagerApp() {
     return confirm({
       title: `Open the console of ${label} on ${name}?`, action: "Open anyway", tone: "primary",
       targets: [`${label} (P${portNumber}) on ${name}`],
-      impact: `${label} on ${name} is marked IN USE. Someone else may be working on it now.`,
+      impact: `${label} on ${name} is marked in use. Someone else may be working on it now.`,
       // The port's server is the target shown: a port relabelled meanwhile (a poll) is a different server.
       revalidate: () => {
         const now = portOf(kvmStatusesRef.current)?.label?.trim();
@@ -336,11 +336,11 @@ function LabManagerApp() {
       .then(async response => {
         if (!response.ok) throw new Error();
         const data = await response.json().catch(() => null);
-        loadKvmStatus(deviceId);   // show IN USE now, not at the next poll
+        loadKvmStatus(deviceId);   // show it in use now, not at the next poll
         return typeof data?.lease === "string" ? data.lease : "";
       })
       .catch(() => {
-        setKvmOpenError("The console opened, but the port could not be marked IN USE. Check that you are still signed in.");
+        setKvmOpenError("The console opened, but the port could not be marked in use. Check that you are still signed in.");
         return null;
       });
     if (popup) {
@@ -566,7 +566,7 @@ function LabManagerApp() {
     return saved;
   }
 
-  // The X clears every port's IN USE mark on this KVM, including other people's: ask first and name them. The ports are
+  // The X clears every port's mark on this KVM, including other people's: ask first and name them. The ports are
   // read again before the marks are cleared; another set than the one shown clears nothing.
   async function handleMarkKvmFree(id) {
     const name = devices.find(d => d.id === id)?.name || "KVM";

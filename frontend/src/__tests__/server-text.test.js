@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BLOCK, planServerPower } from "../components/racks/serverPower.js";
-import { blockWords, conflictWords, eventDetail, eventTime, feedWords, feedsWords, fullTime, momentWords, offWords, perKeyWords, placeName, placeWords, plain, plainLabel, refusalWords, switchWords } from "../server/serverText.js";
+import { blockWords, conflictWords, eventDetail, eventTime, feedWords, feedsWords, fullTime, momentWords, offWords, perKeyWords, placeWords, plain, plainLabel, refusalWords, switchWords } from "../server/serverText.js";
 
 // The words of the server window: the models' own texts without separators, and what is unknown said as unknown.
 
@@ -12,7 +12,7 @@ test("separators, arrows and dashes of the models become plain words", () => {
   assert.equal(plain("by Eden Levi — moved out"), "by Eden Levi: moved out");
   assert.equal(plain(null), "");
   assert.equal(plainLabel("Choose ports…"), "Choose ports");
-  assert.equal(placeName("Rack-04", 3), "Rack-04, floor 3");
+  assert.equal(plain("Portia tray: Rack-05 · floor 3 → Storage-Main · shelf 2"), "Portia tray: Rack-05, floor 3 to Main storage, shelf 2", "the server's sentences name Main storage by its key");
   for (const record of [{ rack: "Rack-04", drawn: { rack: "Rack-04", u: 3 }, pdu: [], kvm: [] }, { rack: null, drawn: null, pdu: [], kvm: [] }]) assert.doesNotMatch(placeWords(record), /[·→—…]/);
 });
 
