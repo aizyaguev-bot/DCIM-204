@@ -97,13 +97,15 @@ class CheckFailure(Exception):
 
 
 # ── the command ─────────────────────────────────────────────────────────────────────────────────────────────────────
-# Given to /bin/sh over standard input, so the account's own shell does not matter. Marks with a number of this one check
-# frame the answer: what the account's start files print around it is not read. ps runs three times, because only the last
-# column of its output may hold spaces. Arguments are reduced to a script's file name on the server itself.
+# Given to /bin/sh over standard input, so the account's own shell does not matter; as one function, so that no command in
+# it can read the rest of the script. Marks with a number of this one check frame the answer: what the account's start files
+# print around it is not read. ps runs several times, because only the last column of its output may hold spaces. Of a
+# program's arguments only the file name of a script leaves the server, never a command given as text, a value or a secret.
 SCRIPT = r"""exec 2>/dev/null
 LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin; export LC_ALL PATH
 t() { if command -v timeout >/dev/null; then timeout 5 "$@"; else "$@"; fi; }
 p() { ps --ppid 2 -p 2 --deselect -ww "$@"; }
+use() {
 port=${SSH_CONNECTION##* }; port=${port:-22}
 echo "@@lm-use MARK begin"
 echo "@self $$ $SSH_CONNECTION"
@@ -111,21 +113,30 @@ echo "@now $(date +%s)"
 echo "@load $(cat /proc/loadavg)"
 echo "@cores $(grep -c '^processor' /proc/cpuinfo)"
 echo "@net"; t ss -tnp state established "( sport = :$port )" || t netstat -tnp
-echo "@tty"; stat -c '%n %X' /dev/pts/[0-9]* /dev/tty[1-9]
+echo "@tty"; stat -c '%n %X' /dev/pts/[0-9]* /dev/tty[1-9] /dev/ttyS[0-3]
 echo "@ps"; p -o pid= -o ppid= -o etime= -o pcpu= -o tty= -o user:32= -o comm=
-echo "@group"; p -o pid= -o cgroup= | grep -e session- -e tmux-spawn-
+echo "@group"; p -o pid= -o cgroup= | grep -e session- -e tmux-spawn- -e '/sshd*[.@]'
 echo "@script"; p -o pid= -o args= | awk '
   /\/\.(vscode|cursor|windsurf)[a-z-]*-server\// { print $1, "/ide"; next }
   { cmd = $2; sub(/^-/, "", cmd); n = split(cmd, part, "/"); cmd = part[n]
     if (cmd !~ /^(python[0-9.]*|perl|ruby|bash|sh|dash|ksh|zsh|java|node|expect|tclsh[0-9.]*)$/) next
+    code = "^-[A-Za-z]*c"; value = "^-[WX]$"
+    if (cmd ~ /^(ba|da|k|z)?sh$/) { code = "^-[a-z]*[cs]"; value = "^[-+][a-z]*[oO]$|^--(rcfile|init-file)$" }
+    if (cmd ~ /^(perl|ruby)$/) { code = "^-[A-Za-z0-9]*[eE]"; value = "^-[Ir]$" }
+    if (cmd == "node") { code = "^(-e|-p|-pe|--eval|--print)"; value = "^(-r|--require)$" }
+    if (cmd == "java") { code = "^$"; value = "^(-cp|-classpath|--class-path|-p|--module-path)$" }
     for (i = 3; i <= NF; i++) {
       a = $i
-      if (a == "-c" || a == "-e" || a == "-s") next
+      if (a ~ code || a == "-") next
+      if (a ~ value) { i++; continue }
       if (a == "-m" || a == "-jar") a = $(i + 1); else if (a ~ /^[-+]/) continue
-      n = split(a, part, "/"); print $1, part[n]; next } }'
+      n = split(a, part, "/"); if (part[n] ~ /^[A-Za-z0-9_][A-Za-z0-9_.,+@%:-]*$/) print $1, part[n]
+      next } }'
 ids=$(p -o cgroup= | sed -n 's/.*session-\([A-Za-z0-9]*\)\.scope.*/\1/p' | sort -u | head -n 100)
 echo "@sessions"; [ -n "$ids" ] && t loginctl --no-pager show-session $ids -p Id -p Name -p RemoteHost -p Service -p Class
 echo "@@lm-use MARK end"
+}
+use </dev/null
 """
 
 SHELLS = frozenset("sh bash dash ash zsh ksh mksh csh tcsh fish".split())
@@ -137,6 +148,10 @@ TOOLS = SHELLS | frozenset((
     "tmux", "tmux: server", "tmux: client", "screen", "SCREEN", "byobu", "zellij", "dtach", "abduco",
     "less", "more", "most", "man", "tail", "watch", "top", "htop", "atop", "btop", "iotop", "iftop", "nload", "glances", "journalctl",
     "vi", "vim", "nvim", "view", "nano", "emacs", "mc", "ranger"))
+# A desktop, also one that a VNC server shows, is no work either: what somebody started in its terminal is.
+DESKTOP = re.compile(r"Xvnc|Xtigervnc|Xorg$|Xwayland|x11vnc|vnc(config|server|session)|gnome-|gsd-|gvfs|gjs|mutter|ibus|evolution-|at-spi|tracker-|goa-|gcr-|"
+                     r"xfce4|xfconfd|xfwm4|xfdesktop|xfsettingsd|Thunar|mate-|marco$|caja$|polkit-|nm-applet|colord|notify-osd|openbox|fluxbox|twm$|xterm$|xclock$|kwin|kded|plasma|"
+                     r"kactivity|konsole$|abrt-applet|seapplet|tumblerd|obexd|xinit$|startx$|xstartup$|dbus-|xdg-")
 # Sessions the system opens by itself, or a desktop: what runs in them was not left there over SSH.
 OTHER_SERVICES = re.compile(r"(crond?|atd|anacron|systemd-user|gdm|lightdm|sddm|xdm|kdm)\b|gdm-|lightdm-")
 IDE, IDE_NAME = "/ide", "VS Code"
@@ -209,6 +224,8 @@ def parse(text, mark):
         if not match:
             continue
         pid, parent, age, busy, tty, user, name = match.groups()
+        if name.endswith("<defunct>"):
+            continue                            # it ended; only its number is left
         days, hours, minutes, seconds = (int(x or 0) for x in (AGE.fullmatch(age) or AGE.fullmatch("0:0")).groups())
         processes[int(pid)] = {"pid": int(pid), "parent": int(parent), "age": ((days * 24 + hours) * 60 + minutes) * 60 + seconds, "busy": number(busy) or 0.0,
                                "tty": tty, "user": clean(user, 32), "name": clean(name)}
@@ -237,7 +254,9 @@ def parse(text, mark):
 
     def works(pid, ide=True):
         process = processes[pid]
-        return ide if process.get("ide") else bool(process.get("script")) or process["name"] not in TOOLS
+        if process.get("ide"):
+            return ide
+        return not DESKTOP.match(called(pid)) and (bool(process.get("script")) or process["name"] not in TOOLS)
 
     def called(pid):
         process = processes[pid]
@@ -273,7 +292,7 @@ def parse(text, mark):
         up = processes[up]["parent"]
     # A login session of its own keeps the whole check apart, also when a process of it was started by another one.
     own_login = SESSION.search(groups.get(own_pid, ""))
-    mine = {pid for pid, line in groups.items() if own_login and own_login[0] in line} | ({own_pid} if own_pid else set())
+    mine = {pid for pid, line in groups.items() if own_login and own_login[0] in line} | set(tree([own_pid]))
 
     connections, live = [], set()
     for line in part["net"]:
@@ -295,7 +314,7 @@ def parse(text, mark):
                             "user": processes[inner[0]]["user"] if inner else "", "running": named(tops(inner))})
 
     console = []
-    for tty in sorted({process["tty"] for process in processes.values() if re.fullmatch(r"tty[1-9]", process["tty"])}):
+    for tty in sorted({process["tty"] for process in processes.values() if re.fullmatch(r"tty(S?[0-9])", process["tty"])}):
         here = [pid for pid, process in processes.items() if process["tty"] == tty and pid not in mine and pid not in live]
         shell = next((pid for pid in here if processes[pid]["name"] in SHELLS), None)
         if shell is not None:                   # a login on the screen itself; a desktop has no shell there
@@ -312,7 +331,7 @@ def parse(text, mark):
         if login:
             said = logins.get(login[1], {})
             return said.get("Class", "user") == "user" and not OTHER_SERVICES.match(said.get("Service", ""))
-        return pid in groups                    # a pane of a newer tmux has a scope of its own
+        return pid in groups                    # a pane of a newer tmux has a scope of its own; without pam_systemd all is in sshd's
 
     jobs = {}
     for pid in tops([pid for pid in processes if left(pid)], ide=False):
@@ -414,13 +433,16 @@ def loads(value):
     return None
 
 
-def public(row, book, operator):
-    """One server as GET /api/ssh/use answers it. A Viewer learns the state and the given names, no address and no program."""
+def public(row, book, operator, oldest=0.0):
+    """One server as GET /api/ssh/use answers it. A Viewer learns the state and the given names, no address and no program.
+    oldest: a server that was read before this is not known any more, whatever it said then."""
     ignored = {address for address, entry in book.items() if not entry.counts}
-    reading = loads(row.reading_json) if row is not None and row.state != "unknown" else None
+    read = row is not None and row.state != "unknown"
+    late = read and (row.checked_at or 0) < oldest
+    reading = loads(row.reading_json) if read and not late else None
     last = loads(row.last_used_json) if row is not None else None
-    entry = {"state": row.state if row is not None else "unknown", "reason": row.reason if row is not None else "waiting",
-             "checked_at": iso(row.checked_at) if row is not None else None, "since": iso(row.since) if row is not None else None,
+    entry = {"state": row.state if reading else "unknown", "reason": "" if reading else "late" if late else row and row.reason or "waiting",
+             "checked_at": iso(row.checked_at) if row is not None else None, "since": iso(row.since) if row is not None and not late else None,
              "people": people_of(reading, row.checked_at, book, ignored) if reading else [], "jobs_total": 0, "last_used": None}
     jobs = jobs_of(reading, row.checked_at, book, ignored) if reading else []
     entry["jobs_total"] = sum(job["count"] for job in jobs)
@@ -597,11 +619,11 @@ def settle(row, reading, reason, book, at):
 _checks: dict = {}          # server key -> the check that is under way in this process
 
 
-async def check(server, config, known, networks, session_factory=AsyncSessionLocal):
+async def check(server, config, known, networks, session_factory=None):
     """Read one server and keep what came out. Two callers at once share one sign-in."""
     task = _checks.get(server["key"])
     if task is None:
-        task = _checks[server["key"]] = asyncio.create_task(_check(server, config, known, networks, session_factory))
+        task = _checks[server["key"]] = asyncio.create_task(_check(server, config, known, networks, session_factory or AsyncSessionLocal))
         task.add_done_callback(lambda done: _checks.pop(server["key"], None))
     return await asyncio.shield(task)
 
@@ -668,8 +690,9 @@ async def lab_servers(db):
     return known, [server for server in known if server["key"] not in hidden]
 
 
-async def run_round(session_factory=AsyncSessionLocal, everything=False):
+async def run_round(session_factory=None):
     from .routers import ssh
+    session_factory = session_factory or AsyncSessionLocal
     async with session_factory() as db:
         known, servers = await lab_servers(db)
         networks = await ssh.lab_networks(db)
@@ -682,7 +705,7 @@ async def run_round(session_factory=AsyncSessionLocal, everything=False):
     async def one(server):
         async with room:
             await check(server, config, known, networks, session_factory)
-    results = await asyncio.gather(*(one(server) for server in servers if everything or server["key"] not in waiting), return_exceptions=True)
+    results = await asyncio.gather(*(one(server) for server in servers if server["key"] not in waiting), return_exceptions=True)
     for error in results:
         if isinstance(error, Exception):
             log.error("SSH use: a check could not be kept (%s)", type(error).__name__)
@@ -697,9 +720,9 @@ def reverse_name(address):
     return "" if canonical(name) else name
 
 
-async def name_addresses(session_factory=AsyncSessionLocal):
+async def name_addresses(session_factory=None):
     """The DNS names of the addresses that were seen lately, asked for again after a day; and forget old strangers."""
-    now = time.time()
+    session_factory, now = session_factory or AsyncSessionLocal, time.time()
     async with session_factory() as db:
         rows = (await db.execute(select(ServerUseAddress).where(ServerUseAddress.last_seen > now - 3600).order_by(ServerUseAddress.host_at))).scalars().all()
         due = [row.address for row in rows if row.host_at < now - (NAME_SECONDS if row.host else 3600)][:30]
@@ -740,9 +763,10 @@ async def _hold(owner, session_factory):
             await db.commit()
 
 
-async def use_loop(session_factory=AsyncSessionLocal):
+async def use_loop(session_factory=None):
     """One process at a time runs the rounds while the option is on."""
     global _wake
+    session_factory = session_factory or AsyncSessionLocal
     _wake, owner = asyncio.Event(), uuid4().hex
     while True:
         claimed, holding = False, None

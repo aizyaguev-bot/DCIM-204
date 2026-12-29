@@ -12,13 +12,13 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const ONE_PLACE = { DCIM_FIXTURE_ONE_PLACE: "1" }, PROTECTED = { POWER_PROTECTED_OUTLETS: "pdu1:4" };
+const ONE_PLACE = { DCIM_FIXTURE_ONE_PLACE: "1" }, PROTECTED = { POWER_PROTECTED_OUTLETS: "pdu1:4" }, SERVER_USE = { DCIM_TEST_SERVER_USE: "1" };
 // Suite -> the settings of its fixture (beside DCIM_TEST_ACCOUNTS=1, which all of them use).
 export const SUITES = {
-  accounts: {}, "add-device": {}, "add-server": ONE_PLACE, "kvm-launch": {}, "kvm-shared-port": {}, "lab-delete": { ...ONE_PLACE, ...PROTECTED, FIXTURE_PXE_HOLD: "1" },
+  accounts: {}, "add-device": {}, "admin-pages": ONE_PLACE, "add-server": ONE_PLACE, "kvm-launch": {}, "kvm-shared-port": {}, "lab-delete": { ...ONE_PLACE, ...PROTECTED, FIXTURE_PXE_HOLD: "1" },
   "lab-display": {}, "live-sync": {}, maintenance: {}, manage: { ...ONE_PLACE, ...PROTECTED }, "move-unchecked": { DCIM_FIXTURE_KVM_DOWN: "1" }, "name-sync": { DCIM_FAKE_NAME_DEVICES: "1" },
   "no-twin": {}, "owners-monitor": {}, pages: ONE_PLACE, "pdu-kvm-detail": {}, power: {}, racks: {}, "racks-ui": PROTECTED, "remote-install": {}, "remove-server": {}, "rename-everywhere": {}, scan: {}, "scan-unit": {},
-  "server-window-identity": ONE_PLACE, "server-window-move": ONE_PLACE, "server-window-ops": ONE_PLACE, "server-window-shell": ONE_PLACE, "shelf-labels": {}, "sn-details": {}, "ssh-ui": {},
+  "server-use": SERVER_USE, "server-use-settings": SERVER_USE, "server-window-identity": ONE_PLACE, "server-window-move": ONE_PLACE, "server-window-ops": ONE_PLACE, "server-window-shell": ONE_PLACE, "shelf-labels": {}, "sn-details": {}, "ssh-ui": {},
   "unit-owner": {}, "unit-window": ONE_PLACE, "webpe-auto": {},
   assistant: { fixture: "assistant_fixture.py" }, "assistant-actions": { fixture: "assistant_fixture.py", ASSISTANT_ACTIONS_ENABLED: "true", ...PROTECTED },
 };

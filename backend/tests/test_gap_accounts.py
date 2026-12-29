@@ -200,6 +200,10 @@ ROUTE_ROLES = {
     "GET /api/ssh/status": "Viewer", "GET /api/ssh/key": "Operator", "WEBSOCKET /api/ssh/{key}/terminal": "Operator",
     "POST /api/ssh/key": "Admin", "GET /api/ssh/config": "Admin", "PUT /api/ssh/config": "Admin",
     "GET /api/ssh/sessions": "Admin", "POST /api/ssh/sessions/end": "Admin", "POST /api/ssh/hosts/{key}/accept": "Admin",
+    # Who uses a server over SSH: everyone reads (a Viewer without addresses and programs), an Operator asks for a check and
+    # names an address; the option itself, and which address counts, are an Admin's.
+    "GET /api/ssh/use": "Viewer", "PUT /api/ssh/use": "Admin", "POST /api/ssh/use/check": "Operator", "POST /api/ssh/use/{key}/check": "Operator",
+    "GET /api/ssh/use/addresses": "Operator", "PUT /api/ssh/use/addresses": "Operator",
 }
 ROLE_USER = {"Viewer": "viewer", "Operator": "operator", "Admin": "initial-admin"}
 

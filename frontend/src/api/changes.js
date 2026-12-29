@@ -20,7 +20,7 @@
 //   power      outlet power actions, PDU maintenance
 //   other      anything else
 export const POLL_MS = 2000;
-export const DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "other"];
+export const DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "use", "other"];
 export const EVENT = "dcim-data-changed";
 
 let started = false;

@@ -227,6 +227,8 @@ WRITE_DOMAINS = {
     "PUT /api/twin-data": {"twin"},
     "POST /api/pdus/{device_id}/outlets/{outlet_number}/power": {"power"},
     "POST /api/pdus/{device_id}/maintenance/shutdown": {"power"}, "POST /api/pdus/{device_id}/maintenance/restore": {"power"},
+    # Who uses the servers over SSH: the option, a check that was asked for, the name of an address.
+    "PUT /api/ssh/use": {"use"}, "PUT /api/ssh/use/addresses": {"use"}, "POST /api/ssh/use/check": {"use"}, "POST /api/ssh/use/{key}/check": {"use"},
     # Never: sign-in, the webpe heartbeat and the KVM's own web client.
     "POST /api/auth/login": set(), "POST /api/auth/register": set(), "POST /api/auth/logout": set(),
     "PUT /api/inventory/webpe-status": set(),

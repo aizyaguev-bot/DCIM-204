@@ -3,6 +3,7 @@
 Everyone who is signed in reads the states; an Operator also sees addresses and programs, checks now and names an address;
 an Admin turns the option on and off and says which addresses are tools that do not count as use."""
 import asyncio
+from contextlib import suppress
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -17,16 +18,20 @@ from . import ssh
 
 router = APIRouter(prefix="/api/ssh/use", tags=["ssh"])
 OFF = "The SSH use is not checked: an Admin turns it on in the SSH settings"
-ADDRESS_SEEN_SECONDS = 15 * 60      # a check younger than this names the servers an address is connected to now
 
 
 def operates(current):
     return accounts.ROLES[current["user"]["role"]] >= accounts.ROLES["Operator"]
 
 
+def oldest_reading(row):
+    """What was read before this does not say how a server is now: a quarter of an hour, or two rounds that did not come."""
+    return time.time() - max(15 * 60, 150 * row.interval_minutes)
+
+
 async def answer(db, current):
     row, why_not = await server_use.option(db), await ssh_store.run_file_op(server_use.unavailable)
-    now, operator = time.time(), operates(current)
+    now, operator, oldest = time.time(), operates(current), oldest_reading(row)
     result = {"enabled": row.enabled, "interval_minutes": row.interval_minutes, "intervals": list(server_use.INTERVALS),
               "can_check": not why_not, "why_not": why_not,
               "checking": bool(row.enabled and not why_not and (row.lease_until > now or row.next_run_at <= now)),
@@ -35,7 +40,7 @@ async def answer(db, current):
         book = await server_use.address_book(db)
         rows = {use.server_key: use for use in (await db.execute(select(ServerUse))).scalars()}
         _, servers = await server_use.lab_servers(db)
-        result["servers"] = {server["key"]: server_use.public(rows.get(server["key"]), book, operator) for server in servers}
+        result["servers"] = {server["key"]: server_use.public(rows.get(server["key"]), book, operator, oldest) for server in servers}
     return result
 
 
@@ -74,8 +79,9 @@ async def set_use(request: Request, response: Response, db: AsyncSession = Depen
             raise HTTPException(409, why_not)
     turned, changed = enabled != row.enabled, minutes != row.interval_minutes
     values = {"enabled": enabled, "interval_minutes": minutes}
-    if enabled and turned:
+    if enabled and turned:              # what was read before it was turned off is no answer today
         values["next_run_at"] = 0.0
+        await db.execute(update(ServerUse).values(state="unknown", reason="waiting", since=None, checked_at=None, reading_json="", retry_at=0.0))
     elif enabled and changed:
         values["next_run_at"] = min(row.next_run_at, time.time() + minutes * 60)
     await db.execute(update(ServerUseState).where(ServerUseState.id == 1).values(**values))
@@ -114,19 +120,18 @@ async def check_one(key: str, request: Request, db: AsyncSession = Depends(get_d
     await db.rollback()             # the sign-in below must not hold the read transaction
     config = await ssh_store.run_file_op(ssh_store.read_config)
     await server_use.check(server, config, known, networks)
-    await asyncio.wait_for(server_use.name_addresses(), 10)
+    with suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(server_use.name_addresses(), 10)
     row = await db.get(ServerUse, key, populate_existing=True)
     return {"server": server_use.public(row, await server_use.address_book(db), operates(current))}
 
 
 async def address_rows(db, only=None):
-    book, now = await server_use.address_book(db), time.time()
+    book, oldest = await server_use.address_book(db), oldest_reading(await server_use.option(db))
     places = {}
-    for row in (await db.execute(select(ServerUse).where(ServerUse.state != "unknown"))).scalars():
-        reading = server_use.loads(row.reading_json)
-        if reading and row.checked_at and row.checked_at > now - max(ADDRESS_SEEN_SECONDS, 120 * (await server_use.option(db)).interval_minutes):
-            for address in {c["address"] for c in reading["connections"]}:
-                places.setdefault(address, []).append(row.server_key)
+    for row in (await db.execute(select(ServerUse).where(ServerUse.state != "unknown", ServerUse.checked_at >= oldest))).scalars():
+        for address in {c["address"] for c in (server_use.loads(row.reading_json) or {}).get("connections", [])}:
+            places.setdefault(address, []).append(row.server_key)
     rows = [entry for entry in book.values() if only is None or entry.address == only]
     guesses = await server_use.suggestions(db, [entry.address for entry in rows if not entry.name])
     return [{"address": entry.address, "host": entry.host, "name": entry.name, "suggested": guesses.get(entry.address, ""), "counts": entry.counts,
