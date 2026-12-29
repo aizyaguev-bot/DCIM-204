@@ -10,21 +10,19 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from contextlib import asynccontextmanager
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 import pathlib
-import re
 
 from .database import init_db, AsyncSessionLocal, get_db
 from .models import Device
 from .routers import devices, device_names, pdus, pdu_maintenance, kvms, kvm_proxy, inventory, monitoring, pxe, mapping_export, ssh, serial_details
-from .routers import removed_servers, lab_delete, server_use
+from .routers import removed_servers, lab_delete
 from .ping_monitor import monitor_loop
 from .alerts import alert_loop
-from .server_use import use_loop
-from .accounts import AccountAccess, bootstrap_admin, is_health_read, router as accounts_router
+from .accounts import AccountAccess, bootstrap_admin, router as accounts_router
 from .assistant.router import router as assistant_router
 from .assistant.actions import runner as action_runner
 from .assistant.actions.router import router as assistant_actions_router
 from . import changes, confirm, inventory_store, name_sync
-from .config import get_settings, twin_enabled
+from .config import get_settings
 from sqlalchemy import select
 
 FRONTEND_DIST = pathlib.Path(__file__).parent.parent.parent / "frontend" / "dist"
@@ -71,15 +69,13 @@ async def lifespan(app: FastAPI):
     warmup = asyncio.create_task(_warm_cache())
     monitor = asyncio.create_task(monitor_loop())
     alerts = asyncio.create_task(alert_loop())
-    use = asyncio.create_task(use_loop())
     try:
         yield
     finally:
         warmup.cancel()
         monitor.cancel()
         alerts.cancel()
-        use.cancel()
-        await asyncio.gather(warmup, monitor, alerts, use, return_exceptions=True)
+        await asyncio.gather(warmup, monitor, alerts, return_exceptions=True)
         await name_sync.stop()
         if pxe._runner is not None:
             await pxe._runner.aclose()  # stops PXE job loops and closes their consoles
@@ -129,7 +125,7 @@ async def _basic_throttle(peer: str, valid: bool):
 
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if get_settings().accounts_enabled or is_health_read(request.scope) or request.url.path == "/api/auth/status":
+    if get_settings().accounts_enabled or request.url.path == "/api/auth/status":
         return await call_next(request)
     password = get_settings().lab_manager_password
     if not password:
@@ -180,7 +176,6 @@ app.include_router(inventory.router)
 app.include_router(serial_details.router)
 app.include_router(monitoring.router)
 app.include_router(pxe.router)
-app.include_router(server_use.router)
 app.include_router(ssh.router)
 app.include_router(removed_servers.router)
 app.include_router(lab_delete.router)
@@ -190,12 +185,6 @@ app.include_router(accounts_router)
 from . import engineers
 app.include_router(engineers.router)
 app.include_router(changes.router)
-
-
-@app.get("/api/health")
-async def get_health():
-    """Process liveness only; never check the database or lab here."""
-    return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/version")
@@ -433,25 +422,14 @@ async def save_twin_data(payload: dict, response: Response, if_match: str | None
 # Serve built React frontend if it exists
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
-    # While the 3D twin is switched off (config.twin_enabled) its address opens the Lab page instead.
-    if TWIN_DIR.exists() and twin_enabled():
+    # The 3D twin is switched off (2026-11-25) unless TWIN_ENABLED=1: its address then opens Racks instead.
+    if TWIN_DIR.exists() and os.environ.get("TWIN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
         app.mount("/twin", StaticFiles(directory=str(TWIN_DIR), html=True), name="twin")
     else:
         @app.get("/twin", include_in_schema=False)
         @app.get("/twin/{rest:path}", include_in_schema=False)
         async def twin_switched_off(rest: str = ""):
-            return RedirectResponse("/?tab=lab", status_code=307)
-
-    @app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
-    def favicon():
-        # Follow the current Vite hash even if older assets are still on disk.
-        index = (FRONTEND_DIST / "index.html").read_text(encoding="utf-8")
-        match = re.search(r'href="/assets/(nvidia-mark-[\w-]+\.svg)"', index)
-        if match:
-            icon = FRONTEND_DIST / "assets" / match[1]
-            if icon.is_file():
-                return FileResponse(icon, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
-        raise HTTPException(status_code=404, detail="Not found")
+            return RedirectResponse("/?tab=racks", status_code=307)
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):

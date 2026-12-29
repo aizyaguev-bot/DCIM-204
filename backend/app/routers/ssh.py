@@ -4,7 +4,6 @@ import codecs
 from contextlib import suppress
 import contextvars
 import errno
-import functools
 import ipaddress
 import json
 import logging
@@ -42,13 +41,13 @@ MAX_MESSAGE = MAX_INPUT * 6 + 1024
 SESSION_CHECK_SECONDS = 30
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}", re.ASCII)
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}", re.ASCII)
-ADDRESS_CHANGED_REASON = "Server address changed. An Admin must approve it again"
+ADDRESS_CHANGED_REASON = "Server address changed - an Admin must approve it again"
 NOT_APPROVED_REASON = "An Admin must approve this SSH target first"
 TURNED_OFF_REASON = "SSH is not allowed for this server: an Admin turned it off"
 SAME_ADDRESS_REASON = ("SSH is not allowed for this server: an Admin turned SSH off for another server with the "
                        "same address")
-AUTO_CHECK_REASON = ("This server is new or its address changed since an Admin last checked the addresses. "
-                     "An Admin must press \"Check addresses again\" in the SSH settings")
+AUTO_CHECK_REASON = ("This server is new or its address changed since an Admin last checked the addresses - "
+                     "an Admin must press \"Check addresses again\" in Admin -> SSH")
 RATE_REASON = "SSH connection rate limit reached"
 SOURCE_UNKNOWN_REASON = "Cannot determine the VM source address for this target; verify and replace <VM IP>"
 KEY_DEADLINE_SECONDS = 15     # GET /api/ssh/key: total time for every per-server address/route lookup.
@@ -57,8 +56,6 @@ SOURCE_CACHE_MAX = 4096
 _SOURCE_CACHE: dict = {}
 # The VM's own addresses, read once per request (GET /api/ssh/key) instead of once per resolved host.
 _OWN_ADDRESSES = contextvars.ContextVar("ssh_own_addresses", default=None)
-# The threads in which the lookups of the present task run, when it brings its own (the checks of server_use.py do).
-lookup_threads = contextvars.ContextVar("ssh_lookup_threads", default=None)
 UNRESOLVED_DETAIL = "SSH target could not be resolved safely"
 PROHIBITED_DETAIL = "SSH target resolves to a prohibited address"
 NO_KEYS_REASON = ("No SSH key is available: the VM account has no usable key in ~/.ssh and the Lab Manager key "
@@ -115,7 +112,7 @@ def enabled():
 
 def username(value):
     if not isinstance(value, str) or not USERNAME.fullmatch(value):
-        raise HTTPException(400, "Use small letters, digits, _ or -, starting with a letter, at most 32 characters.")
+        raise HTTPException(400, "Use a POSIX user name (at most 32 lowercase letters, digits, underscores or dashes)")
     return value
 
 
@@ -172,13 +169,6 @@ def allowed_address(value, own):
     return str(address)
 
 
-async def lookup(host, timeout):
-    """What getaddrinfo says of a host's SSH port, within `timeout` seconds."""
-    loop, threads = asyncio.get_running_loop(), lookup_threads.get()
-    return await asyncio.wait_for(loop.getaddrinfo(host, 22, type=socket.SOCK_STREAM) if threads is None else loop.run_in_executor(
-        threads, functools.partial(socket.getaddrinfo, host, 22, type=socket.SOCK_STREAM)), timeout)
-
-
 async def resolve_target(host):
     host = checked_host(host)
     own = _OWN_ADDRESSES.get()
@@ -194,7 +184,8 @@ async def resolve_target(host):
         except AddressFamilyUnavailable:
             raise HTTPException(403, "SSH target address family is unavailable") from None
     try:
-        answers = await lookup(host, getattr(get_settings(), "ssh_connect_timeout_seconds", 10))
+        answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, 22, type=socket.SOCK_STREAM),
+                                        getattr(get_settings(), "ssh_connect_timeout_seconds", 10))
     except (OSError, asyncio.TimeoutError):
         raise HTTPException(403, "SSH target could not be resolved safely") from None
     if not answers:
@@ -361,7 +352,8 @@ async def host_addresses(host, *, cached=True):
         addresses = [canonical_ip(host)]
     except ValueError:
         try:
-            answers = await lookup(host, min(5, getattr(get_settings(), "ssh_connect_timeout_seconds", 10)))
+            answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, 22, type=socket.SOCK_STREAM),
+                                            min(5, getattr(get_settings(), "ssh_connect_timeout_seconds", 10)))
             addresses = sorted({canonical_ip(answer[4][0]) for answer in answers}) or None
         except (OSError, asyncio.TimeoutError, UnicodeError, ValueError):
             addresses = None
@@ -772,7 +764,7 @@ def skip_code(detail):
 def skip_text(code, host):
     """Owner-facing reason a server was left unapproved; fixed texts only (no resolver output)."""
     if code == "unresolved":
-        return (f"The VM cannot find an IP address for {host}. Give this server its IP address in the Ping monitor "
+        return (f"The VM cannot find an IP address for {host}. Give this server its IP address in Ping Monitor "
                 "(or fix its name in DNS), then approve it again.")
     if code == "prohibited":
         return f"{host} points to a loopback, link-local, multicast or VM address, which SSH may not use."
@@ -961,8 +953,7 @@ def client_keys_for(key_source, directory=None, target=None):
 
 def connect_failure(library, error, reached):
     """Map a connection error to a fixed reason; the library's own text is never shown or stored."""
-    # A server that was offered more keys than it takes hangs up in the middle of the sign-in.
-    if isinstance(error, library.PermissionDenied) or "too many authentication failures" in str(error).lower():
+    if isinstance(error, library.PermissionDenied):
         return "auth_failed"
     if isinstance(error, ConnectionRefusedError):
         return "refused"
@@ -983,13 +974,14 @@ async def denied_addresses(hosts):
     """Every address the turned-off hosts resolve to now (lookups that fail are left out)."""
     timeout = min(5, getattr(get_settings(), "ssh_connect_timeout_seconds", 10))
 
-    async def addresses(host):
+    async def lookup(host):
         try:
             return {canonical_ip(host)}
         except ValueError:
             pass
         try:
-            answers = await lookup(host, timeout)
+            answers = await asyncio.wait_for(
+                asyncio.get_running_loop().getaddrinfo(host, 22, type=socket.SOCK_STREAM), timeout)
         except (OSError, asyncio.TimeoutError, UnicodeError):
             return set()
         found = set()
@@ -997,7 +989,7 @@ async def denied_addresses(hosts):
             with suppress(ValueError):
                 found.add(canonical_ip(answer[4][0]))
         return found
-    return set().union(*await limited(list(hosts), addresses)) if hosts else set()
+    return set().union(*await limited(list(hosts), lookup)) if hosts else set()
 
 
 async def connect_target(host):
@@ -1013,30 +1005,11 @@ async def connect_target(host):
         raise
 
 
-async def connection_target(server, config, known, networks):
-    """(host, account, address) of a server SSH may be opened to now: approved, resolved to one checked address, not an
-    address an Admin turned off and, with the VM's own ssh command, inside the lab networks. The terminal and the check of
-    the SSH use (server_use.py) both come through here. HTTPException: refused; ConnectFailure: no address."""
-    host, user = approved_host(server, config, blocked_hosts(config, known)), user_for(server, config)
-    address = await connect_target(host)
-    if canonical_ip(address) in await denied_addresses(denied_host_list(config, known)):
-        raise HTTPException(403, "denied")  # Another name for an address an Admin turned SSH off for.
-    if config["key_source"] == "system":
-        # No Admin click in this mode: every resolved address must be inside the lab networks (fresh lookup).
-        outside = await lab_state(host, networks, cached=False)
-        pinned = ipaddress.ip_address(canonical_ip(address))
-        if outside == "outside" or not any(pinned.version == network.version and pinned in network for network in networks):
-            raise HTTPException(403, OUTSIDE_REASON)
-        if outside:
-            raise ConnectFailure("unreachable")
-    return host, user, address
-
-
 # ─── key_source "system": the VM's own OpenSSH client in a PTY ────────────────────────────────────────────────────
-SYSTEM_UNAVAILABLE_REASON = ("The VM's ssh command is not available. An Admin can choose another key source in "
-                             "the SSH settings")
+SYSTEM_UNAVAILABLE_REASON = ("The VM's ssh command is not available - an Admin can choose another key source in "
+                             "Admin -> SSH")
 SYSTEM_NOT_LINUX = "The VM's ssh command can be used only when Lab Manager runs on Linux"
-SYSTEM_NO_CLIENT = "This VM has no ssh command. Install the OpenSSH client on the VM"
+SYSTEM_NO_CLIENT = "This VM has no ssh command - install the OpenSSH client on the VM"
 SYSTEM_BAD_CLIENT = "SSH_CLIENT_PATH does not name an executable ssh command"
 # The service environment the ssh child keeps: what the account's own `ssh` needs to find its config, keys, agent
 # and Kerberos tickets. Everything else (Lab Manager secrets, tokens, passwords, proxies) is left out.
@@ -1051,7 +1024,7 @@ SYSTEM_READY_GRACE = 30       # Seconds past ConnectTimeout to wait for the firs
 # OpenSSH client messages (stderr, exit status 255) -> fixed reason tokens. The text itself never leaves this module.
 SYSTEM_FAILURES = (
     ("host_key_changed", ("REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed")),
-    ("auth_failed", ("Permission denied", "Too many authentication failures")),
+    ("auth_failed", ("Permission denied",)),
     ("refused", ("Connection refused",)),
     ("connect_timeout", ("timed out during banner exchange",)),
     ("unreachable", ("No route to host", "Could not resolve hostname", "Connection timed out",
@@ -1078,25 +1051,23 @@ def system_ssh_state():
     return {"available": bool(path), "reason": reason}
 
 
-def system_argv(ssh_path, user, host, timeout, address=None, command=None):
+def system_argv(ssh_path, user, host, timeout, address=None):
     """The exact argv of the account's own `ssh`: no shell, never prompts (BatchMode), no forwarding of any kind,
     port 22, the validated user and the approved saved host after "--". `address` is the IP the lab-network check
     passed: HostName pins the connection to it (no second DNS lookup, no HostName from the account's SSH config),
     while the account's Host blocks still match the saved name (keys, agent). No proxy, and no shared background
-    connection (ControlMaster) that would outlive the terminal. `command` (server_use.py, a constant): runs that without
-    a terminal instead of the login shell."""
+    connection (ControlMaster) that would outlive the terminal."""
     user, host = username(user), checked_host(host)
     if not host or host.startswith("-"):
         raise HTTPException(400, "Invalid SSH host")
     pinned = []
     if address is not None:
         pinned = ["-o", f"HostName={ipaddress.ip_address(str(address))}"]
-    return [ssh_path, "-T" if command else "-tt", "-p", "22", *pinned, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={int(timeout)}",
-            "-o", f"ServerAliveInterval={5 if command else 30}", "-o", "StrictHostKeyChecking=accept-new", "-o", "ForwardAgent=no",
+    return [ssh_path, "-tt", "-p", "22", *pinned, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={int(timeout)}",
+            "-o", "ServerAliveInterval=30", "-o", "StrictHostKeyChecking=accept-new", "-o", "ForwardAgent=no",
             "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
             "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            "-o", "ControlPersist=no", "-o", f"RequestTTY={'no' if command else 'force'}", "-l", user, "--", host,
-            *([command] if command else [])]
+            "-o", "ControlPersist=no", "-o", "RequestTTY=force", "-l", user, "--", host]
 
 
 def system_env(source=None):
@@ -1282,81 +1253,15 @@ async def spawn_system_ssh(argv, env, cols=80, rows=24):
     return SystemSsh(process, master)
 
 
-class Handshake:
-    """What came to light while AsyncSSH signed in (site_connection)."""
-
-    def __init__(self):
-        self.fingerprint = ""
-        self.pinned, self.changed, self.storage_errors, self.reached = [], [], [], []
-        self.signed_in = []   # [(name, key type)] of the key the server accepted
-
-
-async def site_connection(library, key, host, address, user, offers, timeout, shake):
-    """Sign in with AsyncSSH, for the key sources other than the VM's own ssh command; `shake` is filled on the way. While
-    somebody else reads or writes the key files, the server's host key cannot be compared: then again, up to three times."""
-    for pause in (0.2, 0.5, None):
-        try:
-            return await sign_in(library, key, host, address, user, offers, timeout, shake)
-        except Exception:
-            if pause is None or not shake.storage_errors or any(error.status_code != 503 for error in shake.storage_errors):
-                raise
-        shake.storage_errors.clear()
-        await asyncio.sleep(pause)
-
-
-async def sign_in(library, key, host, address, user, offers, timeout, shake):
-    tried = []
-
-    class Client(library.SSHClient):
-        def connection_made(self, conn):
-            shake.reached.append(True)  # TCP is up: a later timeout is not "unreachable".
-
-        def public_key_auth_requested(self):
-            # The only source of client keys (client_keys=None): our explicit list, one per call, in order.
-            if len(tried) >= len(offers):
-                return None
-            tried.append(offers[len(tried)])
-            return tried[-1][2]
-
-        def auth_completed(self):
-            if tried:
-                shake.signed_in.append(tried[-1][:2])
-
-        def validate_host_public_key(self, ignored_host, addr, port, host_key):
-            shake.fingerprint = host_key.get_fingerprint()
-            try:
-                # AsyncSSH's host-key callback is synchronous: never wait for a held storage lock here.
-                if ssh_store.pin_host(key, host, host_key, blocking=False):
-                    shake.pinned.append(shake.fingerprint)
-                return True
-            except ssh_store.HostKeyChanged:
-                shake.changed.append(True)
-                return False
-            except HTTPException as error:
-                shake.storage_errors.append(error)
-                return False
-
-    # Explicit args keep AsyncSSH's own ~/.ssh/config handling (ProxyCommand, Port, HostName...), the ssh-agent,
-    # default key loading, passwords, GSSAPI and tunnels out of the target/auth policy. client_keys=None stops
-    # AsyncSSH loading ~/.ssh itself; Client.public_key_auth_requested offers exactly `offers` (ssh_store.vm_keys
-    # reads only the config's IdentityFile lines), in order.
-    return await library.connect(address, port=22, username=user, client_keys=None, client_factory=Client,
-        known_hosts=library.import_known_hosts(""), server_host_key_algs="default", config=None, agent_path=None,
-        agent_identities=None, pkcs11_provider=None, x509_trusted_certs=None, x509_trusted_cert_paths=None,
-        public_key_auth=True, gss_auth=False, gss_kex=False, password_auth=False, kbdint_auth=False,
-        host_based_auth=False, preferred_auth="publickey", agent_forwarding=False, x11_forwarding=False,
-        connect_timeout=timeout, login_timeout=timeout, encoding=None, keepalive_interval=30, keepalive_count_max=3)
-
-
 @router.websocket("/{key}/terminal")
 async def terminal(key: str, websocket: WebSocket):
     session_started = time.monotonic()
     accepted = False
     audit = connection = system = None
     reason, detail, code = "remote_closed", "", 1000
-    connected_ip = ""
+    connected_ip = fingerprint = ""
     counts = {"in": 0, "out": 0}
-    shake = Handshake()
+    signed_in = []   # [(name, key type)] of the key the server accepted
     try:
         current = principal(websocket, "Operator")
         enabled()
@@ -1388,20 +1293,28 @@ async def terminal(key: str, websocket: WebSocket):
             networks = await lab_networks(target_db)
         server = server_in(known, key)
         config = await ssh_store.run_file_op(ssh_store.read_config)
+        # Only explicit approvals and hosts captured by the Admin's pass get here (and so the VM account's keys).
+        host, user = approved_host(server, config, blocked_hosts(config, known)), user_for(server, config)
         key_source = config["key_source"]
         # "system" runs the VM's own ssh command; the other sources sign in with AsyncSSH and our key list.
-        library = None
-        if key_source != "system":
-            approved_host(server, config, blocked_hosts(config, known))  # A refusal comes before a missing library.
-            library = await ssh_store.run_file_op(ssh_store.load_asyncssh)
-        # Only explicit approvals and hosts captured by the Admin's pass get through (and so the VM account's keys).
-        host, user, connected_ip = await connection_target(server, config, known, networks)
+        library = None if key_source == "system" else await ssh_store.run_file_op(ssh_store.load_asyncssh)
+        connected_ip = await connect_target(host)
+        if canonical_ip(connected_ip) in await denied_addresses(denied_host_list(config, known)):
+            raise HTTPException(403, "denied")  # Another name for an address an Admin turned SSH off for.
         if key_source == "system":
+            # No Admin click in this mode: every resolved address must be inside the lab networks (fresh lookup).
+            outside = await lab_state(host, networks, cached=False)
+            pinned = ipaddress.ip_address(canonical_ip(connected_ip))
+            if outside == "outside" or not any(pinned.version == network.version and pinned in network
+                                                for network in networks):
+                raise HTTPException(403, OUTSIDE_REASON)
+            if outside:
+                raise ConnectFailure("unreachable")
             ssh_path, _ = system_ssh_path()
             if not ssh_path:
                 raise HTTPException(503, SYSTEM_UNAVAILABLE_REASON)
             # The saved host string goes to ssh (after "--"), pinned to the address checked above.
-            argv = system_argv(ssh_path, user, host, getattr(get_settings(), "ssh_connect_timeout_seconds", 10), canonical_ip(connected_ip))
+            argv = system_argv(ssh_path, user, host, getattr(get_settings(), "ssh_connect_timeout_seconds", 10), pinned)
         else:
             offers = await ssh_store.run_file_op(client_keys_for, key_source, vm_key_dir(),
                                                  {"host": host, "name": server["name"], "user": user})
@@ -1426,22 +1339,63 @@ async def terminal(key: str, websocket: WebSocket):
             process = system
             await websocket.send_json({"type": "status", "state": "connected", "reason": ""})
         else:
+            pinned, changed, storage_errors, reached, tried = [], [], [], [], []
+
+            class Client(library.SSHClient):
+                def connection_made(self, conn):
+                    reached.append(True)  # TCP is up: a later timeout is not "unreachable".
+
+                def public_key_auth_requested(self):
+                    # The only source of client keys (client_keys=None): our explicit list, one per call, in order.
+                    if len(tried) >= len(offers):
+                        return None
+                    tried.append(offers[len(tried)])
+                    return tried[-1][2]
+
+                def auth_completed(self):
+                    if tried:
+                        signed_in.append(tried[-1][:2])
+
+                def validate_host_public_key(self, ignored_host, addr, port, host_key):
+                    nonlocal fingerprint
+                    fingerprint = host_key.get_fingerprint()
+                    try:
+                        # AsyncSSH's host-key callback is synchronous: never wait for a held storage lock here.
+                        if ssh_store.pin_host(key, host, host_key, blocking=False):
+                            pinned.append(fingerprint)
+                        return True
+                    except ssh_store.HostKeyChanged:
+                        changed.append(True)
+                        return False
+                    except HTTPException as error:
+                        storage_errors.append(error)
+                        return False
+
             timeout = getattr(settings, "ssh_connect_timeout_seconds", 10)
 
             async def connect():
                 nonlocal connection
-                connection = await site_connection(library, key, host, connected_ip, user, offers, timeout, shake)
-                # No command: a terminal is the account's login shell only, and types nothing by itself.
+                # Explicit args keep AsyncSSH's own ~/.ssh/config handling (ProxyCommand, Port, HostName...), the ssh-agent,
+                # default key loading, passwords, GSSAPI and tunnels out of the target/auth policy. client_keys=None stops
+                # AsyncSSH loading ~/.ssh itself; Client.public_key_auth_requested offers exactly `offers` (ssh_store.vm_keys
+                # reads only the config's IdentityFile lines), in order.
+                connection = await library.connect(connected_ip, port=22, username=user, client_keys=None, client_factory=Client,
+                    known_hosts=library.import_known_hosts(""), server_host_key_algs="default", config=None, agent_path=None,
+                    agent_identities=None, pkcs11_provider=None, x509_trusted_certs=None, x509_trusted_cert_paths=None,
+                    public_key_auth=True, gss_auth=False, gss_kex=False, password_auth=False, kbdint_auth=False,
+                    host_based_auth=False, preferred_auth="publickey", agent_forwarding=False, x11_forwarding=False,
+                    connect_timeout=timeout, login_timeout=timeout, encoding=None, keepalive_interval=30, keepalive_count_max=3)
+                # No command: the account's login shell only. Lab Manager never runs or writes anything on the server.
                 return await connection.create_process(term_type="xterm-256color", term_size=(80, 24), encoding=None)
 
             try:
                 process = await asyncio.wait_for(connect(), timeout)
             except Exception as error:
-                if shake.storage_errors:
-                    raise shake.storage_errors[0] from None
-                raise ConnectFailure("host_key_changed" if shake.changed else connect_failure(library, error, bool(shake.reached))) from None
+                if storage_errors:
+                    raise storage_errors[0] from None
+                raise ConnectFailure("host_key_changed" if changed else connect_failure(library, error, bool(reached))) from None
             await websocket.send_json({"type": "status", "state": "connected",
-                "reason": f"new host key pinned {shake.pinned[0]} (unconfirmed; compare using the KVM console)" if shake.pinned else ""})
+                "reason": f"new host key pinned {pinned[0]} (unconfirmed; compare using the KVM console)" if pinned else ""})
         maximum = min(getattr(settings, "ssh_max_session_seconds", 3600), getattr(settings, "accounts_session_hours", 12) * 3600)
         remaining = maximum - (time.monotonic() - session_started)
         reason = "lifetime_limit" if remaining <= 0 else await bridge(
@@ -1480,9 +1434,9 @@ async def terminal(key: str, websocket: WebSocket):
                 if audit is not None:
                     async with AsyncSessionLocal() as audit_db:
                         await ssh_store.end_session(audit_db, audit.id, reason, counts["in"], counts["out"],
-                                                    connected_ip=connected_ip, host_key_fingerprint=shake.fingerprint,
-                                                    key_name=shake.signed_in[0][0] if shake.signed_in else "",
-                                                    key_type=shake.signed_in[0][1] if shake.signed_in else "")
+                                                    connected_ip=connected_ip, host_key_fingerprint=fingerprint,
+                                                    key_name=signed_in[0][0] if signed_in else "",
+                                                    key_type=signed_in[0][1] if signed_in else "")
                 elif (reason in ("denied", "unreachable") and getattr(websocket.state, "account", None) and
                         accounts.same_origin(websocket)):
                     async with AsyncSessionLocal() as denial_db:

@@ -45,7 +45,7 @@ REASON_OK = "Key works"
 REASON_REJECTED = "The key was rejected (invalid or revoked)"
 REASON_NO_ACCESS = "The key has no access to the API"
 REASON_UNREACHABLE = "Could not reach the Anthropic API from the VM (network or proxy)"
-REASON_RATE_LIMITED = "Anthropic API rate limit; the key itself works"
+REASON_RATE_LIMITED = "Anthropic API rate limit — the key itself works"
 REASON_NO_SDK = "The anthropic package is not installed on the VM"
 REASON_API_ERROR = "The Anthropic API returned an error; try again later"
 

@@ -1,21 +1,23 @@
-// Place and ports actions of a server (WP-1, v1 §1.1 and §1.7). The export shape is window/CONTRACT.md's:
-//   Bar({ record, can, act })                      Move (rendered only when can.operate)
-//   more({ record, can, act }) -> [MenuItem]       Pin to floor N (only where the map numbered it itself), Take over a
-//                                                  place, Choose ports, Clear location (a plain function, no hooks)
+// Place & ports actions of the server window (WP-1, v1 §1.1 and §1.7). The export shape is window/CONTRACT.md's:
+//   Bar({ record, can, act })                      Swap with… and Move to… (rendered only when can.operate)
+//   more({ record, can, act }) -> [MenuItem]       Pin to floor N (auto-placed only), Take over a place…, Choose ports…,
+//                                                  Clear location… (a plain function, no hooks)
 //   Dialogs({ dialog, record, can, act, close })   MoveDialog, PortsMoveDialog, ClearLocationDialog
 //   dialogTypes                                     ["move", "ports", "clear"]
 // act.openMove({ mode, swapWith, moveTo }) opens dialog { type: "move", key, mode, swapWith, moveTo }; act.openPorts()
 // and act.openClear() open { type: "ports" } and { type: "clear" }. Every change is a dry run first, applied with its
 // plan_revision; the PDU and KVM devices never move.
 import { placeWord, validFloor } from "../components/racks/floors.js";
-import { Btn } from "../ui/kit.jsx";
-import ClearLocationDialog from "./ClearLocationDialog.jsx";
 import MoveDialog from "./MoveDialog.jsx";
 import PortsMoveDialog from "./PortsMoveDialog.jsx";
+import ClearLocationDialog from "./ClearLocationDialog.jsx";
 
 function Bar({ can, act }) {
   if (!can?.operate) return null;
-  return <Btn icon="move" data-action="move" onClick={() => act.openMove({ mode: "move" })}>Move</Btn>;
+  return <>
+    <button type="button" className="lab-window-btn" data-action="swap-with" onClick={() => act.openMove({ mode: "swap" })}>Swap with…</button>
+    <button type="button" className="lab-window-btn" data-action="move-to" onClick={() => act.openMove({ mode: "move" })}>Move to…</button>
+  </>;
 }
 
 function more({ record, can, act }) {
@@ -29,9 +31,9 @@ function more({ record, can, act }) {
   }
   const ports = record.pdu.length + record.kvm.length;
   items.push(
-    { id: "take-over", label: "Take over a place", onSelect: () => act.openMove({ mode: "takeover" }) },
-    { id: "choose-ports", label: "Choose ports", onSelect: () => act.openPorts() },
-    { id: "clear-location", label: "Clear location", disabled: !ports, title: ports ? undefined : "It has no PDU outlet or KVM port to clear",
+    { id: "take-over", label: "Take over a place…", onSelect: () => act.openMove({ mode: "takeover" }) },
+    { id: "choose-ports", label: "Choose ports…", onSelect: () => act.openPorts() },
+    { id: "clear-location", label: "Clear location…", disabled: !ports, title: ports ? undefined : "It has no PDU outlet or KVM port to clear",
       onSelect: () => act.openClear() },
   );
   return items;

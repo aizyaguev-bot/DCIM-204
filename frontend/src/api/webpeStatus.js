@@ -3,6 +3,7 @@
 
 export const POLL_MS = 30000;
 export const LAUNCHER = "tools/webpe-sync/start-webpe-sync.cmd";
+export const FILL_NOTE = "P/N and name will be filled from webpe within a minute";
 const SIGN_IN = /^webpe sign-in needed/i;
 
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();

@@ -31,6 +31,22 @@ export function rebaseLabelDraft(draft, original, latestSaved, ports) {
   return { draft: next, original: nextOriginal, base: fresh.base, kept, conflicts };
 }
 
+const list = (noun, ports) => `${ports.length === 1 ? noun : `${noun}s`} ${ports.join(", ")}`;
+
+// The amber note after a rebase. noun: "outlet" or "port". Never asks for a page reload.
+export function rebaseNote({ kept, conflicts }, noun) {
+  const parts = ["Someone else saved labels on this device while you were editing. Their changes are shown now."];
+  if (kept.length) parts.push(`Your changes to ${list(noun, kept)} are kept.`);
+  for (const c of conflicts) {
+    const theirs = text(c.theirs);
+    parts.push(`${noun[0].toUpperCase()}${noun.slice(1)} ${c.port} was also changed to ${theirs ? `"${theirs}"` : "an empty label"}; your text is kept and Save will replace it.`);
+  }
+  parts.push("Review the labels and click Save.");
+  return parts.join(" ");
+}
+
+export const LATEST_NOT_LOADED = "Could not load the latest labels. Your changes are kept; click Save to try again.";
+
 // The device to rebase on after a 409: the fresh copy the app attached (e.latest), else the device the app has
 // reloaded meanwhile when its revision moved on. undefined: nothing newer is known yet.
 export function latestDevice(error, current, revision) {

@@ -72,27 +72,6 @@ async def test_link_move_confirm_and_reload_preserve_identity(inventory_client):
     assert len((await c.get("/api/inventory", params={"code": "000023"})).json()["matches"]) == 1
 
 
-async def test_undo_of_a_scan_gives_the_earlier_confirmation_back(inventory_client):
-    c = inventory_client
-    home, away = {"rack": "Rack-01", "u": 1, "position": ""}, {"rack": "Rack-02", "u": 4, "position": ""}
-
-    async def go(place, **more):
-        saved = await c.post("/api/inventory/ci-existing/location", json={**place, **more}, headers=await headers(c))
-        assert saved.status_code == 200
-        return saved.json()
-    assert (await go(away))["last_seen_at"]
-    back = await go(home, seen="")              # it was never confirmed, and nobody saw it here now
-    assert "last_seen_at" not in back and [(e["action"], e["note"]) for e in back["tracking_history"][-2:]] == [("moved", ""), ("moved", "The scan was undone")]
-    confirmed = (await go(home))["last_seen_at"]
-    await go(away)
-    assert (await go(home, seen=confirmed))["last_seen_at"] == confirmed
-    # Only the last move can be taken back, and only a time the unit's own history knows is believed.
-    await go(away)
-    for place, seen in (({**home, "u": 3}, ""), (away, "2030-01-01T00:00:00+00:00"), (away, "")):
-        saved = await go(place, seen=seen)
-        assert saved["last_seen_at"] == saved["tracking_history"][-1]["at"]
-
-
 async def test_register_and_reject_duplicate_codes(inventory_client):
     c = inventory_client
     body = {"code": "000099", "name": "New switch", "type": "switch", "rack": "Rack-03", "u": 2, "position": "Right"}

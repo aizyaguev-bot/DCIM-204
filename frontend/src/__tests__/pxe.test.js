@@ -1,15 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  isTerminal, stateLabel, stateWord, STATE_LABELS, canFlags, asList, normalizeOptions, choiceKind,
+  STEPS, stepIndex, menuPhase, isTerminal, stateLabel, canFlags, asList, normalizeOptions, choiceKind,
   rebootMethods, formatCountdown, isExpired, parseConsoleUrl, highlightSegments, errorText, screenshotUrl,
-  toMillis, isSimulated, takeoverConsole, shortId, blockerText, BLOCKER_LABELS, REBOOT_METHOD_LABELS, pxeApi,
+  toMillis, formatWhen, isSimulated, takeoverConsole, shortId, blockedNotice, blockerText, BLOCKER_LABELS, pxeApi,
 } from "../api/pxe.js";
 
-test("two states ask for an entry: from the BIOS boot menu, and from GRUB", () => {
+test("states map onto the five progress steps", () => {
+  assert.equal(STEPS.length, 5);
+  assert.equal(stepIndex("draft"), -1);
+  assert.equal(stepIndex("rebooting"), 0);
+  assert.equal(stepIndex("waiting_for_menu"), 1);
+  assert.equal(stepIndex("waiting_for_grub"), 1);
+  assert.equal(stepIndex("waiting_for_choice"), 2);
+  assert.equal(stepIndex("waiting_for_grub_choice"), 2);
+  assert.equal(stepIndex("updating_urls"), 3);
+  assert.equal(stepIndex("ready_to_install"), 3);
+  assert.equal(stepIndex("installing"), 4);
+  assert.equal(stepIndex("install_started"), 4);
+  assert.equal(stepIndex("completed"), 5);
+});
+
+test("a failed job points at its failed step, unknown states at nothing", () => {
+  assert.equal(stepIndex("failed", "waiting_for_grub"), 1);
+  assert.equal(stepIndex("failed", "install_started"), 4);
+  assert.equal(stepIndex("failed", "draft"), 0);
+  assert.equal(stepIndex("failed"), null);
+  assert.equal(stepIndex("manual_takeover", "bogus"), null);
+  assert.equal(stepIndex(undefined), null);
+});
+
+test("menu phase distinguishes the BIOS boot menu from GRUB", () => {
+  assert.equal(menuPhase("waiting_for_menu"), "boot");
+  assert.equal(menuPhase("waiting_for_choice"), "boot");
+  assert.equal(menuPhase("waiting_for_grub_choice"), "grub");
+  assert.equal(menuPhase("rebooting"), null);
   assert.equal(choiceKind("waiting_for_choice"), "boot");
   assert.equal(choiceKind("waiting_for_grub_choice"), "grub");
-  for (const state of Object.keys(STATE_LABELS).filter(s => !["waiting_for_choice", "waiting_for_grub_choice"].includes(s))) assert.equal(choiceKind(state), null, state);
+  assert.equal(choiceKind("waiting_for_grub"), null);
 });
 
 test("terminal states stop polling; install_started is not completed", () => {
@@ -17,13 +45,11 @@ test("terminal states stop polling; install_started is not completed", () => {
   for (const s of ["draft", "rebooting", "ready_to_install", "installing", "install_started"]) assert.equal(isTerminal(s), false);
 });
 
-test("a state is said in English, never with the server's Hebrew label; one this page does not know is shown as it is", () => {
-  assert.equal(stateLabel({ state: "rebooting", state_label: "מאתחל" }), "restarting");
-  assert.equal(stateLabel({ state: "manual_takeover" }), "taken over by hand");
-  assert.equal(stateWord("ready_to_install"), "Ready to install");
-  assert.equal(stateLabel({ state: "new_state", state_label: "חדש" }), "new_state");
-  assert.deepEqual([stateWord(undefined), stateLabel(null)], ["", ""]);
-  for (const word of [...Object.values(STATE_LABELS), ...Object.values(REBOOT_METHOD_LABELS), ...Object.values(BLOCKER_LABELS)]) assert.match(word, /^[A-Z][A-Za-z+, ]+$/, word);
+test("the API state label wins over the local fallback", () => {
+  assert.equal(stateLabel({ state: "rebooting", state_label: "מאתחל (API)" }), "מאתחל (API)");
+  assert.equal(stateLabel({ state: "rebooting" }), "מאתחל");
+  assert.equal(stateLabel("install_started"), "מתקין");
+  assert.equal(stateLabel({ state: "new_state" }), "new_state");
 });
 
 test("can-flags are strict booleans with false defaults", () => {
@@ -95,6 +121,10 @@ test("API timestamps in Unix seconds are converted to milliseconds", () => {
   assert.equal(formatCountdown(sec - 10, now), "0:00");
   assert.equal(isExpired(sec + 125, now), false);
   assert.equal(isExpired(sec - 1, now), true);
+  assert.equal(formatWhen(sec), formatWhen(now));
+  assert.equal(formatWhen(sec), formatWhen("2026-10-13T12:00:00Z"));
+  assert.match(formatWhen(sec), /13/);
+  assert.equal(formatWhen(null), "—");
 });
 
 test("a simulated job never opens a real KVM console after takeover", () => {
@@ -174,10 +204,32 @@ test("screenshot URL is cache-busted by sequence", () => {
   assert.equal(screenshotUrl("a/b", undefined), "/api/pxe/jobs/a%2Fb/screenshot?seq=0");
 });
 
+test("the failed-job warning tells a sent install from a GRUB auto-boot and a held computer from a released one", () => {
+  assert.equal(blockedNotice(null), "");
+  assert.equal(blockedNotice({ state: "failed", install_may_have_started: false, install_sent_at: null, needs_acknowledge: false }), "");
+  const sent = "The install command may already have been sent.";
+  const grub = "No install command was sent, but the GRUB menu may have booted an entry on its own.";
+  const check = "Do not retry automatically — check the console.";
+  const held = "A new job for this computer needs Admin acknowledgement.";
+  const released = "An Admin acknowledged this job — the computer is released for new installs.";
+  const cases = [
+    [{ install_sent_at: 1760000000, needs_acknowledge: true }, sent, held],
+    [{ install_sent_at: 1760000000, needs_acknowledge: false }, sent, released],
+    [{ install_sent_at: null, needs_acknowledge: true }, grub, held],
+    [{ install_sent_at: null, needs_acknowledge: false }, grub, released],
+  ];
+  for (const [fields, first, last] of cases) {
+    assert.equal(blockedNotice({ state: "failed", install_may_have_started: true, ...fields }), `${first} ${check} ${last}`);
+  }
+  // An older API without needs_acknowledge keeps the cautious wording.
+  assert.equal(blockedNotice({ install_may_have_started: true, install_sent_at: 0 }), `${sent} ${check} ${held}`);
+  assert.equal(blockedNotice({ install_may_have_started: true }), `${grub} ${check} ${held}`);
+});
+
 test("the global run limit has its own computer blocker label", () => {
   assert.equal(BLOCKER_LABELS.run_limit, "Another install is running");
   assert.equal(blockerText("run_limit"), "Another install is running");
-  assert.equal(blockerText("needs_acknowledge"), "An Admin has to acknowledge its last job");
+  assert.equal(blockerText("needs_acknowledge"), "Waiting for Admin acknowledge");
   assert.equal(blockerText("new_code"), "new_code");
   assert.equal(blockerText({ message: "Custom" }), "Custom");
   assert.equal(blockerText(null), "");

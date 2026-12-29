@@ -27,16 +27,28 @@ export async function loadRackItems() {
   return data;
 }
 
+// An equipment list another request saved and returned with its revision (PUT /api/rack-layout moving units with a
+// server): the next saveRackItems(…, data) sends that revision. Returns data, or null without a revision.
+export function rememberRackItems(data, revision) {
+  if (!data || typeof data !== "object" || !revision) return null;
+  versions.set(data, revision);
+  return data;
+}
+
 // The server's 409 when a barcode, serial number or MAC address already names another unit (inventory_store.py
 // DUPLICATE_CODE / DUPLICATE_MAC). It is not a stale revision: nothing changed elsewhere, the value is taken.
 const DUPLICATE_IDENTITY = /already belongs to another item\.$/;
 
-// Never shows anything itself: a refused save rejects with the reason in error.message (and error.duplicate or
-// error.reloaded), and the caller shows it next to what was saved.
-export async function saveRackItems(updated, previous) {
+// The unit field a duplicate refusal is about: "mac" or "serial_number" (a barcode/serial clash), else "".
+export function duplicateField(error) {
+  if (!error?.duplicate) return "";
+  return /MAC address/.test(error.message) ? "mac" : "serial_number";
+}
+
+export async function saveRackItems(updated, previous, { alert = true, alertDuplicates = true } = {}) {
   try {
     const revision = versions.get(previous);
-    if (!revision) throw new Error("Reload Lab Manager before editing equipment.");
+    if (!revision) throw new Error("Reload DCIM before editing equipment.");
     const saved = await parse(await fetch("/api/rack-items", {
       method: "PUT",
       headers: { "Content-Type": "application/json", "If-Match": revision },
@@ -48,6 +60,7 @@ export async function saveRackItems(updated, previous) {
     // A duplicate barcode, serial or MAC keeps the server's reason and the list as it is: the revision is still current.
     if (error.status === 409 && DUPLICATE_IDENTITY.test(error.message)) {
       error.duplicate = true;
+      if (alert && alertDuplicates) window.alert(error.message);
       throw error;
     }
     // A stale revision would fail every later save too; callers apply error.reloaded instead.
@@ -55,6 +68,8 @@ export async function saveRackItems(updated, previous) {
       error.reloaded = await loadRackItems().catch(() => null);
       if (error.reloaded) error.message = "Equipment changed in another session. The equipment list was reloaded; review it and try again.";
     }
+    // Older equipment dialogs do not render server errors themselves; callers that show the error pass alert: false.
+    if (alert) window.alert(error.message);
     throw error;
   }
 }
@@ -100,7 +115,7 @@ export function parseLocationCode(code) {
   }
   if (!/^LOC:/i.test(code)) return null;
   const pieces = code.split(":");
-  if (pieces.length !== 4) throw new Error("This label is incomplete. Print a new one under Location labels.");
+  if (pieces.length !== 4) throw new Error("This shelf label is incomplete. Print a new label from Shelf labels.");
   try {
     const rack = decodeURIComponent(pieces[1]);
     const u = Number(pieces[2]);

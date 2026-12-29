@@ -34,7 +34,7 @@ from drivers.raritan_kvm import RaritanKvmAuthError, RaritanKvmDriver, RaritanKv
 from drivers.raritan_pdu import RaritanPduDriver, RaritanPduError
 
 # Fixed reasons (the only texts stored in DeviceNameSync.reason or returned for a port).
-UNREACHABLE = "The device did not answer. Try again later"
+UNREACHABLE = "Device unreachable — retry later"
 AUTH_FAILED = "Device API authentication failed"
 OFF = "Device name sync is off"
 DISABLED = "Device is disabled; names are not written to it"

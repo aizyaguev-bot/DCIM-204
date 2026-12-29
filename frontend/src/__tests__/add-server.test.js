@@ -3,8 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addFloors, addOutlets, addRacks, dcimId, defaultKvm, labelsWith, nameProblem, withPin, withoutPin } from "../server/addServerModel.js";
-import { consoleChoices } from "../server/moveText.js";
+import { addFloors, addKvmPorts, addOutlets, addRacks, dcimId, defaultFloor, defaultKvm, defaultOutlet, labelsWith, nameProblem,
+  outletText, withPin, withoutPin } from "../server/addServerModel.js";
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const pdu5 = { id: "pdu5", name: "PDU 05", kind: "pdu", rack: "Rack-05", port_count: 4, labels: { 1: "OPT51", 2: "Spare", 3: "OPT53 (PSU1)", 4: "OPT53 (PSU2)" }, labels_revision: "r5" };
@@ -28,6 +28,7 @@ test("addRacks: every rack with a PDU, in natural order; the rack it was opened 
 test("addOutlets: free outlets only (never a server, KVM Power or PDU), blank / default / empty / spare first", () => {
   const five = addOutlets(devices, {}, "Rack-05", locations.empty_ports.pdu);
   assert.deepEqual(five.map(o => [o.value, o.label, o.rank]), [["pdu5:2", "Spare", 0]]);
+  assert.equal(outletText(five[0]), "PDU 05 · outlet 2 · Spare");
   const six = addOutlets(devices, {}, "Rack-06", locations.empty_ports.pdu);
   assert.deepEqual(six.map(o => [o.outlet, o.label, o.rank]), [[4, "empty", 0], [5, "", 0], [6, "", 0], [3, "OptXXX", 1]]);
   // A reachable PDU's live name wins over the saved label: a server named only on the PDU itself is not free.
@@ -40,17 +41,28 @@ test("addOutlets: free outlets only (never a server, KVM Power or PDU), blank / 
   assert.deepEqual(addOutlets(devices, {}, "Rack-09"), []);
 });
 
-test("defaultKvm: the spare port with the floor's number, out of the rack's own free ones, is preselected", () => {
-  const { own, all } = consoleChoices({ devices, servers: [], rack: "Rack-05", empty: locations.empty_ports.kvm });
-  assert.deepEqual(all.map(p => [p.value, p.label]), [["kvm5:2", "Spare"], ["kvm5:3", "Port 3"], ["kvm5:4", ""]]);
-  assert.equal(defaultKvm(own, 2), "kvm5:2");
-  assert.equal(defaultKvm(own, 4), "", "no KVM port unless the KVM says which one serves the floor");
+test("defaultOutlet: the empty / spare outlet with the floor's number, else the first free one", () => {
+  const six = addOutlets(devices, {}, "Rack-06", locations.empty_ports.pdu);
+  assert.equal(defaultOutlet(six, 4), "pdu6:4");
+  assert.equal(defaultOutlet(six, 2), "pdu6:4", "no placeholder with that number: the first free one");
+  assert.equal(defaultOutlet([], 1), "");
 });
 
-test("addFloors: the rack's floors with the servers on them; a removed server takes none", () => {
-  const taken = rack => addFloors(locations, new Set(), rack).map(f => [f.u, f.taken]);
-  assert.deepEqual(taken("Rack-05"), [[1, ["OPT51"]], [2, []], [3, ["OPT53"]], [4, []]]);
-  assert.deepEqual(taken("Rack-07"), [[1, []], [2, []], [3, []], [4, []]], "OPT74 was removed");
+test("addKvmPorts / defaultKvm: the rack's free KVM ports; the spare one with the floor's number is preselected", () => {
+  const ports = addKvmPorts(devices, "Rack-05", locations.empty_ports.kvm);
+  assert.deepEqual(ports.map(p => [p.value, p.label]), [["kvm5:2", "Spare"], ["kvm5:3", "Port 3"], ["kvm5:4", ""]]);
+  assert.equal(defaultKvm(ports, 2), "kvm5:2");
+  assert.equal(defaultKvm(ports, 4), "", "no KVM port unless the KVM says which one serves the floor");
+});
+
+test("addFloors / defaultFloor: the rack's floors with the servers on them; a free one is chosen", () => {
+  const floors = addFloors(locations, new Set(), "Rack-05");
+  assert.deepEqual(floors.map(f => f.label), ["Floor 1 · OPT51", "Floor 2 · free", "Floor 3 · OPT53", "Floor 4 · free"]);
+  assert.equal(defaultFloor(floors), 2);
+  assert.equal(defaultFloor(floors, 4), 4, "the floor asked for, when free");
+  assert.equal(defaultFloor(floors, 3), 2, "a taken floor is never chosen");
+  assert.equal(defaultFloor(addFloors(locations, new Set(), "Rack-07")), 1, "a removed server takes no floor");
+  assert.equal(defaultFloor(floors.map(f => ({ ...f, taken: ["X"] }))), null);
   assert.deepEqual(addFloors(locations, null, ""), []);
 });
 
@@ -61,7 +73,7 @@ test("nameProblem: a server name that is new; a placeholder, an existing or a re
   assert.match(nameProblem("Spare", locations).text, /is not a server name/);
   assert.match(nameProblem("Outlet 3", locations).text, /is not a server name/);
   assert.match(nameProblem("OptXXX", locations).text, /is not a server name/);
-  assert.deepEqual(nameProblem("opt51", locations), { key: "opt51", name: "OPT51", text: "OPT51 already exists (Rack-05, floor 1). Open it to change its place or ports." });
+  assert.deepEqual(nameProblem("opt51", locations), { key: "opt51", name: "OPT51", text: "OPT51 already exists (Rack-05 · floor 1). Open it to change its place or ports." });
   assert.equal(nameProblem("OPT53 (PSU2)", locations).key, "opt53", "a feed name is its server");
   assert.match(nameProblem("OPT90", locations).text, /^OPT90 already exists \(Rack-02\)/, "a KVM-only server exists too");
   assert.deepEqual(nameProblem("OPT74", locations), { key: "opt74", removed: true, name: "OPT74", text: "OPT74 was removed from the lab. Restore it, or choose another name." });
@@ -85,23 +97,15 @@ test("labelsWith: the device's saved labels with the new name on that port (Rack
   assert.deepEqual(labelsWith({}, "3", "OPT13"), { 3: "OPT13" });
 });
 
-test("one save for the dialog and the Lab page's free floor: the floor is pinned first, the label is the same PATCH as before, a refusal takes the pin back", () => {
-  const save = read("../server/addServerSave.js");
-  const pin = save.indexOf('saveLayout("/api/rack-slots", doc => withPin('), label = save.indexOf("act.app.saveLabels(pdu.id, labelsWith(");
+test("the dialog: the floor is pinned first, the label is the same PATCH as before, a refusal takes the pin back", () => {
+  const dialog = read("../server/AddServerDialog.jsx");
+  const pin = dialog.indexOf('saveLayout("/api/rack-slots", doc => withPin('), label = dialog.indexOf("act.app.saveLabels(pdu.id, labelsWith(");
   assert.ok(pin > 0 && label > pin, "pin, then the outlet label");
-  assert.match(save, /act\.app\.saveLabels\(pdu\.id, labelsWith\(pdu, outlet\.outlet, serverName\), pdu\.labels_revision\)/, "the PDU's saved labels, with their revision");
-  assert.match(save, /if \(pinned\) await saveLayout\("\/api\/rack-slots", doc => withoutPin\(/);
-  const refusal = save.indexOf("throw new Error(`Nothing was added:");
-  for (const optional of ["labelsWith(kvm,", "putOwner(ownerKey, engineerId)", "saveMonitorAddress({"]) {
-    assert.ok(save.indexOf(optional) > refusal, `${optional} comes after the server itself is saved`);
-  }
-  assert.equal((save.match(/notSaved\.push\(/g) || []).length, 3, "the KVM port, the owner and the address are each reported, never undoing the server");
-  const dialog = read("../server/AddServerDialog.jsx"), band = read("../map/DockPlace.jsx");
-  for (const [file, source] of [["AddServerDialog", dialog], ["DockPlace", band]]) {
-    assert.match(source, /saveNewServer\(\{/, `${file} saves through it`);
-    assert.doesNotMatch(source, /withPin\(|labelsWith\(/, `${file} has no save of its own`);
-  }
-  assert.match(dialog, /act\.openServer\(key\)/, "then the new server opens");
+  assert.match(dialog, /if \(pinned\) await saveLayout\("\/api\/rack-slots", doc => withoutPin\(/);
+  assert.match(dialog, /act\.openServer\(key\)/, "then the new server's window opens");
   assert.match(dialog, /data-dialog="add-server"/);
-  assert.match(read("../map/StatusLine.jsx"), /\{can\.operate && <Btn [^>]*data-action="add-server" onClick=\{onAddServer\}>/, "Operator and up");
+  const racks = read("../pages/DcimView.jsx");
+  assert.match(racks, /addServer: canOperate \? openAddServer : null/, "Operator and up");
+  assert.match(read("../components/racks/RacksToolbar.jsx"), /data-action="add-server"/);
+  assert.doesNotMatch(racks, /function AddOptModal|function AddRackModal/);
 });

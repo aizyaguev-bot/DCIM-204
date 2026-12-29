@@ -1,51 +1,43 @@
-/* The windows of a unit and a cooling unit, and the dialogs that move, add and scan units (units/*,
-   components/racks/ScanUnitDialog.jsx, CoolingUnitDialog.jsx). Their rows are the server window's (server/server-ops.css)
-   and their small map is Scan & Track's (scan/scan.css); here is what is their own. Prefix un-. */
+/* The unit and cooling windows and the server window's identity blocks (one-place spec WP-2): forms inside a window.
+   The fields reuse .racks-field (index.css); a form is one column, two on a wide window. No horizontal scroll. */
 
-/* These things have no state of their own, so no mark stands before the name; a unit that was not seen for long gets its mark. */
-.lab-window:is([data-window="unit"], [data-window="cooling"], [data-window="twin"]):not(:has(.lab-window-state[data-tone="warn"])) .lab-window-top > .k-mark { display: none; }
-
-/* ── the details ── one row each: the name of the fact, its value; a pencil opens the editor in the row */
-.lab-window-section.un-rows { display: block; }
-.un-row { display: grid; grid-template-columns: var(--w-label) minmax(0, 1fr); gap: 0 16px; min-height: 30px; }
-.un-row > h3 { margin: 0; font-size: 13px; line-height: 28px; font-weight: 500; color: var(--ink-3); } .un-row > h3 > label { display: block; }
-.un-row .sv-value.k-mono { font-size: 13px; } .un-row .sv-value:not(.sv-edit) { display: inline-block; padding-block: 4px; } .un-notes > span, .sv-value.un-notes { font-weight: 400; white-space: pre-line; }
-.un-row:has(.un-field) { padding-block: 3px; } .un-row:has(.un-field) > h3 { line-height: 34px; }
-.un-field { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; } .un-field > .k-in { flex: 1 1 200px; min-width: 0; } .un-end { display: flex; gap: 6px; }
-.un-rows textarea.k-in { height: auto; min-height: 58px; padding-block: 7px; resize: vertical; }
-.un-rows > .dv-save { margin-top: 10px; }
-[data-window="cooling"] [data-section="name"] .k-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }   /* the row is called Name already */
-
-.lab-window:has(.un-gone) .lab-window-top > .k-mark { display: none; }
-/* ── gone ── who deleted it, Restore; or a search over the ones there are */
-.un-gone { display: grid; justify-items: start; gap: 12px; padding-block: 16px; } .un-gone > p { margin: 0; } .un-gone > .k-field { width: 100%; max-width: 360px; }
-.un-gone > h3 { margin: 4px 0 -8px; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--ink-3); }
-.un-gone ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; } .un-gone li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-height: 28px; }
-
-/* ── a place on the small map, in a dialog ── */
-.un-place { display: grid; gap: 14px; --srv: #242a24; --srv-hi: #2e352d; } .un-place :is(h2, p) { margin: 0; }
-.un-place .sc-place > header { align-items: flex-end; min-height: 44px; } .un-place .sc-place > header > .k-btn, .un-place[data-none] .sc-place > header p { display: none; } .un-place .sc-place h2 { font-size: 16px; line-height: 24px; }
-.un-place[data-cooling] .sc-otherform { grid-template-columns: minmax(0, 1.3fr) minmax(0, .8fr) auto; } .un-place[data-cooling] .sc-otherform > :nth-child(3) { display: none; }   /* a cooling unit has no position */
-.un-scan { position: relative; display: block; } .un-scan > .k-i { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
-.un-scan > input { width: 100%; height: 44px; padding: 0 14px 0 44px; border: 0; border-radius: 6px; background: var(--key); color: var(--ink); font: 500 15px/22px var(--sans); }
-.un-scan > input::placeholder { color: var(--ink-3); font-weight: 400; opacity: 1; } .un-scan > input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
-
-.un-at { padding-top: 14px; border-top: 1px solid var(--line); } .un-at p { margin: 0; } .un-at b { margin-left: 8px; font-weight: 700; color: var(--ink); }
-
-/* ── scan units ── the field in large, then one row per code: what it is and what saving will do, or what was done */
-.un-scan.is-large > .k-i { left: 16px; } .un-scan.is-large > input { height: 56px; padding-left: 54px; border-radius: 8px; font: 500 20px/28px var(--mono); } .un-scan.is-large > input::placeholder { font-family: var(--sans); }
-:is([data-dialog="scan-unit"], [data-dialog="add-unit"], [data-dialog="cooling"]) .dlg-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.un-floor { max-width: 220px; } [data-dialog="scan-unit"] .dlg-sub > b { font-weight: 700; color: var(--ink); } [data-dialog="scan-unit"] .dlg-body > :is(p, .dv-line) { margin: 0; } [data-dialog="scan-unit"] .dv-line > p { margin: 0; }
-.un-found { margin: 0; padding: 0; list-style: none; } .un-found > li { display: flex; align-items: flex-start; gap: 8px; min-height: 52px; padding: 7px 0; border-top: 1px solid var(--line); } .un-found > li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.un-found b { margin-right: 10px; font-size: 14px; line-height: 20px; font-weight: 700; color: var(--ink); } .un-found code { font: 400 12px/18px var(--mono); color: var(--ink-2); } .un-found p { margin: 0; font-size: 13px; line-height: 18px; color: var(--ink-3); } .un-found ul { margin: 2px 0 0; padding: 0; list-style: none; font-size: 13px; }
-.un-found [data-tone="bad"] p { color: var(--bad-ink); } .un-found [data-status="undone"] b { color: var(--ink-3); text-decoration: line-through; } .un-mark { display: grid; place-items: center; flex: none; width: 18px; height: 20px; color: var(--accent-ink); } .un-mark:empty { width: 0; margin-right: -8px; }
-.un-camera { display: grid; justify-items: start; gap: 8px; } .un-camera > video { width: 100%; max-height: 260px; border-radius: 8px; background: var(--hole); object-fit: cover; } .un-camera > p { margin: 0; }
-
-@media (max-width: 1000px) {
-  .un-row { min-height: 44px; } .un-row > h3 { line-height: 44px; } .un-row:has(.un-field) > h3 { line-height: 40px; } .un-row .sv-value:not(.sv-edit) { padding-block: 12px; }
-  .un-scan > input { font-size: 16px; } .un-scan.is-large > input { font-size: 18px; } .un-found > li { align-items: center; } .un-found > li > .un-mark { align-self: flex-start; }
+.unit-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; min-width: 0; }
+.unit-form .racks-field { min-width: 0; }
+.unit-form .racks-field input, .unit-form .racks-field select { width: 100%; }
+@media (min-width: 560px) {
+  .unit-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .unit-form > .unit-form-wide { grid-column: 1 / -1; }
 }
-@media (max-width: 640px) { .un-place .sc-map { margin-inline: -8px; } .un-place .sc-map .sc-cell { padding: 0 1px; } .un-place .sc-map .sc-cell.is-shelf { padding: 0; }   /* "OPTN116" in full */
-  .lab-window:is([data-window="unit"], [data-window="cooling"], [data-window="twin"]) { --w-label: 98px; } .un-row { column-gap: 10px; } .un-end { flex: 1 0 100%; } .un-end > .k-btn { flex: 1; }
-  [data-window="twin"] .sv-line > .k-lk { margin-block: 0; padding-block: 12px; } [data-dialog="scan-unit"] .k-seg { display: flex; } [data-dialog="scan-unit"] .k-seg button { flex: 1 1 auto; padding-inline: 4px; } }
-@media (max-width: 389px) { .un-place .sc-map .sc-cell { padding-right: 0; } .un-place .sc-map .sc-cell b { white-space: normal; overflow-wrap: anywhere; line-height: 12px; } }   /* a long name breaks: its last digit is what tells two servers apart */
+.unit-form > .lab-window-dl, .unit-form > .lab-window-muted { margin-top: 12px; }
+.unit-form-textarea {
+  width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #333; border-radius: 2px; background: #0c0c0c; color: #fff;
+  font-size: 14px; resize: vertical;
+}
+.unit-form-textarea:focus { border-color: #76b900; outline: none; }
+.unit-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.unit-form-error { margin: 6px 0 0; font-size: 13px; color: #ff8181; overflow-wrap: anywhere; }
+.unit-form-note { margin: 0 0 4px; padding: 8px 10px; border: 1px solid #a16207; border-radius: 4px; background: #2a210d; color: #fde68a; font-size: 13px; }
+.unit-form-wide { min-width: 0; }
+
+/* dt / dd pairs grouped in a <div> inside a .lab-window-dl grid. */
+.unit-form-dl > .unit-form-pair, .lab-window-dl > .unit-form-pair { display: contents; }
+.unit-form-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; min-width: 0; }
+.unit-form-inline { display: flex; flex-direction: column; gap: 2px; flex: 1 1 140px; min-width: 0; font-size: 12px; color: #a1a1aa; }
+.unit-form-inline input {
+  min-width: 0; height: 34px; padding: 0 8px; border: 1px solid #3f3f46; border-radius: 4px; background: #0f0f0f; color: #eee; font-size: 14px;
+}
+.unit-form-inline input:focus { border-color: #76b900; outline: none; }
+.unit-form-narrow { flex: 0 1 90px; }
+
+.unit-list { margin: 0; padding: 0; list-style: none; }
+.unit-list li { padding: 4px 0; overflow-wrap: anywhere; }
+.unit-list li + li { border-top: 1px solid #222; }
+.unit-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.unit-history { margin: 0; padding-left: 18px; list-style: disc; }
+.unit-history li + li { margin-top: 4px; }
+
+/* The cooling unit's form inside its window (CoolingUnitDialog embedded). */
+.cooling-embedded { min-width: 0; }
+.cooling-embedded .racks-field input, .cooling-embedded .racks-field select { width: 100%; max-width: 420px; }
+.cooling-embedded .racks-dialog-actions { justify-content: flex-start; }
+.cooling-embedded .racks-dl { margin-top: 0; }

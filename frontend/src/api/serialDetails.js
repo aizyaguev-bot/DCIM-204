@@ -7,6 +7,7 @@
 // something else (a NIC by its name or MCX / ConnectX part number, a PDU, cable, server...) keeps its type and the
 // preview says so ("kept type ...").
 
+export const LOOKUP_AS = "switch";
 const HEADER_SEARCH = 5;   // a copied web table may start with a title line or two above its header row
 export const MAX_ROWS = 5000;
 const SERIAL_MAX = 200, PART_MAX = 120, MODEL_MAX = 120, NAME_MAX = 160, TYPE_MAX = 60;

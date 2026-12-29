@@ -15,7 +15,6 @@ from ... import inventory_store, monitor_links, power_protection
 from ...models import Device, MonitorDeviceSnapshot, PduMaintenance, PingTarget, PingTargetName, PxeJob
 from ...ping_monitor import server_identity
 from ...routers import kvms, pdus
-from ..tools_use import read_use
 from .contracts import DATA_KINDS, ActionError, Console, Excluded, Impact, KIND_SPECS, ProposalRequest, Target
 from .models import AssistantActionProposal
 
@@ -229,22 +228,6 @@ async def _warnings(db, impact, server_names, consoles):
         impact.warnings_he.append("שרת ביעד מוחזק בידי עבודת PXE פעילה; שינוי חשמל עלול להפסיק את ההתקנה.")
 
 
-USE_LINES = 6
-
-
-async def _use_warnings(db, impact, settings, now):
-    """Who loses something when the power goes: a server that somebody uses over SSH now, or where a program was left
-    running (the option "SSH use"; nothing while it is off)."""
-    from ..demo import use_warning                  # the words of the answers; imported late, for it imports the engine
-    keys = {i[0] for name in impact.servers if (i := server_identity(name))}
-    _, entries = await read_use(db, settings, True, now)
-    used = sorted((e for e in entries if e["id"] in keys and e["state"] in ("in_use", "running")), key=lambda e: (e["state"], e["label"].casefold()))
-    impact.warnings_he.extend(use_warning(entry) for entry in used[:USE_LINES])
-    if len(used) > USE_LINES:
-        more = len(used) - USE_LINES
-        impact.warnings_he.append("עוד שרת אחד בשימוש או שרצה בו עבודה." if more == 1 else f"עוד {more} שרתים בשימוש או שרצה בהם עבודה.")
-
-
 async def build_impact(db, req: ProposalRequest, settings, now: float) -> Impact:
     spec = KIND_SPECS.get(req.kind)
     if spec is None:
@@ -414,11 +397,11 @@ async def build_impact(db, req: ProposalRequest, settings, now: float) -> Impact
                 and all(item.reason == "already_off" for item in impact.excluded)):
             # Lead decision 2026-10-20 (ACT-10 F2): nothing to reset; tell the user how to power it on instead.
             if spec.scope == "server":
-                details.append(f"כל ההזנות של {name} כבר כבויות, ואין מה לאתחל. "
+                details.append(f"כל ההזנות של {name} כבר כבויות — אין מה לאתחל. "
                                f"כדי להדליק אותו בקש 'תדליק את {name}'.")
             else:
                 outlet = f"שקע {req.outlet} ב-{selected[0].name}"
-                details.append(f"{outlet} כבר כבוי, ואין מה לאתחל. כדי להדליק אותו בקש 'תדליק את {outlet}'.")
+                details.append(f"{outlet} כבר כבוי — אין מה לאתחל. כדי להדליק אותו בקש 'תדליק את {outlet}'.")
         raise ActionError(409, "no_targets", "No actionable PDU outlets remain in this scope",
                           [_clean(text) for text in details])
     canonical = {}
@@ -438,8 +421,6 @@ async def build_impact(db, req: ProposalRequest, settings, now: float) -> Impact
         if not impact.consoles:
             impact.warnings_he.append("לא נמצא מיפוי KVM ליעדים; לא ניתן יהיה להציע פתיחת קונסולה בסיום.")
     await _warnings(db, impact, impact.servers, warning_consoles)
-    if spec.switch in ("off", "cycle", "maintenance_off"):
-        await _use_warnings(db, impact, settings, now)
     return _display(impact)
 
 

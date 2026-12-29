@@ -1,19 +1,14 @@
-// node --test src/__tests__/connections.test.js
-// What is wired to what: Equipment's lists of servers without a console port or an outlet, the file with every feed, and
-// how the names in them are written. Then the history of the Admin pages, and the addresses the old pages had.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { api } from "../api/client.js";
-import { equipmentRows, filterRows, listRows } from "../equipment/equipmentModel.js";
-import { buildLabIndex, rackNames } from "../lab/labIndex.js";
-import { buildMap, findInMap } from "../map/mapModel.js";
-import { ADMIN_SECTIONS, labAddress, pageOfTab } from "../shell/nav.js";
-import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 
-const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const appSource = read("../App.jsx");
-const navigationSource = appSource.slice(appSource.indexOf("  function navigate("), appSource.indexOf("  // PDU and KVM details are"));
+// Run the view's exported pure helpers without a JSX loader or browser globals.
+const source = readFileSync(new URL("../pages/ConnectionsView.jsx", import.meta.url), "utf8");
+const helpers = source.slice(source.indexOf("export function connectionRacks"), source.indexOf("\nfunction ConnectionList"));
+const { connectionRacks, filterConnections, connectionsLoader } = await import(`data:text/javascript;base64,${Buffer.from(helpers).toString("base64")}`);
+const appSource = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
+const navigationSource = appSource.slice(appSource.indexOf("  function navigate("), appSource.indexOf("  function openDetail("));
 const popSource = appSource.slice(appSource.indexOf("    const onPop ="), appSource.indexOf('    window.addEventListener("popstate"'));
 
 function navigationHarness(adminSection = "devices") {
@@ -24,29 +19,25 @@ function navigationHarness(adminSection = "devices") {
     pushState(value, title, url) { this.state = value; window.location.href = String(url); window.location.search = new URL(url).search; },
     replaceState(value) { this.state = value; },
   };
-  const setters = ["view", "mainTab", "adminSection"].map(key => value => { state[key] = value; });
-  const actions = () => new Function("window", "history", "setView", "setMainTab", "setAdminSection", "adminSection", "leavePage", "WINDOW_DROP_PARAMS", "PAGE_DROP_PARAMS", "windowSearch", "setVisit", "closeInlineConsole",
-    `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection, () => {}, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch, () => {}, () => {});
-  const pop = new Function("location", "setView", "setMainTab", "setAdminSection", "leaveRetiredPage", "pageOfTab", "TWIN_ENABLED", "linkedAdminSection", "twinRefToReplay", "twinRefRef", "showInTwin",
-    `${popSource}; return onPop;`)(window.location, ...setters, () => {}, pageOfTab, false, () => "", () => null, { current: null }, () => {});
+  const setters = ["view", "mainTab", "editMode", "adminSection"].map(key => value => { state[key] = value; });
+  const mainTabRef = { get current() { return state.mainTab; } };
+  const actions = () => new Function("window", "history", "setView", "setMainTab", "setEditMode", "setAdminSection", "adminSection", `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection);
+  const pop = new Function("location", "setView", "setMainTab", "setEditMode", "setAdminSection", "mainTabRef", `${popSource}; return onPop;`)(window.location, ...setters, mainTabRef);
   return { state, window, history, actions, pop };
 }
 
-// OPT2 has two feeds and a console, OPT10 one feed and no console, OPT20 a console and no outlet, Unmapped has nothing.
-const link = (id, name, port, label) => ({ device_id: id, device_name: name, port: String(port), label });
-const server = (name, rack, u, pdu = [], kvm = []) => ({ key: name.toLowerCase(), name, rack, slot: u, pdu, kvm, drawn: rack ? { rack, u, auto: false } : null, dcim_ids: pdu.length ? [name.toLowerCase()] : [], removed: false });
-const pdu = (id, name, rack, labels) => ({ id, kind: "pdu", name, ip: "192.0.2.20", rack, port_count: 0, notes: "", labels });
-const lab = {
-  devices: [pdu("pdu-b", "PDU-B", "Rack-10", { 4: "OPT2 (PSU2)" }), pdu("pdu-a", "PDU-A", "Rack-2", { 13: "OPT2 (PSU1)" }), pdu("pdu-c", "PDU-C", "Rack-1", { 8: "OPT10" }),
-    { id: "kvm-a", kind: "kvm", name: "Console-A", ip: "192.0.2.30", rack: "Rack-2", port_count: 2, labels: { 1: "OPT2", 2: "OPT20" } }],
-  locations: { racks: [], empty_ports: { pdu: [], kvm: [] }, servers: [
-    server("OPT2", "Rack-2", 1, [link("pdu-a", "PDU-A", 13, "OPT2 (PSU1)"), link("pdu-b", "PDU-B", 4, "OPT2 (PSU2)")], [link("kvm-a", "Console-A", 1, "OPT2")]),
-    server("OPT10", "Rack-1", 1, [link("pdu-c", "PDU-C", 8, "OPT10")]), server("OPT20", null, null, [], [link("kvm-a", "Console-A", 2, "OPT20")]), server("Unmapped", null, null)] },
-  pduStatuses: {}, kvmStatuses: {}, maintenance: { pdus: {}, protected: {} }, rackItems: {}, chillers: { units: [] }, owners: { opt2: "Ada", opt10: "Grace" }, switches: {}, engineers: [],
-  removed: { servers: [] }, hidden: new Set(), monitoring: { targets: [] },
-};
-const labMap = buildMap(lab, { operate: true }), rows = equipmentRows(buildLabIndex(lab, "admin", { twin: false }), labMap, lab);
-const list = (show, filter = {}) => filterRows(listRows(rows, { show }), filter).map(row => row.name);
+const servers = [
+  { key: "opt2", name: "OPT2", server_ip: "192.0.2.2", rack: "Rack-2", owner: "Ada", ping_status: "up",
+    pdu: [{ device_id: "pdu-a", device_name: "PDU-A", device_ip: "192.0.2.20", rack: "Rack-2", port: 13, label: "OPT2 PSU-A", state: "on" },
+      { device_id: "pdu-b", device_name: "PDU-B", device_ip: "192.0.2.21", rack: "Rack-10", port: 4, label: "OPT2 PSU-B", state: "off" }],
+    kvm: [{ device_id: "kvm-a", device_name: "Console-A", device_ip: "192.0.2.30", port: 12, label: "OPT2 console" }] },
+  { key: "opt10", name: "OPT10", server_ip: "192.0.2.10", rack: "Rack-1", owner: "Grace", ping_status: "down",
+    pdu: [{ device_id: "pdu-c", device_name: "PDU-C", device_ip: "192.0.2.22", rack: "Rack-1", port: 8, label: "OPT10", state: "unknown" }], kvm: [] },
+  { key: "opt20", name: "OPT20", server_ip: null, rack: null, owner: null, ping_status: "unknown",
+    pdu: [], kvm: [{ device_id: "kvm-b", device_name: "Console-B", device_ip: "192.0.2.31", port: 2, label: "OPT20" }] },
+  { key: "unmapped", name: "Unmapped" },
+];
+const keys = rows => rows.map(row => row.key);
 const realFetch = globalThis.fetch;
 
 function stubFetch(t, response) {
@@ -56,66 +47,60 @@ function stubFetch(t, response) {
   return calls;
 }
 
-test("no console port, no outlet and single feed hold exactly the servers they name", () => {
-  assert.deepEqual(list("missing-kvm"), ["OPT10", "Unmapped"]);
-  assert.deepEqual(list("missing-pdu"), ["OPT20", "Unmapped"]);
-  assert.deepEqual(list("single-feed"), ["OPT10"], "neither the server with two feeds nor those with none");
-  assert.deepEqual(findInMap(labMap, { show: "nokvm" }).servers.map(s => s.name), list("missing-kvm"), "the Lab page's filter finds the same servers");
+test("search covers server identity, addresses, owners and connection details", () => {
+  for (const search of ["OPT2 PSU-A", "192.0.2.20", "192.0.2.30", "Console-A", "#13", "#12", "pdu-a", "Ada", "192.0.2.2", "up"]) {
+    assert.ok(keys(filterConnections(servers, { search })).includes("opt2"), `search ${search}`);
+  }
+  assert.deepEqual(keys(filterConnections(servers, { search: "PSU-B" })), ["opt2"]);
+  assert.deepEqual(keys(filterConnections(servers, { search: "192.0.2.31" })), ["opt20"]);
 });
 
-test("a list, a rack and the text work together, and filtering changes neither the rows nor their order", () => {
-  const before = rows.map(row => row.uid);
-  assert.deepEqual(list("missing-kvm", { rack: "Rack-1", q: "  gRaCe " }), ["OPT10"]);
-  assert.deepEqual(list("missing-kvm", { rack: "Rack-2", q: "grace" }), []);
-  assert.deepEqual(list("missing-kvm", { rack: "Rack-99" }), []);
-  assert.deepEqual(filterRows(rows, { rack: "Rack-1" }).filter(row => row.type === "pdu").map(row => row.name), ["PDU-C"], "the whole name: Rack-1 never shows Rack-10");
-  assert.deepEqual(list("missing-kvm", { q: "no match" }), []);
-  assert.deepEqual(filterRows(rows, { q: "  ", rack: "" }), rows, "only spaces are no filter");
-  const servers = listRows(rows, { types: ["server"] });
-  assert.deepEqual(servers.map(row => row.name), ["OPT10", "OPT2", "OPT20", "Unmapped"], "by rack and floor, and by number, not by letter");
-  assert.equal(filterRows(rows, { q: "opt2" }).find(row => row.id === "opt2"), servers[1], "the rows themselves, not copies");
-  assert.deepEqual(rows.map(row => row.uid), before);
+test("search ignores case and surrounding whitespace and handles missing fields", () => {
+  assert.deepEqual(keys(filterConnections(servers, { search: "  gRaCe  " })), ["opt10"]);
+  assert.deepEqual(keys(filterConnections(servers, { search: "unmapped" })), ["unmapped"]);
+  assert.deepEqual(filterConnections(servers, { search: "no match" }), []);
+  assert.equal(filterConnections(servers, { search: "  " }).length, servers.length);
 });
 
-test("the racks to choose from are named once each, Rack-2 before Rack-10", () => {
-  assert.deepEqual(rackNames({ ...lab, rackItems: { "Rack-10": [], "Rack-3": [{ id: "u1" }] } }), ["Rack-1", "Rack-2", "Rack-3", "Rack-10"]);
-  assert.deepEqual(rackNames({ rackItems: { "rack-10": [], "Rack-2": [], "rack-1-10": [], "rack-1-9": [] } }), ["rack-1-9", "rack-1-10", "Rack-2", "rack-10"], "by number, whatever the letter case");
-  assert.deepEqual(rackNames({}), []);
+test("rack options deduplicate server and PDU racks and sort naturally", () => {
+  assert.deepEqual(connectionRacks(servers), ["Rack-1", "Rack-2", "Rack-10"]);
+  assert.deepEqual(connectionRacks(), []);
 });
 
-test("Export all servers with every feed: the server's own file is downloaded, and a failure is said", async () => {
-  const page = read("../equipment/EquipmentPage.jsx");
-  const at = page.indexOf("  async function exportServers() {"), source = page.slice(at, page.indexOf("\n  }\n", at) + 4);
-  assert.ok(at > 0, "EquipmentPage.jsx has exportServers");
-  const run = async download => {
-    const onPage = [], clicked = [], revoked = [], said = [];
-    const anchor = { click() { clicked.push([this.href, this.download, onPage.length]); }, remove() { onPage.pop(); } };
-    const env = { api: { downloadConnectionsCsv: download }, errorMessage: e => e.message, act: { toast: (...toast) => said.push(toast) }, setTimeout: fn => fn(),
-      URL: { createObjectURL: blob => `blob:${blob}`, revokeObjectURL: url => revoked.push(url) }, document: { createElement: () => anchor, body: { append: el => onPage.push(el) } } };
-    await new Function(...Object.keys(env), `${source}\nreturn exportServers();`)(...Object.values(env));
-    return { clicked, revoked, said, left: onPage.length };
-  };
-  assert.deepEqual(await run(async () => ({ blob: "csv", filename: "lab-connections-2026-10-20.csv" })),
-    { clicked: [["blob:csv", "lab-connections-2026-10-20.csv", 1]], revoked: ["blob:csv"], said: [], left: 0 });
-  assert.deepEqual(await run(async () => { throw new Error("Operator role needed"); }), { clicked: [], revoked: [], said: [["The file was not made: Operator role needed", { tone: "error" }]], left: 0 });
-  assert.match(page, /\{ id: "csv-servers", label: "Export all servers with every feed \(CSV\)"[^\n]*onSelect: exportServers \}/, "in the page's menu");
-  // The backend refuses it to a Viewer (403), who gets "Read only" in the place of the menu.
-  const readOnly = page.search(/\{!can\.operate \? <span[^\n]*>Read only<\/span> : /);
-  assert.ok(readOnly > 0 && page.indexOf('data-action="export"') > readOnly && page.indexOf('data-action="more"') > readOnly);
+test("rack filtering matches both server location and an attached PDU", () => {
+  assert.deepEqual(keys(filterConnections(servers, { rack: "Rack-1" })), ["opt10"]);
+  assert.deepEqual(keys(filterConnections(servers, { rack: "Rack-10" })), ["opt2"]);
+  assert.deepEqual(filterConnections(servers, { rack: "Rack-99" }), []);
 });
 
-test("names, owners and labels take their own direction, so a Hebrew one reads right on an English page", () => {
-  const own = { "../equipment/EquipmentTable.jsx": [/<b className="k-cut" dir="auto">\{row\.name\}<\/b>/], "../equipment/EditCells.jsx": [/dir="auto">\{list\[0\]\}</],
-    "../ui/kit.jsx": [/<Tag className=\{cx\("k-cut", className\)\} dir="auto" title=\{text\}/], "../map/RackMap.jsx": [/<Tag className=\{cx\("map-mid", className\)\} dir="auto"/, /<Mid as="b"[^>]*>\{s\.name\}<\/Mid>/, /<Name>\{s\.owner\}<\/Name>/],
-    "../map/TableView.jsx": [/<td dir="auto"[^>]*>\{s\.owner \|\|/], "../map/DockServer.jsx": [/dir="auto">\{server\.owner \|\|/, /<span dir="auto">\{label\}<\/span>/] };
-  for (const [file, patterns] of Object.entries(own)) for (const pattern of patterns) assert.match(read(file), pattern, file);
+test("missing KVM and PDU filters include servers with no saved links", () => {
+  assert.deepEqual(keys(filterConnections(servers, { connection: "missing-kvm" })), ["opt10", "unmapped"]);
+  assert.deepEqual(keys(filterConnections(servers, { connection: "missing-pdu" })), ["opt20", "unmapped"]);
 });
 
-// One place (R1): Admin › Connections, Locations and PDU–KVM mapping are the Equipment page now (?tab=connections, ?tab=locations
+test("single feed means exactly one PDU outlet, excluding dual and zero feeds", () => {
+  assert.deepEqual(keys(filterConnections(servers, { connection: "single-feed" })), ["opt10"]);
+});
+
+test("search, rack and connection filters are applied together", () => {
+  assert.deepEqual(keys(filterConnections(servers, { search: "Grace", rack: "Rack-1", connection: "missing-kvm" })), ["opt10"]);
+  assert.deepEqual(filterConnections(servers, { search: "Grace", rack: "Rack-2", connection: "missing-kvm" }), []);
+  assert.deepEqual(filterConnections(), []);
+});
+
+test("filtering preserves backend natural order and does not alter source rows", () => {
+  const before = structuredClone(servers);
+  assert.deepEqual(keys(filterConnections(servers)), ["opt2", "opt10", "opt20", "unmapped"]);
+  assert.equal(filterConnections(servers)[0], servers[0]);
+  connectionRacks(servers);
+  assert.deepEqual(servers, before);
+});
+
+// One place (R1): Admin › Connections, Locations and PDU–KVM mapping are the Manage tab now (?tab=connections, ?tab=locations
 // and ?tab=sync land there, app-shell.test.js). The Admin sub-tabs left keep their place in the history.
-test("Back from SSH restores the Admin section after another page and Admin navigation", () => {
+test("Back from SSH restores the Admin section after Dashboard and Admin navigation", () => {
   const app = navigationHarness("ssh");
-  app.actions().navigate("power");
+  app.actions().navigate("dashboard");
   app.actions().navigate("admin");
   const adminEntry = app.history.state;
   assert.equal(app.state.adminSection, "ssh");
@@ -131,12 +116,9 @@ test("Back from SSH restores the Admin section after another page and Admin navi
 
 test("Manage users records Users so Back from SSH restores the users page", () => {
   const app = navigationHarness("ssh");
-  // The account menu's Manage users (Admins only) goes through App's navigateAdmin (goAdmin).
-  const bar = readFileSync(new URL("../shell/TopBar.jsx", import.meta.url), "utf8");
-  const callback = bar.match(/canAdmin && \{ id: "manage-users", label: "Manage users"[^\n]*onSelect: \(\) => ([^}]+) \}/)?.[1];
-  assert.ok(callback, "the account menu has Manage users");
-  assert.match(appSource, /goAdmin=\{navigateAdmin\}/);
-  new Function("goAdmin", callback)(app.actions().navigateAdmin);
+  const callback = appSource.match(/onUsers=\{\(\) => ([^}]+)\}/)?.[1];
+  assert.ok(callback, "Header exposes its Manage users callback");
+  new Function("navigateAdmin", callback)(app.actions().navigateAdmin);
   const usersEntry = app.history.state;
   assert.equal(app.state.adminSection, "users");
   assert.equal(usersEntry.adminSection, "users");
@@ -146,12 +128,26 @@ test("Manage users records Users so Back from SSH restores the users page", () =
   assert.equal(app.state.mainTab, "admin");
 });
 
-test("Connections, Locations and PDU–KVM mapping are no Admin sections any more (Equipment replaced them)", () => {
-  assert.deepEqual(ADMIN_SECTIONS, ["users", "engineers", "ssh", "assistant", "help"]);
+test("Connections, Locations and PDU–KVM mapping are no Admin sections any more (Manage replaced them)", () => {
+  const sections = appSource.match(/const ADMIN_SECTIONS = (\[[^\]]+\]);/)?.[1];
+  assert.deepEqual(JSON.parse(sections), ["users", "engineers", "ssh", "assistant", "help"]);
   for (const gone of ['"connections"', '"locations"', '"mapping"', '"sync"']) {
     assert.ok(!navigationSource.includes(gone), `navigate() and navigateAdmin() know nothing about ${gone}`);
     assert.ok(!popSource.includes(gone), `onPop knows nothing about ${gone}`);
   }
+});
+
+test("the summary helper uses the read-only connections endpoint", async t => {
+  const payload = { servers, generated_at: "2026-10-20T10:00:00Z" };
+  const calls = stubFetch(t, new Response(JSON.stringify(payload), { status: 200 }));
+  assert.deepEqual(await api.getConnections(), payload);
+  assert.equal(calls[0].url, "/api/devices/connections");
+  assert.equal(calls[0].options.method, "GET");
+});
+
+test("the summary helper preserves the Viewer denial for the access message", async t => {
+  stubFetch(t, new Response(JSON.stringify({ detail: "Operator role needed" }), { status: 403 }));
+  await assert.rejects(api.getConnections(), error => error.status === 403 && error.detail === "Operator role needed");
 });
 
 test("CSV download keeps the response bytes and dated attachment filename", async t => {
@@ -179,20 +175,157 @@ test("CSV errors preserve status and detail instead of downloading an error docu
   await assert.rejects(api.downloadConnectionsCsv(), error => error.status === 502 && error.message === "CSV download failed (502)");
 });
 
-test("an old Racks link opens its rack on the Lab page; Back between the lab and a rack stays on it, and a filter stays too", () => {
+test("search also finds a server by its U slot", () => {
+  const placed = [{ ...servers[0], slot: 12 }, { ...servers[1], slot: null }];
+  assert.deepEqual(keys(filterConnections(placed, { search: "U12" })), ["opt2"]);
+  assert.deepEqual(keys(filterConnections(placed, { search: "u12" })), ["opt2"]);
+  assert.deepEqual(filterConnections(placed, { search: "Unull" }), []);
+});
+
+test("Connections and Locations share one Export CSV button for the same download", () => {
+  const button = readFileSync(new URL("../components/ExportCsvButton.jsx", import.meta.url), "utf8");
+  assert.match(button, />\s*\{busy \? "Exporting…" : "Export CSV"\}/);
+  assert.match(button, /api\.downloadConnectionsCsv\(\)/);
+  assert.match(button, /disabled=\{!canOperate \|\| busy \|\| disabled\}/);
+  for (const page of ["ConnectionsView.jsx", "LocationsView.jsx"]) {
+    const pageSource = readFileSync(new URL(`../pages/${page}`, import.meta.url), "utf8");
+    assert.match(pageSource, /import ExportCsvButton from "\.\.\/components\/ExportCsvButton";/, page);
+    assert.match(pageSource, /<ExportCsvButton\b/, page);
+    assert.doesNotMatch(pageSource, /downloadConnectionsCsv/, `${page} downloads only through the shared button`);
+  }
+});
+
+test("search ignores hidden device ids such as pdu3 or a uuid (CONN-3)", () => {
+  const hidden = [
+    { key: "opt7", name: "OPT7", server_ip: "192.0.2.7", rack: "Rack-1", owner: "Ada", ping_status: "up",
+      pdu: [{ device_id: "pdu3", device_name: "PDU-Left", device_ip: "192.0.2.40", rack: "Rack-1", port: 5, label: "OPT7 PSU", state: "on" }],
+      kvm: [{ device_id: "9c1e7f02-5b6d-4e1a-9a55-0d3f1c2b7e41", device_name: "Console-Left", device_ip: "192.0.2.41", port: 6, label: "OPT7" }] },
+  ];
+  assert.deepEqual(filterConnections(hidden, { search: "U3" }), [], "pdu3 has no slot, so U3 must not match its id");
+  assert.deepEqual(filterConnections(hidden, { search: "9c1e" }), [], "the KVM uuid is not shown, so it must not match");
+  assert.deepEqual(filterConnections(hidden, { search: "pdu3" }), []);
+  assert.deepEqual(keys(filterConnections(hidden, { search: "PDU-Left" })), ["opt7"], "the shown device name still matches");
+  assert.deepEqual(keys(filterConnections(hidden, { search: "opt7" })), ["opt7"], "the server key still matches");
+  const placed = [...hidden, { key: "opt3", name: "OPT3", slot: 3, pdu: [], kvm: [] }];
+  assert.deepEqual(keys(filterConnections(placed, { search: "U3" })), ["opt3"], "a real U3 server is still found");
+});
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+function loaderHarness({ hidden = false } = {}) {
+  const events = [];
+  const requests = [];
+  const state = { hidden };
+  const fetchConnections = () => { const call = deferred(); requests.push(call); return call.promise; };
+  const loader = connectionsLoader(fetchConnections, {
+    onStart: () => events.push("start"),
+    onData: result => events.push(["data", result]),
+    onError: (e, background) => events.push(["error", e.message, background]),
+    onDenied: () => events.push("denied"),
+    onDone: () => events.push("done"),
+    isHidden: () => state.hidden,
+  });
+  return { events, requests, state, loader };
+}
+
+test("background refresh replaces the data without a visible loading state (CONN-1)", async () => {
+  const { events, requests, loader } = loaderHarness();
+  const first = loader.load(false);
+  requests[0].resolve({ generated_at: "1" });
+  await first;
+  const second = loader.load(true);
+  requests[1].resolve({ generated_at: "2" });
+  assert.equal(await second, true);
+  assert.deepEqual(events, ["start", ["data", { generated_at: "1" }], "done", ["data", { generated_at: "2" }]]);
+});
+
+test("background refresh is skipped while the tab is hidden or a load is still running", async () => {
+  const { events, requests, state, loader } = loaderHarness({ hidden: true });
+  assert.equal(await loader.load(true), false, "hidden tab: no request");
+  assert.equal(requests.length, 0);
+  const visible = loader.load(false);   // a visible load still runs in a hidden tab (first open)
+  assert.equal(requests.length, 1);
+  state.hidden = false;
+  assert.equal(await loader.load(true), false, "pending guard: no overlapping request");
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ servers: [] });
+  await visible;
+  assert.equal(await Promise.race([loader.load(true), Promise.resolve("pending")]), "pending");
+  assert.equal(requests.length, 2, "the guard is released after the first load");
+  requests[1].resolve({ servers: [] });
+  assert.deepEqual(events.filter(event => event === "start"), ["start"]);
+});
+
+test("a failed background refresh reports the error but never clears the data; a 403 stops the cycle", async () => {
+  const { events, requests, loader } = loaderHarness();
+  const first = loader.load(false);
+  requests[0].resolve({ servers: ["kept"] });
+  await first;
+  const failed = loader.load(true);
+  requests[1].reject(Object.assign(new Error("502: Bad gateway"), { status: 502 }));
+  await failed;
+  assert.deepEqual(events.at(-1), ["error", "502: Bad gateway", true]);
+  assert.ok(!events.some(event => Array.isArray(event) && event[0] === "data" && event[1] == null), "no data reset on error");
+  const denied = loader.load(true);
+  requests[2].reject(Object.assign(new Error("Operator role needed"), { status: 403 }));
+  await denied;
+  assert.equal(events.at(-1), "denied");
+  assert.equal(await loader.load(true), false, "no more requests after a 403");
+  assert.equal(await loader.load(false), false);
+  assert.equal(requests.length, 3);
+});
+
+test("a response that arrives after stop() is ignored, so a slow old request never overwrites newer data", async () => {
+  const { events, requests, loader } = loaderHarness();
+  const old = loader.load(false);
+  loader.stop();
+  requests[0].resolve({ generated_at: "old" });
+  await old;
+  assert.deepEqual(events, ["start"], "no data and no done after stop");
+  const failed = loaderHarness();
+  const late = failed.loader.load(true);
+  failed.loader.stop();
+  failed.requests[0].reject(Object.assign(new Error("Forbidden"), { status: 403 }));
+  await late;
+  assert.deepEqual(failed.events, [], "no late error or denial after stop");
+  assert.equal(await loader.load(true), false, "a stopped loader sends nothing");
+});
+
+test("Connections polls on the account refresh interval and isolates Hebrew text direction (CONN-1, CONN-6)", () => {
+  const view = source.slice(source.indexOf("export default function ConnectionsView"));
+  assert.match(view, /const \{ canOperate, preferences \} = useAccounts\(\);/);
+  assert.match(view, /setInterval\(\(\) => loader\.load\(true\), preferences\.refresh_seconds \* 1000\)/);
+  assert.match(view, /clearInterval\(timer\)/);
+  assert.match(view, /loader\.stop\(\)/);
+  assert.match(view, /\}, \[canOperate, refresh, preferences\.refresh_seconds\]\);/);
+  assert.match(view, /isHidden: \(\) => document\.hidden/);
+  // v2.41.0 wraps the name with its SSH button; the direction stays on the row header, taken from the name first.
+  assert.match(view, /<th scope="row" dir="auto"[^>]*><span className="inline-flex items-center gap-2">\{server\.name\}<SshButton name=\{server\.name\} \/><\/span><\/th>/);
+  assert.match(view, /<h2 dir="auto"[^>]*>\{server\.name\}<\/h2>/);
+  assert.match(view, /<td className="p-3" dir="auto">\{server\.owner \|\| "—"\}<\/td>/);
+  assert.match(view, /<dd dir="auto">\{server\.owner \|\| "—"\}<\/dd>/);
+  assert.match(source, /<span className="text-zinc-200" dir="auto">\{link\.device_name\}<\/span>/);
+  assert.match(source, /<div className="text-xs text-zinc-500 break-words" dir="auto">\{link\.label\}<\/div>/);
+  assert.doesNotMatch(view, /setData\(null\);\s*\n?\s*if \(e\.status === 403\)/, "a failed refresh no longer drops the rows");
+});
+
+test("Racks: ?rack= opens a rack; Back between a rack and all racks keeps Edit mode, other Back leaves it", () => {
   const h = navigationHarness();
   const { navigate } = h.actions();
-  assert.equal(labAddress("?tab=racks&rack=Rack-04"), "?tab=lab&open=rack:Rack-04");
-  navigate("lab", { target: { kind: "rack", id: "Rack-04" }, params: { show: "down" } });
-  assert.equal(h.state.mainTab, "lab");
-  assert.equal(h.window.location.search, "?tab=lab&show=down&open=rack:Rack-04");
-  h.window.location.search = "?tab=lab&show=down";
-  h.pop({ state: { tab: "lab", view: { kind: "dashboard" }, adminSection: "devices" } });
-  assert.equal(h.state.mainTab, "lab", "closing the rack with Back stays on the Lab page");
-  h.window.location.search = "?tab=racks&rack=Rack-02";
-  h.pop({ state: { tab: "racks", view: { kind: "dashboard" }, adminSection: "devices" } });
-  assert.equal(h.state.mainTab, "lab", "an entry written before the redesign");
-  h.window.location.search = "?tab=power";
-  h.pop({ state: { tab: "power", view: { kind: "dashboard" }, adminSection: "devices" } });
-  assert.equal(h.state.mainTab, "power");
+  navigate("racks", "Rack-04");
+  assert.equal(h.state.mainTab, "racks");
+  assert.match(h.window.location.search, /[?&]rack=Rack-04/);
+  // The open rack itself is App's rackParam (selectRack / onHistory, covered in app-shell.test.js).
+  h.state.editMode = true;
+  h.window.location.search = "?tab=racks";
+  h.pop({ state: { tab: "racks", view: { kind: "dashboard" }, adminSection: "devices" } });   // as selectRack pushes it
+  assert.equal(h.state.mainTab, "racks");
+  assert.equal(h.state.editMode, true, "closing the rack with Back stays in Edit mode");
+  h.window.location.search = "?tab=dashboard";
+  h.pop({ state: { tab: "dashboard", view: { kind: "dashboard" }, adminSection: "devices" } });
+  assert.equal(h.state.editMode, false, "leaving Racks with Back leaves Edit mode");
 });

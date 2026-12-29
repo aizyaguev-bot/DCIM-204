@@ -1,5 +1,6 @@
-// The index of the lab: one row per thing in it (servers, PDUs, KVMs, units, cooling units, racks and 3D-only
-// records), each opening its own window. Pure (no React, no DOM), so the Equipment page and the tests share it.
+// The Manage index: one row per thing in the lab (servers, PDUs, KVMs, units, cooling units, racks and 3D-only
+// records), each opening its own window. Pure (no React, no DOM), so the Manage page, the header search and the tests
+// share it. WP-0 built the server rows; WP-M adds the other kinds through the same row shape.
 //
 // data: the window provider's data (see frontend/src/window/CONTRACT.md): locations, devices, pduStatuses, kvmStatuses,
 // maintenance, rackItems, owners, switches, monitoring, removed, hidden, chillers, twin ({ data, etag } or the document).
@@ -17,7 +18,7 @@
 //   stateTone ("ok" | "warn" | "bad" | "off" | "unknown").
 import { buildRecord, drawnOf, placeText } from "../server/serverRecord.js";
 import { serverIdentity } from "../api/locations.js";
-import { placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
+import { placeWord, validFloor } from "../components/racks/floors.js";
 import { unitOwner, unitPlace, unitTypeText, NOT_SEEN_DAYS } from "../units/unitModel.js";
 import { classifyTwin } from "./twinRecords.js";
 
@@ -53,10 +54,6 @@ export function rackNames(data) {
   const names = new Set([...asArray(data?.devices).map(d => d?.rack).filter(Boolean).map(String), ...Object.keys(rackItems)]);
   return [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
-
-// Whether the lab has this rack: a device, a unit or a server is in it. A list that was not read says nothing (true).
-export const hasRack = (data, rack) => data?.rackItems == null || data?.locations == null || rackNames(data).includes(rack)
-  || asArray(data.locations.servers).some(s => s?.drawn?.rack === rack && s.removed !== true);
 
 // The live side of the 3D link rule (twinRecords.js classifyTwin).
 export function liveForTwin(data) {
@@ -205,7 +202,7 @@ function deviceRows(data, who, linksTo) {
       uid: `dev:${id}`, kind: "dev", type: d.kind, id, name: text(d.name) || id, typeText: noun,
       rack: d.rack || null, place: d.rack || "No location", connection, state, stateTone, owner: "", address: text(d.ip),
       badges: badges.slice(0, 2), problems, twinIds, free: { [d.kind]: freePorts },
-      searchText: search([d.name, noun, d.rack, d.ip, d.model, d.notes, ...twinIds, ...labels]),
+      searchText: search([d.name, id, noun, d.rack, d.ip, d.model, d.notes, ...twinIds, ...labels]),
       open: { kind: "dev", id },
       deleteTarget: { kind: "device", id },
       deleteRole: "admin",
@@ -221,7 +218,7 @@ function unitRows(data, who, linksTo, skip, now) {
     for (const item of asArray(list)) {
       if (!item || item.id == null || skip.has(String(item.id))) continue;
       const id = String(item.id);
-      const { owner, server } = unitOwner(item, rack, { locations: data?.locations, owners: data?.owners, hidden: data?.hidden, rackOrder: data?.rackOrder });
+      const { owner, server } = unitOwner(item, rack, { locations: data?.locations, owners: data?.owners, hidden: data?.hidden });
       const stale = staleDays(item, now);
       const problems = new Set();
       if (stale !== null) problems.add("maybe-gone");
@@ -250,9 +247,9 @@ function coolingRows(data, who, linksTo) {
     if (!unit || unit.id == null) continue;
     const id = String(unit.id);
     const u = Number(unit.u);
-    const place = !unit.rack ? "No location" : validFloor(u, unit.rack) ? `${rackLabel(unit.rack)} · ${placeWord(unit.rack)} ${u}` : rackLabel(String(unit.rack));
+    const place = !unit.rack ? "No location" : validFloor(u, unit.rack) ? `${unit.rack} · ${placeWord(unit.rack)} ${u}` : String(unit.rack);
     const problems = new Set();
-    if (!unit.rack || !hasRack(data, unit.rack)) problems.add("no-location");
+    if (!unit.rack) problems.add("no-location");
     const twinIds = linksTo.get(`cooling:${id}`) || [];
     rows.push({
       uid: `cooling:${id}`, kind: "cooling", type: "cooling", id, name: text(unit.name) || "Cooling unit", typeText: "Cooling",
@@ -375,3 +372,17 @@ export function buildLabIndex(data = {}, role = "viewer", { now = Date.now(), tw
 export const mismatchShown = mismatch => !!mismatch && mismatch.total > 0 && mismatch.unlinked * 2 > mismatch.total;
 export const mismatchText = mismatch =>
   `lab-data.json PDU/KVM ids do not match Lab Manager (${mismatch.unlinked} of ${mismatch.total}) — these 3D records are listed as 3D only; check before deleting`;
+
+// The rows a Manage view shows: types (array; empty = all), one problem (a PROBLEMS id; "deleted" shows only deleted
+// rows, every other view hides them), q (search text) and rack.
+export function filterRows(rows, { types = [], problem = null, q = "", rack = null } = {}) {
+  const wanted = new Set(asArray(types));
+  const words = String(q || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return asArray(rows).filter(row => {
+    if (problem === "deleted" ? !row.problems.has("deleted") : row.problems.has("deleted")) return false;
+    if (problem && problem !== "deleted" && !row.problems.has(problem)) return false;
+    if (wanted.size && !wanted.has(row.type)) return false;
+    if (rack && row.rack !== rack) return false;
+    return words.every(word => row.searchText.includes(word) || String(row.name).toLowerCase().includes(word));
+  });
+}

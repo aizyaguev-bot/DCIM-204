@@ -10,6 +10,7 @@ export const KEY_MAX_LENGTH = 256;
 export const FORMAT_ERROR = "This does not look like an Anthropic API key (sk-ant-…)";
 export const MASTER_KEY_ERROR = "Set LAB_MANAGER_MASTER_KEY on the VM first; the key would not be protected";
 export const HELP_SITE = "console.anthropic.com";
+export const HELP_TEXT = `Create a key at ${HELP_SITE} → Settings → API Keys → Create Key. It starts with sk-ant- and is shown only once.`;
 
 // Masks anything that looks like a key, so a server message can never put one on screen.
 export const redactKey = text => String(text ?? "").replace(/sk-ant-[A-Za-z0-9_-]+/g, "sk-ant-…");
@@ -97,6 +98,12 @@ export function normalizeKeyStatus(data) {
     mode,
     reason: mode === "demo" ? reasonText(data?.reason) || reasonText(data?.reason_code) : "",
   };
+}
+
+export function formatWhen(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
 }
 
 // The PUT response's `test`: an object { ok, reason }, a reason string, true, or nothing when the test was skipped.

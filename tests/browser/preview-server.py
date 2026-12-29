@@ -33,9 +33,6 @@ if account_test:
 # (the real backend decides everything else; DEVICE_NAME_SYNC=auto). Without the flag it stays off, as before.
 fake_names = os.environ.get('DCIM_FAKE_NAME_DEVICES') == '1'
 os.environ['DEVICE_NAME_SYNC'] = 'auto' if fake_names else 'off'
-# Who uses the servers over SSH: DCIM_TEST_SERVER_USE=1 answers the check with made-up servers (server_use_fixture.py). The
-# option itself is off until a test (or a person) turns it on. Without the flag the check has no ssh to run, as before.
-server_use_test = os.environ.get('DCIM_TEST_SERVER_USE') == '1'
 sys.path.insert(0, str(root / 'backend'))
 from app import main, inventory_store, name_sync
 from app.database import init_db, AsyncSessionLocal
@@ -332,11 +329,6 @@ async def no_session(*args, **kwargs):
     pass
 kvms.ensure_session = no_session
 pxe.set_runner(PxeRunner(AsyncSessionLocal, get_settings, screens_dir=data / 'pxe_screens'))
-if server_use_test:
-    from app import server_use
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import server_use_fixture
-    server_use_fixture.install(server_use)
 
 # Maintenance switches outlets only through FakePdu / pdu_status above.
 PDU_MAINTENANCE = re.compile(r'/api/pdus/maintenance|/api/pdus/[^/]+/maintenance/(shutdown|restore)')
@@ -457,7 +449,6 @@ async def lifespan(app):
             for dev in (await db.execute(select(Device).where(Device.kind.in_(('pdu', 'kvm'))))).scalars():
                 name_device(dev)
     await name_sync.start()
-    use = asyncio.create_task(server_use.use_loop()) if server_use_test else None
     print(f'ISOLATED_PREVIEW_DATA={data}', flush=True)
     if fake_names:
         print(f'FAKE_NAME_DEVICES=1 DEVICE_NAME_SYNC={name_sync.mode()}', flush=True)
@@ -465,9 +456,6 @@ async def lifespan(app):
         yield
     finally:
         await name_sync.stop()
-        if use:
-            use.cancel()
-            await asyncio.gather(use, return_exceptions=True)
 
 main.app.router.lifespan_context = lifespan
 

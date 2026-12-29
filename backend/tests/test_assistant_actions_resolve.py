@@ -13,7 +13,6 @@ from app.assistant.actions.contracts import ActionError, ProposalRequest
 from app.assistant.actions.models import AssistantActionProposal
 from app.models import Device, MonitorDeviceSnapshot, PduMaintenance, PingTarget, PingTargetName, PxeJob
 from app.routers import kvms, pdus
-from app.server_use import ServerUse, ServerUseAddress, ServerUseState
 from tests.test_pdu_maintenance import FakePdu, SECRET
 
 NOW = 1_800_000_000.0
@@ -305,29 +304,6 @@ async def test_kvm_and_pxe_warnings_use_active_keys_and_monotonic_ttl(lab):
         preview = await impact(lab, kind, **({"server": "OPT11"} if kind != "lab_shutdown" else {}))
         assert any("בשימוש" in warning for warning in preview.warnings_he)
         assert any("PXE" in warning for warning in preview.warnings_he)
-
-
-async def test_a_power_card_says_who_uses_the_servers_over_ssh(lab):
-    """The option "SSH use" (server_use.py): said before the power goes, not when it comes or a console opens."""
-    lab.settings.accounts_enabled = True
-    people = {"address": "10.7.0.5", "connections": [{"address": "10.7.12.33", "age": 600, "idle": 5, "user": "root", "seen": True, "running": [{"name": "bringup.py", "age": 60}]}],
-              "console": [], "jobs": [], "load": 0.1, "cores": 8, "busiest": []}
-    left = {**people, "connections": [], "jobs": [{"name": "stress.sh", "age": 7200, "user": "root", "from": "10.7.12.33", "count": 1}]}
-    for key, said, state in (("opt11", people, "in_use"), ("opt12", left, "running"), ("opt13", {**left, "jobs": []}, "free")):
-        lab.db.add(ServerUse(server_key=key, state=state, reason="", since=NOW - 60, checked_at=NOW - 60, reading_json=json.dumps(said), retry_at=0.0))
-    lab.db.add(ServerUseAddress(address="10.7.12.33", name="Dana Levi", host="", host_at=NOW, counts=True, first_seen=NOW, last_seen=NOW))
-    lab.db.add(ServerUseState(id=1, enabled=True, interval_minutes=5, next_run_at=0.0, lease_owner="", lease_until=0.0, last_completed_at=NOW - 60))
-    await lab.db.commit()
-    dana, stress = "OPT11 בשימוש דרך SSH: Dana Levi (מריץ bringup.py).", "ב-OPT12 רצה עבודה: stress.sh (השאיר Dana Levi)."
-    for kind in ("server_off", "server_cycle"):
-        assert [w for w in (await impact(lab, kind, server="OPT11")).warnings_he if "SSH" in w or "עבודה" in w] == [dana]
-    whole = (await impact(lab, "pdu_shutdown", pdu="pdu1")).warnings_he
-    assert dana in whole and stress in whole and not any("OPT13" in line for line in whole)
-    for kind in ("server_on", "open_console"):
-        assert dana not in (await impact(lab, kind, server="OPT11")).warnings_he
-    (await lab.db.get(ServerUseState, 1)).enabled = False
-    await lab.db.commit()
-    assert dana not in (await impact(lab, "server_off", server="OPT11")).warnings_he
 
 
 async def test_expired_in_use_marker_does_not_warn(lab):

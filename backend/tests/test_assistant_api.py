@@ -6,7 +6,6 @@ The engine is always a fake (no LLM, no network); every database is a temporary 
 import asyncio
 import json
 import logging
-import pathlib
 import re
 import time
 from types import SimpleNamespace
@@ -51,7 +50,7 @@ def ledger_result(question, now=None, mode="demo"):
     now = now or time.time()
     return {
         "mode": mode,
-        "answer": {"summary": f"מצב הדגמה, ללא מודל שפה. תשובה ל: {question}",
+        "answer": {"summary": f"מצב הדגמה — ללא מודל שפה. תשובה ל: {question}",
                    "facts": [{"text": "opt207 לא מגיב לפינג", "source_ids": ["ping_targets:opt207"]}],
                    "hypotheses": [], "recommendations": [], "checks": ["לבדוק את שקע ה-PDU"], "missing_data": [],
                    "entity_refs": [{"kind": "server", "id": "opt207", "label": "OPT207"}], "work_item_drafts": []},
@@ -581,21 +580,12 @@ async def test_message_and_context_validation(env):
             ({"rack": "Rack-01\u202e", "tab": "secret-admin"}, {}),
             ({"rack": "Rack-01", "detail": {"kind": "pdu", "id": "pdu-rack03"}, "extra": "x"},
              {"rack": "Rack-01", "detail": {"kind": "pdu", "id": "pdu-rack03"}}),
-            ({"tab": "lab", "detail": {"kind": "kvm", "id": "kvm-unit1"}}, {"tab": "lab", "detail": {"kind": "kvm", "id": "kvm-unit1"}}),
             ("racks", {}),
         ]
         for context, expected in dropped:
             r = await ask(c, context=context)
             assert r.status_code == 200, (context, r.text)
             assert env.fake.calls[-1].context == expected, context
-
-
-def test_every_page_of_the_site_is_a_known_page_context():
-    """The panel sends the page's address name; a page the server does not know would be dropped without a word."""
-    nav = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src" / "shell" / "nav.js").read_text(encoding="utf-8")
-    pages = re.search(r"export const PAGES = \[([^\]]+)\]", nav).group(1).replace('"', "").replace(" ", "").split(",")
-    assert "lab" in pages and len(pages) > 8
-    assert set(pages) - set(assistant.CONTEXT_TABS) == {"ssh"}   # the assistant is not shown over the SSH terminal
 
 
 async def test_evidence_ledger_drops_fabricated_sources_and_unsupported_facts(env):
@@ -662,7 +652,7 @@ async def test_demo_answers_are_always_labelled(env):
         await sign_in(c, "viewer")
         data = (await ask(c)).json()
         assert data["mode"] == "demo"
-        assert data["answer"]["summary"].startswith("מצב הדגמה, ללא מודל שפה")
+        assert data["answer"]["summary"].startswith("מצב הדגמה — ללא מודל שפה")
         assert "ASSISTANT_ANTHROPIC_API_KEY" in data["demo_reason"]
 
 

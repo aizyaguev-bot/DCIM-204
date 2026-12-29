@@ -24,7 +24,7 @@ export const GROUPS = [
   ["servers_kept", "Servers kept"],
   ["servers_lose_port", "Servers that lose a feed or their KVM port"],
   ["ports_freed", "Outlets and ports freed (default names)"],
-  ["units_moved", "Units moved to Main storage"],
+  ["units_moved", "Units moved to Storage-Main"],
   ["units_deleted", "Units deleted"],
   ["cooling_unassigned", "Cooling units taken off the rack"],
   ["monitors_paused", "Ping monitors paused"],
@@ -88,7 +88,7 @@ export function optionsFor(targets, plan, can = { admin: false }, values = defau
       label: `Also delete the ${plural(n, "unit")} on its floor` });
   }
   if (has("rack_units")) out.push({ name: "rack_units", type: "radio", value: values.rack_units === "delete" ? "delete" : "storage",
-    label: "Units on the rack", choices: [["storage", "Move to Main storage"], ["delete", "Delete them"]] });
+    label: "Units on the rack", choices: [["storage", "Move to Storage-Main"], ["delete", "Delete them"]] });
   if (has("twin_frame")) {
     const frame = [...rows(plan, "twin_deleted"), ...rows(plan, "setups_unmapped")].map(r => String(r.key)).find(k => /^SETUP/i.test(k));
     out.push({ name: "twin_frame", type: "checkbox", value: !!values.twin_frame, label: `Also delete its 3D frame${frame ? ` (${frame})` : ""}` });

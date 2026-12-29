@@ -174,27 +174,6 @@ async def test_double_shutdown_and_restore_without_maintenance_conflict(mclient,
     assert fake.calls == []
 
 
-async def test_a_disabled_pdu_is_not_shut_down_but_can_always_be_restored(mclient, pdu_id, fake, db_session):
-    async def enable(value):
-        await db_session.execute(update(Device).where(Device.id == pdu_id).values(enabled=value))
-        await db_session.commit()
-    await enable(False)
-    r = await shutdown(mclient, pdu_id)
-    assert r.status_code == 409 and r.json()["detail"] == pdus_module.PDU_DISABLED
-    r = await shutdown(mclient, pdu_id, password="wrong-" + SECRET)
-    assert r.status_code == 409, "a refusal does not depend on the password"
-    assert fake.created == 0 and (await mclient.get("/api/pdus/maintenance")).json()["log"] == []
-    with pytest.raises(pm.MaintenanceConflict, match="disabled"):
-        await pm.shutdown_pdu(db_session, pdu_id, "admin", "Rack rewiring")
-    assert fake.created == 0
-    # Disabled while it is in maintenance: Restore power still switches the same outlets on again.
-    await enable(True)
-    assert (await shutdown(mclient, pdu_id)).status_code == 200 and set(fake.states.values()) == {"off"}
-    await enable(False)
-    assert (await restore(mclient, pdu_id)).status_code == 200
-    assert fake.states == {1: "on", 2: "off", 3: "on", 4: "on"}
-
-
 async def test_outlet_on_and_cycle_blocked_during_maintenance_but_off_allowed(mclient, pdu_id, fake):
     power = f"/api/pdus/{pdu_id}/outlets/2/power"
     await shutdown(mclient, pdu_id)

@@ -5,7 +5,7 @@
 // The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A server that lands on a floor
 // takes over that floor's outlet and port (the labels are rewritten; the PDU and KVM devices never move), and the units
 // on the floor it leaves go with it (units_follow). Every change is a dry run first, applied with its plan_revision.
-import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
+import { floorsFor, placeWord, validFloor } from "../components/racks/floors.js";
 import { floorOutlet, isFreeOutletLabel, labelChangeText } from "../components/racks/serverMove.js";
 import { drawnOf } from "./serverRecord.js";
 import { windowKey } from "./serverKey.js";
@@ -40,6 +40,12 @@ export function occupants(servers, rack, u, except = null) {
   return pickable(servers, except).filter(s => s.drawn?.rack === rack && s.drawn?.u === u).map(s => ({ key: s.key, name: s.name }));
 }
 
+// The first floor (storage: shelf) of the rack that no other server is on; null when every one is taken.
+export function firstFreeFloor(servers, rack, except = null) {
+  for (let u = 1; u <= floorsFor(rack); u++) if (!occupants(servers, rack, u, except).length) return u;
+  return null;
+}
+
 // The floor Move to… starts on in a rack: the first one no other server is on, never the one the server is on now;
 // when every other floor is taken, the first other floor (a swap with its server, previewed before anything is saved).
 export function defaultFloor(servers, rack, record) {
@@ -55,14 +61,20 @@ export function moveRacks(locations) {
   return [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-// "Rack-05 · floor 2", "Main storage · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
-// move-server plan ({ rack, slot }) or a drawn one ({ rack, u }).
+// "Rack-05 · floor 2", "Storage-Main · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
+// move-server plan ({ rack, slot }) or of a picker row ({ drawn } / { rack }).
 export function whereText(place) {
   const rack = place?.rack || null;
   if (!rack) return "not on a rack";
-  const u = place.slot ?? place.u, name = rackLabel(rack);
-  if (validFloor(u, rack)) return `${name} · ${placeWord(rack)} ${u}`;
-  return Number.isInteger(u) && u > 0 ? `${name} · U ${u}` : name;
+  const u = place.slot ?? place.u;
+  if (validFloor(u, rack)) return `${rack} · ${placeWord(rack)} ${u}`;
+  return Number.isInteger(u) && u > 0 ? `${rack} · U ${u}` : rack;
+}
+
+// Where a picker row is: its drawn floor, else its rack ("not drawn"), else "not on a rack".
+export function serverPlaceText(server) {
+  if (server?.drawn?.rack) return whereText({ rack: server.drawn.rack, slot: server.drawn.u });
+  return server?.rack ? `${server.rack} · not drawn` : "not on a rack";
 }
 
 // The picker's hits for what was typed: exact names first, then names that start with it, then the rest that contain
@@ -89,11 +101,6 @@ const splitValue = value => {
   const at = String(value).lastIndexOf(":");
   return at > 0 ? { device_id: value.slice(0, at), port: value.slice(at + 1) } : null;
 };
-
-// The places name outlets and console ports, but the list of the PDUs and KVMs did not come yet: it is a request of its
-// own, and a server's window does not wait for it. What is free is not known then, so nothing may be called missing.
-export const devicesUnread = (devices, locations) => !asArray(devices).length && (asArray(locations?.empty_ports?.pdu).length > 0
-  || asArray(locations?.servers).some(s => asArray(s?.pdu).length > 0 || asArray(s?.kvm).length > 0));
 
 // The KVMs of a rack: its own and those shared with it ("shared:<rack>" in the KVM's notes).
 export const rackKvms = (devices, rack) => asArray(devices).filter(d => d && d.kind === "kvm" && (d.rack === rack ||
@@ -147,7 +154,7 @@ export function kvmDefault(record, freeKvm, floor) {
 
 // The server's ports after a move onto an empty floor, from those choices: { ports: [{ device_id, port }], error,
 // noPdu }. error: no port at all (move-server needs one), or the same outlet chosen twice. noPdu: no PDU outlet stays,
-// so the map will not draw it.
+// so Racks will not draw it.
 export function floorPorts(record, feeds, kvm) {
   const ports = [];
   const own = asArray(record?.pdu);

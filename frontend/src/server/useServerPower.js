@@ -1,6 +1,7 @@
-// Power for a whole server or one of its feeds: one copy, in the window provider, for the server's window, the details
-// band and the console. Every request asks first through PowerConfirmDialog, Power on included, whatever the account's
-// confirm_power says; the plan is checked again against the latest PDU readings before anything switches.
+// Power for a whole server or one of its feeds, shared by every server window (and by Racks from WP-5 on). One copy
+// lives in the window provider. Every request asks first through PowerConfirmDialog, Power on included, whatever the
+// account's confirm_power says; the plan is checked again against the latest PDU readings before anything switches
+// (the Racks rule, DcimView requestPower/runPower).
 //
 // useServerPower({ devices, pduStatuses, maintenance, switchFeeds, canOperate, toast, conflicts }) ->
 //   { enabled, groupFor(name), pending(key), request(name, action, opener, { scope, feedId }), blocked(name, scope), element }
@@ -10,7 +11,7 @@
 //
 // v3 shelves (CONTRACT.md §11, spec §7.11): conflicts is a Map key -> { key, name, places } of the servers whose name is
 // on outlets of more than one shelf seat (api/shelves.js placeConflicts; the provider passes it). For such a server
-// whole-server power (scope "server") is off everywhere:
+// whole-server power (scope "server") is off everywhere this hook is used (the server window and the Racks pill):
 //   - blocked(name, scope = "server") is the reason ("Its outlets are on two floors; switch single outlets from the PDU
 //     window.", api/shelves.js placePowerBlock), or null;
 //   - groupFor(name) gives the group with placeConflict and wholeServerBlocked (that reason), for the menus;
@@ -23,15 +24,6 @@ import { serverIdentity } from "../api/locations.js";
 import { conflictOf, placePowerBlock, withPlaceConflict } from "../api/shelves.js";
 import PowerConfirmDialog from "../components/racks/PowerConfirmDialog.jsx";
 import { planServerPower, sameTargets, serverDisplayName, serverPowerGroup } from "../components/racks/serverPower.js";
-import { useLabWindow } from "../window/labWindowContext.js";
-import { useServerRecord } from "./useServerRecord.js";
-
-// The question with what the lab data knows about the server now: somebody on its console or connected over SSH, its owner. own: it is asked
-// from the open console of that server, so the mark on its port is this person's own.
-function PowerQuestion({ serverKey, own, ...question }) {
-  const { kvm, owner } = useServerRecord(serverKey), { data } = useLabWindow();
-  return createElement(PowerConfirmDialog, { ...question, use: data.use, inUse: !own && kvm.some(p => p.inUse), owners: [...new Set(Object.values(owner.perKey))] });
-}
 
 // The toast after a power request: what was switched, or which outlets were not.
 export function powerResultText(serverName, action, results, { scope = "server", group = null } = {}) {
@@ -83,15 +75,15 @@ export function useServerPower({ devices, pduStatuses, maintenance, switchFeeds,
     const group = serverPowerGroup(name, latest.current);
     if (!group || !enabled) return false;
     const placeBlock = placePowerBlock(conflictOf(conflictsRef.current, group.key), scope);
-    if (placeBlock) { toast?.(`${serverDisplayName(name)}: ${placeBlock}`, { tone: "info", timeout: 8000 }); return "blocked"; }
+    if (placeBlock) { toast?.(`${serverDisplayName(name)}: ${placeBlock}`, { tone: "error" }); return "blocked"; }
     setDialog({ serverName: name, key: group.key, snapshot: group, action, scope, feedId: feedId || group.feeds[0]?.id || null,
       allowScopeChoice: group.feeds.length > 1 && scope === "server", opener });
     return true;
   }, [enabled, toast]);
 
   const groupNow = dialog ? serverPowerGroup(dialog.serverName, ctx) || dialog.snapshot : null;
-  const element = dialog ? createElement(PowerQuestion, {
-    key: `${dialog.key}:${dialog.action}:${dialog.scope}`, serverKey: dialog.key, own: !!dialog.opener?.closest?.("[data-console-pane]"),
+  const element = dialog ? createElement(PowerConfirmDialog, {
+    key: `${dialog.key}:${dialog.action}:${dialog.scope}`,
     serverName: dialog.serverName, group: groupNow, action: dialog.action, scope: dialog.scope, feedId: dialog.feedId,
     allowScopeChoice: dialog.allowScopeChoice,
     onConfirm: ({ action, scope, feedId, plan }) => run({ serverName: dialog.serverName, action, scope, feedId, plan }),

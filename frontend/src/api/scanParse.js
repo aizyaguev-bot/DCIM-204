@@ -226,7 +226,7 @@ export function parseUnitBarcode(raw) {
   }
 
   // A unit whose label gives its serial number but no other product is most likely a switch under test, by the lab
-  // owner's rule (serialUnitType), so it is saved as a switch; its type can be changed in the list or its window. A part number, model or
+  // owner's rule (serialUnitType), so it is saved as a switch; its type can be changed in DCIM. A part number, model or
   // description that names a NIC, DPU, board, server or any other known product keeps that product's type (or other).
   const named = typeForPart(result.part_number) || typeForPart(result.model);
   result.type = named || (result.serial ? serialUnitType({ part_number: result.part_number, model: result.model, description, code: result.serial }) : "other");

@@ -50,12 +50,10 @@ DOMAIN TABLE (RULES; the first matching rule wins; the path without its trailing
   monitoring POST /api/monitoring/targets, PUT /api/monitoring/targets/{id}, POST /api/monitoring/check
   twin       PUT /api/twin-data
   power      POST /api/pdus/{id}/outlets/{n}/power, POST /api/pdus/{id}/maintenance/shutdown|restore
-  use        /api/ssh/use* (who uses the servers over SSH: the option, a check, the name of an address)
   other      every other write under /api/: users and own account (/api/users*, /api/me*), PXE (/api/pxe/*), SSH
              (/api/ssh/*), the lab assistant (/api/assistant/*, including action proposals)
 Outside HTTP (record()): assistant actions, when they finish: power switching and PDU maintenance -> power; location
 changes (server swap, move, clear) -> devices + layout + monitoring. Ping monitor round finished -> monitoring.
-Round of the SSH use finished (server_use.py) -> use.
 Monitors of placeholder labels deleted by discovery (ping_monitor.discover_targets) -> monitoring.
 Device name sync batch written -> devices.
 """
@@ -79,7 +77,7 @@ from . import inventory_store
 
 log = logging.getLogger(__name__)
 
-DOMAINS = ("layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "use", "other")
+DOMAINS = ("layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "power", "other")
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 FILE = None                 # a path overrides the default place (tests); None: changes.json next to ITEMS_FILE
 READ_CACHE_SECONDS = 1.0    # a cached read is also re-read after this long (a coarse file clock cannot hide a bump)
@@ -101,7 +99,6 @@ RULES = tuple((re.compile(pattern), domains) for pattern, domains in (
     (r"/api/monitoring(/.*)?", ("monitoring",)),
     (r"/api/twin-data", ("twin",)),
     (r"/api/pdus(/.*)?", ("power",)),
-    (r"/api/ssh/use(/.*)?", ("use",)),
     (r"/api(/.*)?", ("other",)),
 ))
 

@@ -5,10 +5,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkRename, deletedEntry, existingServer, ownerChangedSince, ownerUndoPlan, partialOwnerText, perKeyText, renameFrom,
-  renameResult, sameSwitch, scanTarget, switchValue, writeEveryKey } from "../server/serverIdentity.js";
-import { perKeyWords, switchWords } from "../server/serverText.js";
-import { addUnit, daysSince, editUnit, findUnit, floorServer, moveUnit, rackChoices, unitOwner, unitPlace, unitTypeText, unitU } from "../units/unitModel.js";
+import { checkRename, deletedEntry, existingServer, floorNotes, ownerChangedSince, ownerUndoPlan, partialOwnerText, perKeyText, renameFrom,
+  renameResult, sameSwitch, scanTarget, switchText, switchValue, writeEveryKey } from "../server/serverIdentity.js";
+import { addUnit, daysSince, editUnit, findUnit, floorServer, historyRows, moveUnit, placeChoices, rackChoices, unitOwner, unitPlace, unitTypeText,
+  unitU } from "../units/unitModel.js";
 import { buildRecord } from "../server/serverRecord.js";
 import { ownerWriteKeys } from "../server/ownerKey.js";
 import { setStorageRacks } from "../components/racks/floors.js";
@@ -97,24 +97,29 @@ test("owner Undo: puts back each key's owner; refused for a legacy owner; guarde
   assert.deepEqual(ownerChangedSince(["a"], "", { a: "Someone" }), ["a"]);
 });
 
-test("switch: trimmed fields, empty clears, limits, and what each feed has", () => {
+test("switch: trimmed fields, empty clears, limits, and the text shown", () => {
   assert.deepEqual(switchValue({ switch: " SW-05 ", port: " 7 " }), { switch: "SW-05", port: "7" });
   assert.equal(switchValue({ switch: " ", port: "" }), null);
   assert.throws(() => switchValue({ switch: "x".repeat(121), port: "" }), /at most 120/);
   assert.equal(sameSwitch({ switch: "SW", port: "1" }, { switch: "SW ", port: "1" }), true);
   assert.equal(sameSwitch(null, { switch: "", port: "" }), true);
+  assert.equal(switchText({ switch: "SW-05", port: "3" }), "SW-05 · port 3");
+  assert.equal(switchText(null), "None");
   const opt53 = buildRecord("opt53", data);
   assert.equal(opt53.switch.disagree, true);
-  assert.equal(perKeyWords(opt53, opt53.switch.perKey, switchWords), "OPT53 (PSU1): SW-05, port 3, OPT53 (PSU2): SW-05, port 4");
+  assert.equal(perKeyText(opt53, opt53.switch.perKey, switchText), "OPT53 (PSU1) → SW-05 · port 3, OPT53 (PSU2) → SW-05 · port 4");
 });
 
-test("units on this floor: Scan barcode only on a floor, the reason otherwise", () => {
+test("units on this floor: Scan barcode only on a floor; the reason otherwise; the shared-floor and cooling notes", () => {
   const opt53 = buildRecord("opt53", data);
   assert.deepEqual(opt53.units.map(u => u.id), ["u-tray53"]);
   assert.deepEqual(scanTarget(opt53), { target: { rack: "Rack-05", u: 3, position: "", label: "OPT53" } });
   assert.match(scanTarget(buildRecord("opt96", data)).why, /OPT96 is not drawn on a rack/);
   assert.match(scanTarget(buildRecord("opt90", data)).why, /only on a KVM port/);
   assert.match(scanTarget(buildRecord("opt77", data)).why, /at U 7, above the floors in Rack-07/);
+  assert.deepEqual(floorNotes(opt53, data), ["Cooling units and rack-level units never move with a server."]);
+  assert.deepEqual(floorNotes(buildRecord("opt61", data), data), ["Shares floor 1 with OPT62. These units stay when one server moves."]);
+  assert.deepEqual(floorNotes(buildRecord("opt96", data), data), []);
 });
 
 test("restore: a server in the Deleted list is restored from its batch; one removed before it by the old route", () => {
@@ -134,11 +139,11 @@ test("unit model: find, place, owner by the lab owner's rule (the server's on it
   assert.equal(findUnit(rackItems, "nope"), null);
   assert.equal(unitPlace(rackItems["Rack-05"][0], "Rack-05"), "Rack-05 · floor 3");
   assert.equal(unitPlace(rackItems["Rack-05"][1], "Rack-05"), "Rack-05 · rack level");
-  assert.equal(unitPlace(rackItems["Storage-Main"][0], "Storage-Main"), "Main storage · shelf 2");
-  assert.equal(unitPlace({ u: 0 }, "Storage-Main"), "Main storage");
+  assert.equal(unitPlace(rackItems["Storage-Main"][0], "Storage-Main"), "Storage-Main · shelf 2");
+  assert.equal(unitPlace({ u: 0 }, "Storage-Main"), "Storage-Main");
   assert.equal(unitPlace({ u: 9 }, "Rack-05"), "Rack-05 · U 9");
   assert.equal(unitU({ u: "3" }), 3);
-  assert.deepEqual([{ u: "x" }, { u: 99 }, {}].map(unitU), [0, 0, 0], "no floor number: the rack level");
+  assert.equal(unitU({ u: "x" }), 0);
   // On OPT53's floor: OPT53's owner (its first feed's, as Racks shows it), not the unit's own saved owner.
   const tray = unitOwner(rackItems["Rack-05"][0], "Rack-05", data);
   assert.equal(tray.owner, "Alice Feed");
@@ -162,7 +167,7 @@ test("unit model: find, place, owner by the lab owner's rule (the server's on it
   assert.equal(unitTypeText("weird"), "Other");
 });
 
-test("unit model: edit, move (another rack clears the shelf position; Storage-Main), add, the racks to choose from", () => {
+test("unit model: edit, move (another rack clears the shelf position; Storage-Main), add, choices, history", () => {
   setStorageRacks(["Storage-Main"]);
   const edited = editUnit(rackItems, "u-tray53", { serial_number: "SN-1" });
   assert.equal(edited["Rack-05"][0].serial_number, "SN-1");
@@ -181,26 +186,23 @@ test("unit model: edit, move (another rack clears the shelf position; Storage-Ma
   assert.throws(() => addUnit(rackItems, " ", {}), /Choose a rack/);
   assert.deepEqual(rackChoices(data).slice(0, 2), ["Storage-Main", "Rack-05"]);
   assert.ok(rackChoices(data).includes("Rack-08") && rackChoices(data).includes("Rack-09"), "device racks and empty unit lists count");
+  assert.deepEqual(placeChoices("Rack-05").map(p => p.value), ["1", "2", "3", "4", "0"]);
+  assert.equal(placeChoices("Storage-Main").length, 17);
+  assert.equal(placeChoices("Storage-Main").at(-1).label, "Whole storage (no shelf)");
   assert.equal(daysSince("2026-01-01T00:00:00Z", Date.parse("2026-01-31T12:00:00Z")), 30);
   assert.equal(daysSince(null), null);
+  assert.deepEqual(historyRows({ tracking_history: [{ at: "t1", action: "scanned", to: "Rack-04 · floor 3" }, { at: "t2", action: "moved", from: "A", to: "B", note: "QA" }] }),
+    [{ at: "t2", text: "Moved from A to B · QA" }, { at: "t1", text: "Scanned to Rack-04 · floor 3" }]);
 });
 
 test("window files write owners per key only, and the unit window saves with If-Match", () => {
-  // One owner write (server/useOwnerSave.js putOwner) for the server window, the details band and Add server.
-  assert.match(read("../server/useOwnerSave.js"), /export const putOwner = \(key, engineerId\) => accountRequest\(`\/opt-owners\/\$\{encodeURIComponent\(key\)\}`, "PUT", \{ engineer_id: engineerId \}\);/);
-  for (const [file, saves] of [["../server/useOwnerSave.js", /writeEveryKey\(keys, key => putOwner\(key, engineerId\)\)/], ["../server/sections/OwnerNetworkBlock.jsx", /useOwnerSave\(record, act\)/],
-    ["../map/DockServer.jsx", /useOwnerSave\(record, act\)/], ["../server/addServerSave.js", /await putOwner\(ownerKey, engineerId\)/],
-    ["../units/UnitWindow.jsx", /accountRequest\(`\/opt-owners\/\$\{encodeURIComponent\(|putOwner\(/]]) {
+  for (const file of ["../server/sections/OwnerNetworkBlock.jsx", "../units/UnitWindow.jsx"]) {
     const source = read(file);
-    assert.match(source, saves, `${file} writes one key`);
+    assert.match(source, /accountRequest\(`\/opt-owners\/\$\{encodeURIComponent\(/, `${file} writes one key`);
     assert.doesNotMatch(source, /["'`]\/opt-owners["'`]\s*,\s*["']PUT["']/, `${file} never writes the unkeyed owner map`);
   }
   assert.match(read("../units/UnitForm.jsx"), /"If-Match": etag/);
-  assert.match(read("../server/useSwitchSave.js"), /"If-Match": data\.etags\.switches/);
-  for (const file of ["../server/sections/OwnerNetworkBlock.jsx", "../map/DockServer.jsx"]) {
-    assert.match(read(file), /useSwitchSave\(record, act\)/, `${file} saves the switch through it`);
-    assert.doesNotMatch(read(file), /\/api\/switch-assignments["'`]\s*,/, `${file} has no save of its own`);
-  }
+  assert.match(read("../server/sections/OwnerNetworkBlock.jsx"), /"If-Match": data\.etags\.switches/);
   // Remove / Delete goes through the one DeleteDialog: the shell's Delete… (ServerWindow deleteTarget), never a route of its own.
   assert.doesNotMatch(read("../server/RemoveAction.jsx"), /\/api\/removed-servers["'`]\s*,\s*\{\s*name/);
   assert.match(read("../server/ServerWindow.jsx"), /deleteTarget=\{\{ kind: "server", id: key \}\} deleteRole="admin"/);
@@ -208,17 +210,10 @@ test("window files write owners per key only, and the unit window saves with If-
   assert.match(read("../units/CoolingWindow.jsx"), /deleteTarget=\{\{ kind: "cooling", id: String\(unit\.id\) \}\} deleteRole="admin"/);
 });
 
-test("Add a cooling unit: a dialog with overlay, focus trap and buttons; the window of one has no second form", () => {
-  const source = read("../components/racks/CoolingUnitDialog.jsx"), frame = read("../devices/Dialog.jsx"), window_ = read("../units/CoolingWindow.jsx");
-  assert.match(source, /import Dialog, \{ DialogField \} from "\.\.\/\.\.\/devices\/Dialog\.jsx";/);
-  assert.match(source, /return <Dialog name="cooling" [^>]*busyRef=\{busy\} initialRef=\{input\}/);
-  assert.match(frame, /<section ref=\{panel\} role="dialog" aria-modal="true" aria-labelledby=\{id\} tabIndex=\{-1\} className=\{cx\("racks-dialog [^>]*data-dialog=\{name\}/);
-  assert.match(frame, /<h2 id=\{id\}/, "the heading names the dialog");
-  assert.match(frame, /useDialogFocus\(panel, \{ initialRef, busyRef, onEscape:/);
-  assert.match(frame, /className="fixed inset-0 z-\[60\][^"]*bg-black/);
-  assert.match(source, /<Btn disabled=\{state\.busy\} onClick=\{onClose\}>Cancel<\/Btn>[\s\S]*data-action="confirm-add-cooling" disabled=\{state\.busy\}/);
-  assert.match(source, /if \(busy\.current\) return;/, "one request per submit");
-  assert.doesNotMatch(source, /embedded|onDelete|\/api\/chillers/, "it adds one and does nothing else");
-  assert.doesNotMatch(window_, /CoolingUnitDialog/, "the window renames and moves a unit in place");
-  assert.doesNotMatch(window_, /role="dialog"/);
+test("CoolingUnitDialog: embedded is the only change; the dialog keeps its overlay, focus trap and buttons", () => {
+  const source = read("../components/racks/CoolingUnitDialog.jsx");
+  assert.match(source, /export default function CoolingUnitDialog\(\{ embedded = false, \.\.\.props \}\)/);
+  assert.match(source, /const useFocus = embedded \? noFocus : useDialogFocus;/);
+  assert.match(source, /role="dialog" aria-modal="true" aria-labelledby=\{titleId\} tabIndex=\{-1\} className="racks-dialog" data-dialog="cooling"/);
+  assert.match(source, /if \(embedded\) return <div ref=\{panelRef\} className="cooling-embedded"/);
 });

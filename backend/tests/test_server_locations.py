@@ -962,7 +962,7 @@ async def test_clearing_a_port_named_only_by_the_device_keeps_the_default_name(l
     assert (await saved_labels(lab.db))["kvm-a"] == {**LABELS["kvm-a"], "3": "Port 3"}
 
 
-# ── SWEEP-2395 LOC-1 / LOC-2 / LOC-4: the floors servers get by themselves, the position kept by a clear ─────────────
+# ── SWEEP-2395 LOC-1 / LOC-2 / LOC-4: the U numbers the DCIM view gives by itself, the position kept by a clear ─────
 
 def pdu_row(device_id, rack, names):
     """A simulated PDU row whose outlets 1..n carry `names`."""
@@ -971,16 +971,15 @@ def pdu_row(device_id, rack, names):
 
 
 def dcim_u(rows, layouts):
-    """rack -> {DCIM id: U}: the floors these rows are drawn on (`drawn` of GET /api/devices/locations)."""
+    """rack -> {DCIM id: U} as the DCIM rack view (DcimView.jsx buildRackRows) numbers these rows."""
     full = {fname: {} for fname in devices._LAYOUT_FILES}
     full.update(layouts)
     units = devices._dcim_units(rows, {d.id: d.labels for d in rows}, full)
     return {rack: {i: u for i, (u, _) in entries.items()} for rack, entries in units.items()}
 
 
-# The 3D twin (lab-twin/app.js, computeModel) numbers the floors itself. frontend/src/__tests__/twin-links.test.js runs the
-# twin's own code on the vectors of the next two tests: change them in both files (contract C7).
-def test_auto_u_parity_vector_shared_with_the_3d_twin():
+def test_auto_u_parity_vector_shared_with_the_rack_rows_test():
+    # The same vector frontend/src/__tests__/rack-rows.test.js asserts for buildRackRows (contract C7).
     rows = [pdu_row("pdu-1", "Rack-01", ["OPT11", "OPT12", "OPT13", "OPT14"]),
             pdu_row("pdu-5", "Rack-05", ["OPT51", "OPT52", "OPT53", "OPT54"])]
     assert dcim_u(rows, {"rack_slots.json": {"Rack-01": {"opt13": 7}}}) == {
@@ -991,8 +990,8 @@ def test_auto_u_parity_vector_shared_with_the_3d_twin():
         "opt12": 1, "opt51": 2, "opt52": 3, "opt53": 4, "opt54": 5}
 
 
-def test_auto_u_parity_for_placeholders_order_and_slots():
-    # Placeholder labels never take a U; rack order and saved slots decide first.
+def test_auto_u_follows_build_rack_rows_for_placeholders_order_and_slots():
+    # The rack-rows.test.js cases: placeholder labels never take a U; rack order and saved slots decide first.
     rows = [pdu_row("pdu-7", "Rack-07", ["empty", "OPT71", "OPT72", "OPT73", "OPT74"])]
     assert dcim_u(rows, {}) == {"Rack-07": {"opt71": 1, "opt72": 2, "opt73": 3, "opt74": 4}}
     rows = [pdu_row("pdu-1", "Rack-01", ["KVM Power", "OPT1", "PDU", "--", "n/a", " Free ", "SPARE", "kvm_power"]),
@@ -1008,32 +1007,20 @@ def test_auto_u_parity_for_placeholders_order_and_slots():
     rows = [pdu_row("pdu-1", "Rack-01", ["OPT1", "OPT2", "OPT3", "OPT4"])]
     assert dcim_u(rows, {"rack_slots.json": {"Rack-01": {"opt1": "2", "opt2": True, "opt3": None}}}) == {
         "Rack-01": {"opt1": 2, "opt2": 1, "opt3": 3, "opt4": 4}}
-    # Servers in the rack's order come first, the others by name; ids that are gone and what is saved for another rack
-    # do not count.
-    assert dcim_u(rows, {"rack_positions.json": {"Rack-01": ["gone", "opt4", "opt2", "also-gone"], "Rack-02": ["opt1", "opt3"]},
-                         "rack_slots.json": {"Rack-02": {"opt3": 1}}}) == {"Rack-01": {"opt4": 1, "opt2": 2, "opt1": 3, "opt3": 4}}
 
 
-def test_a_pdu_without_a_rack_takes_no_server_off_its_rack():
-    rows = [pdu_row("new", "", ["OPT11"]), pdu_row("pdu-1", "Rack-01", ["OPT11", "OPT12"])]
-    assert dcim_u(rows, {"rack_slots.json": {"Rack-01": {"opt11": 2}}}) == {"Rack-01": {"opt11": 2, "opt12": 1}}
-
-
-@pytest.mark.parametrize("path", ["frontend/src/server/serverKey.js", "lab-twin/app.js"])
-def test_the_non_server_label_rule_is_the_sites_and_the_3d_twins_byte_for_byte(path):
+def test_the_non_server_label_rule_is_the_dcim_views_byte_for_byte():
     import pathlib
     import re
-    source = pathlib.Path(devices.__file__).resolve().parents[3] / path
+    source = pathlib.Path(devices.__file__).resolve().parents[3] / "frontend" / "src" / "pages" / "DcimView.jsx"
     if not source.exists():
-        pytest.skip(f"{path} not present")
+        pytest.skip("frontend source not present")
     found = re.search(r"const NON_SERVER_LABEL = /(.+)/([a-z]*);", source.read_text(encoding="utf-8"))
     assert found and found[1] == devices._NON_SERVER_LABEL.pattern and found[2] == "i"
-    from app import ping_monitor
-    assert ping_monitor._NON_SERVER_LABEL.pattern == devices._NON_SERVER_LABEL.pattern
 
 
 def test_names_sort_like_locale_compare():
-    # Node's localeCompare order (ICU, en-US) for these names: the 3D twin sorts servers without a rack order so.
+    # Node's localeCompare order (ICU, en-US) for these names: the DCIM view sorts servers without a rack order so.
     expected = ["_x", "-x", "@x", "~x", "1x", "a b", "a_b", "a-b", "a.b", "a(b)", "a1", "A1", "a10", "a1b", "a9", "ab",
                 "aB", "Ab", "AB", "e", "é", "f", "Opt_3", "OPT11", "opt12", "optn44", "optn44 (psu1)",
                 "OPTN44 (PSU2)", "web-1", "x;", "x:", "z", "Z"]
@@ -1404,7 +1391,7 @@ async def test_units_follow_keeps_the_units_of_a_shared_floor_and_moves_none_wit
 # ── One server window (WP-B): /locations floors and flags, removed servers, the switch in a move plan, clear-server
 #    and the rack a move to ports names ──────────────────────────────────────────────────────────────────────────────
 
-REMOVED_TEXT = "{} was removed from the lab. Restore it first (Equipment › Deleted items)."
+REMOVED_TEXT = "{} was removed from the lab. Restore it first (Manage › Deleted)."
 
 
 def write_removed(folder, key, name, ports):

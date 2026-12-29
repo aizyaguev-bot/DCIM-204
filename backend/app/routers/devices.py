@@ -1,10 +1,10 @@
 from contextlib import ExitStack, asynccontextmanager
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select
+from sqlalchemy import select
 import asyncio, uuid, json, logging, math, pathlib, re, unicodedata
 
-from .. import changes as change_feed, inventory_store, name_sync, server_use
+from .. import changes as change_feed, inventory_store, name_sync
 from ..database import get_db
 from ..models import Device, PduMaintenance
 from ..pdu_locks import maintenance_lock
@@ -47,8 +47,6 @@ async def _rename_monitor_and_owner(db, old_name, new_name, apply=True):
             raise HTTPException(409, "This server name already has an owner. Choose a different name.")
         if old[0] in owners:
             owner = {"name": owners[old[0]], "before": old[1], "after": new[1]}
-        if apply:
-            await server_use.renamed(db, old[0], new[0])
         assignment = await db.get(AssetOwner, old[0])
         if apply and (assignment or old[0] in owners):
             destination = await db.get(AssetOwner, new[0])
@@ -121,7 +119,7 @@ def _rename_server_ids_in_file(path: pathlib.Path, id_renames: dict[str, str], p
 
 @router.get("/", response_model=list[DeviceOut])
 async def list_devices(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Device).order_by(func.coalesce(Device.rack, "") == "", Device.rack, Device.name))
+    result = await db.execute(select(Device).order_by(Device.rack, Device.name))
     return result.scalars().all()
 
 
@@ -677,7 +675,7 @@ _MOVE_NOT_RESTORED = ("The move failed and the rack layout could not be fully re
                       "Open the server and use Move to fix its rack place.")
 # A server an Admin removed from the lab (routers/removed_servers.py) is hidden everywhere: it is never moved, swapped
 # with or cleared until it is restored.
-REMOVED_SERVER = "{} was removed from the lab. Restore it first (Equipment › Deleted items)."
+REMOVED_SERVER = "{} was removed from the lab. Restore it first (Manage › Deleted)."
 _UNKNOWN_RACK = "There is no rack named {}. Choose one of the lab's racks."
 _RACK_CASES = "Several racks are named {} with different capitals ({}). Choose one of them exactly."
 
@@ -898,13 +896,13 @@ def _position(server, ids, layouts):
     return {"rack": rack, "slot": slot}
 
 
-# ── The U numbers the DCIM rack view shows (`drawn` of GET /locations: the site draws each server there) ──────────
+# ── The U numbers the DCIM rack view shows (frontend DcimView.jsx: its server list and buildRackRows) ─────────────
 # DCIM draws each PDU outlet label (trimmed, lower-cased: its "DCIM id") in the label's rack override, else in the
 # PDU's rack. Per rack it sorts them by rack_positions, then by name, takes the U from rack_slots and gives every one
 # without a U the next free U from 1. Custom rack items do not block a server's U. A move pins those automatic U
 # numbers first (as the 3D twin's dcimMoveMany does), so taking or freeing a U, or a renamed id, cannot renumber them.
-_NON_SERVER_LABEL = re.compile(r"^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$", re.I)  # = the site's serverKey.js
-_DEFAULT_OUTLET_LABEL = re.compile(r"outlet\s*[0-9]+|port\s*[0-9]+|\s*", re.I)  # DEFAULT_PORT_LABEL there
+_NON_SERVER_LABEL = re.compile(r"^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$", re.I)  # = DcimView, byte for byte
+_DEFAULT_OUTLET_LABEL = re.compile(r"outlet\s*[0-9]+|port\s*[0-9]+|\s*", re.I)  # DcimView isDefaultOutletLabel
 _JS_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _ICU_PUNCTUATION = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$"  # ASCII punctuation in ICU root collation order
 
@@ -953,7 +951,7 @@ def _dcim_units(devices, labels, layouts):
     from .removed_servers import hidden_for_labels
     hidden = hidden_for_labels({d.id: labels.get(d.id) or {} for d in devices})
     shown = {}  # DCIM id -> (name, rack); the first PDU (in device-list order) that carries a label wins
-    for dev in sorted((d for d in devices if d.kind == "pdu"), key=lambda d: (not d.rack, d.rack or "", d.name or "")):
+    for dev in sorted((d for d in devices if d.kind == "pdu"), key=lambda d: (d.rack or "", d.name or "")):
         for label in (labels.get(dev.id) or {}).values():
             if not isinstance(label, str) or _DEFAULT_OUTLET_LABEL.fullmatch(label.strip()):
                 continue
@@ -1437,11 +1435,11 @@ def _plan_move(body, devices, labels, unreadable, layouts, names, items=None, la
     return new_labels, new_layouts, {"ok": True, **plan}, items_after
 
 
-_UNIT_FLOORS = range(1, 43)   # the floors / shelves a unit can be on (unitModel.js unitU: 0 is the rack level)
+_UNIT_FLOORS = range(1, 43)   # the floors / shelves a unit can be on (serverMove.unitFloor: 0 is the rack level)
 
 
 def _unit_floor(item) -> int:
-    """A unit's floor as the site reads it (unitModel.js unitU): a whole number 0-42 (also as text), else 0."""
+    """A unit's floor as the Racks page reads it (serverMove.unitFloor): a whole number 0-42 (also as text), else 0."""
     value = item.get("u") if isinstance(item, dict) else None
     if isinstance(value, str):
         value = _js_number(value) if value.strip() else math.nan
