@@ -9,8 +9,10 @@ fetches the installer's two files, adds one entry to its own boot menu, and is t
 entry for this one start. Nobody needs the screen or the keys. Before the restart nothing is changed that is not taken back
 when a step fails; a server whose installer does not run comes back with the system it had.
 
-Three locks: an Admin names the servers that may be burnt (none at first), whoever burns types the server's name and the
-password, and a server that somebody uses or was given is burnt only when that is said too.
+Three locks: an Admin names the servers that may be burnt (none at first; a server whose address or name changed since has to
+be named again), whoever burns types the server's name and the password, and a server that somebody uses or was given is burnt
+only when just that is said too. What is erased is the computer and the system that were shown: the server is read again right
+before.
 
 What is read of a server is told by its own files, never guessed: an image it cannot tell is "not known".
 """
@@ -34,7 +36,7 @@ from sqlalchemy import Float, Integer, String, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
-from . import changes, server_use, ssh_store
+from . import assignments, changes, server_use, ssh_store
 from .config import get_settings
 from .database import AsyncSessionLocal, Base
 from .ping_monitor import server_identity
@@ -46,11 +48,13 @@ CONCURRENCY = 6
 LEASE_SECONDS = 90
 REFUSED_SECONDS = 150           # a server that refused the sign-in is not asked again so soon: it might shut this VM out
 MENU_LIMIT, MENU_FILES, MENU_ENTRIES = 1024 * 1024, 200, 200
+MENU_VERSION = 2                # of what parse_menu() says of an image: one that an earlier version read is shown, not burnt
 MENU_SECONDS, SUM_SECONDS = 150, 60        # so long the menu is looked for, and then the kickstart files it names
 COPY_SECONDS = 1200             # the installer's files to the server
 INSTALL_SECONDS = 3 * 3600      # after that nobody can tell from here; an installation takes about 45 minutes
 DOWN_SECONDS = 600              # a server that still answers after this long has not restarted
 WATCH_SECONDS = 20
+LATE_SECONDS = 3600             # the site was away for so long before the restart: nobody waits for this burn any more
 MAX_BURNS = 4                   # at the same time
 KEEP_BURNS = 200
 
@@ -78,7 +82,7 @@ class ImageState(Base):
     menu_error: Mapped[str] = mapped_column(String, default="")
     menu_tried_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     menu_until: Mapped[float] = mapped_column(Float, default=0.0)       # it is being read, at the latest until then
-    burn_json: Mapped[str] = mapped_column(String, default="[]")        # the keys of the servers that may be burnt
+    burn_json: Mapped[str] = mapped_column(String, default="[]")        # the servers that may be burnt: {key: the address it had then}
     round_at: Mapped[float] = mapped_column(Float, default=0.0)         # when all servers were read last; 0: wanted now
     round_wanted: Mapped[int] = mapped_column(Integer, default=0)
     lease_owner: Mapped[str] = mapped_column(String, default="")
@@ -97,7 +101,7 @@ class ImageBurn(Base):
     entry_json: Mapped[str] = mapped_column(String)
     by: Mapped[str] = mapped_column(String, default="")
     by_name: Mapped[str] = mapped_column(String, default="")
-    although: Mapped[int] = mapped_column(Integer, default=0)                  # 1: also when somebody uses it
+    although: Mapped[str] = mapped_column(String, default="")                  # who may have it all the same: "assigned", "used" or both
     state: Mapped[str] = mapped_column(String, default="checking")
     reason: Mapped[str] = mapped_column(String, default="")
     detail: Mapped[str] = mapped_column(String, default="")
@@ -245,6 +249,17 @@ def parse(text, mark):
             "kickstarts": kickstarts[:2], "told": "=" in part["installer"], "installer": [clean(line, 400) for line in part["installer"] if line != "="][:20], "installing": bool(part["cmdline"]),
             "model": model if model.casefold().startswith(maker.casefold()) and model else " ".join(filter(None, (maker, model))), "bios": " ".join(filter(None, (dmi.get("bios_version"), dmi.get("bios_date")))),
             "boot": boot, "nics": sorted(nics.values(), key=lambda nic: (not nic["main"], not nic["up"], nic["name"]))[:16], "lldp": "on" in part["lldp"][:1]}
+
+
+def seen_of(reading):
+    """What a burn would erase, in twelve letters for the pages: this computer with the disk its system is on. "" when it does
+    not say which computer it is (only root reads that)."""
+    return hashlib.sha256(f"{reading['hardware'].casefold()}|{reading['disk']}".encode()).hexdigest()[:12] if reading and reading["hardware"] else ""
+
+
+def another_computer(before, reading):
+    """Whether it is certain that another computer answers now. An older kernel writes the same id in capitals."""
+    return bool(before.get("hardware") and reading["hardware"]) and before["hardware"].casefold() != reading["hardware"].casefold()
 
 
 def new_system(before, reading):
@@ -412,6 +427,7 @@ def words_of(text):
 
 
 LINUX, INITRD = ("linux", "linuxefi", "linux16"), ("initrd", "initrdefi", "initrd16")
+OPENS, CLOSES = ("if", "while", "until", "for"), ("fi", "done")
 REPO, KICKSTART = ("inst.repo", "repo", "method", "inst.method"), ("inst.ks", "ks")
 SAFE = re.compile(r"(?:[A-Za-z0-9_.,:;/=@%+~\[\]()?&*^!#-]|\{mac\})+")
 MAC = "{mac}"               # stands for the address of the network card a server starts with, which GRUB knows
@@ -438,6 +454,27 @@ def expand(word, known):
     return VARIABLE.sub(value, word), missing
 
 
+class Values(dict):
+    """The variables of a menu. unsure: those that were last set under a condition ("if", a loop), which only GRUB decides."""
+
+    def __init__(self, known=()):
+        super().__init__(known)
+        self.unsure, self.under = set(getattr(known, "unsure", ())), 0
+
+    def take(self, verb, command):
+        """Follow one command: what it sets, and whether what comes after it is done under a condition."""
+        self.under = max(0, self.under + (verb in OPENS) - (verb in CLOSES))
+        if verb == "set" and len(command) > 1 and "=" in command[1]:
+            name, _, value = command[1].partition("=")
+            self[name] = expand(value, self)[0]
+            unsure = self.under or any(used in self.unsure for used in VARIABLE.findall(value))
+            (self.unsure.add if unsure else self.unsure.discard)(name)
+
+    def open(self, word):
+        """The variables of a word that nobody can tell here."""
+        return [name for name in VARIABLE.findall(word) if name not in self or name in self.unsure]
+
+
 def title_of(command):
     """The title of a "menuentry" or a "submenu": its first word that is neither an option nor the value of one."""
     words = iter(command[1:])
@@ -452,24 +489,23 @@ def title_of(command):
 def entry_of(title, group, body, known, old, new):
     """(an image of the menu or None, whether it is left out although it may install something: another kind of installer, which
     names neither a repository nor a kickstart file). The local disk, a memory test and a rescue system install nothing."""
-    known, linux, initrd, missing = dict(known), None, [], []
+    known, linux, initrd, missing, several = Values(known), None, [], False, False
     for command in body:
         verb = expand(command[0], known)[0]             # some menus keep the command in a variable
-        if verb == "set" and len(command) > 1 and "=" in command[1]:
-            name, _, value = command[1].partition("=")
-            known[name] = expand(value, known)[0]
-        elif verb in LINUX and len(command) > 1:
-            found = [expand(word, known) for word in command[1:]]
-            missing += [name for _, names in found for name in names]
-            if linux is not None:
-                missing.append("two")
-            if linux is None or not any(word.partition("=")[0] in REPO + KICKSTART for word in linux):       # of two, the one that installs
-                linux = [word for word, _ in found]
+        known.take(verb, command)
+        if verb in LINUX and len(command) > 1:
+            words, unknown = [expand(word, known)[0] for word in command[1:]], any(known.open(word) for word in command[2:])
+            installs = lambda line: any(word.partition("=")[0] in REPO + KICKSTART for word in line)
+            missing = missing or unknown or linux is not None and linux[1:] != words[1:]        # two that differ: GRUB takes one of them
+            if linux is None or installs(words) and not installs(linux):
+                linux = ["" if known.open(command[1]) else words[0], *words[1:]]          # its place is only a second way to it
         elif verb in INITRD:
-            initrd = [expand(word, known)[0] for word in command[1:]]
+            files, several = [word for word in command[1:] if not word.startswith("--")], several or len(command) > 2
+            initrd = [expand(word, known)[0] for word in files if not known.open(word)]
     if linux is None:
         return None, False
     values, arguments, changed, left = {}, [], 0, []
+    named = re.compile(rf"(?<![\w.-]){re.escape(old.split('.')[0])}(?![\w-])", re.I) if old else None
     for argument in linux[1:]:
         key, sign, value = argument.partition("=")
         if sign and key in REPO + KICKSTART:
@@ -477,14 +513,14 @@ def entry_of(title, group, body, known, old, new):
             changed += replaced
             argument = f"{key}={value}"
             values["ks" if key in KICKSTART else "repo"] = value
-        elif sign and other_host(value, old, new)[1]:
+        if named and named.search(argument):
             left.append(clean(key))             # as by hand: only the two addresses of the installer are changed
         arguments.append(argument)
     if not values or any(word in ("rescue", "inst.rescue") for word in arguments):
         return None, not values and "memtest" not in linux[0].casefold()
     why = ("variables" if missing else "no_kickstart" if "ks" not in values else "unsafe" if not all(SAFE.fullmatch(word) for word in arguments)
            else "address" if not WEB.fullmatch(values["ks"]) or not WEB.fullmatch(values.get("repo", ""))
-           else "")
+           else "two_disks" if several else "")
     digest = hashlib.sha256("\n".join([group, title, linux[0], *arguments]).encode()).hexdigest()[:12]
     return {"id": digest, "title": title, "group": group, "kernel": linux[0], "initrd": initrd[:4], "args": arguments, "repo": values.get("repo", ""),
             "ks": values.get("ks", ""), "changed": changed, "left": left[:5], "why": why, "ks_sha": ""}, True
@@ -492,7 +528,7 @@ def entry_of(title, group, body, known, old, new):
 
 def parse_menu(text, old, new, known=None, group=""):
     """(the images of a grub.cfg, the other files it names: [(path, group)], the titles of the entries that are left out)."""
-    commands, known, images, files, others = words_of(text), {"net_default_mac": MAC, **(known or {})}, [], [], []
+    commands, known, images, files, others = words_of(text), Values({"net_default_mac": MAC, **(known or {})}), [], [], []
 
     def block(at):
         """The commands of the block that begins at this "{" and where it ends."""
@@ -534,10 +570,8 @@ def parse_menu(text, old, new, known=None, group=""):
             elif command == ["{"]:
                 at = walk(at + 1, group, True)
             else:
-                if command[0] == "set" and len(command) > 1 and "=" in command[1]:
-                    name, _, value = command[1].partition("=")
-                    known[name] = expand(value, known)[0]
-                elif command[0] in ("configfile", "source", ".") and len(command) > 1:
+                known.take(command[0], command)
+                if command[0] in ("configfile", "source", ".") and len(command) > 1:
                     path, missing = expand(command[1], known)
                     if not missing:
                         files.append((path, group))
@@ -692,6 +726,15 @@ OPEN = re.compile(r"\$|\{mac\}")          # a value that only GRUB knows
 SEVERAL = 6                             # so many images are named when more than one fits
 
 
+def told_argument(argument):
+    """An argument of an image as an Operator reads it before it is burnt: without what may be a password."""
+    key, sign, _ = argument.partition("=")
+    if sign and PRIVATE.search(key) and not key.endswith("keymap"):
+        return f"{key}=(hidden)"
+    plain, *rest = re.split(r"[?#]", re.sub(r"//[^/ ]*@", "//", argument), maxsplit=1)
+    return clean(plain, 400) + ("?(hidden)" if rest else "")
+
+
 def unasked(argument):
     """An argument of the menu as SCRIPT tells it: a checksum in the place of what follows a "?"."""
     plain, *rest = re.split(r"[?#]", re.sub(r"//[^/ ]*@", "//", argument), maxsplit=1)
@@ -733,11 +776,12 @@ def compared(images):
 
 
 def said_by(burns, reading):
-    """The burn that made the system that was read, when one of this site did. burns: of this server, the newest first."""
+    """The burn that made the system that was read, when one of this site did. burns: of this server, the newest first. Without
+    the disk it had then, the system must have been installed while that burn ran: a later one was installed otherwise."""
     for burn in burns:
         after = server_use.loads(burn.after_json) or {}
         if burn.state == "done" and (after["disk"] == reading["disk"] if after.get("disk") and reading["disk"]
-                                     else bool(reading["installed"]) and reading["installed"] > (burn.restart_at or 0) - 300):
+                                     else (burn.restart_at or 0) - 300 < (reading["installed"] or 0) < (burn.ended_at or 0) + 300):
             return burn
     return None
 
@@ -814,6 +858,7 @@ undo() {
   rm -rf "$DIR"; sync
 }
 sum() { cat "$DIR/vmlinuz" "$DIR/initrd.img" "$G/custom.cfg" | sha256sum | cut -c1-64; }
+start() { say "  if $1 $P/vmlinuz $ARGS; then if $2 $P/initrd.img; then boot; fi; fi"; }      # for GRUB: load both and go
 pick() {            # the first of these addresses that has a file worth the name: URL and SIZE
   for u in $1; do
     SIZE=$(web -m 20 -I "$u" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
@@ -866,10 +911,11 @@ copy() {
     want=$(say "$tree" | sed -n "s|^images/pxeboot/$f *= *sha256:\([0-9a-f]\{64\}\).*|\1|p" | head -n 1)
     [ -z "$want" ] || [ "$want" = "$(sha256sum < "$DIR/$f" | cut -c1-64)" ] || fail damaged
   done
-  L=linux; I=initrd; if grep -q '^[[:space:]]*linuxefi[[:space:]]' "$G/grub.cfg"; then L=linuxefi; I=initrdefi; fi
   P=$("$PLACE" "$DIR"); [ -n "$P" ] || fail no_grub
   { say "$NOTE"; say "menuentry 'Lab Manager: burn an image' --unrestricted --id $ID {"; say "  search --no-floppy --fs-uuid --set=root $UUID"
-    say "  $L $P/vmlinuz $ARGS"; say "  $I $P/initrd.img"; say "}"; } > "$G/custom.cfg" || fail no_write
+    [ ! -d /sys/firmware/efi ] || start linuxefi initrdefi; start linux initrd          # some GRUBs know only one of the two pairs
+    say "  echo 'The installer could not be loaded. The server starts its own system again.'"; say "  sleep 10"; say "  reboot"; say "}"
+  } > "$G/custom.cfg" || fail no_write          # without the last lines it would wait at its boot menu for somebody
   test=$(either script-check); [ -z "$test" ] || "$test" "$G/custom.cfg" || fail bad_entry
   sync; say "@ready $(sum)"
 }
@@ -897,8 +943,8 @@ main </dev/null
 def installer_files(image, server):
     """Where the installer's kernel and first disk are: in its repository, where every installation tree has them, else as
     the menu names them, from the PXE server. ([kernel], [initrd]), addresses."""
-    repo, own = image["repo"].rstrip("/"), lambda path: f"http://{server}/{place(path)}"
-    return [f"{repo}/images/pxeboot/vmlinuz", own(image["kernel"])], [f"{repo}/images/pxeboot/initrd.img", *map(own, image["initrd"][:1])]
+    repo, own = image["repo"].rstrip("/"), lambda paths: [f"http://{server}/{place(path)}" for path in paths[:1] if place(path)]
+    return [f"{repo}/images/pxeboot/vmlinuz", *own([image["kernel"]])], [f"{repo}/images/pxeboot/initrd.img", *own(image["initrd"])]
 
 
 def burn_script(do, mark, image=None, *, server="", hardware="", total="", mac=""):
@@ -958,15 +1004,41 @@ async def state(db):
 def images_of(row, part="images"):
     """The images of the menu; part "others": the titles of the entries that are left out."""
     found = server_use.loads(row.menu_json) if row is not None else None
-    return found.get(part, []) if isinstance(found, dict) else []
+    if not isinstance(found, dict):
+        return []
+    if part == "images" and found.get("version") != MENU_VERSION:
+        return [{**image, "why": image["why"] or "older"} for image in found.get(part, [])]
+    return found.get(part, [])
 
 
-def burnable(row):
-    """The servers an Admin named for burning; none when that cannot be read."""
+def permitted(row):
+    """The servers an Admin named for burning, each with the address it had then; none when that cannot be read."""
     found = None
     with suppress(TypeError, ValueError):
         found = json.loads(row.burn_json) if row is not None else None
-    return [key for key in found if isinstance(key, str)] if isinstance(found, list) else []
+    return found if isinstance(found, dict) else {}
+
+
+def burnable(row, servers):
+    """The keys of those that may be burnt now. An Operator may change the address of a server, and another computer would
+    answer there: it is not the one that an Admin named."""
+    found = permitted(row)
+    return {server["key"] for server in servers if found.get(server["key"]) == server["host"]}
+
+
+async def forbid(db, *keys):
+    """What an Admin named under these keys is not there any more, or is another server now. Never commits."""
+    row = await db.get(ImageState, 1)
+    found = permitted(row)
+    if any(key in found for key in keys):
+        row.burn_json = json.dumps({key: host for key, host in found.items() if key not in keys})
+
+
+async def given_to(db, server):
+    """Whom a server is assigned to, or "". An assignment is kept under the server's own name, a page's key may be another
+    spelling of it."""
+    found = (await assignments.assignment_map(db)).get(server["name"].casefold())
+    return found["name"] if found else ""
 
 
 async def ask(server, config, known, networks):
@@ -1125,7 +1197,7 @@ async def refresh_menu(session_factory=None):
             await asyncio.wait_for(sign_kickstarts(images), SUM_SECONDS)
         for image in images:                    # a web server that is away for a moment takes nothing of what is known
             image["ks_sha"] = image["ks_sha"] or sums.get(image["ks"], "")
-        values = {"menu_json": json.dumps({"images": images, "others": others}, separators=(",", ":")), "menu_from": where, "menu_at": now, "menu_error": ""}
+        values = {"menu_json": json.dumps({"version": MENU_VERSION, "images": images, "others": others}, separators=(",", ":")), "menu_from": where, "menu_at": now, "menu_error": ""}
     except asyncio.TimeoutError:
         values = {"menu_error": "no_answer"}
     except MenuError as error:
@@ -1221,7 +1293,7 @@ class Burning:
         server = next((server for server in servers if server["key"] == self.burn.server_key), None)
         if server is None or server["host"] != self.burn.host:
             raise BurnFailure("not_in_lab")
-        if allowed and self.burn.server_key not in burnable(row):
+        if allowed and self.burn.server_key not in burnable(row, servers):
             raise BurnFailure("not_allowed_here")
         self.pxe_server = row.pxe_server or repo_hosts()[1]
         return server, await ssh_store.run_file_op(ssh_store.read_config), known, networks
@@ -1252,42 +1324,64 @@ class Burning:
                 continue
         return False
 
-    async def look_first(self):
-        """The server as it is now: is it the right one, does nobody use it, and could the image be burnt there?"""
-        way = await self.way()
+    async def nobody_has_it(self, way):
+        """BurnFailure when somebody has the server or works on it, and whoever burns it did not say that they were told so."""
+        said = self.burn.although.split()
         async with self.factory() as db:
-            book = await server_use.address_book(db)
+            book, given = await server_use.address_book(db), await given_to(db, way[0])
+        if given and "assigned" not in said:
+            raise BurnFailure("assigned", given)
+        if "used" not in said:
+            mark = secrets.token_hex(8)
+            use = server_use.parse(await server_use.probe(*way, mark), mark)
+            ignored = {address for address, entry in book.items() if not entry.counts}
+            if server_use.state_of(use, ignored) in ("in_use", "running"):
+                raise BurnFailure("in_use", who_is_on(use, book, ignored))
+
+    async def still_nobody(self):
+        """nobody_has_it() once more, right before the restart."""
         try:
-            reading = await ask(*way)
-            if not self.burn.although:
-                mark = secrets.token_hex(8)
-                use = server_use.parse(await server_use.probe(*way, mark), mark)
-                ignored = {address for address, entry in book.items() if not entry.counts}
-                if server_use.state_of(use, ignored) in ("in_use", "running"):
-                    raise BurnFailure("in_use", who_is_on(use, book, ignored))
+            await self.nobody_has_it(await self.way())
         except CheckFailure as failure:
             raise BurnFailure(failure.reason) from None
-        await keep(self.burn.server_key, reading, "", self.factory)
-        if reading["installing"]:
-            raise BurnFailure("installer_runs")
-        named = server_identity(reading["host"].split(".")[0])
-        if named and named[0] != self.burn.server_key and any(ssh_store.slug(named[0]) == other["key"] for other in way[2]):
-            raise BurnFailure("other_name", reading["host"])        # its name in the network leads to another server
+
+    async def look_first(self):
+        """The server as it is now: is it what the page showed, does nobody have it, and could the image be burnt there?"""
+        way = await self.way()
+        try:
+            reading = await ask(*way)
+            await keep(self.burn.server_key, reading, "", self.factory)
+            if seen_of(reading) != self.before.get("seen"):
+                raise BurnFailure("not_seen")
+            if reading["installing"]:
+                raise BurnFailure("installer_runs")
+            called = server_identity(reading["host"].split(".")[0])
+            if called and ssh_store.slug(called[0]) != self.burn.server_key and any(ssh_store.slug(called[0]) == other["key"] for other in way[2]):
+                raise BurnFailure("other_name", reading["host"])        # its name in the network leads to another server
+            await self.nobody_has_it(way)
+        except CheckFailure as failure:
+            raise BurnFailure(failure.reason) from None
         main = next((nic for nic in reading["nics"] if nic["main"]), {})
-        self.before = {"hardware": reading["hardware"], "disk": reading["disk"], "installed": reading["installed"], "since": reading["since"],
-                       "os": reading["os"], "mac": main.get("mac", "")}
-        await self.run("check", 150)
+        self.before |= {"hardware": reading["hardware"], "disk": reading["disk"], "installed": reading["installed"], "since": reading["since"],
+                        "os": reading["os"], "mac": main.get("mac", "")}
+        try:
+            await self.run("check", 150)
+        except BurnFailure as failure:              # it only looked: what an earlier try left on the server is still there
+            raise BurnFailure(failure.code, failure.detail) from None
 
     async def carry_on(self):
-        burn, first = self.burn, time.time()
+        burn = self.burn
+        left = burn.state != "checking"             # something of an earlier try may lie on the server
         try:
-            if burn.state == "checking":
-                await self.look_first()
-                if not await change(self.factory, burn.id, ("checking",), state="copying", before_json=json.dumps(self.before)):
+            if burn.state in BEFORE_RESTART:
+                if not -60 < time.time() - burn.started_at < LATE_SECONDS:
+                    raise BurnFailure("too_late")
+                await self.look_first()             # again when the site was away: somebody may have come meanwhile
+                if not await change(self.factory, burn.id, BEFORE_RESTART, state="copying", before_json=json.dumps(self.before)):
                     return await self.cancelled()
-                burn.state = "copying"
-            if burn.state == "copying":
+                burn.state, left = "copying", True
                 total = (await self.run("copy", COPY_SECONDS)).get("ready", "")
+                await self.still_nobody()           # the copy takes minutes
                 burn.restart_at = time.time()       # written down first: whatever happens now, it is told to restart only once
                 if not await change(self.factory, burn.id, ("copying",), state="restarting", restart_at=burn.restart_at):
                     return await self.cancelled()
@@ -1300,7 +1394,7 @@ class Burning:
             if burn.state == "cancelled":
                 return await self.cancelled()
         except BurnFailure as failure:
-            if burn.state != "checking" and failure.came != "undone":
+            if left and failure.came != "undone":
                 await self.undo()
             return await end_burn(self.factory, burn, "failed", failure.code, failure.detail)
         await self.watch()
@@ -1314,7 +1408,7 @@ class Burning:
 
     async def watch(self):
         """The server restarted, or is about to. The burn ended when a system answers: another one than before, or the old."""
-        burn, installer_answers = self.burn, any(word.startswith("inst.sshd") for word in self.image["args"])
+        burn, installer_answers = self.burn, any(word.partition("=")[0] in ("inst.sshd", "sshd") for word in self.image["args"])
         while True:
             reading, reason = None, ""
             try:
@@ -1324,7 +1418,7 @@ class Burning:
             except BurnFailure:                 # it was taken out of the lab, or renamed, while the installer ran
                 return await end_burn(self.factory, burn, "unknown", "not_in_lab")
             now = time.time()
-            if reading is not None and self.before.get("hardware") and reading["hardware"] != self.before["hardware"]:
+            if reading is not None and another_computer(self.before, reading):
                 return await end_burn(self.factory, burn, "unknown", "other_hardware")      # another computer has its address now
             if reading is not None and not reading["installing"]:
                 if new_system(self.before, reading):
@@ -1460,10 +1554,18 @@ async def burning(db, key):
     return await db.scalar(select(ImageBurn.id).where(ImageBurn.active_key == ssh_store.slug(key))) is not None
 
 
+async def ended(db, key):
+    """The server was taken out of the lab (its key of the inventory): when it comes back, or another one with its name does,
+    an Admin names it again. Never commits."""
+    await forbid(db, ssh_store.slug(key))
+
+
 async def renamed(db, old, new):
     """A server got another name (keys of the inventory): what is known of it goes with it. Whether it may be burnt does not:
-    that is for the server an Admin named."""
+    an Admin names it again, and the next server with the old name has to be named too."""
     old, new = ssh_store.slug(old), ssh_store.slug(new)
+    if old != new:
+        await forbid(db, old, new)
     if old != new and await db.get(ServerImage, old) is not None:
         await db.execute(delete(ServerImage).where(ServerImage.server_key == new))
         await db.execute(update(ServerImage).where(ServerImage.server_key == old).values(server_key=new))

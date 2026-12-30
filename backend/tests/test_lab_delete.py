@@ -323,6 +323,16 @@ async def test_keep_labels_floor_units_and_twin_records_options(lab):
     assert doc["items"] == TWIN["items"] and doc["dcim"] == TWIN["dcim"]
 
 
+async def test_a_server_that_is_being_burnt_stays_until_that_has_ended(lab):
+    from app.server_images import ImageBurn
+    async with lab.factory() as db:
+        db.add(ImageBurn(id="b1", active_key="opt13", server_key="opt13", name="OPT13", title="RHEL 9.4", entry_json="{}", started_at=1.0, state="installing"))
+        await db.commit()
+    async with signed_in(lab) as c:
+        plan = await preview(c, [{"kind": "server", "id": "OPT13"}])
+        assert [(b["id"], b["code"], b["text"]) for b in plan["blockers"]] == [("opt13", "burn", "An image is being burnt on OPT13; delete it when that has ended.")]
+
+
 async def test_server_blockers(lab):
     async with lab.factory() as db:
         db.add(PxeJob(id="job1", computer_key="opt13", computer_name="OPT13", kvm_device_id="kvm-a", kvm_port=2,

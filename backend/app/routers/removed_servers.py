@@ -18,7 +18,8 @@ What a removal cleans (and Restore does not bring back; the UI says so):
     server: "optn44", "optn44 (psu1)", ...); other servers whose U number was automatic and would move up are pinned
     where they are, so nothing else moves;
   * its owner assignments (a tombstone, so the legacy owners file cannot bring the owner back);
-  * the mark that it was given to an engineer (assignments.py).
+  * the mark that it was given to an engineer (assignments.py);
+  * an Admin's word that a PXE image may be burnt on it (server_images.py).
 What it pauses (and Restore resumes when it was running): its ping monitor. The monitor and its history are kept;
 while the server is removed no monitor is created for it automatically. Its network alert is closed (alerts.close_deleted:
 when an alert email was sent, one "[DCIM closed]" email says it is closed without a recovery).
@@ -73,6 +74,7 @@ MAX_NAME = 200
 NOT_A_SERVER = "{} is not a server name."
 UNKNOWN = "No server named {} is in the lab."
 ALREADY = "{} is already removed. Restore it from Equipment › Deleted items."
+BURNING = "An image is being burnt on {}. Remove it when that has ended."
 NOT_REMOVED = "This server is not in the removed list any more. Reload the list."
 PLAN_CHANGED = "The server or the rack layout changed since the preview. Nothing was removed; preview again."
 RELOAD = "Reload the removed servers list before saving."
@@ -262,6 +264,9 @@ async def plan_core(db, name):
     if not identity:
         raise HTTPException(400, NOT_A_SERVER.format(name))
     key = identity[0]
+    from .. import server_images
+    if await server_images.burning(db, key):
+        raise HTTPException(409, BURNING.format(name))
     all_devices = sorted((await db.execute(select(Device))).scalars().all(), key=devices._device_order)
     port_devices = [d for d in all_devices if d.kind in devices._PORT_KINDS]
     shown = {d.id: devices._effective_labels(d, devices._saved_labels(d)[0]) for d in port_devices}
@@ -409,8 +414,9 @@ async def apply_core(db, plan, target, existing, by, reason="", now=None, batch=
             assignment = AssetOwner(asset_key=asset)
             db.add(assignment)
         assignment.engineer_id, assignment.legacy_name = None, ""
-    from ..assignments import ended
-    await ended(db, plan["key"])
+    from .. import assignments, server_images
+    await assignments.ended(db, plan["key"])
+    await server_images.ended(db, plan["key"])
     # Monitor: paused (history kept); restore resumes it only when it was running.
     if target is not None:
         # Removed again after its name came back on another port: the monitor that removal paused still counts

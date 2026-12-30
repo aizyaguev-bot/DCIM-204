@@ -13,7 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import assignments, server_images, server_use, ssh_store
+from .. import server_images, server_use, ssh_store
 from ..config import get_settings
 from ..database import get_db
 from ..ping_monitor import validate_host
@@ -26,7 +26,9 @@ router = APIRouter(prefix="/api/server-images", tags=["server images"])
 MENU_TEXT_LIMIT = 300_000
 SHOWN_BURNS = 30
 WHY = {"variables": "it uses values only the PXE server knows", "no_kickstart": "it has no kickstart file, so the installer would wait for somebody at the screen",
-       "unsafe": "its arguments hold characters the site does not pass on", "address": "its repository or its kickstart file is not an http address"}
+       "unsafe": "its arguments hold characters the site does not pass on", "address": "its repository or its kickstart file is not an http address",
+       "two_disks": "its installer starts with more than one file (initrd)", "older": "an earlier version of the site read the menu. Have it read again"}
+SYSTEM = ("seen", "kernel", "host", "running_since", "repo", "kickstart")       # what a server says of its system, not of the computer
 
 
 def written(reading, names):
@@ -45,7 +47,7 @@ def told(reading, entries, burns, operator):
         result["installed_at"] = iso(burn.ended_at)
     if operator:
         result |= {"kernel": reading["kernel"], "model": reading["model"], "bios": reading["bios"], "boot": reading["boot"]["mode"], "serial": (reading["hardware"].split() + ["", ""])[1],
-                   "host": reading["host"], "running_since": iso(reading["since"]), "lldp": reading["lldp"],
+                   "host": reading["host"], "running_since": iso(reading["since"]), "lldp": reading["lldp"], "seen": server_images.seen_of(reading),
                    "repo": written(reading, server_images.REPO) or next((where["url"] for ks in reading["kickstarts"] for where in ks["from"]), ""), "kickstart": written(reading, server_images.KICKSTART),
                    "nics": [{key: nic[key] for key in ("name", "mac", "up", "speed", "address", "main", "switch", "port", "pxe", "file")} for nic in reading["nics"]]}
     return result
@@ -59,10 +61,14 @@ def shown(server, row, entries, burns, operator):
     except Exception:
         server_images.log.exception("PXE images: what was read of a server could not be shown")
         entry |= told(None, entries, burns, operator) | {"reason": "no_answer"}
-    # Burnt from here, and the new system could not be read since: the burn itself is what is known.
-    newest = burns[0] if burns else None
-    if newest is not None and newest.state == "done" and (newest.ended_at or 0) > ((row.read_at if row else None) or 0):
-        entry |= {"image": newest.title, "how": "burnt", "several": [], "more": 0, "installed_at": iso(newest.ended_at), "os": ""}
+    # The newest burn that restarted it into an installer: what was read before that is not of the system it has now.
+    since = next((burn for burn in burns if burn.restart_at and burn.state != "failed"), None)
+    if since is not None and since.restart_at > ((row.read_at if row else None) or 0):
+        entry = {name: value for name, value in entry.items() if name not in SYSTEM} | {"before_burn": True}
+        if since.state == "done":                   # the new system could not be read yet: the burn itself is what is known
+            entry |= {"image": since.title, "how": "burnt", "several": [], "more": 0, "installed_at": iso(since.ended_at), "os": ""}
+        elif since.active_key is not None:
+            entry |= {"installed_at": None, "os": ""}
     return entry
 
 
@@ -82,10 +88,11 @@ async def answer(db, current):
     for burn in burns:
         of_server.setdefault(burn.server_key, []).append(burn)
     _, servers = await server_use.lab_servers(db)
-    allowed = set(server_images.burnable(row))
+    allowed = server_images.burnable(row, servers)
     plain, entries = lambda value: server_images.address_only(value) or value, server_images.compared(images)
     public = [{"id": image["id"], "name": entry["name"], "title": image["title"], "group": image["group"], "why": image["why"],
-               **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"]} if operator else {})} for image, entry in zip(images, entries)]
+               **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"], "args": [server_images.told_argument(word) for word in image["args"]]}
+                  if operator else {})} for image, entry in zip(images, entries)]
     return {"can_read": not why_not, "why_not": why_not, "reading": bool(not why_not and (row.round_wanted or row.lease_until > now)), "read_at": iso(row.round_at) if row.round_at else None,
             "servers": {server["key"]: {**shown(server, rows.get(server["key"]), entries, of_server.get(server["key"], []), operator), "burnable": server["key"] in allowed} for server in servers},
             "menu": {"images": public, "others": server_images.images_of(row, "others"), "reading": row.menu_until > now, "read_at": iso(row.menu_at), "tried_at": iso(row.menu_tried_at),
@@ -139,9 +146,8 @@ async def read_one(key: str, request: Request, response: Response, db: AsyncSess
 
 def settings_of(row, servers):
     old, new = server_images.repo_hosts()
-    known = {server["key"] for server in servers}
     return {"pxe_server": row.pxe_server, "default_server": new, "old_host": old, "new_host": new, "menu_path": row.menu_path, "menu_text": row.menu_text,
-            "burn_servers": [key for key in server_images.burnable(row) if key in known]}
+            "burn_servers": sorted(server_images.burnable(row, servers))}
 
 
 @router.get("/settings")
@@ -175,10 +181,10 @@ async def set_settings(request: Request, response: Response, db: AsyncSession = 
         if values["menu_text"] and not (await server_images.parsed(values["menu_text"]))[0]:
             raise HTTPException(400, "No image was found in this text. Paste the whole grub.cfg of the PXE server.")
     if "burn_servers" in body:
-        names = {server["key"] for server in servers}
-        if not isinstance(body["burn_servers"], list) or not all(isinstance(key, str) and key in names for key in body["burn_servers"]):
+        hosts = {server["key"]: server["host"] for server in servers}
+        if not isinstance(body["burn_servers"], list) or not all(isinstance(key, str) and key in hosts for key in body["burn_servers"]):
             raise HTTPException(400, "burn_servers must be servers of the lab")
-        values["burn_json"] = json.dumps(sorted(set(body["burn_servers"])))
+        values["burn_json"] = json.dumps({key: hosts[key] for key in sorted(set(body["burn_servers"]))})
     changed = {field for field in values if values[field] != getattr(row, field)}
     if changed:
         menu = changed - {"burn_json"}
@@ -210,12 +216,13 @@ async def read_menu(request: Request, db: AsyncSession = Depends(get_db)):
     return {"started": True}
 
 
-async def in_the_way(db, key):
-    """Who has the server or works on it, as far as the site knows: the burn asks once more on the server itself."""
-    taken = (await assignments.assignment_map(db)).get(key)
-    row, option = await db.get(server_use.ServerUse, key), await db.get(server_use.ServerUseState, 1)
+async def in_the_way(db, server):
+    """Who has the server ("assigned") or works on it ("used"), as far as the site knows: the burn asks once more on the
+    server itself."""
+    name = await server_images.given_to(db, server)
+    row, option = await db.get(server_use.ServerUse, server["key"]), await db.get(server_use.ServerUseState, 1)
     used = option is not None and option.enabled and row is not None and row.state in ("in_use", "running") and (row.checked_at or 0) >= server_use.oldest_reading(option)
-    return ", ".join(filter(None, [f"it is assigned to {taken['name']}" if taken else "", "somebody uses it" if used else ""]))
+    return {**({"assigned": f"it is assigned to {name}"} if name else {}), **({"used": "somebody uses it"} if used else {})}
 
 
 @router.post("/{key}/burn")
@@ -224,14 +231,22 @@ async def burn(key: str, request: Request, response: Response, db: AsyncSession 
     ssh.enabled()
     ready(await ssh_store.run_file_op(server_use.unavailable))
     body = await ssh.reconfirm(request, db)
-    if set(body) != {"image", "name", "although"} or not isinstance(body["image"], str) or not isinstance(body["name"], str) or type(body["although"]) is not bool:
-        raise HTTPException(400, "Supply image, name and although")
+    if (set(body) != {"image", "name", "seen", "although"} or not all(isinstance(body[field], str) for field in ("image", "name", "seen"))
+            or not isinstance(body["although"], list) or any(what not in ("assigned", "used") for what in body["although"])):
+        raise HTTPException(400, "Supply image, name, seen and although")
     known, servers = await server_use.lab_servers(db)
     server, row = ssh.server_in(servers, key), await server_images.state(db)
-    if key not in server_images.burnable(row):
+    if key not in server_images.burnable(row, servers):
         raise HTTPException(403, "An Admin has not allowed burning on this server")
     if body["name"].strip().casefold() != server["name"].casefold():
         raise HTTPException(400, f"Type the name of the server: {server['name']}")
+    # What the dialog showed is what is erased: just that must have been read last, and answer when the burn begins.
+    last = await db.get(ServerImage, key)
+    seen = server_images.seen_of(server_use.loads(last.reading_json) if last else None)
+    if not seen:
+        raise HTTPException(409, "Which computer this is was not read yet. Have the server read again; its SSH user must be root.")
+    if body["seen"] != seen:
+        raise HTTPException(409, "Another computer or another system was read there since this page was shown. Look at what is on it now, then burn it.")
     images = server_images.images_of(row)
     image, title = next((found for found in zip(images, server_images.names_of(images)) if found[0]["id"] == body["image"]), (None, ""))
     if image is None:
@@ -240,16 +255,14 @@ async def burn(key: str, request: Request, response: Response, db: AsyncSession 
         raise HTTPException(409, f"This image cannot be burnt from the site: {WHY.get(image['why'], image['why'])}.")
     config = await ssh_store.run_file_op(ssh_store.read_config)
     ssh.approved_host(server, config, ssh.blocked_hosts(config, known))
-    # An assignment is kept under the server's own name, a page's key may be another spelling of it.
-    way = await in_the_way(db, server["name"].casefold())
-    if way and not body["although"]:
-        raise HTTPException(409, f"Nothing was done: {way}. Say that it may be erased all the same.")
+    if way := [said for what, said in (await in_the_way(db, server)).items() if what not in body["although"]]:
+        raise HTTPException(409, f"Nothing was done: {' and '.join(way)}. Say that it may be erased all the same.")
     if await db.scalar(select(func.count()).select_from(ImageBurn).where(ImageBurn.active_key.is_not(None))) >= server_images.MAX_BURNS:
         raise HTTPException(409, f"{server_images.MAX_BURNS} servers are being burnt now. Wait until one of them is done.")
     user = current["user"]
     db.add(ImageBurn(id=uuid4().hex, active_key=key, server_key=key, name=server["name"], host=server["host"], title=title, entry_json=json.dumps(image), by=user["username"],
-                     by_name=user.get("name") or user["username"], although=int(body["although"]), state="checking", reason="", detail="", before_json="{}", after_json="{}",
-                     started_at=time.time(), lease_owner="", lease_until=0.0))
+                     by_name=user.get("name") or user["username"], although=" ".join(sorted(set(body["although"]))), state="checking", reason="", detail="",
+                     before_json=json.dumps({"seen": seen}), after_json="{}", started_at=time.time(), lease_owner="", lease_until=0.0))
     try:
         await db.commit()
     except IntegrityError:

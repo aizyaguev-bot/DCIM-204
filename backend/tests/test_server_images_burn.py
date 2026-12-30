@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import server_images as images
+from app.routers import server_images as routes
 from app.server_images import BurnFailure, compared, parse_menu
 from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, menu, reading
 
@@ -34,12 +35,41 @@ Boot0002* IPv4 Intel	PciRoot(0x0)/Pci(0x1f,0x6)/MAC(f43909010203,0)/IPv4(0.0.0.0
 
 
 def test_a_burn_of_this_site_is_known_until_somebody_installs_the_server_again():
-    burn = SimpleNamespace(state="done", title="RHEL 8.10 bring-up", restart_at=1_770_000_000, after_json=json.dumps({"disk": NEW_DISK, "installed": 1_770_002_000}))
+    burn = SimpleNamespace(state="done", title="RHEL 8.10 bring-up", restart_at=1_770_000_000, ended_at=1_770_002_400, after_json=json.dumps({"disk": NEW_DISK, "installed": 1_770_002_000}))
     assert identify(reading(disk=NEW_DISK), [burn])["how"] == "burnt"
     assert identify(reading(disk=DISK, installer=ROCKY), [burn])["how"] == "installer"
     burn.after_json = "{}"                      # the new system could not be read: its own date tells
     assert identify(reading(installed=1_770_002_000), [burn])["how"] == "burnt"
     assert identify(reading(), [burn])["how"] == "system"
+    assert identify(reading(installed=1_770_100_000), [burn])["how"] == "system"        # somebody installed it by hand after that
+
+
+def test_what_was_read_before_a_burn_restarted_the_server_is_said_to_be_from_before():
+    server, entries = {"name": "OPT12"}, compared(menu())
+    row = SimpleNamespace(reading_json=json.dumps(reading(installer=ROCKY)), read_at=1_770_000_000, tried_at=1_770_000_000, reason="")
+    burn = lambda state, restart_at, ended_at=None: SimpleNamespace(state=state, title="RHEL 8.10 bring-up", restart_at=restart_at, ended_at=ended_at, after_json="{}",
+                                                                    active_key=None if ended_at or state == "cancelled" else "opt12")
+    plain = routes.shown(server, row, entries, [], True)
+    assert plain["image"] == "Rocky 9.4 lab image" and plain["kernel"] and plain["seen"] and "before_burn" not in plain
+    for before in ([burn("copying", None)], [burn("failed", 1_770_000_500, 1_770_000_900)], [burn("done", 1_769_990_000, 1_769_992_000)]):
+        assert routes.shown(server, row, entries, before, True) == plain
+    for since in ([burn("installing", 1_770_000_500)], [burn("unknown", 1_770_000_500, 1_770_011_300)], [burn("cancelled", None), burn("unknown", 1_770_000_500, 1_770_011_300)]):
+        said = routes.shown(server, row, entries, since, True)
+        assert said["before_burn"] and not set(routes.SYSTEM) & set(said) and said["model"] == plain["model"] and said["image"] == "Rocky 9.4 lab image"
+        assert (said["os"], said["installed_at"]) == (("", None) if since[0].state == "installing" else (plain["os"], plain["installed_at"]))
+    burnt = burn("done", 1_770_000_500, 1_770_002_400)
+    for burns in ([burnt], [burn("failed", None, 1_770_009_000), burnt]):          # and a second try that the server refused changes nothing
+        done = routes.shown(server, row, entries, burns, True)
+        assert (done["image"], done["how"], done["os"], done["before_burn"]) == ("RHEL 8.10 bring-up", "burnt", "", True)
+    row.read_at = 1_770_002_399                 # the new system was read, right before the burn was written down as done
+    assert "before_burn" not in routes.shown(server, row, entries, [burnt], True)
+
+
+def test_the_same_computer_is_known_again_whatever_its_new_system_writes():
+    before = {"hardware": HARDWARE.upper()}
+    assert not images.another_computer(before, reading()) and images.seen_of(reading()) == images.seen_of(reading(hardware=HARDWARE.upper()))
+    assert not images.another_computer(before, reading(hardware="")) and not images.another_computer({}, reading())       # it does not say so
+    assert images.another_computer(before, reading(hardware="4c4c4544-0043-3010-8051-b4c04f4b4d33 CZC0123ABC"))
 
 
 @pytest.mark.parametrize("arguments", [
@@ -163,9 +193,11 @@ def test_a_burn_is_prepared_and_the_next_start_is_the_installer_only_when_the_se
     assert machine.files() - before == {"boot/lab-manager-burn/vmlinuz", "boot/lab-manager-burn/initrd.img", f"{machine.grub}/custom.cfg"}
     assert machine.env() == ["saved_entry=0"] and machine.log.read_text() == ""       # whoever restarts it now gets the old system
     entry = (tmp_path / machine.grub / "custom.cfg").read_text()
-    word = "linuxefi" if uefi else "linux"
-    assert f"  {word} /lab-manager-burn/vmlinuz 'ip=dhcp' 'BOOTIF=01-f4:39:09:01:02:03' 'inst.repo={repository.url}/rocky' 'inst.ks={repository.url}/ks/a.cfg'\n" in entry
+    arguments = f"'ip=dhcp' 'BOOTIF=01-f4:39:09:01:02:03' 'inst.repo={repository.url}/rocky' 'inst.ks={repository.url}/ks/a.cfg'"
+    assert re.findall(r"^  if (.*)$", entry, re.M) == [f"{linux} /lab-manager-burn/vmlinuz {arguments}; then if {initrd} /lab-manager-burn/initrd.img; then boot; fi; fi"
+                                                        for linux, initrd in ([("linuxefi", "initrdefi")] if uefi else []) + [("linux", "initrd")]]
     assert "--unrestricted --id lab-manager-burn {" in entry and "--set=root 1111-2222" in entry
+    assert entry.endswith("  sleep 10\n  reboot\n}\n")            # an installer that cannot be loaded: its own system starts again
     assert machine.burn("copy", image)["ready"] == total           # once more, as after a restart of the site
     assert "restarting" in machine.burn("restart", total=total)
     assert machine.env() == ["saved_entry=0", "next_entry=lab-manager-burn"] and machine.log.read_text() == "systemctl reboot\n"

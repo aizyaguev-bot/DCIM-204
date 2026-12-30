@@ -209,6 +209,55 @@ menuentry 'Ubuntu 24.04 autoinstall' { linux /casper/vmlinuz autoinstall ds=nocl
     assert [(image["group"], image["title"]) for image in found] == [("", "First"), ("", "Second"), ("Group", "Third")] and left_out == ["Ubuntu 24.04 autoinstall"]
 
 
+def one(body, head=""):
+    """The only image of a made-up menu."""
+    image, = parse_menu(f"{head}\nmenuentry 'x' {{\n{body}\n}}", "webrepo", PXE, {"net_default_server": PXE})[0]
+    return image
+
+
+def test_what_a_menu_sets_under_a_condition_is_not_known_here():
+    linux = "linuxefi $root/vmlinuz inst.repo=http://webrepo/$tree inst.ks=http://webrepo/k.cfg\ninitrdefi $root/initrd.img"
+    plain = one(linux, "set root=/images/a\nset tree=a")
+    assert plain["why"] == "" and plain["repo"] == f"http://{PXE}/a" and plain["kernel"] == "/images/a/vmlinuz" and plain["initrd"] == ["/images/a/initrd.img"]
+    for head in ("set tree=a\nif [ $grub_platform = efi ]; then set tree=b; fi", "set tree=a\nfor n in 1 2; do set tree=b; done", "if true; then set other=b; fi\nset tree=$other"):
+        assert one(linux, head)["why"] == "variables", head
+    assert one(linux, "if true; then set tree=b; fi\nset tree=a")["why"] == ""           # set anew after it
+    assert one(f"if [ $net_default_mac = aa ]; then set tree=b; fi\n{linux}", "set tree=a")["why"] == "variables"
+    # where the installer's files lie on the PXE server is only the second way to them: the repository has them too
+    moved = one(linux, "set tree=a\nif true; then set root=/images/b; fi")
+    assert (moved["why"], moved["kernel"], moved["initrd"]) == ("", "", [])
+
+
+def test_an_entry_with_two_kernels_or_two_first_disks_is_not_burnt():
+    same = "inst.repo=http://webrepo/a inst.ks=http://webrepo/k"
+    assert one(f"if true; then linuxefi /v {same}; else linux /w {same}; fi\ninitrd /i")["why"] == ""       # the same installer, started in two ways
+    assert one(f"if true; then linuxefi /v {same}; else linux /v {same} text; fi\ninitrd /i")["why"] == "variables"
+    two = one(f"linuxefi /v {same}\ninitrdefi /i /drivers.img")
+    assert two["why"] == "two_disks" and two["initrd"] == ["/i", "/drivers.img"]
+
+
+def test_the_old_name_is_found_wherever_it_stands_and_only_that_name():
+    image = one("linuxefi /v inst.repo=http://webrepo/a inst.ks=http://webrepo.lab.example/k POSTFILE=http://webrepo/p inst.updates=nfs:webrepo:/u inst.syslog=WEBREPO:514 "
+                "a=http://webrepo2/x b=http://my-webrepo/x c=http://webrepo-old/x\ninitrdefi /i")
+    assert image["changed"] == 2 and image["left"] == ["POSTFILE", "inst.updates", "inst.syslog"]
+
+
+def test_an_argument_is_shown_without_what_may_be_a_password():
+    said = lambda argument: images.told_argument(argument)
+    assert [said(word) for word in ("quiet", "ip=dhcp", "inst.lang=en_US", "inst.keymap=us", "POSTFILE=http://me:hunter2@webrepo/p.sh?token=hunter2")] == [
+        "quiet", "ip=dhcp", "inst.lang=en_US", "inst.keymap=us", "POSTFILE=http://webrepo/p.sh?(hidden)"]
+    assert [said(word) for word in ("inst.vncpassword=hunter2", "ROOT_PW=hunter2", "API_TOKEN=hunter2", "SSHKEY=hunter2")] == [
+        "inst.vncpassword=(hidden)", "ROOT_PW=(hidden)", "API_TOKEN=(hidden)", "SSHKEY=(hidden)"]
+
+
+def test_a_menu_that_an_earlier_version_read_is_shown_and_not_burnt():
+    kept = [{**image, "why": ""} for image in menu()[:1]] + menu()[2:3]
+    row = lambda **more: SimpleNamespace(menu_json=json.dumps({"images": kept, "others": ["Ubuntu"], **more}))
+    assert [image["why"] for image in images.images_of(row())] == ["older", "no_kickstart"] and images.images_of(row(), "others") == ["Ubuntu"]
+    assert [image["why"] for image in images.images_of(row(version=images.MENU_VERSION))] == ["", "no_kickstart"]
+    assert images.images_of(SimpleNamespace(menu_json="")) == images.images_of(None) == []
+
+
 @pytest.mark.parametrize("arguments,why", [
     ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k `reboot`", "unsafe"), ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k \"a'b\"", "unsafe"),
     ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k 'a b'", "unsafe"), ("inst.repo=nfs:webrepo:/a inst.ks=http://webrepo/k", "address"), ("inst.repo=http://webrepo/a inst.ks=nfs:webrepo:/k", "address"),
@@ -636,7 +685,9 @@ async def test_every_server_is_read_and_compared_with_the_menu(lab):
     assert (other["image"], other["how"], other["several"]) == ("Ubuntu 24.04 LTS", "system", [])
     assert {key: said["servers"][key]["reason"] for key in ("opt13", "opt14")} == {"opt13": "auth_failed", "opt14": "unreachable"}
     assert [image["title"] for image in said["menu"]["images"]][:2] == ["Rocky 9.4 lab image", "RHEL 8.10 bring-up"] and said["menu"]["from"] == "tftp:grub/grub.cfg" and said["menu"]["error"] == ""
-    assert not {"args", "kernel", "initrd", "ks_sha"} & set(said["menu"]["images"][0])
+    assert not {"kernel", "initrd", "ks_sha"} & set(said["menu"]["images"][0])
+    assert said["menu"]["images"][0]["args"] == ["ip=dhcp", f"inst.repo=http://{PXE}/rocky/9.4/BaseOS/x86_64/os", f"inst.ks=http://{PXE}/ks/rocky94-lab.cfg", "POSTFILE=http://webrepo/post/lab-post.sh", "quiet"]
+    assert local["seen"] == images.seen_of(reading()) and re.fullmatch(r"[0-9a-f]{12}", local["seen"])
 
 
 async def test_what_was_known_stays_when_a_server_or_the_menu_does_not_answer_any_more(lab):
@@ -721,6 +772,46 @@ async def test_where_the_menu_is_and_a_menu_that_is_pasted(lab):
     async with lab.factory() as db:
         kept = (await db.execute(select(ssh_store.SshSession.event).where(ssh_store.SshSession.event.like("image_%")))).scalars().all()
     assert kept == ["image_menu_changed"] * 3
+
+
+def test_what_would_be_erased_is_this_computer_with_this_system():
+    now = images.seen_of(reading())
+    assert now == images.seen_of(reading(installer=ROCKY, host="other")) and len({now, images.seen_of(reading(disk="other")), images.seen_of(reading(hardware="other 1"))}) == 3
+    assert images.seen_of(reading(hardware="")) == images.seen_of(None) == ""           # its SSH user is not root
+
+
+async def test_an_admin_names_the_servers_that_may_be_burnt_and_a_word_counts_for_the_address_it_was_given_for(lab):
+    def allowed():
+        with browser(lab, "operator") as client:
+            return sorted(key for key, server in get(client)["servers"].items() if server["burnable"])
+
+    async def address(name, host):
+        async with lab.factory() as db:
+            (await db.get(PingTarget, name)).host = host
+            await db.commit()
+
+    def name_them(*keys):
+        with browser(lab) as client:
+            return client.put("/api/server-images/settings", json={"burn_servers": list(keys)})
+    assert allowed() == [] and name_them("opt12", "opt13").json()["burn_servers"] == ["opt12", "opt13"] == allowed()
+    await address("OPT12", "10.7.10.99")                # an Operator may do that, and another computer may answer there
+    assert allowed() == ["opt13"]
+    with browser(lab) as client:
+        assert client.get("/api/server-images/settings").json()["burn_servers"] == ["opt13"]
+    assert name_them("opt12", "opt13").status_code == 200 and allowed() == ["opt12", "opt13"]
+    await address("OPT13", "a b")                       # no address at all: it is not among the servers of the site's SSH
+    assert name_them("opt12", "opt13").status_code == 400 and allowed() == ["opt12"]
+    async with lab.factory() as db:                     # a name or a place in the lab that ends takes it along
+        await images.renamed(db, "opt12", "opt99")
+        await db.commit()
+        assert images.permitted(await images.state(db)) == {"opt13": "opt13"}
+        await images.ended(db, "opt13")
+        await images.ended(db, "nobody")
+        await db.commit()
+        row = await images.state(db)
+        assert images.permitted(row) == {}
+        row.burn_json = '["opt12"]'                     # a list says nothing of an address
+        assert images.permitted(row) == {} and images.burnable(row, [{"key": "opt12", "host": "opt12"}]) == set()
 
 
 async def test_nobody_waits_for_a_pxe_server_that_is_silent_and_what_it_says_too_late_is_dropped(lab, monkeypatch):
