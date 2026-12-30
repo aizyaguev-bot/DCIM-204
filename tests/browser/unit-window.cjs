@@ -295,6 +295,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await barcode.fill('TEST-002'); await position.fill('left slot');
     await save.click();
     await row('barcode').getByRole('alert').filter({ hasText: /^Switch 02 in Rack-\d\d, floor \d has this barcode\.$/ }).waitFor();
+    await uw.locator('[data-field="barcode"] input:focus').waitFor();      // the cursor goes there a moment after the words
     assert.deepEqual([await barcode.getAttribute('aria-invalid'), await hasFocus(barcode), await position.inputValue()], ['true', true, 'left slot'], 'the refusal stands at the barcode, and the rest is still typed');
     assert.equal((await saved(created.id)).item.barcode, undefined, 'nothing was saved');
     await barcode.fill('QA-WIN-BC-1');

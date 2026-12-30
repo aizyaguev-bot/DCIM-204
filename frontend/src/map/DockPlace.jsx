@@ -1,6 +1,6 @@
 // The details band of a place (map/Dock.jsx): a free floor, ready to take a new server; a storage shelf with its unit;
 // a whole rack; or an address that names something that is not here.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { floorName, rackLabel } from "../components/racks/floors.js";
 import { floorOutlet } from "../components/racks/serverMove.js";
 import { addOutlets, defaultKvm, nameProblem } from "../server/addServerModel.js";
@@ -145,9 +145,15 @@ export function DockShelf({ floor, thing, map, lab, onSelect, onLabels }) {
   const open = (entry, sec) => act.open({ kind: entry.kind, id: entry.id, ...(sec ? { sec } : {}) });
   const owner = first && !cooling ? data.owners?.[`item:${first.id}`] || "" : "";
   const place = { rack: floor.rack, u: floor.n, position: "", label: "" };
+  // The first unit on a shelf draws these two in another column, and the last one that leaves draws them back. The one that
+  // had the focus has it there too: React tells no blur of a button that is taken away, so held still names it.
+  const held = useRef(""), hold = { onFocus: e => { held.current = e.currentTarget.dataset.action; }, onBlur: () => { held.current = ""; } };
+  useLayoutEffect(() => {
+    if (held.current && document.activeElement === document.body) document.querySelector(`.dock [data-action="${held.current}"]`)?.focus({ preventScroll: true });
+  }, [!first]);                                    // eslint-disable-line react-hooks/exhaustive-deps
   const add = <>
-    <ActBtn icon="scan" data-action="scan-unit" kind={first || unread ? "" : "go"} why={unread} onClick={() => act.openDialog("scan-unit", { target: place })}>Scan barcode</ActBtn>
-    <ActBtn icon="plus" data-action="add-unit" why={unread} onClick={() => act.openDialog("add-unit", { rack: floor.rack, u: floor.n })}>Add unit</ActBtn>
+    <ActBtn icon="scan" data-action="scan-unit" kind={first || unread ? "" : "go"} why={unread} {...hold} onClick={() => act.openDialog("scan-unit", { target: place })}>Scan barcode</ActBtn>
+    <ActBtn icon="plus" data-action="add-unit" why={unread} {...hold} onClick={() => act.openDialog("add-unit", { rack: floor.rack, u: floor.n })}>Add unit</ActBtn>
   </>;
   const list = rest.map(u => <p key={u.id}><Lk dir="auto" onClick={() => open(u)}>{u.name}</Lk>{(u.sn || u.pn) && <span className="k-dim"> {u.sn ? `S/N ${u.sn}` : u.pn}</span>}</p>);
   const more = () => [
