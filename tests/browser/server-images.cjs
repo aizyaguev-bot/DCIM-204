@@ -72,7 +72,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   await until(async () => await button(operator.page, 'Read all servers').getAttribute('aria-disabled') == null, 'it can be pressed again');
   assert.ok(await stayed(page) && await stayed(operator.page) && await stayed(viewer.page), 'without a reload');
   assert.deepEqual(operator.page.writes, ['POST /api/server-images/read']);
-  await operator.page.getByText(/^The image of 2 of \d+ servers is known, read at \d\d:\d\d$/).waitFor();
+  await operator.page.getByText(/^The image of 3 of \d+ servers is known, read at \d\d:\d\d$/).waitFor();
   pass('READ-2 “Read all servers”: the result without a reload, in the other windows too, and nothing guessed');
 
   assert.deepEqual([await cell(page, 'opt21', 0), await cell(page, 'opt22', 0), await cell(page, 'opt23', 0)], ["It did not accept Lab Manager's sign-in", 'It did not answer', 'Its SSH port is closed']);
@@ -81,6 +81,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   // ── the page ──
   await button(page, 'Installed').click();
   assert.deepEqual((await keys(page)).slice(0, 2), ['opt13', 'opt11'], 'three days ago, then twelve');
+  assert.ok((await row(page, 'opt11').getByRole('link').boundingBox()).height >= 24, 'a name is easy to hit');
   assert.equal(await page.locator('.ip-t th[aria-sort]').getAttribute('aria-sort'), 'descending');
   const unknown = (await keys(page)).at(-1);
   await button(page, 'Installed').click();
@@ -100,9 +101,11 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
 
   const menu = page.locator('.ip-menu'), entries = () => menu.locator('li').evaluateAll(list => list.map(li => li.innerText.replace(/\s+/g, ' ').trim()));
   assert.deepEqual(await menu.locator('h3').allInnerTexts(), ['RHEL', 'Rocky']);
-  assert.deepEqual(await entries(), ['RHEL 9.4 dev on 1 server', 'RHEL 9.4 bring-up', 'RHEL 8.10 lab on 1 server', 'Rocky 9.5 lab', 'Rocky 9.5 by hand', 'Fedora 41 for a rack']);
+  const IMAGES = ['Fedora 41 for a rack', 'RHEL 9.4 dev on 1 server', 'RHEL 9.4 bring-up on 1 server', 'RHEL 8.10 lab on 1 server', 'Rocky 9.5 lab', 'Rocky 9.5 by hand'];
+  assert.deepEqual(await entries(), IMAGES, 'what stands in no group comes first');
   await menu.getByText(/^6 images, read at \d\d:\d\d$/).waitFor();
-  pass('PAGE-3 the menu in its groups, with how many servers have each image');
+  await menu.getByText('Left out, because no repository and no kickstart file is named there: Ubuntu 24.04 autoinstall', { exact: true }).waitFor();
+  pass('PAGE-3 the menu in its groups, with how many servers have each image, and what is left out');
 
   await row(page, 'opt11').getByRole('link', { name: 'OPT11' }).click();
   await page.waitForURL(/srv=opt11/i);
@@ -125,6 +128,15 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   assert.equal(await operator.page.locator('.d-image [role="alert"]').count(), 0);
   pass('LAB-1 LAB-2 the band says the image, More has the history, and “Read again” reads that server');
 
+  await operator.page.goto(`${origin}/?tab=lab&srv=opt15`);
+  await band.getByText('RHEL 9.4 bring-up', { exact: true }).waitFor();
+  await band.getByRole('button', { name: 'Read again' }).click();
+  await band.getByText(/^Its host key changed, tried \d\d:\d\d$/).waitFor();
+  await until(async () => /^RHEL 9\.4 bring-up\s+Its host key changed, this is from \d\d:\d\d$/.test(await cell(page, 'opt15', 0)), 'the page says that this is from before, in the other window too', 15000);
+  await page.getByText(/^The image of 2 of \d+ servers is known, read at \d\d:\d\d\. 1 server could not be read again$/).waitFor();
+  assert.equal((await entries()).includes('RHEL 9.4 bring-up'), true, 'it may be another system by now, so it counts for no image');
+  pass('LAB-2 what is known from before says so, and why');
+
   await operator.page.goto(`${origin}/?tab=lab&srv=opt11&sec=full`);
   const block = operator.page.locator('[data-image-block]');
   await block.getByText('RHEL 9.4 dev', { exact: true }).waitFor();
@@ -139,6 +151,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
 
   // ── the roles ──
   assert.equal(await cell(viewer.page, 'opt11', 0), 'RHEL 9.4 dev');
+  assert.deepEqual(await viewer.page.locator('.ip-t thead th').allInnerTexts(), ['Server', 'PXE image', 'Installed', 'System'], 'no empty column for the switch port a Viewer is not told');
   for (const name of ['Read all servers', 'Settings', 'Read again']) assert.equal(await button(viewer.page, name).count(), 0, `a Viewer has no ${name}`);
   const sent = JSON.stringify(await (await viewer.context.request.get(origin + '/api/server-images')).json());
   assert.match(sent, /RHEL 9\.4 dev/);
@@ -159,7 +172,10 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   await button(dialog, 'Save').click();
   await dialog.getByText('No image was found in this text. Paste the whole grub.cfg of the PXE server.').waitFor();
   assert.equal(await paste.inputValue(), 'set timeout=5', 'the text stays');
-  pass('SET-1 a text without an image is refused and stays');
+  await page.keyboard.press('Escape');
+  await button(page.getByRole('alertdialog', { name: 'Close without saving?' }), 'Cancel').click();
+  assert.equal(await paste.inputValue(), 'set timeout=5', 'Escape asks first, and Cancel goes back to it');
+  pass('SET-1 a text without an image is refused and stays, and Escape does not lose it');
   await paste.fill("menuentry 'RHEL 9.4 pasted' { linuxefi /images/rhel94/vmlinuz inst.repo=http://webrepo/rhel/9.4/BaseOS/x86_64/os inst.ks=http://webrepo/ks/rhel94-dev.ks POSTFILE=http://webrepo/post/dev.sh\n  initrdefi /images/rhel94/initrd.img }");
   await button(dialog, 'Save').click();
   await dialog.waitFor({ state: 'detached' });

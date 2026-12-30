@@ -72,9 +72,10 @@ connect; **Check again** asks once more, and an Admin gets **Open the SSH settin
 **Reconnect** opens a new one. **Close** ends the session and closes the tab.
 
 A terminal starts only the remote account's login shell. Lab Manager types nothing into it and writes nothing on the server.
-The site runs two commands of its own on the servers, and both only read: the check of SSH use, which is off until an Admin turns
+The site runs commands of its own on the servers, and they only read: the check of SSH use, which is off until an Admin turns
 it on (section 8a), and the reading of the [PXE images](pxe-images.md), which runs when an Operator asks for it and once a day
-while the check of SSH use is on.
+while the check of SSH use is on. Only when the VM has no way of its own to the PXE server, one of the servers also fetches the
+PXE menu for it.
 
 ## 3. The Lab Manager key
 

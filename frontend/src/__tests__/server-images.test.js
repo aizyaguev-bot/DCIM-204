@@ -4,11 +4,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, tellsImage, wordsOf } from "../api/serverImages.js";
+import { cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, showsImage, tellsImage, wordsOf } from "../api/serverImages.js";
 import { EVENT_LABELS } from "../api/ssh.js";
 import { buildMap, findInMap, foundBy, searchWords } from "../map/mapModel.js";
-import { columnsFor, csvTable } from "../map/tableModel.js";
-import { changedSettings, COLUMNS, firstDown, imageCell, imageRows, imagesSearch, menuNote, menuRows, noteOf } from "../pages/imagesModel.js";
+import { columnsFor as tableColumns, csvTable } from "../map/tableModel.js";
+import { changedSettings, columnsFor, firstDown, imageCell, imageRows, imagesSearch, menuNote, menuRows, noteOf } from "../pages/imagesModel.js";
 import { pageOfTab } from "../shell/nav.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -19,10 +19,11 @@ const entry = change => ({ name: "OPT11", read_at: ago(1), tried_at: ago(1), rea
   kernel: "5.14.0-427.el9.x86_64", model: "Dell PowerEdge R760", bios: "2.1.5 03/14/2026", boot: "uefi", serial: "7XK2P34", host: "opt11.lab.example", running_since: ago(30), lldp: true,
   repo: "http://192.0.2.10/repo/rhel94", kickstart: "http://192.0.2.10/ks/dev.ks", nics: [card(), card({ name: "eno2", mac: "b8:3f:d2:00:11:23", up: false, speed: null, main: false, switch: "", port: "" })], ...change });
 const bare = change => ({ name: "OPT11", read_at: null, tried_at: null, reason: "waiting", image: "", how: "", several: [], installed_at: null, os: "", ...change });
-const MENU = [{ id: "a", title: "RHEL 9.4 dev", group: "RHEL", repo: "http://192.0.2.10/repo/rhel94" }, { id: "b", title: "RHEL 8.10", group: "RHEL", repo: "http://192.0.2.10/repo/rhel810" }, { id: "c", title: "Rocky 9", group: "Others", repo: "http://192.0.2.10/repo/rocky9" }];
-const answer = (servers, change = {}) => ({ can_read: true, why_not: "", reading: false, read_at: ago(1), servers, menu: { images: MENU, read_at: ago(1), tried_at: ago(1), error: "", pasted: false }, ...change });
-const one = (change, rest) => imageOf(answer({ opt11: entry(change) }, rest), "OPT11");
-const none = (change, rest) => imageOf(answer({ opt11: bare(change) }, rest), "OPT11");
+const image = (id, title, group, repo, name = title) => ({ id, name, title, group, repo: `http://192.0.2.10/repo/${repo}` });
+const MENU = [image("a", "RHEL 9.4 dev", "RHEL", "rhel94"), image("b", "RHEL 8.10", "RHEL", "rhel810"), image("c", "Rocky 9", "Others", "rocky9")];
+const answer = (servers, change = {}) => ({ can_read: true, why_not: "", reading: false, read_at: ago(1), servers, menu: { images: MENU, others: [], reading: false, read_at: ago(1), tried_at: ago(1), error: "", pasted: false }, ...change });
+const one = (change, rest) => imageOf(answer({ opt11: entry(change) }, rest), "OPT11", at);
+const none = (change, rest) => imageOf(answer({ opt11: bare(change) }, rest), "OPT11", at);
 
 // ── the requests ──
 
@@ -43,8 +44,8 @@ test("the requests go to /api/server-images and say why one was refused", async 
 
 test("every reason of the server for not finding the menu has words of its own", () => {
   const backend = read("../../../backend/app/server_images.py");
-  const known = [...new Set([...backend.matchAll(/(?:MenuError\(|worst = )"(\w+)"/g)].map(found => found[1]))];
-  assert.ok(known.length >= 5, known.join());
+  const known = [...new Set([backend.match(/^REASONS = \((.+)\)$/m)[1], ...[...backend.matchAll(/MenuError\("\w+"/g)].map(String)].join().match(/"\w+"/g))].map(reason => reason.slice(1, -1));
+  assert.ok(known.length >= 6 && known.includes("no_part"), known.join());
   const said = known.map(menuErrorText);
   assert.equal(new Set(said).size, said.length);
   for (const text of said) { assert.notEqual(text, menuErrorText("something new")); assert.match(text, /^[A-Z][^·—→…]*[^.]$/, text); }
@@ -53,7 +54,7 @@ test("every reason of the server for not finding the menu has words of its own",
 });
 
 test("how an image is known has words for each way the server knows it", () => {
-  const backend = read("../../../backend/app/server_images.py"), ways = [...backend.matchAll(/^ {4,}(?:for how, fits in \()?\("(\w+)", lambda image/gm)].map(found => found[1]);
+  const backend = read("../../../backend/app/server_images.py"), ways = [...backend.matchAll(/\("(\w+)", lambda own, digest/g)].map(found => found[1]);
   assert.deepEqual(ways, ["installer", "kickstart", "repo"]);
   assert.equal(new Set(ways.map(how => factsOf(one({ how }), at).how)).size, 3);
   for (const how of ways) assert.match(factsOf(one({ how }), at).how, /^It[^.]* image$/);
@@ -69,6 +70,23 @@ test("nothing is said before the images were read, nor of a server the answer do
   assert.deepEqual([before.image, before.why], ["RHEL 9.4 dev", "SSH is switched off for this site"], "what was read before stays, with the reason why it cannot be read again");
 });
 
+test("what is known from before says so wherever it stands, and is in doubt when the server answers as another one", () => {
+  const silent = one({ reason: "unreachable", read_at: ago(26), tried_at: ago(1) }), changed = one({ reason: "host_key_changed", read_at: ago(26), tried_at: ago(1) }), refused = one({ reason: "auth_failed", read_at: ago(26), tried_at: ago(1) });
+  assert.deepEqual([silent, changed, refused, one(), one({ reason: "waiting" }), none({ reason: "unreachable" })].map(found => [found.note, found.doubt]), [["It did not answer, this is from 29 Dec 10:00", false], ["Its host key changed, this is from 29 Dec 10:00", true],
+    ["It did not accept Lab Manager's sign-in, this is from 29 Dec 10:00", true], ["", false], ["", false], ["", false]]);
+  assert.deepEqual([factsOf(silent, at).dim, factsOf(changed, at).dim, imageCell(silent).tone, imageCell(changed).tone], [false, true, "", "dim"]);
+  assert.equal(cellOf(changed), "RHEL 9.4 dev. Its host key changed, this is from 29 Dec 10:00");
+});
+
+test("a server that Lab Manager has no address for is told from one that is only not read yet", () => {
+  const images = answer({ opt11: entry() }), without = imageOf(images, "OPT12", { ...at, hasAddress: false });
+  assert.equal(imageOf(images, "OPT12", at), null, "it has an address: the answer is from before it was added");
+  assert.deepEqual([without.reason, imageCell(without), tellsImage(without, true), showsImage(without, true)], ["no_address", { text: "Lab Manager has no address for it", tone: "warn", note: "" }, false, false]);
+  assert.equal(imageOf({ ...images, can_read: false, why_not: "SSH is off." }, "OPT12", { hasAddress: false }), null);
+  const targets = lab(LAB).monitoring.targets.filter(target => target.name !== "OPT14"), { opt14: _gone, ...rest } = LAB.servers, seen = change => buildMap(lab({ ...LAB, servers: rest }, change), { operate: true }).byKey.get("opt14").image;
+  assert.deepEqual([seen({ monitoring: { timezone: "Asia/Jerusalem", targets } })?.reason, seen({ monitoring: null })], ["no_address", null], "the monitors not read yet: nothing is said");
+});
+
 test("a server is found by its key, by a name with an ending, and by the name in its entry", () => {
   const images = answer({ opt11: entry(), "s-77": entry({ name: "Dell R760 lab", image: "Rocky 9" }) });
   assert.deepEqual([imageOf(images, "OPT11").key, imageOf(images, "Opt11 (PSU2)").image], ["opt11", "RHEL 9.4 dev"]);
@@ -80,6 +98,7 @@ test("a known image, only the system, several that fit, and nothing: never a gue
   assert.deepEqual(facts(one()), ["RHEL 9.4 dev", false, ["Installed on 10 Nov at 12:00"], "", "Read at 11:00"]);
   assert.deepEqual(facts(one({ image: "Red Hat Enterprise Linux 9.4 (Plow)", how: "system" })), ["Red Hat Enterprise Linux 9.4 (Plow)", true, ["Its PXE image is not known", "Installed on 10 Nov at 12:00"], "", "Read at 11:00"]);
   assert.deepEqual(facts(one({ image: "Red Hat Enterprise Linux 9.4 (Plow)", how: "system", several: ["RHEL 9.4 dev", "RHEL 9.4 test", "RHEL 9.4"] }))[2][0], "Its PXE image is RHEL 9.4 dev, RHEL 9.4 test or RHEL 9.4");
+  assert.deepEqual(facts(one({ image: "Red Hat Enterprise Linux 9.4 (Plow)", how: "system", several: ["RHEL 9.4 a", "RHEL 9.4 b"], more: 3 }))[2][0], "Its PXE image is RHEL 9.4 a, RHEL 9.4 b or one of 3 more");
   assert.deepEqual(facts(one({ image: "", how: "system", os: "", installed_at: null })), ["Not known", true, ["Its PXE image is not known"], "", "Read at 11:00"]);
   assert.deepEqual(facts(none()), ["Not read yet", true, [], "", ""]);
   assert.deepEqual([one({ how: "system" }).known, none().known, one().known], [false, false, true]);
@@ -92,11 +111,18 @@ test("why it could not be read stands beside what is known from before", () => {
   assert.equal(facts(one({ reason: "waiting" }))[1], "", "waiting for its turn is no trouble");
 });
 
-test("a server that was never read: an Operator finds the button for it in its details, a Viewer reads nothing about it", () => {
-  assert.deepEqual([tellsImage(none(), true), tellsImage(none(), false), tellsImage(none({ reason: "unreachable", tried_at: ago(1) }), false), tellsImage(one(), false), tellsImage(null, true)], [true, false, false, true, false]);
+test("a server that was never read: an Operator finds the button for it in its window, a Viewer reads nothing about it", () => {
+  const tried = none({ reason: "unreachable", tried_at: ago(1) });
+  assert.deepEqual([tellsImage(none(), true), tellsImage(none(), false), tellsImage(tried, false), tellsImage(one(), false), tellsImage(null, true)], [true, false, false, true, false]);
+  assert.deepEqual([showsImage(none(), true), showsImage(tried, true), showsImage(tried, false), showsImage(one(), false), showsImage(null, true)], [false, true, false, true, false], "in the band its recent activity stays until it was read or tried");
   const dock = read("../map/DockServer.jsx");
-  assert.equal(dock.match(/tellsImage\(server\.image, can\.operate\)/g).length, 2, "the column, and the history in More that gave it its place");
+  assert.equal(dock.match(/showsImage\(server\.image, can\.operate\)/g).length, 2, "the column, and the history in More that gave it its place");
   assert.match(read("../server/sections/ImageBlock.jsx"), /return tellsImage\(server\?\.image, can\.operate\) \?/);
+});
+
+test("nobody waits for a reading: the live reload goes on, and the page shows what the server says of it", () => {
+  for (const path of ["../pages/ImagesPage.jsx", "../server/sections/ImageBlock.jsx"]) assert.doesNotMatch(read(path), /during\(/, path);
+  assert.match(read("../pages/ImagesPage.jsx"), /waits = images\.reading \|\| sent\.all, menuWaits = images\.menu\.reading \|\| sent\.menu;/);
 });
 
 test("the band is narrow: its times have no words around them", () => {
@@ -129,11 +155,25 @@ test("what a text found in the image of a server", () => {
   assert.equal(found({ how: "system", image: "Red Hat", several: ["RHEL 9.4 dev", "RHEL 9.4"] }, "9.4 dev"), "Its PXE image is RHEL 9.4 dev or RHEL 9.4");
 });
 
-test("the menu keeps its own order and groups, and two entries with one title are told apart", () => {
-  assert.deepEqual(menuGroups(MENU).map(({ group, images }) => [group, images.map(image => image.title)]), [["RHEL", ["RHEL 9.4 dev", "RHEL 8.10"]], ["Others", ["Rocky 9"]]]);
-  const twice = [MENU[0], { ...MENU[0], id: "z", repo: "http://192.0.2.10/repo/other" }, MENU[2]];
-  assert.deepEqual(twice.map(image => entryName(image, twice)), ["RHEL 9.4 dev (http://192.0.2.10/repo/rhel94)", "RHEL 9.4 dev (http://192.0.2.10/repo/other)", "Rocky 9"]);
+test("the menu keeps its own order and groups; what stands in no group comes first, not under the heading before it", () => {
+  const titles = images => menuGroups(images).map(({ group, images: list }) => [group, list.map(found => found.title)]);
+  assert.deepEqual(titles(MENU), [["RHEL", ["RHEL 9.4 dev", "RHEL 8.10"]], ["Others", ["Rocky 9"]]]);
+  assert.deepEqual(titles([...MENU, image("d", "Fedora 41", "", "f41")]), [["", ["Fedora 41"]], ["RHEL", ["RHEL 9.4 dev", "RHEL 8.10"]], ["Others", ["Rocky 9"]]]);
   assert.deepEqual([menuGroups(null), menuGroups([{ title: "One" }])[0].group], [[], ""]);
+});
+
+test("two entries with one title have names of their own; under its group's heading the group is not said twice", () => {
+  const twice = [image("a", "Development", "RHEL 9.4", "rhel94", "RHEL 9.4, Development"), image("b", "Development", "RHEL 8.10", "rhel810", "RHEL 8.10, Development"), image("c", "Rocky 9", "Others", "rocky9"), image("d", "Test", "Others", "t2", "Test (2)")];
+  assert.deepEqual(twice.map(entryName), ["Development", "Development", "Rocky 9", "Test (2)"]);
+  const servers = { opt11: entry({ image: "RHEL 8.10, Development" }), opt12: entry({ name: "OPT12", image: "RHEL 8.10, Development" }), opt13: entry({ name: "OPT13", image: "RHEL 9.4, Development" }) };
+  const images = { ...answer(servers), menu: { ...LAB.menu, images: twice } };
+  assert.deepEqual(menuRows(buildMap(lab(images)), images).groups.map(({ group, images: list }) => [group, list.map(found => [found.name, found.n])]), [["RHEL 9.4", [["Development", 1]]], ["RHEL 8.10", [["Development", 2]]], ["Others", [["Rocky 9", 0], ["Test (2)", 0]]]]);
+});
+
+test("the entries that are left out are named, so that nobody takes the list for the whole menu", () => {
+  assert.deepEqual([leftOutText([]), leftOutText(undefined)], ["", ""]);
+  assert.equal(leftOutText(["Ubuntu 24.04", "Local disk"]), "Left out, because no repository and no kickstart file is named there: Ubuntu 24.04, Local disk");
+  assert.match(leftOutText(Array.from({ length: 11 }, (_, n) => `Entry ${n}`)), /Entry 6, Entry 7 and 3 more$/);
 });
 
 // ── the lab's model: the map, its search, the table and the page ──
@@ -163,7 +203,7 @@ test("the file of the table has the image as soon as one was read, the table its
   assert.ok(column > 0);
   assert.deepEqual(lines.slice(1).map(cells => cells[column]), ["RHEL 9.4 dev", "Rocky 9", "Red Hat Enterprise Linux 9.4 (Plow), image not known", "Not known"]);
   for (const images of [null, answer({ opt11: bare(), opt12: bare({ name: "OPT12", reason: "unreachable", tried_at: ago(1) }) })]) assert.doesNotMatch(csvTable(buildMap(lab(images)).servers, true), /PXE image/, "nothing was read yet");
-  assert.ok(!columnsFor(true, true, true).some(one => one.key === "image"));
+  assert.ok(!tableColumns(true, true, true).some(one => one.key === "image"));
 });
 
 test("the page's table: known, only the system, and why one could not be read", () => {
@@ -173,14 +213,16 @@ test("the page's table: known, only the system, and why one could not be read", 
     ["OPT12", "Rocky 9", "", "28 Dec 12:00", "Rocky Linux 9.4", "sw-lab-10, port Eth1/2"],
     ["OPT13", "One of RHEL 9.4 dev, RHEL 8.10", "dim", "", "Red Hat Enterprise Linux 9.4", ""],
     ["OPT14", "It did not accept Lab Manager's sign-in", "warn", "", "", ""]]);
-  assert.deepEqual([imageCell(null), imageCell(none())], [{ text: "Not read yet", tone: "dim", title: "" }, { text: "Not read yet", tone: "dim", title: "" }]);
-  assert.deepEqual(imageCell(one({ reason: "unreachable" })), { text: "RHEL 9.4 dev", tone: "", title: "It did not answer the last time" }, "what is known stays, the trouble is told beside it");
+  assert.deepEqual([imageCell(null), imageCell(none())], [{ text: "Not read yet", tone: "dim", note: "" }, { text: "Not read yet", tone: "dim", note: "" }]);
+  assert.deepEqual(imageCell(one({ reason: "unreachable", read_at: ago(26) })), { text: "RHEL 9.4 dev", tone: "", note: "It did not answer, this is from 29 Dec 10:00" }, "what is known stays, the trouble is told under it");
   assert.equal(imageCell(one({ image: "", how: "system", os: "" })).text, "Not known");
+  assert.equal(imageCell(one({ how: "system", several: ["A", "B"], more: 2 })).text, "One of A, B and 2 more");
 });
 
 test("the page's table: every column sorts, the newest first by its date, and what is not known stands last both ways", () => {
   const order = (sort, down) => keys(imageRows(map, { sort, down, options: at }));
-  assert.deepEqual(COLUMNS.map(([key]) => [key, firstDown(key)]), [["name", false], ["image", false], ["installed", true], ["os", false], ["port", false]]);
+  assert.deepEqual(columnsFor(true).map(([key]) => [key, firstDown(key)]), [["name", false], ["image", false], ["installed", true], ["os", false], ["port", false]]);
+  assert.deepEqual(columnsFor(false).map(([key]) => key), ["name", "image", "installed", "os"], "a Viewer is not told the switch port, so there is no empty column for it");
   assert.deepEqual([order("name", true), order("image", false), order("image", true)], [["opt14", "opt13", "opt12", "opt11"], ["opt11", "opt12", "opt13", "opt14"], ["opt12", "opt11", "opt13", "opt14"]]);
   assert.deepEqual([order("installed", true), order("installed", false)], [["opt12", "opt11", "opt13", "opt14"], ["opt11", "opt12", "opt13", "opt14"]]);
   assert.deepEqual([order("os", true), order("port", false)], [["opt12", "opt11", "opt13", "opt14"], ["opt11", "opt12", "opt13", "opt14"]], "sw-lab-2 comes before sw-lab-10");
@@ -196,6 +238,10 @@ test("the page's search is that of the Lab page, and its address keeps the text"
 test("the line under the title counts what is known, and when it was read", () => {
   assert.equal(noteOf(map, LAB, at), "The image of 2 of 4 servers is known, read at 11:00");
   assert.equal(noteOf(map, { ...LAB, read_at: null }, at), "The image of 2 of 4 servers is known");
+  const { opt11, opt12 } = LAB.servers, from = reason => ({ ...LAB, servers: { ...LAB.servers, opt11: { ...opt11, reason, read_at: ago(26) }, opt12 } });
+  const line = images => { const made = buildMap(lab(images)); return [noteOf(made, images, at), menuRows(made, images).groups[0].images[0].n]; };
+  assert.deepEqual(line(from("unreachable")), ["The image of 2 of 4 servers is known, read at 11:00. 1 server could not be read again", 1]);
+  assert.deepEqual(line(from("host_key_changed")), ["The image of 1 of 4 servers is known, read at 11:00. 1 server could not be read again", 0], "it may have been installed anew: it counts for nothing");
 });
 
 test("the menu of the page: how many servers have an image, its search, and what stands of it", () => {
@@ -205,8 +251,10 @@ test("the menu of the page: how many servers have an image, its search, and what
   const menu = LAB.menu;
   assert.deepEqual(menuNote(menu, at), { text: "3 images, read at 11:00", error: "" });
   assert.deepEqual(menuNote({ ...menu, pasted: true }, at).text, "3 images, pasted by an Admin");
-  assert.deepEqual(menuNote({ images: [], read_at: null, tried_at: ago(1), error: "no_file", pasted: false }, at), { text: "It was not read yet", error: "No menu was found on the PXE server, tried at 11:00" });
+  const failed = { images: [], read_at: null, tried_at: ago(1), error: "no_file", pasted: false };
+  assert.deepEqual([menuNote(failed, at), menuNote({ ...failed, tried_at: null, error: "" }, at).text], [{ text: "", error: "No menu was found on the PXE server, tried at 11:00" }, "It was not read yet"]);
   assert.equal(menuNote({ ...menu, error: "no_answer" }, at).error, "The PXE server did not answer, tried at 11:00. What you see is from before");
+  assert.deepEqual([menuNote({ ...failed, reading: true }, at), menuNote({ ...menu, error: "no_answer", reading: true }, at)], [{ text: "", error: "" }, { text: "3 images, read at 11:00", error: "" }], "while it is read, the trouble of the last time is not news");
 });
 
 test("of the settings only what was changed is sent, so that two Admins do not undo each other's work", () => {

@@ -239,7 +239,7 @@ export function buildMap(data, { operate = false } = {}) {
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
-      feeds, ports, power, monitor, image: imageOf(data.images, record.name), status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
+      feeds, ports, power, monitor, image: imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
       switchPort: sw ? `${sw.switch}${sw.port ? `:${sw.port}` : ""}` : "",
       address: operate ? text(monitor?.host) : "", use: use && { ...use, text: sentenceOf(use, { timeZone }) },

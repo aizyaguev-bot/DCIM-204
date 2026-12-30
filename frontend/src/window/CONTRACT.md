@@ -132,7 +132,7 @@ App reaches the provider only through `apiRef.current = { open, openServer, clos
   data,             // see 3.2
   ready,            // the server list has loaded
   errors,           // { storeName: text } for stores that failed to load
-  reload(domains?), // reload the loaded stores (all, or those of these change-feed domains)
+  reload(domains?, { together }?), // reload the loaded stores (all, or those of these change-feed domains); together: shown in one render, once the last has come
   act,              // see section 4 (window-agnostic parts)
   can,              // { operate, admin } of the signed-in account (legacy mode: both true)
   want(level),      // used by useLabData

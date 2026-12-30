@@ -15,7 +15,7 @@ from sqlalchemy import select
 from app import accounts, server_images as images, server_use, ssh_store
 from app.models import PingTarget
 from app.routers import removed_servers, server_images as routes, server_use as use_routes
-from app.server_images import MAC, MenuError, ServerImage, identify, parse, parse_menu
+from app.server_images import MAC, MenuError, ServerImage, compared, parse, parse_menu
 from app.server_use import CheckFailure, ServerUseState
 from tests.test_ssh import api, browser, library, no_system_ssh_config  # noqa: F401 (fixtures)
 
@@ -54,12 +54,12 @@ def menu(text=MENU):
     return parse_menu(text, "webrepo", PXE, {"net_default_server": PXE})[0]
 
 
-def answer(mark=MARK, host="opt12.lab.example", disk=DISK, installed=1_760_000_000, since=1_790_000_000, hardware=HARDWARE, installer=(), ks=(), cmdline=(),
+def answer(mark=MARK, host="opt12.lab.example", disk=DISK, installed=1_760_000_000, since=1_790_000_000, hardware=HARDWARE, installer=None, ks=(), cmdline=(),
            os='PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"', extra=()):
-    """What the reading script prints on a server."""
+    """What the reading script prints on a server. installer: None when the installer's log is gone."""
     return "\n".join([
         f"@@lm-image {mark} begin", f"@self 900 {VM} 52144 10.7.10.12 22", f"@host {host}", "@kernel 5.14.0-427.13.1.el9_4.x86_64", f"@since {since}", f"@hardware {hardware}",
-        f"@root 0123abcd {disk or '-'}", "@os", os, *([f"@installed {installed} /root/anaconda-ks.cfg"] if installed else []), "@ks", *ks, "@installer", *installer, "@cmdline", *cmdline,
+        f"@root 0123abcd {disk or '-'}", "@os", os, *([f"@installed {installed} /root/anaconda-ks.cfg"] if installed else []), "@ks", *ks, "@installer", *(["=", *installer] if installer is not None else []), "@cmdline", *cmdline,
         "@dmi", "sys_vendor=HP", "product_name=HP Z2 Tower G4 Workstation", "bios_version=Q50 Ver. 01.27.00", "bios_date=07/18/2024",
         "@boot uefi", "BootCurrent: 0001", "BootOrder: 0001,0002", "Boot0001* Rocky Linux", "Boot0002* IPv4 Intel(R) Ethernet Connection (7) I219-LM",
         "@nics", "eno1 f4:39:09:01:02:03 up 1000", "ens1f0np0 b8:ce:f6:aa:bb:01 up 100000", "ens1f1np1 b8:ce:f6:aa:bb:02 down -",
@@ -71,6 +71,20 @@ def answer(mark=MARK, host="opt12.lab.example", disk=DISK, installed=1_760_000_0
 
 def reading(**said):
     return parse(answer(**said), MARK)
+
+
+def identify(said, entries):
+    return images.identify(said, compared(entries))
+
+
+def known(image, how):
+    return {"image": image, "how": how, "several": [], "more": 0}
+
+
+def entry(title, repo, ks="", more="", group=""):
+    """One entry of a made-up menu, as text."""
+    text = f"menuentry '{title}' {{ linuxefi /v inst.repo=http://webrepo/{repo} {f'inst.ks=http://webrepo/{ks}' if ks else ''} {more}\ninitrdefi /i }}\n"
+    return f"submenu '{group}' {{\n{text}}}\n" if group else text
 
 
 ROCKY = ("inst.repo=http://192.168.136.101/rocky/9.4/BaseOS/x86_64/os", "inst.ks=http://192.168.136.101/ks/rocky94-lab.cfg", "POSTFILE=http://webrepo/post/lab-post.sh")
@@ -89,7 +103,7 @@ def test_a_server_tells_its_system_its_cards_and_the_switch_they_are_connected_t
         "eno1", "f4:39:09:01:02:03", True, "10.7.10.12", "sw-mgmt-3", "ge-0/0/14", PXE, "grub.efi")
     assert (fast["speed"], fast["switch"], fast["port"], fast["main"]) == (100000, "optn-sn5600", "Eth1/7", False)
     assert (dark["up"], dark["speed"], dark["switch"]) == (False, None, "")
-    assert said["kickstarts"][0]["from"] == [{"kind": "url", "url": "http://webrepo/rocky/9.4/BaseOS/x86_64/os"}] and said["installer"] == list(ROCKY)
+    assert said["kickstarts"][0]["from"] == [{"kind": "url", "url": "http://webrepo/rocky/9.4/BaseOS/x86_64/os"}] and said["installer"] == list(ROCKY) and said["told"]
 
 
 def test_an_answer_with_little_in_it_is_still_an_answer_and_half_of_one_is_not():
@@ -106,21 +120,63 @@ def test_an_answer_with_little_in_it_is_still_an_answer_and_half_of_one_is_not()
 
 def test_the_installers_own_arguments_tell_the_image_whatever_the_host_was_called():
     found = identify(reading(installer=ROCKY), menu())
-    assert found == {"image": "Rocky 9.4 lab image", "how": "installer", "several": []}
-    other = [word.replace("lab-post", "other-post") for word in ROCKY]       # the same kickstart with another POSTFILE is another image
-    assert identify(reading(installer=other), menu())["how"] == "kickstart"
-    two = menu(MENU + "menuentry 'Rocky 9.4 with drivers' { linuxefi /v inst.repo=http://webrepo/rocky/9.4/BaseOS/x86_64/os inst.ks=http://webrepo/ks/rocky94-lab.cfg POSTFILE=http://webrepo/post/b.sh\ninitrdefi /i }")
+    assert found == known("Rocky 9.4 lab image", "installer")
+    two = menu(MENU + entry("Rocky 9.4 with drivers", "rocky/9.4/BaseOS/x86_64/os", "ks/rocky94-lab.cfg", "POSTFILE=http://webrepo/post/b.sh"))
     assert identify(reading(installer=ROCKY), two)["image"] == "Rocky 9.4 lab image"
-    unsure = identify(reading(installer=other), two)
-    assert (unsure["how"], unsure["image"], unsure["several"]) == ("system", "Rocky Linux 9.4 (Blue Onyx)", ["Rocky 9.4 lab image", "Rocky 9.4 with drivers"])
+    alike = menu(MENU + entry("The same once more", "rocky/9.4/BaseOS/x86_64/os", "ks/rocky94-lab.cfg", "POSTFILE=http://webrepo/post/lab-post.sh"))
+    unsure = identify(reading(installer=ROCKY), alike)
+    assert (unsure["how"], unsure["image"], unsure["several"]) == ("system", "Rocky Linux 9.4 (Blue Onyx)", ["Rocky 9.4 lab image", "The same once more"])
+
+
+SYSTEM = known("Rocky Linux 9.4 (Blue Onyx)", "system")
+
+
+def test_an_entry_that_differs_from_what_the_server_wrote_down_is_not_its_image():
+    other_post = [word.replace("lab-post", "other-post") for word in ROCKY]
+    assert identify(reading(installer=other_post), menu()) == SYSTEM            # the same kickstart file with another POSTFILE is another image
+    now = menu(entry("RHEL 9.4 lab", "rhel/9.4", "ks/rhel9-lab.cfg"))           # it was RHEL 9.0 when the server was installed
+    assert identify(reading(installer=["inst.repo=http://10.0.0.1/rhel/9.0", "inst.ks=http://10.0.0.1/ks/rhel9-lab.cfg"]), now) == SYSTEM
+    assert identify(reading(installer=["inst.repo=http://10.0.0.1/rhel/9.4", "inst.ks=http://10.0.0.1/ks/rhel9-dev.cfg"]), now) == SYSTEM         # its own entry is gone
+    now[0]["ks_sha"] = "c" * 64
+    kept = "= original-ks.cfg " + "c" * 64
+    assert identify(reading(ks=[kept, "url --url=http://10.0.0.1/rhel/9.4/BaseOS"]), now) == known("RHEL 9.4 lab", "kickstart")       # the very file: what it names, it names in the menu too
+    assert identify(reading(ks=["= original-ks.cfg " + "d" * 64, "url --url=http://10.0.0.1/rhel/9.4"]), now) == SYSTEM       # another kickstart file
+    # from a USB stick, with the lab's repository typed in: the installer's log names no kickstart file
+    assert identify(reading(installer=["BOOT_IMAGE=/images/v"], ks=["= anaconda-ks.cfg " + "e" * 64, "url --url=http://10.0.0.1/rhel/9.4"]), now) == SYSTEM
+    typed = ["inst.repo=http://10.0.0.1/rhel/9.4", "inst.ks=http://10.0.0.1/ks/rhel9-lab.cfg", "HOSTNAME=opt12"]
+    assert identify(reading(installer=typed), now) == known("RHEL 9.4 lab", "installer")            # no entry has such an argument, so it tells nothing
+    by_hand = menu(entry("With a file", "rhel/9.4", "ks/a.cfg") + entry("By hand", "rhel/9.4"))
+    assert identify(reading(installer=["inst.repo=http://10.0.0.1/rhel/9.4"]), by_hand) == known("By hand", "repo")
+    # the menu names the same file by another path now
+    assert identify(reading(installer=["inst.repo=http://10.0.0.1/rhel/9.4", "inst.ks=http://10.0.0.1/old/rhel9.cfg"], ks=[kept]), now) == known("RHEL 9.4 lab", "kickstart")
+
+
+def test_a_password_in_the_menu_that_a_server_keeps_to_itself_is_not_compared_and_what_follows_a_question_mark_is():
+    entries = menu(entry("A", "a", "ks.cgi?image=a", "ROOT_PASSWORD=x") + entry("B", "a", "ks.cgi?image=b"))
+    said = lambda query: reading(installer=["inst.repo=http://10.0.0.1/a", images.unasked(f"inst.ks=http://10.0.0.1/ks.cgi?image={query}")])
+    assert [identify(said(query), entries)["image"] for query in ("a", "b", "c")] == ["A", "B", "Rocky Linux 9.4 (Blue Onyx)"]
+
+
+def test_every_image_has_a_name_of_its_own():
+    entries = menu(entry("Development", "a", "a.cfg", group="RHEL 9.4") + entry("Development", "b", "b.cfg", group="RHEL 8.10") + entry("Development", "c", "c.cfg", group="RHEL 8.10") + entry("Alone", "d", "d.cfg", group="RHEL 8.10")
+                   + entry("Twice", "e", "e.cfg", group="New") + entry("Twice", "e", "e.cfg", group="All"))
+    assert images.names_of(entries) == ["RHEL 9.4, Development", "RHEL 8.10, Development", "RHEL 8.10, Development (2)", "Alone", "Twice", "Twice"]
+    said = lambda name: identify(reading(installer=[f"inst.repo=http://webrepo/{name}", f"inst.ks=http://webrepo/{name}.cfg"]), entries)["image"]
+    assert [said(name) for name in "abce"] == ["RHEL 9.4, Development", "RHEL 8.10, Development", "RHEL 8.10, Development (2)", "Twice"]
+
+
+def test_of_many_images_that_fit_it_is_said_how_many_are_not_named():
+    entries = menu("".join(entry(f"DOCA 2.{n}", "rhel/9.4", f"ks/{n}.cfg") for n in range(9)))
+    found = identify(reading(ks=["= anaconda-ks.cfg " + "d" * 64, "url --url=http://webrepo/rhel/9.4"]), entries)
+    assert found["several"] == [f"DOCA 2.{n}" for n in range(6)] and found["more"] == 3
 
 
 def test_without_them_the_kickstart_or_the_repository_tells_it_and_else_only_the_system_is_known():
     entries = menu()
     entries[1]["ks_sha"] = "c" * 64
-    assert identify(reading(ks=["= original-ks.cfg " + "c" * 64]), entries) == {"image": "RHEL 8.10 bring-up", "how": "kickstart", "several": []}
-    assert identify(reading(ks=["= anaconda-ks.cfg " + "d" * 64, 'url --url="http://10.0.0.9/rocky/9.4/BaseOS/x86_64/os/"']), entries) == {"image": "Rocky 9.4 lab image", "how": "repo", "several": []}
-    assert identify(reading(), entries) == {"image": "Rocky Linux 9.4 (Blue Onyx)", "how": "system", "several": []}
+    assert identify(reading(ks=["= original-ks.cfg " + "c" * 64]), entries) == known("RHEL 8.10 bring-up", "kickstart")
+    assert identify(reading(ks=["= anaconda-ks.cfg " + "d" * 64, 'url --url="http://10.0.0.9/rocky/9.4/BaseOS/x86_64/os/"']), entries) == known("Rocky 9.4 lab image", "repo")
+    assert identify(reading(), entries) == SYSTEM
 
 
 # ── the menu ───────────────────────────────────────────────────────────
@@ -135,7 +191,22 @@ def test_the_images_of_a_menu():
     assert rhel["repo"] == f"http://{PXE}/rhel/8.10/BaseOS" and rhel["changed"] == 2        # webrepo with its domain is the same server
     assert card["args"][0] == f"BOOTIF=01-{MAC}" and card["repo"] == f"http://{PXE}/rhel/9"
     assert len({image["id"] for image in found}) == 5 and [image["id"] for image in menu()] == [image["id"] for image in found]
-    assert parse_menu(MENU, "webrepo", PXE)[2] == 3     # the local disk, the rescue system, the memory test
+    assert parse_menu(MENU, "webrepo", PXE)[2] == []        # the local disk, the rescue system and the memory test install nothing
+
+
+def test_entries_that_are_written_in_other_ways():
+    text = '''
+set linuxcmd=linuxefi
+menuentry --class rhel --unrestricted --id one 'First' { linuxefi /v inst.repo=http://webrepo/a inst.ks=http://webrepo/a.cfg
+ initrdefi /i }
+menuentry --class=rhel "Second" --hotkey 2 { if [ "$grub_platform" = efi ]; then linuxefi /v inst.repo=http://webrepo/b inst.ks=http://webrepo/b.cfg; else linux16 /v; fi; initrdefi /i }
+submenu --class x 'Group' {
+  menuentry 'Third' { $linuxcmd /v inst.repo=http://webrepo/c inst.ks=http://webrepo/c.cfg ; initrdefi /i }
+}
+menuentry 'Ubuntu 24.04 autoinstall' { linux /casper/vmlinuz autoinstall ds=nocloud-net ; initrd /casper/initrd }
+'''
+    found, _, left_out = parse_menu(text, "webrepo", PXE)
+    assert [(image["group"], image["title"]) for image in found] == [("", "First"), ("", "Second"), ("Group", "Third")] and left_out == ["Ubuntu 24.04 autoinstall"]
 
 
 @pytest.mark.parametrize("arguments,why", [
@@ -155,6 +226,14 @@ def test_a_menu_that_is_split_over_files_and_one_that_is_nonsense():
     big = "menuentry 'x' { linux /v inst.repo=http://a/b inst.ks=http://a/c }\n" * 9000
     start = time.monotonic()
     assert len(parse_menu(big, "webrepo", PXE)[0]) == 1 and time.monotonic() - start < 10
+    start = time.monotonic()
+    for endless in ("x" * 300_000, "'" + "x" * 300_000, '"' + "x" * 300_000):
+        assert parse_menu(endless, "webrepo", PXE)[0] == []
+    assert time.monotonic() - start < 2
+
+
+async def test_a_text_whose_braces_never_end_is_no_menu():
+    assert await images.parsed("submenu 'a' {\n" * 5000) == ([], [], [])
 
 
 def test_a_path_never_leaves_the_folder_of_the_pxe_server():
@@ -230,46 +309,104 @@ async def test_a_file_comes_whole_over_tftp():
 
 async def test_the_menu_is_looked_for_in_the_usual_places_and_its_parts_are_read(monkeypatch):
     files = {"grub/grub.cfg": b"source /grub/rhel.cfg\nsource /missing.cfg\nmenuentry 'Local disk' { exit }", "grub/rhel.cfg": MENU.encode()}
-    asked = []
+    asked, silent = [], set()
 
-    async def fetch(path):
+    async def fetch(path, also=()):
         asked.append(path)
-        if path not in files:
-            raise MenuError("no_file")
+        if path in silent or path not in files:
+            raise MenuError("no_answer" if path in silent else "no_file")
         return files[path]
     monkeypatch.setattr(images, "ways", lambda server, through=None: [("tftp", fetch)])
     monkeypatch.setattr(images, "repo_hosts", lambda: ("webrepo", PXE))
+
+    async def why(path=""):
+        with pytest.raises(MenuError) as error:
+            await images.load_menu(PXE, path)
+        return error.value.code
     found, where, others = await images.load_menu(PXE)
-    assert [image["title"] for image in found][0] == "Rocky 9.4 lab image" and where == "tftp:grub/grub.cfg" and others == 4
+    assert [image["title"] for image in found][0] == "Rocky 9.4 lab image" and where == "tftp:grub/grub.cfg" and others == []
     assert asked == ["grub.cfg", "grub/grub.cfg", "grub/rhel.cfg", "missing.cfg"]
+    assert await why("other.cfg") == "no_file"
+    files["grub.cfg"] = b"menuentry 'Ubuntu' { linux /casper/vmlinuz autoinstall }"          # a menu without an image lies in the first place
+    assert (await images.load_menu(PXE))[1] == "tftp:grub/grub.cfg" and await why("grub.cfg") == "no_images"
+    silent.add("grub/rhel.cfg")
+    assert await why() == "no_images" and await why("grub/grub.cfg") == "no_part"       # never a part of a menu in the place of the whole
+    files.clear()
+    assert await why() == "no_file"
+
+
+async def test_a_web_server_that_has_no_menu_does_not_mean_that_the_pxe_server_answered(monkeypatch):
+    async def tftp(path, also=()):
+        raise MenuError("no_answer")
+
+    async def http(path, also=()):
+        raise MenuError("no_file")
+    monkeypatch.setattr(images, "ways", lambda server, through=None: [("tftp", tftp), ("http", http)])
     with pytest.raises(MenuError) as error:
-        await images.load_menu(PXE, "other.cfg")
-    assert error.value.code == "no_file"
+        await images.load_menu(PXE)
+    assert error.value.code == "no_answer"
 
 
 async def test_a_vm_without_a_way_to_the_pxe_server_reads_the_menu_over_a_server(monkeypatch):
+    import base64
     monkeypatch.setattr(images, "repo_hosts", lambda: ("webrepo", PXE))
-    sent, up = [], {"b"}
+    parts = b"".join(b"source /parts/%d.cfg\n" % n for n in range(12))
+    has = {"b": {"grub.cfg": MENU.encode() + parts, "menus/lab.cfg": MENU.encode(), **{f"parts/{n}.cfg": entry(f"Part {n}", f"p{n}", f"p{n}.cfg").encode() for n in range(12)}}, "far": {}, "none": {}}
+    codes, sent = {"b": ("0", "7"), "far": ("28", "28"), "none": ("68", "22")}, []
 
-    async def ask(server, config, known, networks, script, seconds, seen=None):
-        import base64
-        sent.append(server["key"])
-        if server["key"] not in up:
+    async def ask(server, config, known, networks, script, seconds):
+        key = server["key"]
+        sent.append(key)
+        if key not in has:
             raise CheckFailure("unreachable")
         mark = re.search(r"@@lm-fetch (\w+) begin", script)[1]
         paths = re.search(r"PATHS='?([^'\n]+)'?\n", script)[1].split()
-        body = {"grub.cfg": MENU.encode()}
-        return "\n".join([f"@@lm-fetch {mark} begin", *(f"@file {path}\n{base64.encodebytes(body.get(path, b'')).decode()}" for path in paths), f"@@lm-fetch {mark} end", ""])
+        return "\n".join([f"@@lm-fetch {mark} begin", *(f"@curl {way} {code}" for way, code in zip(("tftp", "http"), codes[key])),
+                          *(f"@file {path}\n{base64.encodebytes(has[key].get(path, b'')).decode()}" for path in paths), f"@@lm-fetch {mark} end", ""])
     monkeypatch.setattr(server_use, "ask", ask)
 
-    async def silent(path):
+    async def silent(path, also=()):
         raise MenuError("no_answer")
-    through = images.over_servers(PXE, [{"key": "a"}, {"key": "b"}], {}, [], [])
-    monkeypatch.setattr(images, "ways", lambda server, through=None: [("tftp", silent), ("server", through)])
-    found, where, _ = await images.load_menu(PXE, "", through)
-    assert len(found) == 5 and where == "server:grub.cfg" and sent == ["a", "b"]
-    with pytest.raises(MenuError):
-        await images.over_servers(PXE, [{"key": "a"}], {}, [], [])("grub.cfg")
+
+    async def menu_over(*keys, path=""):
+        through = images.over_servers(PXE, [{"key": key} for key in keys], {}, [], [])
+        monkeypatch.setattr(images, "ways", lambda server, _=None: [("tftp", silent), ("server", through)])
+        return await images.load_menu(PXE, path, through)
+
+    async def why(*keys, path=""):
+        with pytest.raises(MenuError) as error:
+            await menu_over(*keys, path=path)
+        return error.value.code
+    found, where, _ = await menu_over("a", "far", "none", "b")
+    assert len(found) == 17 and where == "server:grub.cfg" and sent == ["a", "far", "none", "b", "b"]        # the twelve parts with one sign-in
+    sent.clear()
+    assert (await menu_over("far", "b", path="menus/lab.cfg"))[1] == "server:menus/lab.cfg" and sent == ["far", "b"]        # an Admin's own place too
+    assert [await why("a"), await why("far"), await why("far", "none"), await why("far", path="x.cfg"), await why("b", path="x.cfg")] == ["no_answer", "no_answer", "no_file", "no_answer", "no_file"]
+
+
+async def test_the_certificates_are_read_once_and_not_for_every_file(monkeypatch):
+    read, real = [], images.ssl.create_default_context
+    monkeypatch.setattr(images, "_certificates", None)
+    monkeypatch.setattr(images.ssl, "create_default_context", lambda **options: read.append(options) or real(**options))
+    for _ in range(3):
+        with pytest.raises(MenuError):
+            await images.web_get("http://127.0.0.1:9/ks/a.cfg", timeout=0.2)
+    assert len(read) == 1
+
+
+async def test_the_checksum_of_a_kickstart_file_stays_while_the_web_server_is_away(lab, monkeypatch):
+    files = {"/ks/rocky94-lab.cfg": b"one"}
+
+    async def web_get(url, *args, **options):
+        if not files:
+            raise MenuError("no_answer")
+        return files.get(url.removeprefix(f"http://{PXE}"), b"other")
+    monkeypatch.setattr(images, "web_get", web_get)
+    await images.refresh_menu()
+    files.clear()
+    await images.refresh_menu()
+    async with lab.factory() as db:
+        assert images.images_of(await images.state(db))[0]["ks_sha"] == images.hashlib.sha256(b"one").hexdigest()
 
 
 # ── the reading script, run by this computer's shell in a made-up root folder ─────────────────────────────
@@ -331,17 +468,22 @@ def test_the_reading_script_tells_what_is_installed_and_no_secret(machine):
     machine.write("etc/machine-id", "0123abcd\n")
     machine.write("root/anaconda-ks.cfg", "rootpw --plaintext hunter2\nurl --url=http://me:hunter2@webrepo/rocky\nuser --name=x --password=hunter2\n")
     machine.write("var/log/anaconda/syslog", "00:00:01 NOTICE kernel:Command line: BOOT_IMAGE=/images/v inst.repo=http://me:hunter2@webrepo/rocky inst.ks=http://webrepo/a.cfg POSTFILE=http://webrepo/p.sh "
-                                             "ROOT_PASSWORD=hunter2 inst.vncpassword=hunter2 quiet\n00:00:02 Command line: second\n")
+                                             "ROOT_PASSWORD=hunter2 AUTH=hunter2 inst.vncpassword=hunter2 NOTE=http://webrepo/n?token=hunter2 quiet\n00:00:02 Command line: second\n")
     text = machine.run(images.SCRIPT.replace("MARK", MARK))
     assert "hunter2" not in text
     said = parse(text, MARK)
     assert (said["os"], said["disk"], said["machine"], said["hardware"], said["since"], said["host"]) == ("Rocky Linux 9.4", "root-uuid", "0123abcd", HARDWARE, 1790000000, "opt12")
     assert abs(said["installed"] - time.time()) < 60 and not said["installing"]
-    assert said["installer"] == ["BOOT_IMAGE=/images/v", "inst.repo=http://webrepo/rocky", "inst.ks=http://webrepo/a.cfg", "POSTFILE=http://webrepo/p.sh"]
+    assert said["told"] and said["installer"] == ["BOOT_IMAGE=/images/v", "inst.repo=http://webrepo/rocky", "inst.ks=http://webrepo/a.cfg", "POSTFILE=http://webrepo/p.sh", images.unasked("NOTE=http://webrepo/n?token=hunter2")]
     assert said["kickstarts"][0]["from"] == [{"kind": "url", "url": "http://webrepo/rocky"}] and said["boot"]["mode"] == "uefi" and said["boot"]["first"] == "0001"
     machine.write("proc/cmdline", "BOOT_IMAGE=x inst.ks=http://webrepo/hunter2\n")
+    machine.write("root/anaconda-ks.cfg", "url --url=http://webrepo/rocky?token=hunter2 --proxy=me:hunter2@proxy:3128\nnfs --server=webrepo --dir=/x --opts=password=hunter2\n")
+    machine.write("var/log/anaconda/syslog", "00:00:01 kernel:Command line: BOOT_IMAGE=/images/v quiet\n")
     text = machine.run(images.SCRIPT.replace("MARK", MARK))
-    assert parse(text, MARK)["installing"] and "hunter2" not in text
+    said = parse(text, MARK)
+    assert said["installing"] and "hunter2" not in text and said["told"] and said["installer"] == ["BOOT_IMAGE=/images/v"] and said["kickstarts"][0]["from"][0]["url"] == "http://webrepo/rocky"
+    machine.write("var/log/anaconda/syslog", "nothing of a start\n")
+    assert not parse(machine.run(images.SCRIPT.replace("MARK", MARK)), MARK)["told"]
 
 
 def test_the_reading_script_only_reads():
@@ -360,6 +502,7 @@ async def lab(api, monkeypatch):  # noqa: F811
     for module in (images, server_use, routes):
         monkeypatch.setattr(module, "get_settings", lambda: SimpleNamespace(pxe_old_repo_host="webrepo", pxe_new_repo_host=PXE, **vars(api.settings)))
     monkeypatch.setattr(images, "_reads", {})
+    monkeypatch.setattr(images, "_menu_reading", None)
     monkeypatch.setattr(images, "_wake", None)
     monkeypatch.setattr(server_use, "unavailable", lambda: "")
     monkeypatch.setattr(use_routes, "_asked", defaultdict(deque))
@@ -407,6 +550,16 @@ def get(client):
     return response.json()
 
 
+def menu_of(client):
+    """The menu as the pages see it once it was read."""
+    for _ in range(200):
+        found = get(client)["menu"]
+        if not found["reading"]:
+            return found
+        time.sleep(0.02)
+    raise AssertionError("the menu is still being read")
+
+
 async def test_every_server_is_read_and_compared_with_the_menu(lab):
     with browser(lab, "operator") as client:
         before = get(client)
@@ -417,7 +570,7 @@ async def test_every_server_is_read_and_compared_with_the_menu(lab):
         said = get(client)
     local, other = said["servers"]["local"], said["servers"]["opt12"]
     assert (local["image"], local["how"], local["os"], local["installed_at"], local["reason"]) == ("Rocky 9.4 lab image", "installer", "Rocky Linux 9.4 (Blue Onyx)", "2025-10-09T08:53:20+00:00", "")
-    assert (local["repo"], local["kickstart"], local["serial"], local["model"], local["boot"]) == ("rocky/9.4/baseos/x86_64/os", "ks/rocky94-lab.cfg", "CZC0123ABC", "HP Z2 Tower G4 Workstation", "uefi")
+    assert (local["repo"], local["kickstart"], local["serial"], local["model"], local["boot"]) == (f"http://{PXE}/rocky/9.4/BaseOS/x86_64/os", f"http://{PXE}/ks/rocky94-lab.cfg", "CZC0123ABC", "HP Z2 Tower G4 Workstation", "uefi")
     assert [(nic["name"], nic["mac"], nic["switch"], nic["port"]) for nic in local["nics"]][0] == ("eno1", "f4:39:09:01:02:03", "sw-mgmt-3", "ge-0/0/14")
     assert (other["image"], other["how"], other["several"]) == ("Ubuntu 24.04 LTS", "system", [])
     assert {key: said["servers"][key]["reason"] for key in ("opt13", "opt14")} == {"opt13": "auth_failed", "opt14": "unreachable"}
@@ -444,8 +597,8 @@ async def test_a_viewer_learns_the_image_and_no_address(lab):
         for path, method, body in (("/read", "POST", None), ("/local/read", "POST", None), ("/menu", "POST", None), ("/settings", "GET", None), ("/settings", "PUT", {"menu_path": "x"})):
             assert client.request(method, f"/api/server-images{path}", json=body).status_code == 403, path
     said = json.loads(text)
-    assert set(said["servers"]["local"]) == {"name", "read_at", "tried_at", "reason", "image", "how", "several", "installed_at", "os"} and said["servers"]["local"]["image"] == "Rocky 9.4 lab image"
-    assert set(said["menu"]["images"][0]) == {"id", "title", "group"}
+    assert set(said["servers"]["local"]) == {"name", "read_at", "tried_at", "reason", "image", "how", "several", "more", "installed_at", "os"} and said["servers"]["local"]["image"] == "Rocky 9.4 lab image"
+    assert set(said["menu"]["images"][0]) == {"id", "name", "title", "group"} and not {"from", "server"} & set(said["menu"])
     for secret in ("10.7.", "192.168.", "webrepo", "f4:39", "sw-mgmt", "CZC", "lab-post"):
         assert secret not in text, secret
 
@@ -493,19 +646,57 @@ async def test_where_the_menu_is_and_a_menu_that_is_pasted(lab):
                             ({"menu_text": "x" * 300_001}, "too long"), ({"burn_servers": []}, "Supply"), ({}, "Supply"), ([], "Supply")):
             refused = client.put("/api/server-images/settings", json=body)
             assert refused.status_code == 400 and words in refused.json()["detail"], body
-        lab.files["other/menu.cfg"] = b"menuentry 'Other' { linuxefi /v inst.repo=http://webrepo/o inst.ks=http://webrepo/o.ks\ninitrdefi /i }"
+        lab.files["other/menu.cfg"] = b"menuentry 'Other' { linuxefi /v inst.repo=http://me:hunter2@webrepo/o?token=hunter2 inst.ks=http://webrepo/o.ks\ninitrdefi /i }"
         saved = client.put("/api/server-images/settings", json={"menu_path": "/other/menu.cfg"}).json()
-        assert saved["menu_path"] == "other/menu.cfg" and saved["menu_error"] == "" and [image["title"] for image in get(client)["menu"]["images"]] == ["Other"]
-        saved = client.put("/api/server-images/settings", json={"menu_path": "/nowhere.cfg"}).json()
-        assert saved["menu_error"] == "no_file" and [image["title"] for image in get(client)["menu"]["images"]] == ["Other"]        # what was known stays
-        saved = client.put("/api/server-images/settings", json={"menu_text": MENU, "menu_path": ""}).json()
-        said = get(client)["menu"]
-        assert saved["menu_error"] == "" and said["pasted"] and said["from"] == "pasted" and len(said["images"]) == 5
+        assert saved["menu_path"] == "other/menu.cfg" and [image["title"] for image in menu_of(client)["images"]] == ["Other"] and "hunter2" not in client.get("/api/server-images").text
+        client.put("/api/server-images/settings", json={"menu_path": "/nowhere.cfg"})
+        said = menu_of(client)
+        assert said["error"] == "no_file" and [image["title"] for image in said["images"]] == ["Other"]        # what was known stays
+        client.put("/api/server-images/settings", json={"menu_text": MENU, "menu_path": ""})
+        said = menu_of(client)
+        assert said["error"] == "" and said["pasted"] and said["from"] == "pasted" and len(said["images"]) == 5
         events = len(lab.recorded)
-        assert client.put("/api/server-images/settings", json={"menu_text": MENU}).status_code == 200 and len(lab.recorded) == events      # nothing is different
+        assert client.put("/api/server-images/settings", json={"menu_text": MENU}).status_code == 200 and not get(client)["menu"]["reading"] and len(lab.recorded) == events      # nothing is different
     async with lab.factory() as db:
         kept = (await db.execute(select(ssh_store.SshSession.event).where(ssh_store.SshSession.event.like("image_%")))).scalars().all()
     assert kept == ["image_menu_changed"] * 3
+
+
+async def test_nobody_waits_for_a_pxe_server_that_is_silent_and_what_it_says_too_late_is_dropped(lab, monkeypatch):
+    quick, late = images.tftp_get, []
+
+    async def slow(host, path, **options):
+        late.append(path)
+        await asyncio.sleep(30)
+    monkeypatch.setattr(images, "tftp_get", slow)
+    with browser(lab) as client:
+        start = time.monotonic()
+        assert client.put("/api/server-images/settings", json={"menu_path": "old.cfg"}).status_code == 200 and get(client)["menu"]["reading"]
+        assert client.post("/api/server-images/menu").json() == {"started": True} and time.monotonic() - start < 5
+        assert late == ["old.cfg"]              # it is being read already
+        client.put("/api/server-images/settings", json={"menu_text": MENU})             # the older reading is of no use any more
+        assert len(menu_of(client)["images"]) == 5
+    # and a reading that another process began with the older settings writes nothing over the new ones
+    async def old(host, path, through):
+        async with lab.factory() as db:
+            await db.execute(images.update(images.ImageState).values(menu_text="", menu_path="new.cfg"))
+            await db.commit()
+        return [], "tftp:old.cfg", []
+    async with lab.factory() as db:
+        await db.execute(images.update(images.ImageState).values(menu_text=""))
+        await db.commit()
+    monkeypatch.setattr(images, "load_menu", old)
+    await images.refresh_menu()
+    async with lab.factory() as db:
+        row = await images.state(db)
+        assert (row.menu_path, row.menu_from, len(images.images_of(row))) == ("new.cfg", "pasted", 5)
+
+
+async def test_an_operator_reads_the_menu_again(lab):
+    with browser(lab, "operator") as client:
+        assert client.post("/api/server-images/menu").json() == {"started": True}
+        said = menu_of(client)
+        assert len(said["images"]) == 5 and said["from"] == "tftp:grub/grub.cfg" and said["others"] == [] and lab.recorded == [("use",)]
 
 
 async def test_the_loop_reads_when_somebody_asks_and_once_a_day_while_the_use_is_checked(lab):

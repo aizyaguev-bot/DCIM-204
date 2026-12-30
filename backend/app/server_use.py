@@ -671,9 +671,19 @@ async def probe(server, config, known, networks, mark):
     return await ask(server, config, known, networks, SCRIPT.replace("MARK", mark))
 
 
+_asked = weakref.WeakValueDictionary()          # server key -> the lock of the one who is asking it now
+
+
 async def ask(server, config, known, networks, script, seconds=READ_SECONDS):
     """What one server says to a script that is given to /bin/sh, as text, through the same doors as the SSH terminal; or
-    CheckFailure. seconds: for the script itself."""
+    CheckFailure. seconds: for the script itself. One script at a time on each server: where Lab Manager does not sign in as
+    root, a check would take the reading of the PXE image (server_images.py) for a person who works there."""
+    lock = _asked.setdefault(server["key"], asyncio.Lock())
+    async with lock:
+        return await _ask(server, config, known, networks, script, seconds)
+
+
+async def _ask(server, config, known, networks, script, seconds):
     from .routers import ssh
     state, host, _ = ssh.approval(server, config, ssh.blocked_hosts(config, known))
     if state not in ssh.ALLOWED_STATES:

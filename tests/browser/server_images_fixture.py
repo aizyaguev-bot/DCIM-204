@@ -29,6 +29,8 @@ submenu 'Rocky' {
 }
 menuentry 'Fedora 41 for a rack' { linuxefi /images/f41/vmlinuz inst.repo=http://webrepo/fedora/41 inst.ks=http://webrepo/ks/$rack.ks
   initrdefi /images/f41/initrd.img }
+menuentry 'Ubuntu 24.04 autoinstall' { linux /images/ubuntu/vmlinuz ip=dhcp autoinstall
+  initrd /images/ubuntu/initrd }
 """
 RHEL94, RHEL810, ROCKY95 = "Red Hat Enterprise Linux 9.4 (Plow)", "Red Hat Enterprise Linux 8.10 (Ootpa)", "Rocky Linux 9.5 (Blue Onyx)"
 
@@ -39,11 +41,12 @@ def kickstart(url):
 
 
 class Box:
-    """A server as the reading script finds it. arguments: what its installer wrote down of the menu's entry; ks: the address
-    of the kickstart file it keeps; repo: the repository that file names; days: how long ago it was installed."""
+    """A server as the reading script finds it. arguments: what its installer wrote down of the menu's entry (none: it kept no
+    log of it); ks: the address of the kickstart file it keeps; repo: the repository that file names; days: how long ago it was
+    installed; later: why it cannot be read from its second reading on."""
 
-    def __init__(self, system=RHEL94, arguments=(), ks="", repo="", days=30.0, up=6.0, switch=("sw-lab-1", "Eth1/1"), model="HP Z2 Tower G9 Workstation Desktop PC", kernel="5.14.0-427.13.1.el9_4.x86_64"):
-        self.system, self.arguments, self.ks, self.repo, self.switch, self.model, self.kernel = system, arguments, ks, repo, switch, model, kernel
+    def __init__(self, system=RHEL94, arguments=(), ks="", repo="", days=30.0, up=6.0, switch=("sw-lab-1", "Eth1/1"), model="HP Z2 Tower G9 Workstation Desktop PC", kernel="5.14.0-427.13.1.el9_4.x86_64", later=""):
+        self.system, self.arguments, self.ks, self.repo, self.switch, self.model, self.kernel, self.later, self.seen = system, arguments, ks, repo, switch, model, kernel, later, 0
         self.installed, self.since = int(time.time() - days * DAY), int(time.time() - min(up, days) * DAY)
 
     def text(self, server, mark):
@@ -54,7 +57,7 @@ class Box:
         lldp = ["@lldp on", f"lldp.eno1.chassis.name={self.switch[0]}", f"lldp.eno1.port.ifname={self.switch[1]}"] if self.switch else ["@lldp none"]
         lines = [f"@@lm-image {mark} begin", f"@self 900 {VM} 52144 10.7.10.11 22", f"@host {server['name'].lower()}.lab.example", f"@kernel {self.kernel}", f"@since {self.since}",
                  f"@hardware {code[:8]}-{code[8:12]}-{code[12:16]}-{code[16:20]}-{code[20:32]} CZC{code[:7].upper()}", f"@root {code[:32]} {disk}", "@os", f'PRETTY_NAME="{self.system}"',
-                 f"@installed {self.installed} /root/anaconda-ks.cfg", "@ks", *kept, "@installer", *self.arguments, "@cmdline", "@dmi", "sys_vendor=HP", f"product_name={self.model}",
+                 f"@installed {self.installed} /root/anaconda-ks.cfg", "@ks", *kept, "@installer", *(["="] if self.arguments else []), *self.arguments, "@cmdline", "@dmi", "sys_vendor=HP", f"product_name={self.model}",
                  "bios_version=U50 Ver. 03.02.05", "bios_date=11/14/2025", "@boot uefi", "BootCurrent: 0001", "BootOrder: 0001,0002", "Boot0001* Red Hat Enterprise Linux", "Boot0002* IPv4 Intel(R) Ethernet",
                  "@nics", f"eno1 {mac(0)} up 1000", f"ens1f0np0 {mac(12)} up 200000", f"ens1f1np1 {mac(24)} down -", "@addresses", "2: eno1    inet 10.7.10.11/24 brd 10.7.10.255 scope global dynamic eno1",
                  "@dhcp", "GENERAL.DEVICE:eno1", f"DHCP4.OPTION[3]:next_server = {PXE}", "DHCP4.OPTION[4]:filename = grub.efi", *lldp, f"@@lm-image {mark} end"]
@@ -72,6 +75,7 @@ BOXES = {
     "opt12": Box(system=RHEL810, ks=f"http://{PXE}/ks/rhel810.ks", days=210, up=80, switch=("sw-lab-1", "Eth1/4"), kernel="4.18.0-553.el8_10.x86_64"),
     "opt13": Box(system=ROCKY95, repo=f"http://{PXE}/rocky/9.5/BaseOS/x86_64/os", days=3, switch=None),
     "opt14": Box(system="Ubuntu 24.04.1 LTS", days=61, switch=("sw-lab-2", "Eth1/9"), kernel="6.8.0-45-generic"),
+    "opt15": Box(arguments=arguments("rhel/9.4/BaseOS/x86_64/os", "rhel94-bringup.ks"), days=40, switch=("sw-lab-2", "Eth1/11"), later="host_key_changed"),
 }
 FAILURES = {"opt21": "auth_failed", "opt22": "unreachable", "opt23": "refused"}
 
@@ -84,7 +88,11 @@ def install(server_use, server_images, boxes=BOXES, failures=FAILURES, menu=MENU
         mark = re.search(r"@@lm-image (\w+) begin", script)
         if server["key"] in failures or not mark:
             raise server_use.CheckFailure(failures.get(server["key"], "unreachable"))
-        return boxes.get(server["key"], Box(switch=None)).text(server, mark[1])
+        box = boxes.get(server["key"], Box(switch=None))
+        box.seen += 1
+        if box.later and box.seen > 1:
+            raise server_use.CheckFailure(box.later)
+        return box.text(server, mark[1])
 
     async def tftp_get(host, path, **options):
         await asyncio.sleep(seconds)

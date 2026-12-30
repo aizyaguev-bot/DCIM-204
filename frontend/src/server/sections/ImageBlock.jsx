@@ -23,7 +23,7 @@ export function ImageFacts({ server, act, full = false }) {
     if (state.busy) return;
     if (image.why) { act.toast(`${image.why}.`, { tone: "info", timeout: 6000 }); return; }
     setState({ busy: true, error: "" });
-    try { await act.during(() => serverImagesApi.read(image.key)); setState({ busy: false, error: "" }); }
+    try { await serverImagesApi.read(image.key); setState({ busy: false, error: "" }); }
     catch (e) { setState({ busy: false, error: e.message || String(e) }); }
     act.reload(["use"]);
   }

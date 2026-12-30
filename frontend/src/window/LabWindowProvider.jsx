@@ -50,7 +50,7 @@ const STORES = {
   // addresses.
   use: { domains: ["use", "devices", "removed", "monitoring"], load: () => serverUseApi.get() },
   assigned: { domains: ["owners", "devices", "removed"], load: () => assignmentsApi.get() },      // which servers were given to an engineer
-  images: { domains: ["use", "devices", "removed"], load: () => serverImagesApi.get() },      // the PXE image of every server, and the PXE menu
+  images: { domains: ["use"], load: () => serverImagesApi.get() },      // the PXE image of every server, and the PXE menu; also when the servers themselves change (labKey)
 };
 const ALL = Object.keys(STORES);
 const LEGACY = ALL.filter(name => !["use", "images"].includes(name)), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts Lab Manager signs in to no server
@@ -240,14 +240,17 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const [errors, setErrors] = useState({});
   const refused = useRef({});                  // { [list]: true } where the server said no (4xx), not that it could not answer
   const [order] = useState(answerOrder);
-  const loadStore = useCallback(async name => {
+  const loadStore = useCallback(async (name, held = null) => {      // held: a list that keeps the answer, for a reload that shows all of them at once
     const turn = order.ask(name);
     try {
       const value = await STORES[name].load({ locations: storesRef.current.locations ?? null });
       if (value === undefined) return;   // shelves before /locations: read again once it has loaded (below)
-      if (!order.take(name, turn)) return;
-      setStores(s => ({ ...s, [name]: value }));
-      setErrors(e => { if (!(name in e)) return e; const next = { ...e }; delete next[name]; return next; });
+      const show = () => {
+        if (!order.take(name, turn)) return;
+        setStores(s => ({ ...s, [name]: value }));
+        setErrors(e => { if (!(name in e)) return e; const next = { ...e }; delete next[name]; return next; });
+      };
+      if (held) held.push(show); else show();
     } catch (e) {
       if (!order.latest(name, turn)) return;
       refused.current = { ...refused.current, [name]: e?.status >= 400 && e.status < 500 };
@@ -268,10 +271,14 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const shelvesSupport = stores.locations == null ? "unknown" : shelvesAvailable(stores.locations) ? "yes" : "no";
   const shelvesWanted = wanted.includes("shelves");
   useEffect(() => { if (shelvesWanted && shelvesSupport !== "unknown") loadStore("shelves"); }, [wantedKey, shelvesWanted, shelvesSupport, loadStore]);
-  const reload = useCallback(async (domains = null) => {
+  // together: nothing of it is shown before the last answer has come, so that what the caller does next (a rename moves the
+  // window to the new name) lands in the same render.
+  const reload = useCallback(async (domains = null, { together = false } = {}) => {
     const useOff = storesRef.current.use?.enabled === false;      // then only the option itself can change it, not each new ping
     const names = wantedRef.current.filter(name => !domains || (name === "use" && useOff ? ["use"] : STORES[name].domains).some(d => domains.includes(d)));
-    await Promise.all(names.map(loadStore));
+    const held = together ? [] : null;
+    await Promise.all(names.map(name => loadStore(name, held)));
+    held?.forEach(show => show());
   }, [loadStore]);
   const live = useLiveReload(LIVE_DOMAINS, domains => reload(domains));
   // A reading of the SSH use gets old while nothing changes, which the change feed does not tell: it is asked for again.
@@ -308,6 +315,15 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const full = wanted === all;
   const index = useMemo(() => (full ? buildLabIndex(data, role, { twin: TWIN_ENABLED }) : null), [full, data, role]);
   const servers = useMemo(() => serverList(stores.locations, { hidden: removed?.hidden, admin: !!canAdmin }), [stores.locations, removed?.hidden, canAdmin]);
+  // Which servers there are, and their addresses: only then is there another list of PXE images. Not each time an outlet or a
+  // floor changes, which every open page would ask for at once.
+  const labKey = useMemo(() => (stores.locations && stores.monitoring ? JSON.stringify([servers.map(s => s.key), (stores.monitoring.targets || []).map(t => [t.id, t.host])]) : ""), [servers, stores.locations, stores.monitoring]);
+  const labSeen = useRef("");
+  useEffect(() => {
+    const before = labSeen.current;
+    if (labKey) labSeen.current = labKey;
+    if (before && labKey && before !== labKey && wantedRef.current.includes("images")) loadStore("images");
+  }, [labKey, loadStore]);
   const can = useMemo(() => ({ operate: !!canOperate, admin: !!canAdmin }), [canOperate, canAdmin]);
 
   // ── toasts and the "Last change" panel: kept here so a result outlives its window ──

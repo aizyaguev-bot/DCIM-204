@@ -232,9 +232,9 @@ function labStores() {
   const env = { order: answerOrder(), STORES: { locations: { load: ask }, shelves: { load: ask }, owners: { load: ask } }, storesRef: { get current() { return state.stores; } },
     setStores: setter("stores"), setErrors: setter("errors"), errorMessage: e => e.message, refused };
   const load = new Function(...Object.keys(env), `return ${source.slice(start + head.length, end + 1)};`)(...Object.values(env));
-  // Starts a request and returns how it ends: answer(value) or fail(text).
-  return { state, refused, start(name = "locations") {
-    const done = load(name), call = calls[calls.length - 1];
+  // Starts a request and returns how it ends: answer(value) or fail(text). held: the list of a reload that shows all at once.
+  return { state, refused, load, calls, start(name = "locations", held = null) {
+    const done = load(name, held), call = calls[calls.length - 1];
     return { answer: async value => { call.answer(value); await done; }, fail: async (text, status) => { call.fail(Object.assign(new Error(text), { status })); await done; } };
   } };
 }
@@ -252,6 +252,29 @@ test("the lab's lists: a slower, older answer never replaces a newer one", async
   await fourth.answer("floor 3");
   assert.equal(state.stores.locations, "floor 3");
   assert.deepEqual(state.errors, {});
+});
+
+test("the lab's lists: a reload that shows all of them at once keeps the first answer until the last has come", async () => {
+  const source = read("../window/LabWindowProvider.jsx"), head = "const reload = useCallback(", start = source.indexOf(head), end = source.indexOf("}, [loadStore]);", start);
+  assert.ok(start > 0 && end > start, "reload is found in LabWindowProvider.jsx");
+  const { state, load, calls, start: begin } = labStores(), wantedRef = { current: ["locations", "owners"] };
+  const env = { loadStore: load, wantedRef, storesRef: { current: {} }, STORES: { locations: { domains: ["devices"] }, owners: { domains: ["use"] }, shelves: { domains: ["layout"] } } };
+  const reload = new Function(...Object.keys(env), `return ${source.slice(start + head.length, end + 1)};`)(...Object.values(env));
+  const done = reload(["devices", "use"], { together: true });
+  assert.equal(calls.length, 2, "the lists of these domains, and no other");
+  calls[0].answer("floor 1");
+  await new Promise(resolve => setTimeout(resolve));
+  assert.deepEqual(state.stores, {}, "a window that is about to move to another name does not see half of it");
+  const newer = begin("locations");                        // the live reload, at the same time
+  await newer.answer("floor 2");
+  calls[1].answer("Dana");
+  await done;
+  assert.deepEqual(state.stores, { locations: "floor 2", owners: "Dana" }, "and a newer answer that came meanwhile stays");
+  const plain = reload(["devices"]);
+  calls.at(-1).answer("floor 3");
+  await plain;
+  assert.equal(state.stores.locations, "floor 3");
+  assert.match(read("../server/RenameAction.jsx"), /await lab\.reload\(\["devices", "use"\], \{ together: true \}\);/);
 });
 
 test("the lab's lists: a newer request that failed says so and does not throw away an older answer that still arrives", async () => {

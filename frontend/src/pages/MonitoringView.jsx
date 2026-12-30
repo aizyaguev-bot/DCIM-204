@@ -17,6 +17,7 @@ import { ActBtn } from "../map/dockParts.jsx";
 import { buildMap } from "../map/mapModel.js";
 import { deviceProblems } from "../monitorAttention.js";
 import { useRemovedServers } from "../removedServers.jsx";
+import { leavesFor } from "../shell/nav.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, Mark, MenuBtn, Page, Seg, Toggle, cx } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
@@ -104,6 +105,7 @@ export default function MonitoringView({ visit = 0 }) {
   const latest = useRef(null);
   latest.current = { ...state, q };
   const write = (value, push = false) => {
+    if (leavesFor("monitoring")) return;
     const next = monitorSearch(window.location.search, value);
     if (push) window.history.pushState({ ...window.history.state, monitorPanel: true }, "", next);
     else if (next !== window.location.search) window.history.replaceState(window.history.state, "", next);

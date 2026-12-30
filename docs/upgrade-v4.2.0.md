@@ -14,8 +14,10 @@ database step.
 
 - **PXE images** in the **Equipment** menu. It is empty until the servers were read.
 - When **SSH use** is on, the first reading starts by itself right after the installation, and then once a day. Otherwise an
-  Operator presses **Read all servers**. Each reading is one more sign-in from the VM in the servers' own logs.
-- In a server's details **PXE image** stands where the recent activity was. The activity is in **More**, **History**.
+  Operator presses **Read all servers**. Each reading is one more sign-in from the VM in the servers' own logs. When the VM has
+  no way of its own to the PXE server, up to three servers get further ones for the menu.
+- In the details of a server that was read, **PXE image** stands where the recent activity was. The activity is in **More**,
+  **History**.
 - Nobody is signed out. Tabs that are open during the installation keep the old pages until they are loaded again.
 
 ## 2. Before the installation
@@ -43,8 +45,8 @@ In a browser, without switching anything:
 
 1. **Equipment › PXE images**: press **Read all servers**. After a minute or two the table has the system of every server that
    answers, and the PXE menu stands beside it.
-2. When the page says that the menu was not found or that the PXE server did not answer, an Admin gives its place or pastes the
-   `grub.cfg` under **Settings** ([pxe-images.md](pxe-images.md), section 5).
+2. When the page says that the menu was not found, that a part of it did not come or that the PXE server did not answer, an
+   Admin gives its place or pastes the `grub.cfg` under **Settings** ([pxe-images.md](pxe-images.md), section 5).
 3. Lab: click a server whose image you know, and compare.
 
 ## 5. Way back

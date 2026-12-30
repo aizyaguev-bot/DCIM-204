@@ -18,9 +18,11 @@ import posixpath
 import re
 import secrets
 import shlex
+import ssl
 import time
 from uuid import uuid4
 
+import certifi
 import httpx
 from sqlalchemy import Float, Integer, String, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -36,7 +38,8 @@ READ_AGAIN = 24 * 3600          # all servers are read once a day, while the SSH
 CONCURRENCY = 6
 LEASE_SECONDS = 90
 REFUSED_SECONDS = 150           # a server that refused the sign-in is not asked again so soon: it might shut this VM out
-MENU_LIMIT, MENU_FILES, MENU_ENTRIES = 1024 * 1024, 20, 200
+MENU_LIMIT, MENU_FILES, MENU_ENTRIES = 1024 * 1024, 200, 200
+MENU_SECONDS, SUM_SECONDS = 150, 60        # so long the menu is looked for, and then the kickstart files it names
 
 
 class ServerImage(Base):
@@ -61,6 +64,7 @@ class ImageState(Base):
     menu_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     menu_error: Mapped[str] = mapped_column(String, default="")
     menu_tried_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    menu_until: Mapped[float] = mapped_column(Float, default=0.0)       # it is being read, at the latest until then
     burn_json: Mapped[str] = mapped_column(String, default="[]")        # not used yet: the servers an image may be installed on from here
     round_at: Mapped[float] = mapped_column(Float, default=0.0)         # when all servers were read last; 0: wanted now
     round_wanted: Mapped[int] = mapped_column(Integer, default=0)
@@ -72,6 +76,7 @@ class ImageState(Base):
 
 # As server_use.SCRIPT: to /bin/sh over standard input, one function, framed by marks, every program ended after five
 # seconds. Of a kickstart file only its checksum and the lines that name a repository leave the server, never its passwords.
+# What follows a "?" in an address may be one: of an argument of the installer only a checksum of it is told (unasked()).
 SCRIPT = r"""exec 2>/dev/null
 LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin; export LC_ALL PATH
 t() { if command -v timeout >/dev/null; then timeout -s KILL 5 "$@"; else "$@"; fi; }
@@ -89,11 +94,12 @@ for f in /root/anaconda-ks.cfg /root/original-ks.cfg /var/log/anaconda/anaconda.
   [ -e "$f" ] && { echo "@installed $(stat -c %Y "$f") $f"; break; }; done
 echo "@ks"; for f in /root/original-ks.cfg /root/anaconda-ks.cfg; do [ -r "$f" ] || continue
   echo "= ${f##*/} $(sha256sum < "$f" | cut -c1-64)"
-  grep -E '^[[:space:]]*(url|repo|nfs|liveimg)[[:space:]]' "$f" | sed 's|//[^/@ ]*@|//|g' | head -n 20 | cut -c1-400; done
+  grep -E '^[[:space:]]*(url|repo|nfs|liveimg)[[:space:]]' "$f" | sed 's|//[^/@ ]*@|//|g; s/--proxy[= ][^ ]*//g; s/--opts[= ][^ ]*//g; s|[?#][^ ]*||g' | head -n 20 | cut -c1-400; done
 echo "@installer"; for f in /var/log/anaconda/syslog /var/log/anaconda/journal.log; do [ -r "$f" ] || continue
-  said=$(grep -m 1 -o 'Command line: .*' "$f" | cut -c15-4000 | tr ' ' '\n' | grep -E '^(inst\.(repo|ks)|ks|repo|method|[A-Z][A-Z0-9_]*)=' |
-    grep -viE '^[^=]*(pass|pw|secret|token|key|cred)' | sed 's|//[^/@ ]*@|//|g' | cut -c1-400)
-  [ -n "$said" ] && { printf '%s\n' "$said"; break; }; done
+  said=$(grep -m 1 -o 'Command line: .*' "$f" | cut -c15-4000); [ -n "$said" ] || continue
+  echo "="; printf '%s\n' "$said" | tr ' ' '\n' | grep -E '^(inst\.(repo|ks|method)|ks|repo|method|[A-Z][A-Z0-9_]*)=' |
+    grep -viE '^[^=]*(pass|pw|secret|token|key|cred|auth|login)' | sed 's|//[^/@ ]*@|//|g' | while IFS= read -r a; do case $a in
+      *[?#]*) echo "${a%%[?#]*}?$(printf '%s' "${a#*[?#]}" | sha256sum | cut -c1-12)";; *) printf '%s\n' "$a";; esac; done | cut -c1-400; break; done
 echo "@cmdline"; tr ' ' '\n' < /proc/cmdline | grep -oE '^inst\.[a-z0-9.]+' | head -n 20
 echo "@dmi"; for f in sys_vendor product_name bios_version bios_date; do echo "$f=$(line /sys/class/dmi/id/$f)"; done
 if [ -d /sys/firmware/efi ]; then echo "@boot uefi"; t efibootmgr | head -n 80 | cut -c1-300; else echo "@boot bios"; fi
@@ -195,7 +201,7 @@ def parse(text, mark):
             "hardware": clean(" ".join(hardware), 120), "machine": clean(root[0], 64) if root else "", "disk": clean(root[1], 64) if len(root) > 1 and root[1] != "-" else "",
             "os": tidy(said.get("PRETTY_NAME", "").strip("\"'") or (released[0] if released else ""), 120),
             "installed": at if at and 0 < at < time.time() + server_use.CLOCK_SLACK else None,
-            "kickstarts": kickstarts[:2], "installer": [clean(line, 400) for line in part["installer"]][:20], "installing": bool(part["cmdline"]),
+            "kickstarts": kickstarts[:2], "told": "=" in part["installer"], "installer": [clean(line, 400) for line in part["installer"] if line != "="][:20], "installing": bool(part["cmdline"]),
             "model": model if model.casefold().startswith(maker.casefold()) and model else " ".join(filter(None, (maker, model))), "bios": " ".join(filter(None, (dmi.get("bios_version"), dmi.get("bios_date")))),
             "boot": boot, "nics": sorted(nics.values(), key=lambda nic: (not nic["main"], not nic["up"], nic["name"]))[:16], "lldp": "on" in part["lldp"][:1]}
 
@@ -267,6 +273,8 @@ async def tftp_get(host, path, *, port=69, timeout=2.0, tries=3, limit=MENU_LIMI
 
 
 VARIABLE = re.compile("\0([A-Za-z0-9_?]+)\0")        # how words_of() leaves a variable in a word
+PLAIN = re.compile(r"[^\\'\"$\r\n; \t#]+")
+QUOTED = re.compile(r'[^\\"$]+')
 
 
 def words_of(text):
@@ -290,6 +298,8 @@ def words_of(text):
     def end_command():
         nonlocal command
         end_word()
+        while command and command[0] in ("then", "else", "do"):         # "if ...; then linuxefi ..."
+            command = command[1:]
         if command:
             commands.append(command)
         command = []
@@ -328,8 +338,9 @@ def words_of(text):
                     mark, i = variable(i)
                     add(mark)
                 else:
-                    add(text[i])
-                    i += 1
+                    run = QUOTED.match(text, i)
+                    add(run[0] if run else text[i])
+                    i = run.end() if run else i + 1
             i += 1
         elif ch == "$":
             mark, i = variable(i)
@@ -344,8 +355,9 @@ def words_of(text):
             stop = text.find("\n", i)
             i = size if stop < 0 else stop
         else:
-            add(ch)
-            i += 1
+            run = PLAIN.match(text, i)
+            add(run[0] if run else ch)
+            i = run.end() if run else i + 1
     end_command()
     return commands
 
@@ -377,23 +389,37 @@ def expand(word, known):
     return VARIABLE.sub(value, word), missing
 
 
+def title_of(command):
+    """The title of a "menuentry" or a "submenu": its first word that is neither an option nor the value of one."""
+    words = iter(command[1:])
+    for word in words:
+        if word in ("--class", "--users", "--hotkey", "--id"):
+            next(words, "")
+        elif not word.startswith("--"):
+            return word
+    return ""
+
+
 def entry_of(title, group, body, known, old, new):
-    """An image of the menu, or None for an entry that installs nothing (the local disk, a memory test, a rescue system)."""
+    """(an image of the menu or None, whether it is left out although it may install something: another kind of installer, which
+    names neither a repository nor a kickstart file). The local disk, a memory test and a rescue system install nothing."""
     known, linux, initrd, missing = dict(known), None, [], []
     for command in body:
-        if command[0] == "set" and len(command) > 1 and "=" in command[1]:
+        verb = expand(command[0], known)[0]             # some menus keep the command in a variable
+        if verb == "set" and len(command) > 1 and "=" in command[1]:
             name, _, value = command[1].partition("=")
             known[name] = expand(value, known)[0]
-        elif command[0] in LINUX and len(command) > 1:
+        elif verb in LINUX and len(command) > 1:
+            found = [expand(word, known) for word in command[1:]]
+            missing += [name for _, names in found for name in names]
             if linux is not None:
                 missing.append("two")
-            found = [expand(word, known) for word in command[1:]]
-            linux = [word for word, _ in found]
-            missing += [name for _, names in found for name in names]
-        elif command[0] in INITRD:
+            if linux is None or not any(word.partition("=")[0] in REPO + KICKSTART for word in linux):       # of two, the one that installs
+                linux = [word for word, _ in found]
+        elif verb in INITRD:
             initrd = [expand(word, known)[0] for word in command[1:]]
     if linux is None:
-        return None
+        return None, False
     values, arguments, changed, left = {}, [], 0, []
     for argument in linux[1:]:
         key, sign, value = argument.partition("=")
@@ -406,18 +432,18 @@ def entry_of(title, group, body, known, old, new):
             left.append(clean(key))             # as by hand: only the two addresses of the installer are changed
         arguments.append(argument)
     if not values or any(word in ("rescue", "inst.rescue") for word in arguments):
-        return None
+        return None, not values and "memtest" not in linux[0].casefold()
     why = ("variables" if missing else "no_kickstart" if "ks" not in values else "unsafe" if not all(SAFE.fullmatch(word) for word in arguments)
            else "address" if not WEB.fullmatch(values["ks"]) or not WEB.fullmatch(values.get("repo", ""))
            else "")
     digest = hashlib.sha256("\n".join([group, title, linux[0], *arguments]).encode()).hexdigest()[:12]
     return {"id": digest, "title": title, "group": group, "kernel": linux[0], "initrd": initrd[:4], "args": arguments, "repo": values.get("repo", ""),
-            "ks": values.get("ks", ""), "changed": changed, "left": left[:5], "why": why, "ks_sha": ""}
+            "ks": values.get("ks", ""), "changed": changed, "left": left[:5], "why": why, "ks_sha": ""}, True
 
 
 def parse_menu(text, old, new, known=None, group=""):
-    """(the images of a grub.cfg, the other files it names: [(path, group)], how many entries install nothing)."""
-    commands, known, images, files, others = words_of(text), {"net_default_mac": MAC, **(known or {})}, [], [], 0
+    """(the images of a grub.cfg, the other files it names: [(path, group)], the titles of the entries that are left out)."""
+    commands, known, images, files, others = words_of(text), {"net_default_mac": MAC, **(known or {})}, [], [], []
 
     def block(at):
         """The commands of the block that begins at this "{" and where it ends."""
@@ -433,7 +459,6 @@ def parse_menu(text, old, new, known=None, group=""):
         return body, at
 
     def walk(at, group, nested):
-        nonlocal others
         while at < len(commands):
             command, follows = commands[at], commands[at + 1] if at + 1 < len(commands) else None
             if command == ["}"]:
@@ -441,20 +466,20 @@ def parse_menu(text, old, new, known=None, group=""):
                     return at + 1
                 at += 1
             elif command[0] in ("menuentry", "submenu") and len(command) > 1 and follows == ["{"]:
-                title = tidy(expand(command[1], known)[0], 160) or "Without a name"
+                title = tidy(expand(title_of(command), known)[0], 160) or "Without a name"
                 if command[0] == "submenu":
                     at = walk(at + 2, f"{group}, {title}" if group else title, True)
                     continue
                 body, at = block(at + 1)
-                image = entry_of(title, group, body, known, old, new)
+                image, left_out = entry_of(title, group, body, known, old, new)
                 named = [expand(line[1], known)[0] for line in body if line[0] in ("configfile", "source", ".") and len(line) > 1]
                 if image is not None:
                     if image["id"] not in {other["id"] for other in images}:
                         images.append(image)
                 elif named:
                     files.extend((path, f"{group}, {title}" if group else title) for path in named)
-                else:
-                    others += 1
+                elif left_out:
+                    others.append(title)
             elif command[0] == "function":
                 _, at = block(at + 1)
             elif command == ["{"]:
@@ -470,7 +495,15 @@ def parse_menu(text, old, new, known=None, group=""):
                 at += 1
         return at
     walk(0, group, False)
-    return images[:MENU_ENTRIES], files[:MENU_FILES], others
+    return images[:MENU_ENTRIES], files[:MENU_FILES], others[:MENU_ENTRIES]
+
+
+async def parsed(text, known=None, group=""):
+    """parse_menu() beside the other work of the site. A text whose braces never end is no menu."""
+    try:
+        return await asyncio.to_thread(parse_menu, text, *repo_hosts(), known, group)
+    except RecursionError:
+        return [], [], []
 
 
 PLACES = ("grub.cfg", "grub/grub.cfg", "grub2/grub.cfg", "boot/grub/grub.cfg", "boot/grub2/grub.cfg", "EFI/BOOT/grub.cfg", "uefi/grub.cfg", "efi/grub.cfg")
@@ -489,10 +522,22 @@ def repo_hosts():
     return settings.pxe_old_repo_host, settings.pxe_new_repo_host
 
 
+_certificates = None
+
+
+async def certificates():
+    """What an https address is checked with. A client that reads them itself keeps the whole site waiting, for each file."""
+    global _certificates
+    if _certificates is None:
+        _certificates = await asyncio.to_thread(ssl.create_default_context, cafile=certifi.where())
+    return _certificates
+
+
 async def web_get(url, limit=MENU_LIMIT, timeout=5.0):
     """A small file over HTTP, from exactly that address; MenuError as tftp_get()."""
+    trusted = await certificates()
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client, client.stream("GET", url) as response:
+        async with httpx.AsyncClient(verify=trusted, timeout=timeout, follow_redirects=False, trust_env=False) as client, client.stream("GET", url) as response:
             if response.status_code != 200:
                 raise MenuError("no_file")
             parts, size = [], 0
@@ -507,22 +552,27 @@ async def web_get(url, limit=MENU_LIMIT, timeout=5.0):
 
 
 def ways(server, through=None):
-    """How a file of the PXE server can be got, the first that works is used: [(name, fetch(path))]. through(path): over one
-    of the lab's servers, which stand in the PXE server's own network when this VM does not."""
-    found = [("tftp", lambda path: tftp_get(server, path)), ("http", lambda path: web_get(f"http://{server}/{path}"))]
+    """How a file of the PXE server can be got, the first that works is used: [(name, fetch(path, also))]. through: over one
+    of the lab's servers, which stand in the PXE server's own network when this VM does not. also: the files that are asked
+    for next."""
+    found = [("tftp", lambda path, also=(): tftp_get(server, path)), ("http", lambda path, also=(): web_get(f"http://{server}/{path}"))]
     return found + ([("server", through)] if through else [])
 
 
+# Of several reasons the one that says most of where the menu is.
+REASONS = ("no_answer", "no_file", "too_large", "no_part", "no_images")
+
+
 async def load_menu(server, path="", through=None):
-    """(images, where the menu was read, how many entries install nothing). MenuError when no way led to one."""
+    """(images, where the menu was read, the titles of the entries that are left out). MenuError when no way led to a whole
+    menu: one with a part missing must not take the place of what is known."""
     from .routers.ssh import resolve_target
-    old, new = repo_hosts()
     if not server_use.canonical(server):
         try:
             server = str(await resolve_target(server))
         except Exception:
             raise MenuError("no_address") from None
-    worst = "no_answer"
+    why = "no_answer"
     for name, fetch in ways(server, through):
         for candidate in [place(path)] if path else PLACES:
             try:
@@ -530,26 +580,37 @@ async def load_menu(server, path="", through=None):
             except MenuError as error:
                 if error.code == "no_answer":
                     break                       # the other places are on the same server
-                worst = error.code
+                if name != "http" or error.code != "no_file":       # any web server says that: it does not mean that a menu can be got here
+                    why = max(why, error.code, key=REASONS.index)
                 continue
-            images, others = [], 0
+            images, others = {}, []
             known = {"net_default_server": server, "pxe_default_server": server, "net_default_next_server": server, "prefix": f"/{posixpath.dirname(candidate)}".rstrip("/")}
             todo, seen = [(candidate, "", text)], {candidate}
-            while todo:
-                at, group, text = todo.pop(0)
-                more, files, rest = parse_menu(text, old, new, known, group)
-                images += more
-                others += rest
-                for file, under in files:
-                    file = place(file, at)
-                    if file and file not in seen and len(seen) < MENU_FILES:
-                        seen.add(file)
-                        with suppress(MenuError):       # a file that only some computers have
-                            todo.append((file, under, (await fetch(file)).decode("utf-8", "replace")))
-            if images or others:
-                return images[:MENU_ENTRIES], f"{name}:{candidate}", others
-            worst = "no_images"
-    raise MenuError(worst)
+            try:
+                while todo:
+                    at, group, text = todo.pop(0)
+                    more, files, rest = await parsed(text, known, group)
+                    images = {image["id"]: image for image in more} | images
+                    others += rest
+                    parts = []
+                    for file, under in files:
+                        file = place(file, at)
+                        if file and file not in seen and len(seen) < MENU_FILES:
+                            seen.add(file)
+                            parts.append((file, under))
+                    for n, (file, under) in enumerate(parts):
+                        try:
+                            todo.append((file, under, (await fetch(file, [part for part, _ in parts[n + 1:]])).decode("utf-8", "replace")))
+                        except MenuError as error:
+                            if error.code != "no_file":     # that is a file which only some computers have
+                                raise
+            except MenuError:
+                why = max(why, "no_part", key=REASONS.index)
+                break
+            if images:
+                return list(images.values())[:MENU_ENTRIES], f"{name}:{candidate}", others
+            why = "no_images"                   # perhaps the menu the servers get lies in another place
+    raise MenuError(why)
 
 
 async def sign_kickstarts(images):
@@ -577,32 +638,80 @@ def same_place(url):
     return re.sub(r"^[a-z0-9+.-]+://[^/]*|^nfs4?:([^:/]*:)?[^:/]*:", "", url.casefold()).strip("/")
 
 
+PRIVATE = re.compile(r"pass|pw|secret|token|key|cred|auth|login", re.I)         # as in SCRIPT: a server keeps these to itself
+OPEN = re.compile(r"\$|\{mac\}")          # a value that only GRUB knows
+SEVERAL = 6                             # so many images are named when more than one fits
+
+
+def unasked(argument):
+    """An argument of the menu as SCRIPT tells it: a checksum in the place of what follows a "?"."""
+    plain, *rest = re.split(r"[?#]", re.sub(r"//[^/@ ]*@", "//", argument), maxsplit=1)
+    return f"{plain}?{hashlib.sha256(rest[0].encode()).hexdigest()[:12]}" if rest else plain
+
+
 def setup_of(arguments):
     """What tells one image from another: where the installer takes the system and its answers from, and the lab's own values
     (POSTFILE), whatever the hosts are called."""
     found = {}
     for argument in arguments:
-        key, sign, value = argument.partition("=")
-        name = "ks" if key in KICKSTART else "repo" if key in REPO else key if re.fullmatch(r"(?!BOOT)[A-Z][A-Z0-9_]*", key) else ""
+        key, sign, value = argument[:400].partition("=")
+        own = re.fullmatch(r"(?!BOOT)[A-Z][A-Z0-9_]*", key) and not PRIVATE.search(key)
+        name = "ks" if key in KICKSTART else "repo" if key in REPO else key if own else ""
         if sign and name:
             found[name] = same_place(value) if WHOLE.match(value) else value.casefold()
     return found
 
 
-def identify(reading, images):
-    """{image, how, several}. how it is known: "installer" the installer's own arguments, "kickstart" the very file, "repo" the
-    only image of that repository; "system": only the system's own name is known. several: the images it can be when more
-    than one fits."""
-    used, digests = setup_of(reading["installer"]), {ks["sha"] for ks in reading["kickstarts"] if ks["sha"]}
-    repos = {same_place(source["url"]) for ks in reading["kickstarts"] for source in ks["from"] if source["kind"] in ("url", "nfs", "liveimg")} | {used.get("repo", "")}
-    near = {}
-    for how, fits in (("installer", lambda image: bool(used.get("ks")) and setup_of(image["args"]) == used),
-                      ("kickstart", lambda image: image["ks_sha"] in digests or bool(used.get("ks")) and same_place(image["ks"]) == used["ks"]),
-                      ("repo", lambda image: bool(image["repo"]) and same_place(image["repo"]) in repos - {""})):
-        near[how] = list(dict.fromkeys(image["title"] for image in images if fits(image)))
+def names_of(images):
+    """What the pages call every image of the menu: its title. Where another entry has the same title and installs something
+    else, its submenu stands before it, and a number behind it when that is not enough."""
+    what, alike, taken, names = lambda image: (image["kernel"], *image["args"]), {}, {}, []
+    for image in images:
+        alike.setdefault(image["title"], set()).add(what(image))
+    for image in images:
+        name = base = f"{image['group']}, {image['title']}" if image["group"] and len(alike[image["title"]]) > 1 else image["title"]
+        n = 1
+        while taken.setdefault(name, what(image)) != what(image):
+            n += 1
+            name = f"{base} ({n})"
+        names.append(name)
+    return names
+
+
+def compared(images):
+    """What a server is compared with, worked out once for all of them: [{name, sum, own}]."""
+    return [{"name": name, "sum": image["ks_sha"], "own": setup_of(map(unasked, image["args"]))} for image, name in zip(images, names_of(images))]
+
+
+def identify(reading, entries):
+    """{image, how, several, more}; entries: compared(). how it is known: "installer" the installer's own arguments,
+    "kickstart" the very file, "repo" the only image of that repository; "system": only the system's own name is known.
+    several: the images it can be when more than one fits, more: how many of them are not named.
+
+    An entry that differs from what the server itself wrote down is not its image, however well the rest of it fits: it was
+    changed since, or another one takes the system from the same place. An argument that no entry has (HOSTNAME=opt12, typed
+    at the start) tells nothing."""
+    names = {"ks", "repo"}.union(*(entry["own"] for entry in entries))
+    used = {name: value for name, value in setup_of(reading["installer"]).items() if name in names}
+    sums = {ks["sha"] for ks in reading["kickstarts"] if ks["sha"]}
+    repos = {same_place(source["url"]) for ks in reading["kickstarts"] for source in ks["from"] if source["kind"] in ("url", "nfs", "liveimg")} - {""}
+    given = {ks["sha"] for ks in reading["kickstarts"] if ks["sha"] and ks["file"] == "original-ks.cfg"}         # the other one the installer writes itself
+    place_of = lambda setup: setup.get("repo", "").split("?")[0]
+
+    def differs(entry):
+        own, same_file, repo = entry["own"], entry["sum"] in sums, place_of(entry["own"])
+        if reading["told"]:
+            return any(own.get(name, "") != used.get(name, "") and not OPEN.search(own.get(name, "")) and not (name == "ks" and same_file) for name in names)
+        return not same_file and (bool(repos and repo) and repo not in repos and not OPEN.search(repo) or bool(given and entry["sum"]))
+    left, near = [entry for entry in entries if not differs(entry)], {}
+    for how, fits in (("installer", lambda own, digest: bool(used.get("ks")) and own == used),
+                      ("kickstart", lambda own, digest: digest in sums or bool(used.get("ks")) and own.get("ks") == used["ks"]),
+                      ("repo", lambda own, digest: bool(place_of(own)) and place_of(own) in repos | {place_of(used)})):
+        near[how] = list(dict.fromkeys(entry["name"] for entry in left if fits(entry["own"], entry["sum"])))
         if len(near[how]) == 1:
-            return {"image": near[how][0], "how": how, "several": []}
-    return {"image": reading["os"], "how": "system", "several": next((names[:6] for names in near.values() if names), [])}
+            return {"image": near[how][0], "how": how, "several": [], "more": 0}
+    several = next((names for names in near.values() if names), [])
+    return {"image": reading["os"], "how": "system", "several": several[:SEVERAL], "more": len(several[SEVERAL:])}
 
 
 # ── reading the servers and the menu ───────────────────────────────────────
@@ -611,7 +720,7 @@ async def state(db):
     """The one row of ImageState, made when it is asked for the first time."""
     row = await db.get(ImageState, 1)
     if row is None:
-        db.add(ImageState(id=1, pxe_server="", menu_path="", menu_text="", menu_json="", menu_from="", menu_error="", burn_json="[]", round_at=0.0,
+        db.add(ImageState(id=1, pxe_server="", menu_path="", menu_text="", menu_json="", menu_from="", menu_error="", menu_until=0.0, burn_json="[]", round_at=0.0,
                           round_wanted=0, lease_owner="", lease_until=0.0))
         try:
             await db.commit()
@@ -621,9 +730,10 @@ async def state(db):
     return row
 
 
-def images_of(row):
+def images_of(row, part="images"):
+    """The images of the menu; part "others": the titles of the entries that are left out."""
     found = server_use.loads(row.menu_json) if row is not None else None
-    return found.get("images", []) if isinstance(found, dict) else []
+    return found.get(part, []) if isinstance(found, dict) else []
 
 
 async def ask(server, config, known, networks):
@@ -686,24 +796,35 @@ async def read(server, config, known, networks, session_factory=None):
     return await asyncio.shield(task)
 
 
-# Only fetches: files of the PXE server over a server of the lab, for a VM that has no way of its own to it.
+# Only fetches: files of the PXE server over a server of the lab, for a VM that has no way of its own to it. First it is seen
+# which way the PXE server answers at all (curl's own numbers), so that one that is silent costs seconds and not minutes.
 FETCH = r"""exec 2>/dev/null
 LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin; export LC_ALL PATH
-fetch() { for p in $PATHS; do echo "@file $p"; { curl -s -f -m 10 "tftp://$HOST/$p" || curl -s -f -m 10 "http://$HOST/$p"; } | head -c 300000 | base64; done; }
+fetch() {
+  ways=
+  for w in tftp http; do
+    curl -s -f -m 8 -o /dev/null "$w://$HOST/${PATHS%% *}"; c=$?; echo "@curl $w $c"
+    case $c in 0|22|68|69|78) ways="$ways $w";; esac; done
+  for p in $PATHS; do echo "@file $p"
+    for w in $ways; do body=$(curl -s -f -m 10 "$w://$HOST/$p" | head -c 300001 | base64); [ -z "$body" ] || { printf '%s\n' "$body"; break; }; done; done
+}
 main() { echo "@@lm-fetch MARK begin"; fetch; echo "@@lm-fetch MARK end"; }
 main </dev/null
 """
+ANSWERED = {"tftp 0", "tftp 68", "tftp 69"}         # curl: here it is, or the PXE server itself said that there is no such file
 
 
 def over_servers(host, servers, config, known, networks):
-    """fetch(path) for load_menu(): over the first of these servers that answers. The usual places are asked for at once."""
-    found, left = {}, list(servers)
+    """fetch(path, also) for load_menu(): over the first of these servers that has a way to the PXE server. The usual places,
+    and the files that are asked for next, come with one sign-in."""
+    found, left, answered = {}, list(servers), False
 
-    async def fetch(path):
-        wanted = list(PLACES) if path in PLACES else [path]
+    async def fetch(path, also=()):
+        nonlocal answered
+        wanted = [*(PLACES if path in PLACES else [path]), *(name for name in also if name not in found)][:20]
         while path not in found:
-            if not left:
-                raise MenuError("no_answer")
+            if not left:                        # when something came before, a file that does not is not simply missing
+                raise MenuError("no_file" if answered and not any(found.values()) else "no_answer")
             mark = secrets.token_hex(8)
             script = f"HOST={shlex.quote(host)}\nPATHS={shlex.quote(' '.join(wanted))}\n" + FETCH.replace("MARK", mark)
             try:
@@ -713,7 +834,8 @@ def over_servers(host, servers, config, known, networks):
             except CheckFailure:
                 left.pop(0)
                 continue
-            files, lines = {}, []
+            answered = answered or bool(ANSWERED & set(part["curl"]))
+            files, lines, got = {}, [], {}
             for line in part["file"]:           # the lines of all files, each file after its name
                 if line in wanted:
                     lines = files.setdefault(line, [])
@@ -721,51 +843,82 @@ def over_servers(host, servers, config, known, networks):
                     lines.append(line)
             for name in wanted:
                 try:
-                    found[name] = base64.b64decode("".join(files.get(name, [])), validate=True)
+                    got[name] = base64.b64decode("".join(files.get(name, [])), validate=True)
                 except ValueError:
-                    found[name] = b""
-            if not any(found[name] for name in wanted) and path in PLACES:
+                    got[name] = b""
+            if any(got.values()) or any(found.values()):
+                found.update(got)
+            else:
                 left.pop(0)                     # perhaps another server stands nearer
-                if left:
-                    for name in wanted:
-                        del found[name]
         if not found[path]:
             raise MenuError("no_file")
+        if len(found[path]) > 300_000:
+            raise MenuError("too_large")
         return found[path]
     return fetch
 
 
 async def refresh_menu(session_factory=None):
-    """Read the PXE menu again. What was known stays when that does not work, with the reason beside it."""
+    """Read the PXE menu again. What was known stays when that does not work, with the reason beside it. What was read with
+    settings that an Admin has changed meanwhile is dropped."""
     from .routers import ssh
     factory = session_factory or AsyncSessionLocal
     async with factory() as db:
         row = await state(db)
         pasted, path, host = row.menu_text, row.menu_path, row.pxe_server or repo_hosts()[1]
+        same = (ImageState.id == 1, ImageState.pxe_server == row.pxe_server, ImageState.menu_path == path, ImageState.menu_text == pasted)
+        sums = {image["ks"]: image["ks_sha"] for image in images_of(row) if image["ks_sha"]}
         known, servers = await server_use.lab_servers(db)
         read_well = {image.server_key for image in (await db.execute(select(ServerImage).where(ServerImage.reason == "", ServerImage.read_at.is_not(None)))).scalars()}
         networks = await ssh.lab_networks(db)
-    now, values = time.time(), {}
+
+    async def write(**values):
+        async with factory() as db:
+            await db.execute(update(ImageState).where(*same).values(**values))
+            await db.commit()
+    now = time.time()
+    await write(menu_until=now + MENU_SECONDS + SUM_SECONDS)
+    values = {}
     try:
         if pasted:
-            images, where = parse_menu(pasted, *repo_hosts(), {"net_default_server": host, "pxe_default_server": host})[0], "pasted"
+            (images, _, others), where = await parsed(pasted, {"net_default_server": host, "pxe_default_server": host}), "pasted"
             if not images:
                 raise MenuError("no_images")
         else:
             near = [server for server in servers if server["key"] in read_well][:3]
             through = over_servers(host, near, await ssh_store.run_file_op(ssh_store.read_config), known, networks) if near else None
-            images, where, _ = await asyncio.wait_for(load_menu(host, path, through), 150)
+            images, where, others = await asyncio.wait_for(load_menu(host, path, through), MENU_SECONDS)
         with suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(sign_kickstarts(images), 60)
-        values = {"menu_json": json.dumps({"images": images}, separators=(",", ":")), "menu_from": where, "menu_at": now, "menu_error": ""}
+            await asyncio.wait_for(sign_kickstarts(images), SUM_SECONDS)
+        for image in images:                    # a web server that is away for a moment takes nothing of what is known
+            image["ks_sha"] = image["ks_sha"] or sums.get(image["ks"], "")
+        values = {"menu_json": json.dumps({"images": images, "others": others}, separators=(",", ":")), "menu_from": where, "menu_at": now, "menu_error": ""}
     except asyncio.TimeoutError:
         values = {"menu_error": "no_answer"}
     except MenuError as error:
         values = {"menu_error": error.code}
-    async with factory() as db:
-        await db.execute(update(ImageState).where(ImageState.id == 1).values(menu_tried_at=now, **values))
-        await db.commit()
+    except Exception:
+        log.exception("PXE images: the menu could not be read")
+        values = {"menu_error": "failed"}
+    finally:                                    # also when the site restarts: then nothing else is written
+        await asyncio.shield(write(menu_until=0.0, **({"menu_tried_at": now, **values} if values else {})))
     return values["menu_error"]
+
+
+_menu_reading = None
+
+
+def read_menu_soon():
+    """Read the menu while the site goes on; the pages are told when it is done. One that is under way ends: it was asked for
+    with other settings."""
+    global _menu_reading
+
+    async def once():
+        await refresh_menu()
+        await changes.record(("use",))
+    if _menu_reading is not None:
+        _menu_reading.cancel()
+    _menu_reading = asyncio.create_task(once())
 
 
 async def read_all(session_factory=None):

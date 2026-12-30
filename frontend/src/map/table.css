@@ -46,13 +46,14 @@
   .tb[data-use] col[data-c="use"] { width: 116px; } .tb[data-use] col[data-c="name"] { width: 112px; } .tb[data-use] col[data-c="status"] { width: 98px; } .tb[data-use][data-grouped] col[data-c="place"] { width: 90px; } .tb[data-use] col[data-c="outlet"] { width: 64px; } .tb[data-use] col[data-c="console"] { width: 102px; } .tb[data-use] col[data-c="switch"] { width: 54px; } .tb[data-use] col[data-c="address"] { width: 86px; } .tb[data-use] col[data-c="pn"] { width: 134px; } .tb[data-use] col[data-c="sn"] { width: 94px; } .tb[data-use] col[data-c="do"] { width: 60px; }
 }
 @media (max-width: 1360px) and (min-width: 1181px) { .tb[data-use] col[data-c="use"] { width: 100px; } .tb[data-use] col[data-c="console"] { width: 98px; } .tb[data-use] col[data-c="switch"] { width: 48px; } }
-/* Who has a server on loan is read whole, with its "late": the room comes from columns that are wider than their texts. */
+/* Who has a server on loan is read whole, with its "late": the room comes from columns that are wider than their texts.
+   A width of its own only where its share of the free room is less. */
+@media (max-width: 1640px) and (min-width: 1440px) { .tb col[data-c="assigned"] { width: 124px; } }
+@media (max-width: 1690px) and (min-width: 1536px) { .tb[data-use] col[data-c="assigned"] { width: 144px; } }
+@media (max-width: 1940px) and (min-width: 1880px) { .tb[data-use] col[data-c="assigned"] { width: 144px; } }
 @media (max-width: 1760px) and (min-width: 1440px) {
-  .tb col[data-c="assigned"] { width: 124px; }
   .tb[data-use][data-given] col[data-c="status"] { width: 98px; } .tb[data-use][data-given][data-grouped] col[data-c="place"] { width: 90px; } .tb[data-use][data-given] col[data-c="outlet"] { width: 64px; } .tb[data-use][data-given] col[data-c="pn"] { width: 130px; } .tb[data-use][data-given] col[data-c="sn"] { width: 92px; } .tb[data-use][data-given] col[data-c="do"] { width: 60px; }
 }
-@media (max-width: 1760px) and (min-width: 1536px) { .tb[data-use] col[data-c="assigned"] { width: 144px; } }
-@media (min-width: 1880px) { .tb col[data-c="assigned"] { width: 144px; } }
 
 @media (max-width: 1180px) {
   /* the search's servers are the table's own lines here: the list under it keeps only what the table has not (units, PDUs) */

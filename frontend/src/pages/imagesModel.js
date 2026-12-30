@@ -9,15 +9,17 @@ import { toMs } from "../server/serverHistory.js";
 const asArray = value => (Array.isArray(value) ? value : []);
 const natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
 
-// The columns that sort; the first click on "Installed" shows the newest first.
+// The columns that sort; the first click on "Installed" shows the newest first. A Viewer is not told the switch port.
 export const COLUMNS = [["name", "Server"], ["image", "PXE image"], ["installed", "Installed"], ["os", "System"], ["port", "Switch port"]];
+export const columnsFor = operate => COLUMNS.filter(([key]) => operate || key !== "port");
 export const firstDown = column => column === "installed";
 
-// The image as one cell of the table: { text, tone, title }. tone: "" known, "dim" not known, "warn" it could not be read.
+// The image as one cell of the table: { text, tone, note }. tone: "" known, "dim" not known, "warn" it could not be read.
+// note: that this is from before, and why.
 export function imageCell(image) {
-  if (!image || (!image.read_at && !image.image)) return image?.reason && image.reason !== "waiting" ? { text: reasonText(image.reason), tone: "warn", title: "" } : { text: "Not read yet", tone: "dim", title: "" };
-  const trouble = image.reason && image.reason !== "waiting" ? `${reasonText(image.reason)} the last time` : "";
-  return image.known ? { text: image.image, tone: "", title: trouble } : { text: image.several.length ? `One of ${image.several.join(", ")}` : "Not known", tone: "dim", title: trouble };
+  if (!image || (!image.read_at && !image.image)) return image?.reason && image.reason !== "waiting" ? { text: reasonText(image.reason), tone: "warn", note: "" } : { text: "Not read yet", tone: "dim", note: "" };
+  const text = image.known ? image.image : image.several.length ? `One of ${image.several.join(", ")}${image.more ? ` and ${image.more} more` : ""}` : "Not known";
+  return { text, tone: image.known && !image.doubt ? "" : "dim", note: image.note };
 }
 
 // The lines of the table. q: the bar's search, over everything the Lab page finds a server by.
@@ -26,7 +28,7 @@ export function imageRows(map, { q = "", sort = "name", down = false, options = 
   const rows = map.servers.filter(server => !words.length || hasWords(serverText(server), words)).map(server => {
     const { image } = server, cell = imageCell(image), at = toMs(image?.installed_at);
     return { key: server.key, name: server.name, server, cell, os: image?.os || "", system: plainSystem(image?.os), at, installed: at == null ? "" : stamp(at, options), port: portOf(image && mainCard(image)),
-      by: { name: server.name, image: cell.tone === "" ? cell.text : "", installed: at, os: image?.os || "", port: portOf(image && mainCard(image)) } };
+      by: { name: server.name, image: image?.known ? cell.text : "", installed: at, os: image?.os || "", port: portOf(image && mainCard(image)) } };
   });
   // What is not known stands last, whichever way the column is sorted.
   const empty = value => value == null || value === "";
@@ -37,25 +39,29 @@ export function imageRows(map, { q = "", sort = "name", down = false, options = 
   });
 }
 
+// The image is known, and nothing speaks against it.
+const sure = image => !!image?.known && !image.doubt;
+
 // The line under the page's title.
 export function noteOf(map, images, options) {
-  const known = map.servers.filter(server => server.image?.known).length, all = map.servers.length, at = atText(images.read_at, options);
-  return `The image of ${known} of ${many(all, "server")} is known${at ? `, read ${at}` : ""}`;
+  const count = test => map.servers.filter(server => server.image && test(server.image)).length, old = count(image => image.note), at = atText(images.read_at, options);
+  return `The image of ${count(sure)} of ${many(map.servers.length, "server")} is known${at ? `, read ${at}` : ""}${old ? `. ${many(old, "server")} could not be read again` : ""}`;
 }
 
 // The PXE menu by its groups: [{ group, images: [{ id, name, n, from }] }], and how many images are found.
-// n: the servers that have it, by its title, which is all a server can tell of it.
+// n: the servers that have it, by its name, which no other image has.
 export function menuRows(map, images, q = "") {
   const all = asArray(images?.menu?.images), words = searchWords(q), counts = new Map();
-  for (const { image } of map.servers) if (image?.known) counts.set(image.image, (counts.get(image.image) || 0) + 1);
-  const shown = all.filter(entry => !words.length || hasWords([entry.title, entry.group, entry.repo].filter(Boolean).join(" ").toLowerCase(), words));
-  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry, all), n: counts.get(entry.title) || 0, from: entry.repo || "" })) })) };
+  for (const { image } of map.servers) if (sure(image)) counts.set(image.image, (counts.get(image.image) || 0) + 1);
+  const shown = all.filter(entry => !words.length || hasWords([entry.name, entry.group, entry.repo].filter(Boolean).join(" ").toLowerCase(), words));
+  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, from: entry.repo || "" })) })) };
 }
-// What stands of the menu: "28 images, read today at 16:02", and why it could not be read.
+// What stands of the menu: "28 images, read today at 16:02", and why it could not be read. Neither while it is read for the
+// first time.
 export function menuNote(menu, options) {
-  const at = atText(menu?.read_at, options), n = asArray(menu?.images).length, tried = atText(menu?.tried_at, options);
-  return { text: n ? `${many(n, "image")}, ${menu.pasted ? "pasted by an Admin" : `read ${at}`.trim()}` : "It was not read yet",
-    error: menu?.error ? `${menuErrorText(menu.error)}${tried ? `, tried ${tried}` : ""}${n ? ". What you see is from before" : ""}` : "" };
+  const at = atText(menu?.read_at, options), n = asArray(menu?.images).length, tried = atText(menu?.tried_at, options), error = menu?.reading ? "" : menu?.error;
+  return { text: n ? `${many(n, "image")}, ${menu.pasted ? "pasted by an Admin" : `read ${at}`.trim()}` : error || menu?.reading ? "" : "It was not read yet",
+    error: error ? `${menuErrorText(error)}${tried ? `, tried ${tried}` : ""}${n ? ". What you see is from before" : ""}` : "" };
 }
 
 // The page's address with the search's text in it, so that a link and Back keep it.

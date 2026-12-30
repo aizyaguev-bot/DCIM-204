@@ -10,6 +10,7 @@ import { buildMap } from "../map/mapModel.js";
 import { outletQuestion, turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
 import { sshNote } from "../server/SshNotice.jsx";
 import { NEEDS_OPERATOR, outletsToTurnOn } from "../outletRules.js";
+import { leavesFor } from "../shell/nav.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { copyText } from "../ui/copyText.js";
 import { Btn, cx, IconBtn, MenuBtn, Page, Toggle, Updated } from "../ui/kit.jsx";
@@ -27,8 +28,7 @@ const write = (method, state, search) => window.history[method](state, "", `${wi
 // The outlet's cell, or the PDU's head; the first takes the keyboard, of the other its name.
 const placeOf = id => document.querySelector(`[data-o="${CSS.escape(id)}"], [data-pdu="${CSS.escape(id)}"] > .pw-l`);
 const focusAt = (id, still = true) => { const at = placeOf(id); (at?.querySelector("h2 button") || at)?.focus({ preventScroll: still }); };
-// Another page's address during a Back: this page is about to go.
-const elsewhere = () => { const tab = window.history.state?.tab || new URLSearchParams(window.location.search).get("tab"); return !!tab && tab !== "power"; };
+const elsewhere = () => leavesFor("power");
 
 // What is chosen, in the address (focus=). The first choice is a history step and the next ones replace it, so Back
 // closes it instead of walking through every outlet that was looked at. powerFocus in the entry's state: it is the choice's

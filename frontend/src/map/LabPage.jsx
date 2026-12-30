@@ -6,6 +6,7 @@ import { useLabData } from "../window/labWindowContext.js";
 import { otherModalOpen } from "../window/useWindowFocus.js";
 import { useMediaQuery, useStoredState } from "../components/racks/hooks.js";
 import { isStorageRack } from "../components/racks/floors.js";
+import { leavesFor } from "../shell/nav.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn } from "../ui/kit.jsx";
 import { buildMap, findInMap, foundRows, leftBy } from "./mapModel.js";
@@ -81,6 +82,7 @@ export default function LabPage({ lastUpdated = null, onRefresh = null, remoteIn
   const look = useRef(state), words = useRef(text);
   look.current = state; words.current = text;
   const write = useCallback((own, q) => {
+    if (leavesFor("lab")) return;
     const next = labSearch(window.location.search, { ...own, q });
     if (next !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
   }, []);

@@ -18,6 +18,13 @@ export function pageOfTab(tab, { twin = false, fallback = "lab" } = {}) {
   return PAGES.includes(tab) ? tab : fallback;
 }
 
+// During a Back to another page the one that is about to go is drawn once more, with that page's address: what it writes into
+// its own address (a text, a filter) would be written over it.
+export function leavesFor(page, { history, location } = window) {
+  const tab = history.state?.tab || new URLSearchParams(location.search).get("tab");
+  return !!tab && pageOfTab(tab, { twin: true }) !== page;
+}
+
 // An old address of the dashboard or the racks as the Lab page's address, or null for any other address.
 //   ?tab=racks&rack=Rack-05          -> ?tab=lab&open=rack:Rack-05      (an add-server request keeps rack= and shelf=)
 //   ?tab=racks&item=<unit id>        -> ?tab=lab&open=unit:<unit id>

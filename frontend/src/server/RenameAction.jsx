@@ -49,11 +49,11 @@ function RenameDialog({ record, act, close }) {
     if (busyRef.current || checked.error || !plan) return;
     busyRef.current = true; setBusy(true); setRefusal({ text: "", exists: null });
     try {
-      // The live reload waits until the window has moved to the new key. The window reads /locations alone, then
-      // moves to the new key: both land in one render, so it never shows "No longer in the lab" in between.
+      // The live reload waits until the window has moved to the new key. What the window reads is shown together with the
+      // new key, in one render, so it never shows "No longer in the lab" in between.
       await act.during(async () => {
         await api.renameOpt(from, checked.name, { planRevision: plan.plan_revision });
-        await lab.reload(["devices"]);
+        await lab.reload(["devices", "use"], { together: true });
         lab.act.showResult(checked.key, renameResult(plan, from, checked.name));
         act.toast(`Renamed ${from} to ${checked.name}.`);
         close();
