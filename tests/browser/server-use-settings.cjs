@@ -70,7 +70,7 @@ const DANA = '10.7.12.33', NOAM = '10.7.12.40', TOOL = '10.7.12.99';
   assert.equal(await text(rail(page).getByRole('link', { name: 'SSH use' })), 'SSH use Off');
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   assert.equal(await part.locator('[data-tally], table').count(), 0, 'nothing was read, so nothing is said');
-  assert.match(await text(part), /signs in to every server that SSH is allowed for, every few minutes.*only reads there and changes nothing on a server\. The server writes each check to its own log.*Once a day.*from which PXE image each server was installed/);
+  assert.match(await text(part), /signs in to every server that SSH is allowed for, every few minutes.*only reads and changes nothing on a server\. The server writes each check to its own log/);
   assert.equal(await part.getByRole('group', { name: 'How often' }).getByRole('button', { pressed: true }).innerText().then(t => t.replace(/\s+/g, ' ')), '5 minutes');
   pass('USE-1 the part stands after Servers and is off at first');
 
@@ -187,17 +187,8 @@ const DANA = '10.7.12.33', NOAM = '10.7.12.40', TOOL = '10.7.12.99';
   await button(part, change('Noam B', NOAM)).waitFor();
   pass('NAME-3 a live update never touches what is being typed');
 
-  // This page hears of no change now, as in the two seconds before the next look at the change feed. What it asked before
-  // is answered first: an answer that is still on its way would bring it the new name.
-  let looks = 0, asked = 0;
-  const reads = r => r.method() === 'GET' && r.url().startsWith(origin + '/api/ssh/use');
-  const sentOne = r => { if (reads(r)) asked += 1; }, gotOne = r => { if (reads(r)) asked -= 1; };
-  await page.route('**/api/changes', route => { looks += 1; return route.abort(); });
-  await until(() => looks > 0, 'the page looks for changes in vain', 15000);
-  page.on('request', sentOne); page.on('requestfinished', gotOne); page.on('requestfailed', gotOne);
-  await new Promise(done => setTimeout(done, 1500));
-  await until(() => asked <= 0, 'nothing is on its way to the page', 15000);
-  for (const [name, seen] of [['request', sentOne], ['requestfinished', gotOne], ['requestfailed', gotOne]]) page.off(name, seen);
+  // This page hears of no change now, as in the two seconds before the next look at the change feed.
+  await page.route('**/api/changes', route => route.abort());
   assert.equal((await call(operator.page, 'PUT', '/api/ssh/use/addresses', { address: TOOL, name: 'LaunchPad' })).status, 200);
   page.writes.length = 0;
   await button(part, add(TOOL)).click();

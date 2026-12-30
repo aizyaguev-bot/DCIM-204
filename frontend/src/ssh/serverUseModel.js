@@ -13,7 +13,7 @@ export const MAX_NAME = 60;
 
 export const ABOUT = [
   "While this is on, Lab Manager signs in to every server that SSH is allowed for, every few minutes, as the SSH terminal does, and reads who is connected and what was left running. The map and the table then show which servers are in use and which are free.",
-  "It only reads there and changes nothing on a server. The server writes each check to its own log, like any sign-in. Once a day Lab Manager also reads from which PXE image each server was installed, its serial number and its network cards.",
+  "It runs one command that only reads and changes nothing on a server. The server writes each check to its own log, like any sign-in.",
 ];
 
 // ── the option ──

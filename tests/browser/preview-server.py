@@ -36,8 +36,6 @@ os.environ['DEVICE_NAME_SYNC'] = 'auto' if fake_names else 'off'
 # Who uses the servers over SSH: DCIM_TEST_SERVER_USE=1 answers the check with made-up servers (server_use_fixture.py). The
 # option itself is off until a test (or a person) turns it on. Without the flag the check has no ssh to run, as before.
 server_use_test = os.environ.get('DCIM_TEST_SERVER_USE') == '1'
-# The PXE image of every server and the PXE menu: DCIM_TEST_SERVER_IMAGES=1 reads made-up ones (server_images_fixture.py).
-server_images_test = os.environ.get('DCIM_TEST_SERVER_IMAGES') == '1'
 sys.path.insert(0, str(root / 'backend'))
 from app import main, inventory_store, name_sync
 from app.database import init_db, AsyncSessionLocal
@@ -339,11 +337,6 @@ if server_use_test:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import server_use_fixture
     server_use_fixture.install(server_use)
-if server_images_test:
-    from app import server_images, server_use
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import server_images_fixture
-    server_images_fixture.install(server_use, server_images)
 
 # Maintenance switches outlets only through FakePdu / pdu_status above.
 PDU_MAINTENANCE = re.compile(r'/api/pdus/maintenance|/api/pdus/[^/]+/maintenance/(shutdown|restore)')
@@ -464,7 +457,7 @@ async def lifespan(app):
             for dev in (await db.execute(select(Device).where(Device.kind.in_(('pdu', 'kvm'))))).scalars():
                 name_device(dev)
     await name_sync.start()
-    loops = [asyncio.create_task(loop()) for loop in ([server_use.use_loop] if server_use_test else []) + ([server_images.images_loop] if server_images_test else [])]
+    use = asyncio.create_task(server_use.use_loop()) if server_use_test else None
     print(f'ISOLATED_PREVIEW_DATA={data}', flush=True)
     if fake_names:
         print(f'FAKE_NAME_DEVICES=1 DEVICE_NAME_SYNC={name_sync.mode()}', flush=True)
@@ -472,9 +465,9 @@ async def lifespan(app):
         yield
     finally:
         await name_sync.stop()
-        for loop in loops:
-            loop.cancel()
-        await asyncio.gather(*loops, return_exceptions=True)
+        if use:
+            use.cancel()
+            await asyncio.gather(use, return_exceptions=True)
 
 main.app.router.lifespan_context = lifespan
 

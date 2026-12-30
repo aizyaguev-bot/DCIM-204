@@ -4,7 +4,6 @@ import { csvText } from "../api/serversList.js";
 import { floorName, rackLabel } from "../components/racks/floors.js";
 import { sumKnown } from "../power.js";
 import { cellOf, usedBy } from "../api/serverUse.js";
-import { cellOf as imageCell } from "../api/serverImages.js";
 import { seenUse, shortKvm, wattsText } from "./mapModel.js";
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
@@ -20,8 +19,7 @@ const unitOf = s => s.units[0] || null;
 const perUnit = (s, key) => (s.units.some(u => u[key]) ? s.units.map(u => u[key] || "-").join("; ") : "");
 
 // key, label; sort: the value the column is ordered by ("" and null go last in both directions); csv: what the file says.
-// use: only while the SSH use is checked (map.known.use); given: only when a server is assigned; imaged: only when the
-// PXE image of one was read. file: only in the file.
+// use: only while the SSH use is checked (map.known.use); given: only when a server is assigned. file: only in the file.
 export const COLUMNS = [
   { key: "name", label: "Server", sort: s => s.name, csv: s => s.name },
   { key: "status", label: "Status", sort: s => STATUS_ORDER.indexOf(s.status.key), csv: s => s.status.word },
@@ -30,7 +28,6 @@ export const COLUMNS = [
   { key: "owner", label: "Owner", sort: s => s.owner, csv: s => s.owner },
   { key: "assigned", label: "Assigned to", given: true, sort: s => s.assigned?.name || "", csv: s => (s.assigned ? [s.assigned.name, s.assigned.when, s.assigned.note].filter(Boolean).join(", ") : "") },
   { key: "place", label: "Place", sort: placeText, csv: placeLong },
-  { key: "image", label: "PXE image", imaged: true, file: true, csv: s => (s.image ? imageCell(s.image) : "") },
   { key: "power", label: "Power", num: true, sort: s => s.power.watts, csv: s => (s.power.state === "on" && s.power.watts != null ? String(s.power.watts) : wattsText(s)) },
   { key: "outlet", label: "Outlet", sort: outletText, csv: outletText },
   { key: "console", label: "Console", sort: portText, csv: portText },
@@ -40,7 +37,7 @@ export const COLUMNS = [
   { key: "pn", label: "P/N", sort: s => unitOf(s)?.pn || "", csv: s => perUnit(s, "pn") },
   { key: "sn", label: "S/N", sort: s => unitOf(s)?.sn || "", csv: s => perUnit(s, "sn") },
 ];
-const allowed = (operate, use, given, imaged = false) => COLUMNS.filter(c => (operate || !c.operate) && (use || !c.use) && (given || !c.given) && (imaged || !c.imaged));
+const allowed = (operate, use, given) => COLUMNS.filter(c => (operate || !c.operate) && (use || !c.use) && (given || !c.given));
 // tight: a window in which the names would be cut: there the switch port gives its room to "Assigned to".
 export const columnsFor = (operate, use = false, given = false, tight = false) => allowed(operate, use, given).filter(c => !c.file && !(given && tight && c.key === "switch"));
 
@@ -73,4 +70,4 @@ export function groupRows(rows, sort) {
 
 export const consoleShort = s => (s.ports.length ? `${shortKvm(s.ports[0].kvmName)} port ${s.ports[0].n}` : "");
 // The table as a file: the rows as they are shown, watts as numbers, every unit of a floor.
-export const csvTable = (rows, operate, use = false) => csvText(allowed(operate, use, rows.some(s => s.assigned), rows.some(s => s.image?.read_at)).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);
+export const csvTable = (rows, operate, use = false) => csvText(allowed(operate, use, rows.some(s => s.assigned)).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);

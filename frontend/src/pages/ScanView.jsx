@@ -53,14 +53,12 @@ export default function ScanView({ visit = 0 }) {
   const rows = useMemo(() => findUnits(state.items, { q, show, sort }), [state.items, q, show, sort]);
   usePageSearch({ id: "scan", placeholder: "Find equipment, barcode, S/N, place", found: !q.trim() || view === "labels" ? null : view === "serials" ? serials : state.ready ? rows.length : null, onKey: onSearchKey });
   useEffect(() => { if (q.trim() && view === "labels") setView("units"); }, [q]);           // eslint-disable-line react-hooks/exhaustive-deps
-  // Each writes its own part of the address: a Back brings the text first, and must not lose the list that address names.
-  const write = (name, value) => {
+  useEffect(() => {
     const url = new URL(window.location.href), before = url.search;
-    if (value) url.searchParams.set(name, value); else url.searchParams.delete(name);
+    if (view === "units") url.searchParams.delete("view"); else url.searchParams.set("view", view);
+    if (q.trim()) url.searchParams.set("q", q.trim()); else url.searchParams.delete("q");
     if (url.search !== before) window.history.replaceState(window.history.state, "", url);
-  };
-  useEffect(() => { write("view", view === "units" ? "" : view); }, [view]);
-  useEffect(() => { write("q", q.trim()); }, [q]);
+  }, [view, q]);
   useEffect(() => { const onPop = () => setView(fromAddress()); window.addEventListener("popstate", onPop); return () => window.removeEventListener("popstate", onPop); }, []);
   // A unit of the list is shown at the top, beside the map.
   const pick = useCallback(id => {

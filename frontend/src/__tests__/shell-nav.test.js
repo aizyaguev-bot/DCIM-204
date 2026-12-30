@@ -54,7 +54,6 @@ test("the Equipment menu: every kind of record, the tools, and Deleted items for
   assert.deepEqual(ids(toolPages({ canOperate: true, remoteInstall: true })), ["consoles", "scan", "monitoring", "pxe"]);
   assert.deepEqual(ids(toolPages({ canOperate: true, remoteInstall: false })), ["consoles", "scan", "monitoring"], "Remote install only where it is switched on");
   assert.deepEqual(ids(toolPages({ canOperate: false, remoteInstall: true })), ["consoles", "scan", "monitoring"], "and only for the roles that may use it");
-  assert.deepEqual(ids(toolPages({ accounts: true })), ["consoles", "scan", "monitoring", "images"], "PXE images for every role, where the site has accounts: without them it signs in to no server");
   const bar = read("../shell/TopBar.jsx");
   assert.match(bar, /\.\.\.\(canOperate \? \["-", list\(DELETED\)\] : \[\]\)/);
   assert.deepEqual(DELETED.search, { show: "deleted" });
@@ -63,7 +62,7 @@ test("the Equipment menu: every kind of record, the tools, and Deleted items for
 test("the bar marks where you are, and every page has a title of its own", () => {
   assert.deepEqual(PAGES.map(p => [p, barEntry(p)]).filter(([, e]) => !e).map(([p]) => p), ["account", "ssh"], "the account page and a terminal belong to no menu");
   assert.equal(barEntry("twin"), "twin");
-  assert.deepEqual(["lab", "inventory", "consoles", "scan", "monitoring", "images", "pxe", "power", "admin", "changelog"].map(barEntry), ["lab", "equipment", "equipment", "equipment", "equipment", "equipment", "equipment", "power", "admin", "admin"]);
+  assert.deepEqual(["lab", "inventory", "consoles", "scan", "monitoring", "pxe", "power", "admin", "changelog"].map(barEntry), ["lab", "equipment", "equipment", "equipment", "equipment", "equipment", "power", "admin", "admin"]);
   const titles = PAGES.map(p => pageTitle(p));
   assert.equal(new Set(titles).size, titles.length);
   assert.equal(pageTitle("admin", "ssh"), "SSH · Lab Manager");

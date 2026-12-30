@@ -20,7 +20,6 @@ const HOW = [
   ["Print shelf labels", null, <><b>Lab</b>, the menu with three dots at the right over the map, <b>Print shelf labels</b>.</>],
   ["See what is down", { tab: "lab", params: { show: "down" } }, <>The counts over the map: <b>no reply</b>, <b>check failed</b> and the rest show only those servers. <b>Equipment</b>, <b>Ping monitor</b> has the times and the history.</>],
   ["See which servers are free", null, <>While <b>SSH use</b> is on, every server on the map says <b>In use</b>, <b>Job</b>, <b>Idle</b> or <b>Free</b>, and a click on it shows who uses it. An Admin turns it on: <b>Admin</b>, <b>SSH</b>, <b>SSH use</b>.</>],
-  ["See what a server was installed from", { tab: "images" }, operate => <>Click it: <b>PXE image</b> says from which image of the PXE menu, and when. <b>All PXE images</b> has every server and the menu.{operate && <> <b>Read all servers</b> there reads them again.</>}</>],
   ["Use the keyboard", null, <><Key>/</Key> goes to the search. On the map the arrow keys walk over the floors, <Key>Enter</Key> opens the console of the chosen server, <Key>Esc</Key> goes back one step.</>],
 ];
 const OLD_PAGES = [["Dashboard, Racks", "lab", "Lab"], ["Manage, Inventory", "inventory", "Equipment"], ["Changelog", "changelog", "What’s new"]];
@@ -46,7 +45,6 @@ export default function HelpPage({ version = "", refreshSeconds = 15, onOpenChan
             <div><dt>PDUs and KVMs</dt><dd>Read every {refreshSeconds} seconds while a page is open. What anyone changes shows on every open page within seconds.</dd></div>
             <div><dt>Ping monitor</dt><dd>The server checks every 5 minutes from 07:00 to 20:00 and every 30 minutes at night, Israel time, also while nobody has the site open.</dd></div>
             <div><dt>SSH use</dt><dd>While an Admin has it on, the server reads every few minutes who uses the lab servers, also while nobody has the site open.</dd></div>
-            <div><dt>PXE images</dt><dd>Read when an Operator asks for it, and once a day while SSH use is on. An image that a server does not tell of is not known, never guessed.</dd></div>
             <div><dt>Load in percent</dt><dd>An estimate that takes 16 A for each PDU. The email alerts use the measured values and their own limits.</dd></div>
           </dl></section>
         <section className="k-card"><h2>How it knows who uses a server</h2>

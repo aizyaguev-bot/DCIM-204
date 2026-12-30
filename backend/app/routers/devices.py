@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 import asyncio, uuid, json, logging, math, pathlib, re, unicodedata
 
-from .. import assignments, changes as change_feed, inventory_store, name_sync, server_images, server_use
+from .. import assignments, changes as change_feed, inventory_store, name_sync, server_use
 from ..database import get_db
 from ..models import Device, PduMaintenance
 from ..pdu_locks import maintenance_lock
@@ -48,7 +48,6 @@ async def _rename_monitor_and_owner(db, old_name, new_name, apply=True):
         if old[0] in owners:
             owner = {"name": owners[old[0]], "before": old[1], "after": new[1]}
         if apply:
-            await server_images.renamed(db, old[0], new[0])
             await server_use.renamed(db, old[0], new[0])
             await assignments.renamed(db, old[0], new[0])
         assignment = await db.get(AssetOwner, old[0])

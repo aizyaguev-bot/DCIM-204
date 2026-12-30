@@ -348,7 +348,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await vp.keyboard.press('Escape');
     const vc = await open(vp, 'tab=power&open=cooling:ch5', 'cooling', 'Cooling');
     await vc.getByText('Rack-05, floor 3', { exact: true }).first().waitFor();
-    await vc.getByRole('button', { name: 'OPT53', exact: true }).waitFor();   // as above: the servers may be read after the cooling units
     assert.deepEqual(await controls(vc), ['Close', 'More for Cooling', 'Show on the map', 'OPT53'], 'nothing that changes the cooling unit');
     assert.deepEqual(viewer.sent, []);
     for (const width of [1440, 1280, 1024, 390, 375]) {

@@ -4,7 +4,7 @@
 // account cannot see, opens the first one it can; PG-3 what is selected on the Lab page is in the address: Back closes
 // it, Forward opens it again, closing survives a reload, a shared link opens it, a name that is gone says so; PG-4 how
 // the Lab page is looked at (map or table, connections, a filter, a search) is in the address too, survives a reload and
-// is back after Back, all of it also when the page was asked for again meanwhile; PG-5 every address of a page that is gone (Dashboard, Racks, Manage, the old Admin pages) opens
+// is back after Back; PG-5 every address of a page that is gone (Dashboard, Racks, Manage, the old Admin pages) opens
 // what replaced it; PG-6 the search finds from another page. Nothing here writes. Only fixture data; no hardware.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
@@ -47,7 +47,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9742';
 
     // ── PG-1, PG-2: the bar, its menus and the Admin page, per role ──
     const install = await context.request.get(origin + '/api/pxe/config').then(r => (r.ok() ? r.json() : null)).catch(() => null);
-    const LISTS = ['Servers', 'Units', 'PDUs', 'KVMs', 'Racks', 'Cooling units', 'Consoles', 'Scan & Track', 'Ping monitor', 'PXE images'];
+    const LISTS = ['Servers', 'Units', 'PDUs', 'KVMs', 'Racks', 'Cooling units', 'Consoles', 'Scan & Track', 'Ping monitor'];
     const ROLES = {
       admin: { equipment: [...LISTS, ...(install?.enabled ? ['Remote install'] : []), 'Deleted items'], admin: ['Users', 'Engineers', 'SSH', 'AI assistant', 'Help & About', 'What’s new'] },
       operator: { equipment: [...LISTS, ...(install?.enabled ? ['Remote install'] : []), 'Deleted items'], admin: ['SSH', 'Help & About', 'What’s new'] },
@@ -121,35 +121,6 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9742';
     await page.waitForFunction(() => /[?&](srv|open)=/.test(location.search));
     await page.goBack(); await shows('list');
     assert.equal(at(page).show, key, 'Back from a selection returns to the filter');
-    // The page asked for again shows everything; Back brings the list and the view of the address with its text.
-    for (const [search, entry] of [['?tab=monitoring&view=failures&q=opt', 'Ping monitor'], ['?tab=scan&view=serials&q=mt', 'Scan & Track'], ['?tab=lab&view=table&q=opt11', 'Lab']]) {
-      await page.goto(`${origin}/${search}`);
-      await titled(page, entry);
-      await page.waitForFunction(q => document.querySelector('[role="combobox"]')?.value === q, at(page).q);
-      const before = at(page);
-      if (entry !== 'Lab') await bar(page).getByRole('button', { name: 'Equipment' }).click();
-      await (entry === 'Lab' ? bar(page).locator('.sh-nav', { hasText: 'Lab' }) : page.locator('.k-pop [role="menuitem"]', { hasText: entry })).click();
-      await page.waitForFunction(() => !new URLSearchParams(location.search).has('q'));
-      assert.deepEqual(at(page), { tab: before.tab }, `${entry} again: nothing of it is left`);
-      await page.goBack();
-      await page.waitForFunction(q => document.querySelector('[role="combobox"]')?.value === q, before.q);
-      await page.waitForTimeout(250);
-      assert.deepEqual(at(page), before, `${entry}: Back brings all of the address`);
-    }
-    // And over another page, which writes nothing of its own into the address Back brings.
-    for (const [search, entry, other] of [['?tab=lab&view=table&q=opt11', 'Lab', 'Ping monitor'], ['?tab=inventory&show=deleted&q=opt', 'Equipment', 'Lab'], ['?tab=monitoring&view=failures&q=opt', 'Ping monitor', 'Lab']]) {
-      await page.goto(`${origin}/${search}`);
-      await titled(page, entry);
-      await page.waitForFunction(q => document.querySelector('[role="combobox"]')?.value === q, at(page).q);
-      const before = at(page);
-      if (other !== 'Lab') await bar(page).getByRole('button', { name: 'Equipment' }).click();
-      await (other === 'Lab' ? bar(page).locator('.sh-nav', { hasText: 'Lab' }) : page.locator('.k-pop [role="menuitem"]', { hasText: other })).click();
-      await titled(page, other);
-      await page.goBack();
-      await titled(page, entry);
-      await page.waitForTimeout(250);
-      assert.deepEqual(at(page), before, `${entry} over ${other}: Back brings all of the address`);
-    }
     checks.push('PG-4 the view, what is under the servers, a filter and a search are in the address');
 
     // ── PG-5: the addresses of pages that are gone ──

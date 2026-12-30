@@ -130,7 +130,7 @@ export function updateWorkItem(id, patch, options) {
 export const DETAIL_KINDS = ["pdu", "kvm", "server", "item", "rack"];
 // The site's pages by their address (shell/nav.js), and what the panel calls them.
 export const TAB_LABELS = {
-  lab: "מעבדה", inventory: "ציוד", power: "חשמל", consoles: "קונסולות", scan: "סריקה ומעקב", monitoring: "ניטור", images: "תמונות PXE", pxe: "התקנה מרחוק",
+  lab: "מעבדה", inventory: "ציוד", power: "חשמל", consoles: "קונסולות", scan: "סריקה ומעקב", monitoring: "ניטור", pxe: "התקנה מרחוק",
   twin: "תאום תלת־ממדי", admin: "ניהול", changelog: "מה חדש", account: "חשבון",
 };
 const TABS = Object.keys(TAB_LABELS);

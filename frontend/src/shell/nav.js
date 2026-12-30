@@ -3,10 +3,9 @@
 //
 //   ?tab=lab                          the lab: map or table, with what is selected (map/mapState.js, window/windowUrl.js)
 //   ?tab=inventory[&type=&show=&q=]   Equipment: every record in one list
-//   ?tab=images[&q=]                  PXE images: what every server was installed from, and the PXE menu
 //   ?tab=power, consoles, scan, monitoring, pxe, changelog, account, ssh, admin&section=<id>, assistant
 //   ?tab=display                      the TV page (App.jsx shows it alone)
-export const PAGES = ["lab", "inventory", "power", "consoles", "images", "pxe", "scan", "monitoring", "twin", "admin", "changelog", "account", "ssh"];
+export const PAGES = ["lab", "inventory", "power", "consoles", "pxe", "scan", "monitoring", "twin", "admin", "changelog", "account", "ssh"];
 export const ADMIN_SECTIONS = ["users", "engineers", "ssh", "assistant", "help"];
 
 // Pages that are gone: the dashboard and the racks are the Lab page now. twin: the 3D page while it is switched off.
@@ -16,13 +15,6 @@ export function pageOfTab(tab, { twin = false, fallback = "lab" } = {}) {
   if (tab === "manage") return "inventory";
   if (tab === "assistant") return "admin";
   return PAGES.includes(tab) ? tab : fallback;
-}
-
-// During a Back to another page the one that is about to go is drawn once more, with that page's address: what it writes into
-// its own address (a text, a filter) would be written over it.
-export function leavesFor(page, { history, location } = window) {
-  const tab = history.state?.tab || new URLSearchParams(location.search).get("tab");
-  return !!tab && pageOfTab(tab, { twin: true }) !== page;
 }
 
 // An old address of the dashboard or the racks as the Lab page's address, or null for any other address.
@@ -56,14 +48,12 @@ export const LISTS = [
 ];
 export const DELETED = { id: "deleted", label: "Deleted items", icon: "history", search: { show: "deleted" } };
 
-// The tools that share the Equipment menu. accounts: the site has user accounts, without which it signs in to no server.
-// remoteInstall: only where the server has it switched on.
-export function toolPages({ canOperate = false, remoteInstall = false, accounts = false } = {}) {
+// The tools that share the Equipment menu. remoteInstall: only where the server has it switched on.
+export function toolPages({ canOperate = false, remoteInstall = false } = {}) {
   return [
     { id: "consoles", label: "Consoles", icon: "console" },
     { id: "scan", label: "Scan & Track", icon: "scan" },
     { id: "monitoring", label: "Ping monitor", icon: "pulse" },
-    ...(accounts ? [{ id: "images", label: "PXE images", icon: "download" }] : []),
     ...(canOperate && remoteInstall ? [{ id: "pxe", label: "Remote install", icon: "install" }] : []),
   ];
 }
@@ -82,11 +72,11 @@ export function adminPages({ canOperate = false, canAdmin = false, accounts = fa
 // Which entry of the bar is the current one.
 export function barEntry(page) {
   if (["lab", "power", "twin"].includes(page)) return page;
-  if (["inventory", "consoles", "images", "pxe", "scan", "monitoring"].includes(page)) return "equipment";
+  if (["inventory", "consoles", "pxe", "scan", "monitoring"].includes(page)) return "equipment";
   return ["admin", "changelog"].includes(page) ? "admin" : "";
 }
 
-const TITLES = { lab: "Lab", inventory: "Equipment", power: "Power", consoles: "Consoles", images: "PXE images", pxe: "Remote install", scan: "Scan & Track", monitoring: "Ping monitor",
+const TITLES = { lab: "Lab", inventory: "Equipment", power: "Power", consoles: "Consoles", pxe: "Remote install", scan: "Scan & Track", monitoring: "Ping monitor",
   twin: "3D twin", changelog: "What’s new", account: "Account", ssh: "SSH terminal", admin: "Admin" };
 export function pageTitle(page, section = "") {
   const sub = page === "admin" ? adminPages({ canOperate: true, canAdmin: true, accounts: true }).find(p => p.id === section)?.label : null;

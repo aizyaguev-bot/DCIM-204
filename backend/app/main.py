@@ -15,11 +15,10 @@ import re
 from .database import init_db, AsyncSessionLocal, get_db
 from .models import Device
 from .routers import devices, device_names, pdus, pdu_maintenance, kvms, kvm_proxy, inventory, monitoring, pxe, mapping_export, ssh, serial_details
-from .routers import removed_servers, lab_delete, server_images, server_use
+from .routers import removed_servers, lab_delete, server_use
 from .ping_monitor import monitor_loop
 from .alerts import alert_loop
 from .server_use import use_loop
-from .server_images import images_loop
 from .accounts import AccountAccess, bootstrap_admin, is_health_read, router as accounts_router
 from .assistant.router import router as assistant_router
 from .assistant.actions import runner as action_runner
@@ -73,7 +72,6 @@ async def lifespan(app: FastAPI):
     monitor = asyncio.create_task(monitor_loop())
     alerts = asyncio.create_task(alert_loop())
     use = asyncio.create_task(use_loop())
-    images = asyncio.create_task(images_loop())
     try:
         yield
     finally:
@@ -81,8 +79,7 @@ async def lifespan(app: FastAPI):
         monitor.cancel()
         alerts.cancel()
         use.cancel()
-        images.cancel()
-        await asyncio.gather(warmup, monitor, alerts, use, images, return_exceptions=True)
+        await asyncio.gather(warmup, monitor, alerts, use, return_exceptions=True)
         await name_sync.stop()
         if pxe._runner is not None:
             await pxe._runner.aclose()  # stops PXE job loops and closes their consoles
@@ -184,7 +181,6 @@ app.include_router(serial_details.router)
 app.include_router(monitoring.router)
 app.include_router(pxe.router)
 app.include_router(server_use.router)
-app.include_router(server_images.router)
 app.include_router(ssh.router)
 app.include_router(removed_servers.router)
 app.include_router(lab_delete.router)

@@ -27,7 +27,6 @@ const LabPage = lazyPart(() => import("./map/LabPage"), { label: "the lab" });
 const EquipmentPage = lazyPart(() => import("./equipment/EquipmentPage"), { label: "Equipment" });
 const PowerPage = lazyPart(() => import("./pages/PowerPage"), { label: "Power" });
 const ConsolesPage = lazyPart(() => import("./pages/ConsolesPage"), { label: "Consoles" });
-const ImagesPage = lazyPart(() => import("./pages/ImagesPage"), { label: "the PXE images" });
 const ScanView = lazyPart(() => import("./pages/ScanView"), { label: "Scan & Track" });
 const MonitoringView = lazyPart(() => import("./pages/MonitoringView"), { label: "Ping monitor" });
 const RemoteInstallView = lazyPart(() => import("./pages/RemoteInstallView"), { label: "Remote install" });
@@ -681,7 +680,6 @@ function LabManagerApp() {
       {page("inventory") && <EquipmentPage />}
       {page("power") && <PowerPage visit={visit} lastUpdated={lastUpdated} maintenanceError={maintenanceError} />}
       {page("consoles") && <ConsolesPage lastUpdated={lastUpdated} />}
-      {page("images") && <ImagesPage />}
       {page("scan") && <ScanView visit={visit} />}
       {page("monitoring") && <MonitoringView visit={visit} />}
       {page("pxe") && (canOperate && pxeConfig?.enabled === true

@@ -51,8 +51,7 @@ DOMAIN TABLE (RULES; the first matching rule wins; the path without its trailing
   monitoring POST /api/monitoring/targets, PUT /api/monitoring/targets/{id}, POST /api/monitoring/check
   twin       PUT /api/twin-data
   power      POST /api/pdus/{id}/outlets/{n}/power, POST /api/pdus/{id}/maintenance/shutdown|restore
-  use        /api/ssh/use* (who uses the servers over SSH: the option, a check, the name of an address),
-             /api/server-images* (which PXE image a server has, and the PXE menu)
+  use        /api/ssh/use* (who uses the servers over SSH: the option, a check, the name of an address)
   other      every other write under /api/: users and own account (/api/users*, /api/me*), PXE (/api/pxe/*), SSH
              (/api/ssh/*), the lab assistant (/api/assistant/*, including action proposals)
 Outside HTTP (record()): assistant actions, when they finish: power switching and PDU maintenance -> power; location
@@ -103,7 +102,7 @@ RULES = tuple((re.compile(pattern), domains) for pattern, domains in (
     (r"/api/monitoring(/.*)?", ("monitoring",)),
     (r"/api/twin-data", ("twin",)),
     (r"/api/pdus(/.*)?", ("power",)),
-    (r"/api/(ssh/use|server-images)(/.*)?", ("use",)),
+    (r"/api/ssh/use(/.*)?", ("use",)),
     (r"/api(/.*)?", ("other",)),
 ))
 

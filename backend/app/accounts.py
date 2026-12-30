@@ -171,9 +171,6 @@ def required_role(path, method):
         if path == "/api/ssh/use/addresses" and method in ("GET", "PUT"): return "Operator"
         if method == "POST" and re.fullmatch(r"/api/ssh/use(/[a-z0-9][a-z0-9_-]{0,127})?/check", path): return "Operator"
         return "Admin"
-    # Which PXE image a server has is for everybody; having it read now is an Operator write (the default below), where the
-    # menu is the Admin's.
-    if path == "/api/server-images/settings": return "Admin"
     if path == "/api/pxe" or path.startswith("/api/pxe/"):
         return "Admin" if re.fullmatch(r"/api/pxe/jobs/[^/]+/acknowledge", path) else "Operator"
     if (path == "/api/engineers" or path.startswith("/api/engineers/")) and method not in ("GET", "HEAD", "OPTIONS"): return "Admin"

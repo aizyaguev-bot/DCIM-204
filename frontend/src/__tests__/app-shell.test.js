@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ADMIN_SECTIONS, adminPages, labAddress, leavesFor, pageOfTab } from "../shell/nav.js";
+import { ADMIN_SECTIONS, adminPages, labAddress, pageOfTab } from "../shell/nav.js";
 import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 
 // App.jsx needs a JSX loader, so its plain-JS functions are cut from the source and run with stubs.
@@ -285,21 +285,8 @@ test("a page that is open already follows the address when it is asked for again
   assert.match(read("../pages/ScanView.jsx"), /if \(seen !== visit\) \{ setSeen\(visit\); setView\(fromAddress\(\)\); \}/);
   // As after a Back: the Ping monitor asks about unsaved settings, and only then takes the address; Remote install opens the list.
   const monitor = read("../pages/MonitoringView.jsx"), again = monitor.indexOf("asked.current = visit; popped.current(); }, [visit]);");
-  assert.ok(again > 0 && again < monitor.indexOf("useEffect(() => { write({ ...state, q: new URLSearchParams(window.location.search).get(\"q\")"), "before the effect that writes the address");
-  // A Back brings the text first: it is written alone, or the page's old filter would replace the one of that address.
-  assert.match(monitor, /write\(\{ \.\.\.monitorState\(window\.location\.search\), q \}\); \}, \[q\]\);/);
-  assert.match(read("../map/LabPage.jsx"), /write\(parseLabState\(window\.location\.search\), text\); \}, \[text, write\]\);/);
-  assert.match(read("../pages/ScanView.jsx"), /write\("q", q\.trim\(\)\); \}, \[q\]\);/);
+  assert.ok(again > 0 && again < monitor.indexOf("useEffect(() => { write({ ...state, q }); }, [state, q]);"), "before the effect that writes the address");
   assert.match(read("../pages/RemoteInstallView.jsx"), /asked\.current = visit; followAddress\(\); \}, \[visit\]\);/);
-});
-
-test("Back to another page: the page that goes writes nothing into that page's address", () => {
-  const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n"), at = (search, state = null) => ({ location: { search }, history: { state } });
-  assert.deepEqual([leavesFor("lab", at("?tab=inventory&show=deleted&q=opt7")), leavesFor("lab", at("?tab=lab&view=table")), leavesFor("lab", at("")), leavesFor("lab", at("?tab=racks"))], [true, false, false, false]);
-  assert.deepEqual([leavesFor("monitoring", at("", { tab: "monitoring" })), leavesFor("monitoring", at("?tab=monitoring", { tab: "lab" })), leavesFor("power", at("?tab=lab"))], [false, true, true], "a start page has no tab in its address, but its step knows it");
-  assert.match(read("../map/LabPage.jsx"), /const write = useCallback\(\(own, q\) => \{\n    if \(leavesFor\("lab"\)\) return;/);
-  assert.match(read("../pages/MonitoringView.jsx"), /const write = \(value, push = false\) => \{\n    if \(leavesFor\("monitoring"\)\) return;/);
-  assert.match(read("../pages/PowerPage.jsx"), /const elsewhere = \(\) => leavesFor\("power"\);/);
 });
 
 test("signing out closes the console first and waits until its port is free", async () => {

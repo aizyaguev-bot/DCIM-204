@@ -24,7 +24,7 @@ export default function TopBar({ page, section, go, goAdmin, remoteInstall = fal
   const list = (item) => ({ id: item.id, label: item.label, icon: item.icon, href: `/?${new URLSearchParams({ tab: "inventory", ...item.search })}`,
     checked: page === "inventory" && Object.entries(item.search).every(([k, v]) => now.get(k) === v) || undefined, onSelect: () => go("inventory", { params: item.search }) });
   const tool = item => ({ id: item.id, label: item.label, icon: item.icon, href: `/?tab=${item.id}`, checked: page === item.id || undefined, onSelect: () => go(item.id) });
-  const equipment = () => [...LISTS.map(list), "-", ...toolPages({ canOperate, remoteInstall, accounts }).map(tool), ...(canOperate ? ["-", list(DELETED)] : [])];
+  const equipment = () => [...LISTS.map(list), "-", ...toolPages({ canOperate, remoteInstall }).map(tool), ...(canOperate ? ["-", list(DELETED)] : [])];
   const admin = () => [...adminPages({ canOperate, canAdmin, accounts }).map(item => ({ ...item, href: item.id === "assistant" ? "/?tab=assistant" : `/?tab=admin&section=${item.id}`,
     checked: page === "admin" && section === item.id || undefined, onSelect: () => goAdmin(item.id) })),
     { id: "changelog", label: "What’s new", icon: "history", hint: version || undefined, href: "/?tab=changelog", checked: page === "changelog" || undefined, onSelect: () => go("changelog") }];

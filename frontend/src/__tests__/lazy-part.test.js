@@ -107,7 +107,7 @@ test("before sign-in only the session machinery, the sign-in form and the confir
 // Every page and pane of the signed-in app (App.jsx): its component, the module it loads from and what the loading status calls it.
 const LAZY_PAGES = [
   ["LabPage", "./map/LabPage", "the lab"], ["EquipmentPage", "./equipment/EquipmentPage", "Equipment"], ["PowerPage", "./pages/PowerPage", "Power"],
-  ["ConsolesPage", "./pages/ConsolesPage", "Consoles"], ["ImagesPage", "./pages/ImagesPage", "the PXE images"], ["ScanView", "./pages/ScanView", "Scan & Track"], ["MonitoringView", "./pages/MonitoringView", "Ping monitor"],
+  ["ConsolesPage", "./pages/ConsolesPage", "Consoles"], ["ScanView", "./pages/ScanView", "Scan & Track"], ["MonitoringView", "./pages/MonitoringView", "Ping monitor"],
   ["RemoteInstallView", "./pages/RemoteInstallView", "Remote install"], ["AssistantKeyView", "./pages/AssistantKeyView", "the AI assistant settings"],
   ["SshAdmin", "./pages/SshAdmin", "the SSH settings"], ["HelpPage", "./pages/HelpPage", "Help & About"], ["ChangelogPage", "./pages/ChangelogPage", "What’s new"],
   ["ConsolePane", "./console/ConsolePane", "the console"], ["AssistantPanel", "./components/assistant/AssistantPanel", "the lab assistant"],
