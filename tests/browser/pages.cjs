@@ -137,7 +137,7 @@ const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:9742';
       assert.deepEqual(at(page), before, `${entry}: Back brings all of the address`);
     }
     // And over another page, which writes nothing of its own into the address Back brings.
-    for (const [search, entry, other] of [['?tab=lab&view=table&q=opt11', 'Lab', 'Ping monitor'], ['?tab=inventory&show=deleted&q=opt', 'Deleted items', 'Lab'], ['?tab=monitoring&view=failures&q=opt', 'Ping monitor', 'Lab']]) {
+    for (const [search, entry, other] of [['?tab=lab&view=table&q=opt11', 'Lab', 'Ping monitor'], ['?tab=inventory&show=deleted&q=opt', 'Equipment', 'Lab'], ['?tab=monitoring&view=failures&q=opt', 'Ping monitor', 'Lab']]) {
       await page.goto(`${origin}/${search}`);
       await titled(page, entry);
       await page.waitForFunction(q => document.querySelector('[role="combobox"]')?.value === q, at(page).q);

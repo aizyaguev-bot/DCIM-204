@@ -75,7 +75,7 @@ BOXES = {
     "opt12": Box(system=RHEL810, ks=f"http://{PXE}/ks/rhel810.ks", days=210, up=80, switch=("sw-lab-1", "Eth1/4"), kernel="4.18.0-553.el8_10.x86_64"),
     "opt13": Box(system=ROCKY95, repo=f"http://{PXE}/rocky/9.5/BaseOS/x86_64/os", days=3, switch=None),
     "opt14": Box(system="Ubuntu 24.04.1 LTS", days=61, switch=("sw-lab-2", "Eth1/9"), kernel="6.8.0-45-generic"),
-    "opt15": Box(arguments=arguments("rhel/9.4/BaseOS/x86_64/os", "rhel94-bringup.ks"), days=40, switch=("sw-lab-2", "Eth1/11"), later="host_key_changed"),
+    "opt24": Box(arguments=arguments("rhel/9.4/BaseOS/x86_64/os", "rhel94-bringup.ks"), days=40, switch=("sw-lab-2", "Eth1/11"), later="host_key_changed"),
 }
 FAILURES = {"opt21": "auth_failed", "opt22": "unreachable", "opt23": "refused"}
 

@@ -394,6 +394,29 @@ async def test_the_certificates_are_read_once_and_not_for_every_file(monkeypatch
     assert len(read) == 1
 
 
+async def test_a_file_comes_over_http_from_exactly_that_address():
+    async def serve(reader, writer):
+        path = (await reader.readuntil(b"\r\n\r\n")).split()[1].decode()
+        status, more, body = {"/grub/grub.cfg": ("200 OK", "", MENU.encode()), "/moved": ("302 Found", "Location: /grub/grub.cfg\r\n", b""), "/big": ("200 OK", "", b"x" * 5000)}.get(path, ("404 Not Found", "", b"no such page"))
+        writer.write(f"HTTP/1.1 {status}\r\n{more}Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+        await writer.drain()
+        writer.close()
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    at = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+    async def why(path, **options):
+        with pytest.raises(MenuError) as error:
+            await images.web_get(at + path, **options)
+        return error.value.code
+    try:
+        assert await images.web_get(f"{at}/grub/grub.cfg") == MENU.encode()
+        assert [await why("/other.cfg"), await why("/moved"), await why("/big", limit=4000)] == ["no_file", "no_file", "too_large"]
+    finally:
+        server.close()
+    await server.wait_closed()
+    assert await why("/grub/grub.cfg") == "no_answer"
+
+
 async def test_the_checksum_of_a_kickstart_file_stays_while_the_web_server_is_away(lab, monkeypatch):
     files = {"/ks/rocky94-lab.cfg": b"one"}
 
@@ -486,10 +509,42 @@ def test_the_reading_script_tells_what_is_installed_and_no_secret(machine):
     assert not parse(machine.run(images.SCRIPT.replace("MARK", MARK)), MARK)["told"]
 
 
-def test_the_reading_script_only_reads():
-    code = re.sub(r"'[^']*'", "''", images.SCRIPT)
-    assert not re.search(r"\b(rm|mv|cp|tee|touch|mkdir|kill|pkill|chmod|chown|dd|systemctl|reboot|shutdown|sudo|curl|wget|sh|bash|eval)\b", code)
-    assert set(re.findall(r">+\s*(\S+)", code)) <= {"/dev/null;", "/dev/null"} and images.SCRIPT.isascii()
+@pytest.mark.parametrize("script, more", [(images.SCRIPT, "|curl"), (images.FETCH, "")])
+def test_the_scripts_only_read(script, more):
+    code = re.sub(r"'[^']*'", "''", script)
+    assert not re.search(rf"\b(rm|mv|cp|tee|touch|mkdir|kill|pkill|chmod|chown|dd|systemctl|reboot|shutdown|sudo|wget|sh|bash|eval{more})\b", code)
+    assert set(re.findall(r">+\s*(\S+)", code)) <= {"/dev/null;", "/dev/null"} and script.isascii()
+    assert set(re.findall(r"-(?:o|T|d|F|X)\b *(\S*)", " ".join(re.findall(r"curl [^|;)]*", code)))) <= {"/dev/null"}          # it fetches, and keeps nothing
+
+
+@needs_shell
+@pytest.mark.parametrize("tftp, http, code, asked", [
+    ("exit 28", "cat", None, 1),                # a firewall drops the answers of TFTP: that is waited for once, not for every place
+    ("cat", "exit 7", None, 5),
+    ("exit 68", "exit 22", "no_file", 5),       # TFTP itself says that there is no such file
+    ("exit 28", "exit 22", "no_answer", 1),     # any web server says that it has no such page
+    ("exit 127", "exit 127", "no_answer", 1),   # no curl there
+])
+async def test_a_server_fetches_the_menu_the_way_that_answers(machine, monkeypatch, tftp, http, code, asked):
+    machine.write("menu", MENU)
+    here = subprocess.run([shutil.which("sh"), "-c", 'cd "$1" && pwd', "sh", machine.root.as_posix()], capture_output=True, text=True).stdout.strip()
+    curl = 'echo "$*" >> "%s/log"\ncase "$*" in *grub/grub.cfg) has=1;; *) has=;; esac\nway() { if [ "$1" != cat ]; then "$@"; elif [ -n "$has" ]; then cat "%s/menu"; else exit 22; fi; }\ncase "$*" in *tftp://*) way %s;; *) way %s;; esac' % (here, here, tftp, http)
+    machine.write("bin/curl", f"#!/bin/sh\n{curl}\n")
+    (machine.root / "bin" / "curl").chmod(0o755)
+    monkeypatch.setattr(images, "PLACES", ("grub.cfg", "grub/grub.cfg", "boot/grub/grub.cfg", "uefi/grub.cfg"))
+
+    async def ask(server, config, known, networks, script, seconds):
+        return await asyncio.to_thread(machine.run, script)
+    monkeypatch.setattr(server_use, "ask", ask)
+    fetch = images.over_servers(PXE, [{"key": "opt12"}], {}, [], [])
+    if code:
+        with pytest.raises(MenuError) as error:
+            await fetch("grub.cfg")
+        assert error.value.code == code
+    else:
+        assert await fetch("grub/grub.cfg") == MENU.encode()
+    sent = (machine.root / "log").read_text(encoding="ascii").splitlines()
+    assert len([line for line in sent if "tftp://" in line]) == asked and all(f"//{PXE}/" in line for line in sent)
 
 
 # ── through the site ──────────────────────────────────────────────────────────────────

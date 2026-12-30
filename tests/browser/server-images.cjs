@@ -128,11 +128,11 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   assert.equal(await operator.page.locator('.d-image [role="alert"]').count(), 0);
   pass('LAB-1 LAB-2 the band says the image, More has the history, and “Read again” reads that server');
 
-  await operator.page.goto(`${origin}/?tab=lab&srv=opt15`);
+  await operator.page.goto(`${origin}/?tab=lab&srv=opt24`);
   await band.getByText('RHEL 9.4 bring-up', { exact: true }).waitFor();
   await band.getByRole('button', { name: 'Read again' }).click();
   await band.getByText(/^Its host key changed, tried \d\d:\d\d$/).waitFor();
-  await until(async () => /^RHEL 9\.4 bring-up\s+Its host key changed, this is from \d\d:\d\d$/.test(await cell(page, 'opt15', 0)), 'the page says that this is from before, in the other window too', 15000);
+  await until(async () => /^RHEL 9\.4 bring-up\s+Its host key changed, this is from \d\d:\d\d$/.test(await cell(page, 'opt24', 0)), 'the page says that this is from before, in the other window too', 15000);
   await page.getByText(/^The image of 2 of \d+ servers is known, read at \d\d:\d\d\. 1 server could not be read again$/).waitFor();
   assert.equal((await entries()).includes('RHEL 9.4 bring-up'), true, 'it may be another system by now, so it counts for no image');
   pass('LAB-2 what is known from before says so, and why');

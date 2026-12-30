@@ -9,6 +9,7 @@
 .ip-server { display: block; overflow: hidden; line-height: 26px; color: var(--ink); text-decoration: none; text-overflow: ellipsis; } .ip-server:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ip-menu header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; } .ip-menu h2 { font-size: 15px; line-height: 20px; font-weight: 700; color: var(--ink); }
 .ip-menu h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.ip-menu ul { margin-top: 10px; } .ip-menu h3 + ul { margin-top: 0; }
 .ip-menu li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 5px 0; border-top: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
 .ip-menu em { font-style: normal; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ip-foot { margin-top: 12px; } .ip-left { margin-top: 12px; font-size: 12px; overflow-wrap: anywhere; }
