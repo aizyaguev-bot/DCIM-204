@@ -15,9 +15,6 @@ from drivers.raritan_pdu import RaritanPduDriver, safe_error
 
 router = APIRouter(prefix="/api/pdus", tags=["pdus"])
 
-# Said by every refusal to switch a disabled PDU: one outlet here, all of them in pdu_maintenance.py.
-PDU_DISABLED = "This PDU is disabled; an Admin can enable it in the PDU window (Edit details)."
-
 # { device_id: (fetched_at, PduStatus) }
 _cache: dict[str, tuple[float, PduStatus]] = {}
 _CACHE_TTL = 20
@@ -155,7 +152,7 @@ async def outlet_power(
     # The maintenance check and the switch share the shutdown lock, so an "on" cannot slip in after a shutdown.
     async with locked_pdu(device_id, db) as dev:
         if not dev.enabled:
-            raise HTTPException(status_code=409, detail=PDU_DISABLED)
+            raise HTTPException(status_code=409, detail="This PDU is disabled; an Admin can enable it in the PDU window (Edit details).")
         if body.action in ("on", "cycle") and await db.get(PduMaintenance, device_id, populate_existing=True):
             raise HTTPException(status_code=409, detail="PDU is in maintenance mode; restore it first")
         if body.action in ("off", "cycle"):

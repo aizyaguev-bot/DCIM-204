@@ -30,7 +30,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from sqlalchemy.exc import SQLAlchemyError
 
 from .. import accounts, confirm, inventory_store
-from ..config import get_settings, twin_enabled
+from ..config import get_settings
 from ..database import AsyncSessionLocal
 from . import keystore, ratelimit, storage
 from .contracts import (ENTITY_KINDS, PRIORITIES, SOURCE_STATUSES, WORK_ITEM_DRAFT_SCHEMA, Source, ToolContext,
@@ -44,12 +44,11 @@ HISTORY_TURNS = 12                 # messages handed to the engine as conversati
 TIMEOUT_GRACE_SECONDS = 5.0        # the engine keeps its own budget; the router stops it only after this grace
 MAX_BODY_BYTES = 64 * 1024
 # Page context (SEC-AI-6): only known tabs and kinds, and short plain ids; anything else is dropped, not echoed.
-# lab: the Lab page (the racks as a map or a table); dashboard and racks are the pages it replaced, sent by a tab that was open.
-CONTEXT_TABS = ("lab", "dashboard", "racks", "inventory", "power", "consoles", "images", "pxe", "scan", "monitoring", "twin", "admin",
+CONTEXT_TABS = ("dashboard", "racks", "inventory", "power", "consoles", "pxe", "scan", "monitoring", "twin", "admin",
                 "changelog", "account")
 CONTEXT_KINDS = ("pdu", "kvm", "server", "item", "rack")
 CONTEXT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}")
-DEMO_LABEL = "מצב הדגמה, ללא מודל שפה"
+DEMO_LABEL = "מצב הדגמה — ללא מודל שפה"
 UNVERIFIED = "לא אומת: "
 SOURCE_DOWN = "מקור הנתונים חסר או לא זמין: "
 BAD_SOURCE_STATUSES = ("missing", "unavailable", "disabled")
@@ -227,7 +226,7 @@ def _status_sources(settings) -> list[dict]:
                        ("Rack slots", backend / "rack_slots.json"),
                        ("Switch assignments", backend / "switch_assignments.json"),
                        ("Chillers", backend / "chillers.json"),
-                       *([("Digital twin data", PROJECT_ROOT / "lab-twin" / "lab-data.json")] if twin_enabled() else [])):
+                       ("Digital twin data", PROJECT_ROOT / "lab-twin" / "lab-data.json")):
         exists = pathlib.Path(path).exists()
         sources.append({"name": name, "status": "ok" if exists else "missing",
                         "note": "" if exists else "The data file does not exist on the server yet."})

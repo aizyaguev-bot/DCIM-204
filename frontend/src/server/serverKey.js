@@ -6,8 +6,8 @@
 // are never servers and open nothing.
 import { serverIdentity } from "../api/locations.js";
 
-// Byte for byte the same text as backend/app/ping_monitor.py _NON_SERVER_LABEL and lab-twin/app.js NON_SERVER_LABEL
-// (server-window.test.js keeps them equal).
+// Byte for byte the same text as DcimView.jsx NON_SERVER_LABEL, backend/app/ping_monitor.py _NON_SERVER_LABEL and
+// lab-twin/app.js NON_SERVER_LABEL (server-window.test.js keeps them equal).
 export const NON_SERVER_LABEL = /^(empty|kvm[\s_-]*power|pdu|spare|free|n\/a|-+|optn?[\s_-]*x+)$/i;
 const DEFAULT_PORT_LABEL = /^((outlet|port)\s*\d+)?$/i;
 

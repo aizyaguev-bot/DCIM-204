@@ -1,1 +1,0 @@
-function s(c,o,n="text/csv;charset=utf-8"){const t=URL.createObjectURL(new Blob(["\uFEFF",o],{type:n})),e=Object.assign(document.createElement("a"),{href:t,download:c});document.body.append(e),e.click(),e.remove(),setTimeout(()=>URL.revokeObjectURL(t),1e3)}export{s};

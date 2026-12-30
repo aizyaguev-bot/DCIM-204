@@ -4,12 +4,12 @@
 // maintenance dialog) the window leaves every key to it. useDialogFocus stops Escape for every dialog on its stack,
 // which would close the window under a console that handles Escape itself.
 import { useEffect, useRef } from "react";
-import { keepTab } from "../components/racks/useDialogFocus.js";
+import { focusableIn } from "../components/racks/useDialogFocus.js";
 
-// Another modal is open: an element with aria-modal="true" that is not this window (nor under it, in the inert page).
+// Another modal is open: an element with aria-modal="true" that is not this window.
 export function otherModalOpen(panel) {
   // getClientRects, not offsetParent: a fixed-position dialog has no offsetParent.
-  return [...document.querySelectorAll('[aria-modal="true"]')].some(el => el !== panel && !el.closest("[inert]") && el.getClientRects().length > 0);
+  return [...document.querySelectorAll('[aria-modal="true"]')].some(el => el !== panel && el.getClientRects().length > 0);
 }
 
 export default function useWindowFocus(panelRef, { initialRef, onEscape, busyRef, restoreFocus = true } = {}) {
@@ -27,7 +27,13 @@ export default function useWindowFocus(panelRef, { initialRef, onEscape, busyRef
         if (!busyRef?.current) escape.current?.();
         return;
       }
-      if (e.key === "Tab") keepTab(e, panel);
+      if (e.key !== "Tab") return;
+      const list = focusableIn(panel);
+      if (!list.length) { e.preventDefault(); panel.focus?.(); return; }
+      const first = list[0], last = list[list.length - 1];
+      if (!panel.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus();
+      }
     };
     document.addEventListener("keydown", onKey, true);
     return () => {

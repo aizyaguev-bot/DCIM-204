@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { NON_SERVER_LABEL, isServerLabel, windowKey } from "../server/serverKey.js";
 import { ownerOf, ownerReadKeys, ownerWriteKeys, switchOf, withSwitch } from "../server/ownerKey.js";
-import { buildRecord, dcimIdsOf, drawnOf, placeText, renamedTo, serverList } from "../server/serverRecord.js";
-import { ADD_SERVER_KIND, isDocked, legacyViewTarget, parseWindow, sameWindow, windowHref, windowId, windowSearch, windowTarget } from "../window/windowUrl.js";
-import { buildLabIndex, PROBLEMS, TYPES } from "../lab/labIndex.js";
+import { buildRecord, dcimIdsOf, drawnOf, placeText, serverList } from "../server/serverRecord.js";
+import { parseWindow, windowSearch } from "../window/windowUrl.js";
+import { buildLabIndex, filterRows, PROBLEMS, TYPES } from "../lab/labIndex.js";
 import { storageRacksFromDevices } from "../components/racks/floors.js";
 import { conflictOf, placeConflicts, placePowerBlock } from "../api/shelves.js";
 
@@ -14,12 +14,10 @@ import { conflictOf, placeConflicts, placePowerBlock } from "../api/shelves.js";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("windowKey: placeholders and default port names open nothing; every feed of a server is one window", () => {
-  for (const label of ["KVM Power", "kvm_power", "kvm-power", "Empty", " Empty ", "spare", "FREE", "PDU", "-", "--", "---", "N/A", "OptXXX", "OPTXX", "optnxxx", "OPT-XXX", "optn_x", "Outlet 3", "Port 3", "port 12", "Kvm-Power", "KVM  power", "  EMPTY  ", "Pdu", "", "  ", null, undefined]) {
+  for (const label of ["KVM Power", "kvm_power", "Empty", "spare", "PDU", "--", "N/A", "free", "Outlet 3", "Port 3", "", "  ", null, undefined]) {
     assert.equal(windowKey(label), null, `${JSON.stringify(label)} is not a server`);
     assert.equal(isServerLabel(label), false);
   }
-  // A placeholder word counts only when it is the whole name.
-  for (const label of ["OPT64", " Opt106 ", "empty box", "KVM-01 host", "PDU2-node", "OPTX1", "Opt", "OPTN", "pdu2", "empty1", "free-opt", "n/a box", "-opt-", "kvm power 2", "spares"]) assert.equal(isServerLabel(label), true, label);
   assert.equal(windowKey("OPTN45 (PSU2)"), "optn45");
   assert.equal(windowKey("OPTN45 (PSU1)"), "optn45");
   assert.equal(windowKey("  OPT11 "), "opt11");
@@ -27,8 +25,9 @@ test("windowKey: placeholders and default port names open nothing; every feed of
   assert.equal(windowKey("Lab printer"), "lab printer");
 });
 
-test("NON_SERVER_LABEL is byte for byte the regex of the backend and the 3D twin", () => {
+test("NON_SERVER_LABEL is byte for byte the regex of DcimView, the backend and the 3D twin", () => {
   const text = NON_SERVER_LABEL.source;
+  assert.match(read("../pages/DcimView.jsx"), new RegExp(`const NON_SERVER_LABEL = /${text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}/i;`));
   const py = read("../../../backend/app/ping_monitor.py").match(/_NON_SERVER_LABEL = re\.compile\(r"([^"]+)", re\.I\)/)?.[1];
   assert.equal(py, text);
   const twin = read("../../../lab-twin/app.js").match(/const NON_SERVER_LABEL = \/(.+)\/i;/)?.[1];
@@ -117,23 +116,8 @@ test("buildRecord: a two-PSU server without WP-B's fields (an older backend): id
   assert.deepEqual(r.owner, { value: "Alice", perKey: { "opt53 (psu1)": "Alice", "opt53 (psu2)": "Bob" }, disagree: true });
   assert.equal(r.powerGroup.feeds.length, 2, "one power group with both feeds");
   assert.equal(r.project, "Tray X", "a unit with no name: its model");
-  const old = { "Rack-05": [{ id: "text", name: "Old tray", u: "3" }, { id: "level", name: "Rack PDU", u: 0 }, { id: "high", name: "High", u: 99 }] };
-  assert.deepEqual(buildRecord("opt53", { ...data, rackItems: old }).units.map(u => u.id), ["text"], "an old record can have its floor as text");
   assert.deepEqual(dcimIdsOf({ name: "OPT7", pdu: [], kvm: [] }), ["opt7"]);
   assert.equal(drawnOf({ rack: "Rack-01", slot: null, pdu: [], kvm: [{}] }), null, "no PDU outlet: not drawn");
-});
-
-test("a number above the floors is a place only when somebody saved it; one that is counted on is no floor", () => {
-  const drawn = (u, auto, rack = "Rack-06") => placeText({ rack, drawn: { rack, u, auto } });
-  assert.deepEqual([drawn(5, true), drawn(5, false), drawn(null, true), drawn(3, true), drawn(0, false)],
-    ["Rack-06 · no floor", "Rack-06 · U 5, above the floors", "Rack-06 · no floor", "Rack-06 · floor 3", "Rack-06 · rack level"]);
-});
-
-test("a renamed server: its ping monitor, which it keeps, says its new name", () => {
-  const targets = [{ id: "m1", server_key: "optn147", name: "Optn147" }, { id: "m2", server_key: "opt60", name: "Opt60" }, { id: "m3", server_key: null, name: "Printer" }];
-  assert.deepEqual(renamedTo("m1", "optn146", targets), { key: "optn147", name: "Optn147" });
-  assert.deepEqual([renamedTo("m2", "opt60", targets), renamedTo("m3", "x", targets), renamedTo("m9", "x", targets), renamedTo(undefined, "optn146", targets), renamedTo("m1", "optn146", null)], [null, null, null, null, null],
-    "the same name, no server, no such monitor, a server that was not shown, a list that was not read");
 });
 
 test("buildRecord: KVM-only, unplaced and monitor-only servers open too", () => {
@@ -202,9 +186,9 @@ test("server rows of the Manage index: badges, problems and who may select them"
   // WP-M adds rows of the other kinds (PDUs, KVMs, units, racks …) with the same shape: these checks are about servers.
   const serverRows = rows.filter(r => r.type === "server");
   assert.equal(counts.types.server, serverRows.length);
-  assert.deepEqual(serverRows.filter(r => r.problems.has("no-location")).map(r => r.id).sort(), ["opt96", "optn85"]);
-  assert.deepEqual(serverRows.filter(r => r.searchText.includes("fixture owner")).map(r => r.id), ["opt11"]);
-  assert.deepEqual(serverRows.filter(r => r.rack === "Rack-05").map(r => r.id), ["opt53"]);
+  assert.deepEqual(filterRows(serverRows, { problem: "no-location" }).map(r => r.id).sort(), ["opt96", "optn85"]);
+  assert.deepEqual(filterRows(serverRows, { q: "fixture owner" }).map(r => r.id), ["opt11"]);
+  assert.deepEqual(filterRows(serverRows, { rack: "Rack-05" }).map(r => r.id), ["opt53"]);
 });
 
 test("storage racks come from the device list too (Main storage and racks whose first device is Storage)", () => {
@@ -286,7 +270,7 @@ test("buildRecord v3: an empty map reads exactly as today (decision 3); a storag
   const withStorage = { ...base, locations: { ...base.locations, servers: [...base.locations.servers, storageRow] }, shelves: mapped };
   const storage = buildRecord("opt200", withStorage);
   assert.equal(storage.shelfSeat.mapped, false);
-  assert.equal(placeText(storage), "Main storage · shelf 3");
+  assert.equal(placeText(storage), "Storage-Main · shelf 3");
   assert.match(placeText(buildRecord("opt11", withStorage)), new RegExp(`^Rack-01 · ${W} 1 · outlets not assigned to this ${W}$`), "a compute shelf with a map does");
 });
 
@@ -317,7 +301,7 @@ test("useServerPower: whole-server power is refused for a server on two seats, b
   assert.match(hook, /import \{ conflictOf, placePowerBlock, withPlaceConflict \} from "\.\.\/api\/shelves\.js";/);
   const run = hook.slice(hook.indexOf("const run = useCallback("), hook.indexOf("const request = useCallback("));
   const request = hook.slice(hook.indexOf("const request = useCallback("), hook.indexOf("const groupNow"));
-  assert.match(request, /const placeBlock = placePowerBlock\(conflictOf\(conflictsRef\.current, group\.key\), scope\);\n\s*if \(placeBlock\) \{ toast\?\.\(`\$\{serverDisplayName\(name\)\}: \$\{placeBlock\}`, \{ tone: "info", timeout: 8000 \}\); return "blocked"; \}\n\s*setDialog\(/,
+  assert.match(request, /const placeBlock = placePowerBlock\(conflictOf\(conflictsRef\.current, group\.key\), scope\);\n\s*if \(placeBlock\) \{ toast\?\.\(`\$\{serverDisplayName\(name\)\}: \$\{placeBlock\}`, \{ tone: "error" \}\); return "blocked"; \}\n\s*setDialog\(/,
     "no confirmation opens: the reason is a toast");
   assert.ok(run.indexOf("placePowerBlock(") > 0 && run.indexOf("placePowerBlock(") < run.indexOf("planServerPower("), "checked on the latest map first");
   assert.match(run, /if \(placeBlock\) throw new Error\(`\$\{placeBlock\} — nothing was switched\.`\);/);
@@ -335,145 +319,36 @@ test("provider v3: data.shelves only after /locations names shelves_revision; ac
   assert.match(provider, /shelves: stores\.shelves \?\? null,/);
   assert.match(provider, /const SHELVES_ONLY = \["locations", "shelves"\];/);
   assert.match(provider, /level === "shelves" \? "shelves"/);
-  // One lazy part for the dialog, shared with Racks (server/lazyAddServerDialog.js; it brings its own boundary).
-  assert.match(provider, /import AddServerDialog from "\.\.\/server\/lazyAddServerDialog\.js";/);
-  assert.match(provider, /\{adding && can\.operate && <AddServerDialog key=\{adding\.seq\}/);
-  assert.match(provider, /<AddServerDialog key=\{adding\.seq\} rack=\{adding\.rack\} u=\{adding\.shelf\} name=\{adding\.name \?\? ""\}/);
+  assert.match(provider, /const ADD_SERVER_MODULES = import\.meta\.glob\("\.\.\/server\/AddServerDialog\.jsx"\);/);
+  assert.match(provider, /\{adding && can\.operate && <Suspense fallback=\{null\}>/);
+  assert.match(provider, /<AddServerDialog key=\{adding\.seq\} rack=\{adding\.rack\} shelf=\{adding\.shelf\} seat=\{adding\.seat \?\? null\} name=\{adding\.name \?\? ""\}/);
   assert.match(provider, /onClose=\{closeAddServer\}/);
   assert.match(provider, /onAdded=\{result => \{ const added = adding\.onAdded; added\?\.\(result\);/);
   assert.match(provider, /showResult, showOnRacks, openAddServer,/);
-  assert.match(provider, /apiRef\.current = \{ open, openServer, close, current, openAddServer, toast \}/);
+  assert.match(provider, /apiRef\.current = \{ open, openServer, close, current, openAddServer \}/);
   assert.match(read("../server/AddServerDialog.jsx"), /export default function AddServerDialog\(/, "the dialog the provider loads");
   assert.match(read("../window/labWindowContext.js"), /openAddServer: noop, adding: null,/);
 });
 
-test("URL rules: srv= opens a server window over any tab; the window components keep their names", () => {
+test("URL rules: srv= opens a server window over any tab; v1's alias and the window components keep their names", () => {
   assert.deepEqual(parseWindow("?tab=dashboard&srv=opt11"), { kind: "server", id: "opt11" });
   assert.equal(windowSearch("?tab=inventory", { kind: "server", id: "opt12x" }), "?tab=inventory&srv=opt12x");
+  const context = read("../window/labWindowContext.js");
+  assert.match(context, /export const useServerWindow = useLabWindow;/);
   const provider = read("../window/LabWindowProvider.jsx");
+  assert.match(provider, /export \{ useLabData, useLabWindow, useServerWindow \};/);
+  // Opening pushes a history entry with the page's own state; closing goes back when this page pushed it.
+  assert.match(provider, /window\.history\.pushState\(\{ \.\.\.state, labWindow: token \}, "", href\)/);
+  assert.match(provider, /if \(token && pushed\.current\.has\(token\)\) \{ window\.history\.back\(\); return; \}/);
+  assert.match(provider, /window\.addEventListener\("popstate", sync\)/);
   assert.match(provider, /server: ServerWindow, dev: DeviceWindow, rack: RackWindow, unit: UnitWindow, cooling: CoolingWindow, twin: TwinItemWindow/);
   const shell = read("../window/WindowShell.jsx");
   assert.match(shell, /role="dialog" aria-modal="true"/);
   assert.match(shell, /data-window=\{kind\}/);
-  assert.match(shell, /read only/i, "a Viewer is told why there are no actions");
+  assert.match(shell, /Viewer · read only/);
   assert.match(read("../window/window.css"), /z-index: 55/);
-});
-
-// The provider's own open, close and Back, run on a pretend history whose Back arrives later, as in a browser.
-function pageWithWindows(search, { dock = false } = {}) {
-  const provider = read("../window/LabWindowProvider.jsx");
-  const part = (from, to) => { const at = provider.indexOf(from), end = provider.indexOf(to, at); assert.ok(at >= 0 && end > at, `LabWindowProvider.jsx has ${from}`); return provider.slice(at, end); };
-  const source = `${part("const locationTarget = ", "// The one place every lab window lives")}\n${part("  const [current, setCurrent] = useState(locationTarget);", "  // Show on the map: the Lab page")}`;
-  const entries = [{ state: { tab: "the page's own" }, search }], effects = [], listeners = [], timers = [], calls = { back: 0 }, shown = {};
-  let at = 0;
-  const entry = (state, href) => ({ state, search: new URL(href, "https://lab.test/").search });
-  const window = {
-    location: { get search() { return entries[at].search; }, get href() { return `https://lab.test/${entries[at].search}`; } },
-    history: { get state() { return entries[at].state; }, back() { calls.back++; },
-      pushState(state, _, href) { entries.splice(++at, Infinity, entry(state, href)); }, replaceState(state, _, href) { entries[at] = entry(state, href); } },
-    addEventListener: (type, fn) => { if (type === "popstate") listeners.push(fn); },
-  };
-  const deps = { window, dock, ADD_SERVER_KIND, isDocked, legacyViewTarget, parseWindow, sameWindow, windowHref, windowId, windowTarget, useCallback: fn => fn, useEffect: fn => effects.push(fn), useRef: current => ({ current }),
-    useState: init => [shown.now = init(), value => { shown.now = value; }], setTimeout: (fn, ms) => timers.push({ fn, ms }) };
-  const page = new Function(...Object.keys(deps), `${source}\nreturn { open, openServer, close };`)(...Object.values(deps));
-  effects.forEach(run => run());
-  return { ...page, calls, timers, entries, shown: () => shown.now && windowId(shown.now), search: () => entries[at].search, state: () => entries[at].state, arrive() { at--; listeners.forEach(fn => fn()); } };
-}
-
-test("messages: a confirmation goes after 7 seconds, one with an Undo after 15, an error only when it is dismissed", () => {
-  const provider = read("../window/LabWindowProvider.jsx"), at = provider.indexOf("  const [toasts, setToasts]"), end = provider.indexOf("  const [changes, setChanges]", at);
-  assert.ok(at >= 0 && end > at);
-  const list = { now: [] }, timers = [];
-  const deps = { UNDO_MS: Number(/UNDO_MS = (\d+)/.exec(provider)[1]), NOTE_MS: Number(/NOTE_MS = (\d+)/.exec(provider)[1]), useRef: current => ({ current }), useCallback: fn => fn,
-    useState: init => { list.now = init; return [init, next => { list.now = next(list.now); }]; }, setTimeout: (fn, ms) => timers.push({ fn, ms }) };
-  const { toast, dismissToast } = new Function(...Object.keys(deps), `${provider.slice(at, end)}\nreturn { toast, dismissToast };`)(...Object.values(deps));
-  const seen = () => list.now.map(t => t.text), wait = () => timers.splice(0).map(t => t.ms);
-  toast("Saved.");
-  assert.deepEqual(wait(), [7000]);
-  toast("Moved.", { undo: () => {} });
-  assert.deepEqual([seen(), wait()], [["Moved."], [15000]], "a plain confirmation makes room for the next message");
-  const failed = toast("Action failed.", { tone: "error" });
-  assert.deepEqual([seen(), wait()], [["Moved.", "Action failed."], []], "nobody misses that a switch failed");
-  toast("Outlet 4 is protected.", { tone: "info", timeout: 8000 });
-  assert.deepEqual(wait(), [8000], "a time of its own");
-  dismissToast(failed);
-  assert.deepEqual(seen(), ["Moved.", "Outlet 4 is protected."]);
-  toast("Deleted OPT11", { undo: () => {}, about: "delete:7" });
-  dismissToast("delete:8");
-  assert.deepEqual(seen(), ["Moved.", "Deleted OPT11"]);
-  dismissToast("delete:7");
-  assert.deepEqual(seen(), ["Moved."], "restored on Deleted items: its message with the Undo goes");
-  for (const n of [1, 2, 3, 4]) toast(`Fault ${n}`, { tone: "error" });
-  assert.deepEqual(seen(), ["Fault 2", "Fault 3", "Fault 4"], "never more than three");
-});
-
-test("a window is a history step: Back closes it, a second Close does not leave the page, and what is asked for meanwhile opens after it", () => {
-  const p = pageWithWindows("?tab=monitoring");
-  p.openServer("opt11");
-  assert.deepEqual([p.shown(), p.search(), p.state()], ["server:opt11", "?tab=monitoring&srv=opt11", { tab: "the page's own", labWindow: "server:opt11#1" }]);
-  assert.deepEqual([p.close(), p.close(), p.calls.back], ["back", "back", 1], "Close pressed twice goes back once");
-  p.openServer("opt12");
-  assert.equal(p.search(), "?tab=monitoring&srv=opt11", "nothing is opened over a Back that is still under way");
-  p.arrive();
-  assert.deepEqual([p.shown(), p.search(), p.entries.length], ["server:opt12", "?tab=monitoring&srv=opt12", 2]);
-  p.close(); p.arrive();
-  assert.deepEqual([p.shown(), p.search(), p.state()], [null, "?tab=monitoring", { tab: "the page's own" }], "the page as it was");
-  // Opened by its address (a shared link, a reload): there is no step to go back to, only the address loses the window.
-  const link = pageWithWindows("?tab=monitoring&srv=opt11");
-  assert.equal(link.shown(), "server:opt11");
-  assert.deepEqual([link.close(), link.calls.back, link.shown(), link.search()], ["replaced", 0, null, "?tab=monitoring"]);
-  // The page was loaded again while the window was open: the step is still the window's own, so Close leaves no second one.
-  const again = pageWithWindows("?tab=monitoring&srv=opt11"); again.entries[0].state = { labWindow: "server:opt11#1" };
-  assert.deepEqual([again.close(), again.calls.back], ["back", 1]);
-  // A Back that never arrives does not hold the page for ever.
-  const stuck = pageWithWindows("?tab=monitoring");
-  stuck.openServer("opt11"); stuck.close();
-  assert.equal(stuck.timers[0].ms, 3000);
-  stuck.timers[0].fn(); stuck.close();
-  assert.equal(stuck.calls.back, 2);
-  // On the Lab page a selection takes the place of the last one, so Back clears it instead of walking through them all.
-  const lab = pageWithWindows("?tab=lab", { dock: true });
-  lab.openServer("opt11"); lab.openServer("opt12"); lab.open({ kind: "rack", id: "Rack-02" });
-  assert.deepEqual([lab.entries.length, lab.shown(), lab.search()], [2, "rack:Rack-02", "?tab=lab&open=rack:Rack-02"]);
-});
-
-test("a dialog goes with the window it was opened in, and Back does not bring it up over another one", () => {
-  const provider = read("../window/LabWindowProvider.jsx"), at = provider.indexOf("  const [asked, setAsked]"), end = provider.indexOf("  const [deleting, setDeleting]", at);
-  assert.ok(at >= 0 && end > at);
-  const currentRef = { current: null }, leaving = { current: null }, state = { now: null };
-  const show = target => {       // one render with this window: that part of the provider, then its effects
-    currentRef.current = target;
-    const effects = [], deps = { windowId, leaving, currentRef, current: target, useCallback: fn => fn, useEffect: fn => effects.push(fn),
-      useState: () => [state.now, next => { state.now = typeof next === "function" ? next(state.now) : next; }] };
-    const part = new Function(...Object.keys(deps), `${provider.slice(at, end)}\nreturn { dialog, openDialog, closeDialog };`)(...Object.values(deps));
-    effects.forEach(run => run());
-    return part;
-  };
-  const pdu = { kind: "dev", id: "pdu1" }, kvm = { kind: "dev", id: "kvm1" }, server = { kind: "server", id: "opt11" };
-  show(kvm).openDialog("edit-device");
-  assert.equal(show(kvm).dialog.type, "edit-device");
-  assert.equal(show({ ...kvm, port: 3 }).dialog.type, "edit-device", "another port of the same window");
-  assert.equal(show(pdu).dialog, null, "Back shows another device: not its form");
-  assert.equal(show(kvm).dialog, null, "and it does not come back later");
-  // A server is chosen and its dialog opened in the same moment (a drag on the map), before the page shows the new one.
-  const page = show(pdu);
-  currentRef.current = server;
-  page.openDialog("move", { key: "opt11" });
-  assert.equal(show(server).dialog.key, "opt11");
-  // … also while a Back is still under way: the server is opened when it has arrived.
-  const late = show(kvm);
-  leaving.current = { next: [server, {}] };
-  late.openDialog("move", { key: "opt11" });
-  assert.equal(show(kvm).dialog, null);
-});
-
-test("a rename keeps the whole window open; a selection on the map stays a selection", () => {
-  const parts = read("../server/serverParts.jsx");
-  assert.match(parts, /const whole = lab\.current\?\.kind === "server" && lab\.current\.id === key && !isDocked\(lab\.current\) \? lab\.current\.sec : undefined;/);
-  assert.match(parts, /rekey: newKey => lab\.openServer\(newKey, \{ replace: true, sec: whole \}\)/);
-  const lab = pageWithWindows("?tab=lab&srv=opt11&sec=full", { dock: true });
-  lab.openServer("opt12", { replace: true, sec: "full" });
-  assert.equal(lab.search(), "?tab=lab&srv=opt12&sec=full");
+  assert.match(read("../components/InlineKvmConsole.jsx"), /fixed inset-0 z-\[65\]/);
+  assert.match(read("../components/KvmViewerModal.jsx"), /fixed inset-0 z-\[65\]/);
 });
 
 // ── roles: every action the windows offer, read from the backend's reviewed route table ──

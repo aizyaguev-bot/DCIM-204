@@ -7,23 +7,10 @@ import { useEffect, useRef } from "react";
 // the key there so the dialog underneath (and its window Escape listener) does not react as well.
 const stack = [];
 
-const FOCUSABLE = "button, input, textarea, select, summary, [href], [tabindex]";
+const FOCUSABLE = "button, input, textarea, select, [href], [tabindex]:not([tabindex='-1'])";
 export function focusableIn(panel) {
   if (!panel) return [];
-  return [...panel.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null && !el.closest("[hidden]"));
-}
-
-// Tab stays inside a dialog or window; the buttons of a message (what was just done, with its Undo: .lab-toasts), which
-// stands outside them all, come after its last one.
-export function keepTab(e, panel) {
-  const inside = focusableIn(panel), notes = focusableIn(document.querySelector(".lab-toasts")), at = document.activeElement, back = e.shiftKey;
-  const go = el => { e.preventDefault(); (el || panel).focus?.(); };
-  const here = notes.includes(at) ? notes : panel.contains(at) ? inside : null, rest = here === notes ? inside : notes;
-  if (!here?.length) return go(back ? notes[notes.length - 1] || inside[inside.length - 1] : inside[0] || notes[0]);
-  const end = back ? here[0] : here[here.length - 1];
-  if (at !== end && !(end.compareDocumentPosition(at) & (back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING))) return;
-  const next = rest.length ? rest : here;
-  go(back ? next[next.length - 1] : next[0]);
+  return [...panel.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled && el.offsetParent !== null && !el.closest("[hidden]"));
 }
 
 export default function useDialogFocus(panelRef, { initialRef, onEscape, busyRef, fallback } = {}) {
@@ -39,13 +26,19 @@ export default function useDialogFocus(panelRef, { initialRef, onEscape, busyRef
     start?.focus?.();
     const onKey = e => {
       const panel = panelRef.current;
-      if (!panel || panel.closest("[inert]") || stack[stack.length - 1] !== entry) return;
+      if (!panel || stack[stack.length - 1] !== entry) return;
       if (e.key === "Escape") {
         e.preventDefault(); e.stopPropagation();
         if (!busyRef?.current) escape.current?.();
         return;
       }
-      if (e.key === "Tab") keepTab(e, panel);
+      if (e.key !== "Tab") return;
+      const list = focusableIn(panel);
+      if (!list.length) { e.preventDefault(); panel.focus?.(); return; }
+      const first = list[0], last = list[list.length - 1];
+      if (!panel.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus();
+      }
     };
     document.addEventListener("keydown", onKey, true);
     return () => {

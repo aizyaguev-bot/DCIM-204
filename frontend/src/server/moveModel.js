@@ -5,7 +5,7 @@
 // The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A server that lands on a floor
 // takes over that floor's outlet and port (the labels are rewritten; the PDU and KVM devices never move), and the units
 // on the floor it leaves go with it (units_follow). Every change is a dry run first, applied with its plan_revision.
-import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
+import { floorsFor, placeWord, validFloor } from "../components/racks/floors.js";
 import { floorOutlet, isFreeOutletLabel, labelChangeText } from "../components/racks/serverMove.js";
 import { drawnOf } from "./serverRecord.js";
 import { windowKey } from "./serverKey.js";
@@ -40,14 +40,18 @@ export function occupants(servers, rack, u, except = null) {
   return pickable(servers, except).filter(s => s.drawn?.rack === rack && s.drawn?.u === u).map(s => ({ key: s.key, name: s.name }));
 }
 
-// The floor Move to… starts on in a rack: the first one with no other server and no unit on it (rackItems: the units of
-// every rack), else the first one without a server, never the one the server is on now; when every other floor is taken,
-// the first other floor (a swap with its server, previewed before anything is saved).
-export function defaultFloor(servers, rack, record, rackItems = null) {
+// The first floor (storage: shelf) of the rack that no other server is on; null when every one is taken.
+export function firstFreeFloor(servers, rack, except = null) {
+  for (let u = 1; u <= floorsFor(rack); u++) if (!occupants(servers, rack, u, except).length) return u;
+  return null;
+}
+
+// The floor Move to… starts on in a rack: the first one no other server is on, never the one the server is on now;
+// when every other floor is taken, the first other floor (a swap with its server, previewed before anything is saved).
+export function defaultFloor(servers, rack, record) {
   const own = record?.drawn?.rack === rack ? record.drawn.u : null;
   const others = Array.from({ length: floorsFor(rack) }, (_, i) => i + 1).filter(u => u !== own);
-  const free = others.filter(u => !occupants(servers, rack, u, record?.key).length);
-  return free.find(u => !asArray(rackItems?.[rack]).some(item => Number(item?.u) === u)) ?? free[0] ?? others[0] ?? 1;
+  return others.find(u => !occupants(servers, rack, u, record?.key).length) ?? others[0] ?? 1;
 }
 
 // The racks a server can move to: every rack /locations knows, in natural order.
@@ -57,14 +61,20 @@ export function moveRacks(locations) {
   return [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-// "Rack-05 · floor 2", "Main storage · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
-// move-server plan ({ rack, slot }) or a drawn one ({ rack, u }).
+// "Rack-05 · floor 2", "Storage-Main · shelf 3", "Rack-01 · U 7", "Rack-02", "not on a rack": a place of the
+// move-server plan ({ rack, slot }) or of a picker row ({ drawn } / { rack }).
 export function whereText(place) {
   const rack = place?.rack || null;
   if (!rack) return "not on a rack";
-  const u = place.slot ?? place.u, name = rackLabel(rack);
-  if (validFloor(u, rack)) return `${name} · ${placeWord(rack)} ${u}`;
-  return Number.isInteger(u) && u > 0 ? `${name} · U ${u}` : name;
+  const u = place.slot ?? place.u;
+  if (validFloor(u, rack)) return `${rack} · ${placeWord(rack)} ${u}`;
+  return Number.isInteger(u) && u > 0 ? `${rack} · U ${u}` : rack;
+}
+
+// Where a picker row is: its drawn floor, else its rack ("not drawn"), else "not on a rack".
+export function serverPlaceText(server) {
+  if (server?.drawn?.rack) return whereText({ rack: server.drawn.rack, slot: server.drawn.u });
+  return server?.rack ? `${server.rack} · not drawn` : "not on a rack";
 }
 
 // The picker's hits for what was typed: exact names first, then names that start with it, then the rest that contain
@@ -91,11 +101,6 @@ const splitValue = value => {
   const at = String(value).lastIndexOf(":");
   return at > 0 ? { device_id: value.slice(0, at), port: value.slice(at + 1) } : null;
 };
-
-// The places name outlets and console ports, but the list of the PDUs and KVMs did not come yet: it is a request of its
-// own, and a server's window does not wait for it. What is free is not known then, so nothing may be called missing.
-export const devicesUnread = (devices, locations) => !asArray(devices).length && (asArray(locations?.empty_ports?.pdu).length > 0
-  || asArray(locations?.servers).some(s => asArray(s?.pdu).length > 0 || asArray(s?.kvm).length > 0));
 
 // The KVMs of a rack: its own and those shared with it ("shared:<rack>" in the KVM's notes).
 export const rackKvms = (devices, rack) => asArray(devices).filter(d => d && d.kind === "kvm" && (d.rack === rack ||
@@ -149,7 +154,7 @@ export function kvmDefault(record, freeKvm, floor) {
 
 // The server's ports after a move onto an empty floor, from those choices: { ports: [{ device_id, port }], error,
 // noPdu }. error: no port at all (move-server needs one), or the same outlet chosen twice. noPdu: no PDU outlet stays,
-// so the map will not draw it.
+// so Racks will not draw it.
 export function floorPorts(record, feeds, kvm) {
   const ports = [];
   const own = asArray(record?.pdu);
@@ -194,54 +199,23 @@ export function moveBody({ mode, record, other = null, rack = null, u = null, po
     target_slot: u, swap: false, ...follow };
 }
 
-// What the toast's Undo sends, made from the answer of the move itself (or from its dry run, to say beforehand whether
-// there is an Undo). mode: "swap" is undone by the same swap; "move", "ports" and "clear" by a move back to the ports and
-// the place the server had (its drawn floor, else its saved rack and U). Only the units that went along go back, by their
-// ids: what else lies on the floor the server leaves stays there. null when not everything would be as it was: the server
-// had no port or no place a move can send it to, or a port had a name that would not come back (the server gets its plain
-// name on a port again, so the feed of "OPT53 (PSU2)" is lost, and a port it gives back its default name, so "Spare" is).
-// A swap keeps what follows a name on a port, but not always ("Optn114 (VM)" for a name with a space in it).
-// A take-over and a pin have none: their preview says so.
-const NO_NAME = /^((outlet|port)\s*\d+)?$/i;
-const losesEnding = plan => {
-  const names = asArray(plan.positions).map(p => text(p?.server).trim()).filter(Boolean);
-  return asArray(plan.changes).some(c => {
-    const before = text(c?.before).trim(), name = names.find(n => before.toLowerCase().startsWith(n.toLowerCase()) && windowKey(n) === windowKey(before));
-    const ending = name ? before.slice(name.length).trim() : "";
-    return !!ending && !text(c?.after).trim().endsWith(ending);
-  });
-};
-export function undoBody(mode, record, body, plan) {
-  if (!plan) return null;
-  const ids = asArray(plan.units).flatMap(m => asArray(m?.units)).map(u => text(u?.id)).filter(Boolean);
-  const units = ids.length ? { units_follow: true, unit_ids: ids } : { units_follow: false };
-  if (mode === "swap") return body && !losesEnding(plan) ? { ...body, ...units } : null;
-  const ports = ownPorts(record), d = record?.drawn, places = movedPlaces(plan);
-  if (!["move", "ports", "clear"].includes(mode) || !ports.length) return null;
-  if (asArray(plan.changes).some(c => (windowKey(c?.before) ? text(c.before) !== text(record.name) : !NO_NAME.test(text(c?.before).trim())))) return null;
-  if (mode === "clear" && text(record.monitor?.name) !== text(record.name)) return null;   // the only place its name is left in
-  const back = { server: record.name, target_ports: ports, swap: false, ...units };
-  if (mode === "ports" && !places.length) return back;                                     // ports alone never move a server
-  if (d?.rack && validFloor(d.u, d.rack)) {                                                // a floor with another server on it takes no move
-    return !asArray(record.floorShared).length ? { ...back, target_rack: d.rack, target_slot: d.u } : mode === "clear" ? back : null;
+// What the toast's Undo sends: a swap is undone by the same swap; a move by a move back to the ports and place the
+// server had before (its drawn floor, else its saved rack and U). null when there is nothing to go back to (it had no
+// port), and for a take-over, a pin and a clear (nothing to undo them with: they say so in their preview).
+export function undoBody(mode, record, body) {
+  if (!body) return null;
+  if (mode === "swap") return { ...body };
+  if (mode !== "move") return null;
+  const ports = ownPorts(record);
+  if (!ports.length) return null;
+  const d = record.drawn;
+  const back = { server: record.name, target_ports: ports };
+  if (d?.rack && validFloor(d.u, d.rack)) Object.assign(back, { target_rack: d.rack, target_slot: d.u });
+  else if (record.rack) {
+    back.target_rack = record.rack;
+    if (Number.isInteger(record.slot) && record.slot >= 1 && record.slot <= 999) back.target_slot = record.slot;
   }
-  const slot = Number.isInteger(record.slot) && record.slot >= 1 && record.slot <= 999 ? { target_slot: record.slot } : null;
-  if (!slot && places.some(p => p.after?.rack === record.rack)) return null;               // sent to its own rack it would keep the new floor
-  return record.rack ? { ...back, target_rack: record.rack, ...slot } : mode === "clear" ? back : null;
-}
-
-// Whether the dry run of an Undo (plan) takes back exactly what the move did (moved: its answer): the same ports, each
-// with the name the move left on it, and every server where the move left it. If not, somebody changed one of them since
-// then and the Undo would write over that. A place without a number is an automatic floor. cleared: it was a Clear location,
-// so the server stood nowhere on the map: what is left is an older saved place, and that is no change by somebody else.
-export function undoes(plan, moved, cleared = false) {
-  const id = c => `${c?.device_id}:${c?.port}`, changes = asArray(plan?.changes);
-  const did = new Map(asArray(moved?.changes).map(c => [id(c), c])), left = new Map(asArray(moved?.positions).map(p => [windowKey(p?.server), p?.after]));
-  return changes.length === did.size && changes.every(c => did.has(id(c)) && text(c.before) === text(did.get(id(c)).after))
-    && (cleared || asArray(plan?.positions).every(p => {
-      const now = p?.before, then = left.get(windowKey(p?.server));
-      return !now?.rack || (now.rack === then?.rack && (then.slot == null || now.slot === then.slot));
-    }));
+  return { ...back, swap: false, units_follow: !!body.units_follow };
 }
 
 // ── the preview key ──
@@ -253,12 +227,12 @@ function hash(value) {
   return (h >>> 0).toString(36);
 }
 
-// The data a preview depends on: the /locations body, the ETags of the units and of the switch ports and every PDU's /
-// KVM's labels_revision. When it changes (anything saved anywhere), the open dialog previews again with the choices made in it.
-export function moveDataKey(locations, rackItemsEtag, devices, switchesEtag = null) {
+// The data a preview depends on: the /locations body, the rack-items ETag and every PDU's / KVM's labels_revision.
+// When it changes (anything saved anywhere), the open dialog previews again with the choices made in it.
+export function moveDataKey(locations, rackItemsEtag, devices) {
   const revisions = asArray(devices).filter(d => d && (d.kind === "pdu" || d.kind === "kvm"))
     .map(d => `${d.id}=${d.labels_revision || ""}`).join(",");
-  return hash(`${JSON.stringify(locations ?? null)}|${rackItemsEtag || ""}|${revisions}|${switchesEtag || ""}`);
+  return hash(`${JSON.stringify(locations ?? null)}|${rackItemsEtag || ""}|${revisions}`);
 }
 
 // ── texts of a preview and of the "Last change" panel ──

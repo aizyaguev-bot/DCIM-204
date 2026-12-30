@@ -6,7 +6,7 @@ import { MAIN_STORAGE } from "../../api/inventory.js";
 export const RACK_FLOORS = 4;
 export const STORAGE_SHELVES = 16;
 
-// The storage racks of the lab (setStorageRacks, from each rack's type); Main storage is always one.
+// The storage racks the Racks page knows (setStorageRacks, from each rack's type); Main storage is always one.
 let storageRacks = new Set([MAIN_STORAGE]);
 export function setStorageRacks(names) {
   const next = new Set([MAIN_STORAGE, ...(names || []).filter(name => name != null && name !== "")]);
@@ -14,8 +14,11 @@ export function setStorageRacks(names) {
 }
 export const isStorageRack = rack => rack != null && storageRacks.has(rack);
 
-// The storage racks from the device list: Main storage, and every rack whose first PDU or rack device (in list order)
-// has model "Storage".
+// The storage racks among rack stats ({ rack, rackType }): the ones whose type is "storage", and Main storage.
+export const storageRackNames = rackStats => (rackStats || []).filter(rs => rs?.rackType === "storage" || rs?.rack === MAIN_STORAGE).map(rs => rs.rack);
+
+// The storage racks from the device list alone (the lab windows set them when Racks was never opened): Main storage,
+// and every rack whose first PDU or rack device (in list order) has model "Storage", DcimView rackStats' rule.
 export function storageRacksFromDevices(devices) {
   const first = new Map();
   for (const d of devices || []) {
@@ -36,8 +39,3 @@ export const validFloor = (u, rack = null) => Number.isInteger(u) && u >= 1 && u
 // "floor" / "floors" in a rack, "shelf" / "shelves" in a storage rack.
 export const placeWord = rack => (rackHasFloors(rack) ? "floor" : "shelf");
 export const placesWord = rack => (rackHasFloors(rack) ? "floors" : "shelves");
-
-// What people read. "Storage-Main" is only the key of Main storage.
-export const rackLabel = rack => (rack === MAIN_STORAGE ? "Main storage" : rack);
-// "Rack-04, floor 2", "Main storage, shelf 7".
-export const floorName = (rack, n) => `${rackLabel(rack)}, ${placeWord(rack)} ${n}`;

@@ -1,20 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getNameSyncStatus } from "../api/deviceNames";
-import { deviceNamesForMode, hasPending, normalizeStatus, noticeDuration, POLL_LIMIT_MS, POLL_MS, saveNotice } from "../deviceNames";
-import { syncMark } from "../devices/deviceModel.js";
-import "../devices/devices.css";
+import { badgeInfo, deviceNamesForMode, hasPending, normalizeStatus, NOTICE_TONE, noticeDuration, POLL_LIMIT_MS, POLL_MS, saveNotice } from "../deviceNames";
 
-// What became of the name that was last sent to the device, beside its outlet or port: only a failed one and one on its
-// way are marked. all: one that is never sent, too (the comparison in DeviceNamesPanel).
-export default function NameSyncBadge({ row, all = false }) {
-  const mark = syncMark(row, all);
-  if (!mark) return null;
-  return <span className="dv-sync" data-tone={mark.tone || undefined} title={mark.text}><span aria-hidden="true">{mark.symbol}</span><span className="k-sr">{mark.text}</span></span>;
+const TONE = { synced: "text-emerald-400", pending: "text-sky-300", failed: "text-rose-300", skipped: "text-zinc-500" };
+
+// Tiny per-port badge for the name stored on the device. Nothing is shown for a port without a status row.
+export default function NameSyncBadge({ row }) {
+  const info = badgeInfo(row);
+  if (!info) return null;
+  return (
+    <span title={info.text} className={`inline-flex items-center justify-center w-3.5 h-3.5 shrink-0 text-[11px] leading-none font-bold ${TONE[row.status]}`}>
+      <span aria-hidden="true" className={row.status === "pending" ? "inline-block motion-safe:animate-spin" : undefined}>{info.symbol}</span>
+      <span className="sr-only">{info.text}</span>
+    </span>
+  );
 }
 
-// The short note after names were saved (from useNameSync().notice). Always there, so its change is announced.
+// The short note after a label save (from useNameSync().notice). Always mounted so the change is announced.
 export function NameSyncNotice({ notice }) {
-  return <span role="status" className={notice?.tone === "warn" ? "k-warn" : undefined} data-sync-note="">{notice ? `${notice.text}.` : ""}</span>;
+  return (
+    <p role="status" className={notice ? `mb-3 text-xs ${NOTICE_TONE[notice.tone] || NOTICE_TONE.muted}` : "sr-only"}>
+      {notice?.text || ""}
+    </p>
+  );
 }
 
 // Name sync status rows of one device (database only, no device contact). Pending rows are re-read every 3 s for at

@@ -204,7 +204,6 @@ WRITE_DOMAINS = {
     # Owners and engineers.
     "PUT /api/opt-owners": {"owners"}, "PUT /api/opt-owners/{asset_key:path}": {"owners"},
     "POST /api/engineers": {"owners"}, "PUT /api/engineers/{engineer_id}": {"owners"},
-    "PUT /api/assignments/{key:path}": {"owners"}, "DELETE /api/assignments/{key:path}": {"owners"},
     # Devices and port labels (a monitor's name and rack follow the labels); renames and moves carry more.
     "POST /api/devices/": SERVER_FOLLOWS, "PUT /api/devices/{device_id}": SERVER_FOLLOWS,
     "DELETE /api/devices/{device_id}": SERVER_FOLLOWS, "PATCH /api/devices/{device_id}": SERVER_FOLLOWS,
@@ -228,10 +227,6 @@ WRITE_DOMAINS = {
     "PUT /api/twin-data": {"twin"},
     "POST /api/pdus/{device_id}/outlets/{outlet_number}/power": {"power"},
     "POST /api/pdus/{device_id}/maintenance/shutdown": {"power"}, "POST /api/pdus/{device_id}/maintenance/restore": {"power"},
-    # Who uses the servers over SSH: the option, a check that was asked for, the name of an address.
-    "PUT /api/ssh/use": {"use"}, "PUT /api/ssh/use/addresses": {"use"}, "POST /api/ssh/use/check": {"use"}, "POST /api/ssh/use/{key}/check": {"use"},
-    # Which PXE image a server has: one server, all of them or the menu read now, and where the menu is.
-    "POST /api/server-images/read": {"use"}, "POST /api/server-images/{key}/read": {"use"}, "POST /api/server-images/menu": {"use"}, "PUT /api/server-images/settings": {"use"},
     # Never: sign-in, the webpe heartbeat and the KVM's own web client.
     "POST /api/auth/login": set(), "POST /api/auth/register": set(), "POST /api/auth/logout": set(),
     "PUT /api/inventory/webpe-status": set(),

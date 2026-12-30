@@ -1,14 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isServerLabel } from "../server/serverKey.js";
-import { barEntry, pageOfTab } from "../shell/nav.js";
-import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 import { optKey, serverRef, itemRef, rackRef, isTwinRef, twinSrc, linkedTwinRef, twinSelectMessage, twinRefToReplay, twinSelectedAddress, TWIN_PATH, TWIN_HIDDEN_KEEP_MS, TWIN_SELECTED_MESSAGE, TWIN_DATA_CHANGED_MESSAGE } from "../twinLinks.js";
 
 // "Show in 3D": the refs and URL Lab Manager hands to the embedded twin (the shared interface with lab-twin/app.js).
 const read = rel => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const app = read("../App.jsx");
+const dcim = read("../pages/DcimView.jsx");
 function slice(source, start, end) {
   const from = source.indexOf(start);
   assert.ok(from >= 0, `source contains ${start}`);
@@ -28,38 +26,6 @@ test("optKey is the twin's own optKey (lab-twin/app.js)", () => {
   }
   assert.equal(optKey("  OPT12 "), "opt12");
   assert.equal(optKey("OPT 12"), "opt 12", "inner spaces stay, as in the twin");
-});
-
-test("the twin leaves out the same labels and numbers the floors as the site does (contract C7)", () => {
-  // The site gets a server's floor from the backend (`drawn` of GET /api/devices/locations); the twin works it out itself
-  // (computeModel). Its own code runs here on the vectors of backend/tests/test_server_locations.py: change them in both.
-  const twin = read("../../../lab-twin/app.js");
-  const rule = `${slice(twin, "  const NON_SERVER_LABEL = ", "\n")}\n${slice(twin, "  function isDefaultOutletLabel(", "  // Live-data warnings")}`;
-  const twinRule = fn([], rule, "isServerLabel")();
-  for (const label of ["OPT64", " Opt106 ", "empty box", "KVM-01 host", "PDU2-node", "OPTX1", "Opt", "", "   ", "Outlet 3", "port 12", " Empty ", "KVM Power", "kvm-power", "PDU", "FREE", "n/a", "---", "OptXXX", "optn_x"]) {
-    assert.equal(twinRule(label), isServerLabel(label), JSON.stringify(label));
-  }
-  const model = `${rule}\n${slice(twin, "      const servers = new Map();", "      // KVM cross-reference")}\n${slice(twin, "      const byRack = {};", "      // merge into items")}`;
-  const floors = (pdus, { slots = {}, order = {}, overrides = {} } = {}) => {
-    const servers = fn(["pdus", "live", "isRemoved", "pduFresh"], model, "servers")(
-      pdus.map(([id, rack, names]) => ({ id, name: id, rack, labels: Object.fromEntries(names.map((name, i) => [i + 1, name])) })),
-      { pdu: {}, rackSlots: slots, rackOrder: order, rackOverrides: overrides }, () => false, () => true);
-    const racks = {};
-    for (const s of servers.values()) (racks[s.rack] ||= {})[s.key] = s.u;
-    return racks;
-  };
-  const two = [["pdu-1", "Rack-01", ["OPT11", "OPT12", "OPT13", "OPT14"]], ["pdu-5", "Rack-05", ["OPT51", "OPT52", "OPT53", "OPT54"]]];
-  assert.deepEqual(floors(two, { slots: { "Rack-01": { opt13: 7 } } }), { "Rack-01": { opt11: 1, opt12: 2, opt14: 3, opt13: 7 }, "Rack-05": { opt51: 1, opt52: 2, opt53: 3, opt54: 4 } });
-  assert.deepEqual(floors(two, { overrides: { opt12: "Rack-05" } })["Rack-05"], { opt12: 1, opt51: 2, opt52: 3, opt53: 4, opt54: 5 });
-  // a label that names no server never takes a floor; the rack's order and the saved floors decide first
-  assert.deepEqual(floors([["pdu-7", "Rack-07", ["empty", "OPT71", "OPT72", "OPT73", "OPT74"]]]), { "Rack-07": { opt71: 1, opt72: 2, opt73: 3, opt74: 4 } });
-  assert.deepEqual(floors([["pdu-1", "Rack-01", ["KVM Power", "OPT1", "PDU", "--", "n/a", " Free ", "SPARE", "kvm_power"]], ["pdu-2", "Rack-01", ["OPT2", "empty box", "Outlet 3", "port 4", "  "]]]),
-    { "Rack-01": { "empty box": 1, opt1: 2, opt2: 3 } });
-  assert.deepEqual(floors([["pdu-1", "Rack-01", ["OptXXX", "OPT1", "OPTNXX", "OPTX1"]]]), { "Rack-01": { opt1: 1, optx1: 2 } });
-  assert.deepEqual(floors([["pdu-1", "Rack-01", ["empty", "OPT1", "OPT2", "OPT3"]]], { order: { "Rack-01": ["opt3", "empty", "opt1", "opt2"] }, slots: { "Rack-01": { opt2: 1 } } }), { "Rack-01": { opt2: 1, opt3: 2, opt1: 3 } });
-  assert.deepEqual(floors([["pdu-1", "Rack-01", ["OPT1", "OPT2", "OPT3", "OPT4"]]], { slots: { "Rack-01": { opt1: "2", opt2: true, opt3: null } } }), { "Rack-01": { opt1: 2, opt2: 1, opt3: 3, opt4: 4 } });
-  // servers in the rack's order come first, the others by name; ids that are gone and what is saved for another rack do not count
-  assert.deepEqual(floors([["pdu-1", "Rack-01", ["OPT1", "OPT2", "OPT3", "OPT4"]]], { order: { "Rack-01": ["gone", "opt4", "opt2", "also-gone"], "Rack-02": ["opt1", "opt3"] }, slots: { "Rack-02": { opt3: 1 } } }), { "Rack-01": { opt4: 1, opt2: 2, opt1: 3, opt3: 4 } });
 });
 
 test("refs: srv:<optKey>, item:<rack item id>, rack:<rack name>", () => {
@@ -101,44 +67,50 @@ test("Back / Forward replays the address's ref only when the twin was last given
   assert.equal(twinRefToReplay("?tab=racks&select=srv%3Aopt12", null), null);
 });
 
-test("goTo('twin', { ref }) writes ?select= and shows the ref in the twin; an old page name with a rack still selects it", () => {
-  const source = slice(app, "  // Every way to another page", "  useEffect(() => {\n    const onPop");
-  const harness = enabled => {
-    const calls = { navigate: [], twin: [], focus: { current: false } };
-    const deps = { navigate: (...args) => calls.navigate.push(args), isTwinRef, showInTwin: ref => calls.twin.push(ref), twinFocusRef: calls.focus, TWIN_ENABLED: enabled, pageOfTab, search: { setQ() {} }, window: { scrollTo() {} } };
-    return { calls, goTo: fn(Object.keys(deps), source, "goTo")(...Object.values(deps)) };
-  };
-  // The 3D twin switched off (twinLinks.js TWIN_ENABLED false): goTo("twin", ...) opens the Lab page and never reaches the twin.
-  const off = harness(false);
-  off.goTo("twin", { ref: "rack:Rack-03" });
-  off.goTo("twin");
-  assert.deepEqual(off.calls.navigate.map(([tab, how]) => [tab, how.target]), [["lab", null], ["lab", null]]);
-  assert.deepEqual(off.calls.twin, []);
-  const { calls, goTo } = harness(true);
+test("goTo('twin', { ref }) writes ?select= and shows the ref in the twin; other tabs keep goTo(tab, rack)", () => {
+  const calls = { navigate: [], rack: [], twin: [] };
+  const source = slice(app, "  // navigate() plus the rack", "  useEffect(() => {\n    const onPop");
+  const twinFocusRef = { current: false };
+  const { goTo } = fn(["window", "history", "setRackParam", "rackParam", "adminSection", "navigate", "navigateAdmin", "isTwinRef", "showInTwin", "twinFocusRef", "TWIN_ENABLED"], source, "{ goTo }")(
+    {}, {}, value => calls.rack.push(value), null, "devices", (...args) => calls.navigate.push(args), () => {}, isTwinRef, ref => calls.twin.push(ref), twinFocusRef, true);
+  // The 3D twin switched off (twinLinks.js TWIN_ENABLED false): goTo("twin", ...) opens Racks and never reaches the twin.
+  {
+    const off = { navigate: [], twin: [] };
+    const { goTo: goToOff } = fn(["window", "history", "setRackParam", "rackParam", "adminSection", "navigate", "navigateAdmin", "isTwinRef", "showInTwin", "twinFocusRef", "TWIN_ENABLED"], source, "{ goTo }")(
+      {}, {}, () => {}, null, "devices", (...args) => off.navigate.push(args), () => {}, isTwinRef, ref => off.twin.push(ref), { current: false }, false);
+    goToOff("twin", { ref: "rack:Rack-03" });
+    goToOff("twin");
+    assert.deepEqual(off.navigate, [["racks"], ["racks"]]);
+    assert.deepEqual(off.twin, []);
+  }
   goTo("twin");
   goTo("twin", { ref: "bogus" });
-  assert.equal(calls.focus.current, false, "the 3D page itself leaves focus on its link");
+  assert.equal(twinFocusRef.current, false, "the Twin tab itself leaves focus on its tab button");
   goTo("twin", { ref: "rack:Rack-03" });
-  assert.equal(calls.focus.current, true, "Show in 3D moves focus to the twin");
+  assert.equal(twinFocusRef.current, true, "Show in 3D moves focus to the twin");
   goTo("racks", "Rack-03");
   goTo("racks", { rack: "Rack-04" });
-  assert.deepEqual(calls.navigate.map(([tab, how]) => [tab, how.select ?? how.target]), [["twin", null], ["twin", null], ["twin", "rack:Rack-03"], ["lab", { kind: "rack", id: "Rack-03" }], ["lab", { kind: "rack", id: "Rack-04" }]]);
+  assert.deepEqual(calls.navigate, [["twin", undefined], ["twin", undefined], ["twin", undefined, "rack:Rack-03"], ["racks", "Rack-03"], ["racks", "Rack-04"]]);
   assert.deepEqual(calls.twin, ["rack:Rack-03"]);
+  assert.deepEqual(calls.rack, [null, null, null, "Rack-03", "Rack-04"]);
+  assert.match(app, /onShowIn3d=\{ref => goTo\("twin", \{ ref \}\)\}/);
 });
 
 test("navigate() sets ?select= only when given and drops it on every other navigation", () => {
   const run = (href, args) => {
     const pushed = [];
-    const deps = { window: { location: { href } }, history: { pushState: (state, title, url) => pushed.push(String(url)) }, setView() {}, setMainTab() {}, setAdminSection() {}, setVisit() {}, closeInlineConsole() {}, adminSection: "users", WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch };
-    fn(Object.keys(deps), slice(app, "  function navigate(", "  function navigateAdmin("), "navigate")(...Object.values(deps))(...args);
+    const source = slice(app, "  function navigate(", "  function navigateAdmin(");
+    const navigate = fn(["window", "history", "setView", "setMainTab", "setEditMode", "setAdminSection", "adminSection"], source, "navigate")(
+      { location: { href } }, { pushState: (state, title, url) => pushed.push(String(url)) }, () => {}, () => {}, () => {}, () => {}, "devices");
+    navigate(...args);
     return new URL(pushed[0]).searchParams;
   };
-  let q = run("https://lab.test/?tab=lab&open=rack:Rack-03", ["twin", { select: "srv:opt12" }]);
-  assert.deepEqual([q.get("tab"), q.has("open"), q.get("select")], ["twin", false, "srv:opt12"]);
-  q = run("https://lab.test/?tab=twin&select=srv%3Aopt12", ["lab", { target: { kind: "rack", id: "Rack-03" } }]);
-  assert.deepEqual([q.get("tab"), q.get("open"), q.has("select")], ["lab", "rack:Rack-03", false]);
+  let q = run("https://lab.test/?tab=racks&rack=Rack-03", ["twin", undefined, "srv:opt12"]);
+  assert.deepEqual([q.get("tab"), q.has("rack"), q.get("select")], ["twin", false, "srv:opt12"]);
+  q = run("https://lab.test/?tab=twin&select=srv%3Aopt12", ["racks", "Rack-03"]);
+  assert.deepEqual([q.get("tab"), q.get("rack"), q.has("select")], ["racks", "Rack-03", false]);
   q = run("https://lab.test/?tab=twin&select=srv%3Aopt12", ["twin"]);
-  assert.equal(q.has("select"), false, "the 3D page's own link opens the twin as it is");
+  assert.equal(q.has("select"), false, "the Twin tab button opens the twin as it is");
 });
 
 test("a loaded twin gets a message; one still loading gets ?select= in its src", () => {
@@ -234,8 +206,8 @@ test("Back / Forward onto a Show in 3D address shows its ref in the twin again",
   const source = slice(app, "    const onPop = event => {", "    window.addEventListener(\"popstate\", onPop);");
   const run = (search, state, last) => {
     const shown = [];
-    const onPop = fn(["location", "linkedAdminSection", "setView", "setMainTab", "setAdminSection", "twinRefToReplay", "twinRefRef", "showInTwin", "TWIN_ENABLED", "leaveRetiredPage", "pageOfTab"], source, "onPop")(
-      { search }, () => "", () => {}, () => {}, () => {}, twinRefToReplay, { current: last }, ref => shown.push(ref), true, () => {}, pageOfTab);
+    const onPop = fn(["location", "linkedAdminSection", "mainTabRef", "setView", "setMainTab", "setAdminSection", "setEditMode", "twinRefToReplay", "twinRefRef", "showInTwin", "TWIN_ENABLED"], source, "onPop")(
+      { search }, () => "devices", { current: "racks" }, () => {}, () => {}, () => {}, () => {}, twinRefToReplay, { current: last }, ref => shown.push(ref), true);
     onPop({ state });
     return shown;
   };
@@ -247,32 +219,36 @@ test("Back / Forward onto a Show in 3D address shows its ref in the twin again",
   assert.deepEqual(run("?tab=twin&select=rack%3ARack-03", { tab: "twin", view: { kind: "pdu", id: 1 } }, null), [], "a detail view over the twin tab");
 });
 
-test("Show in 3D: a rack, a server and a unit, from the details band and from their windows, while the 3D is switched on", () => {
-  // the details band (map/): a rack (a storage rack has no place in the 3D) and a server, in their More menus
-  assert.match(read("../map/DockPlace.jsx"), /TWIN_ENABLED && !storage && \{ id: "3d", label: "Show in 3D", icon: "box", onSelect: \(\) => act\.showIn3d\(rackRef\(rack\.name\)\) \}/);
-  assert.match(read("../map/DockServer.jsx"), /TWIN_ENABLED && \{ id: "3d", label: "Show in 3D", icon: "box", onSelect: \(\) => act\.showIn3d\(\) \}/, "every role: outside the Operator's own entries");
-  // a server's ref is its first DCIM id, else its name (server/serverParts.jsx, one act for the band and the window)
-  assert.match(read("../server/serverParts.jsx"), /showIn3d: ref => base\.goTo\("twin", \{ ref: ref \|\| serverRef\(record\.dcim_ids\[0\] \?\? record\.name\) \}\)/);
-  // both windows: their own 3D action
-  assert.match(read("../server/HeaderTools.jsx"), /TWIN_ENABLED && [\s\S]{0,160}act\.showIn3d\(\)/);
-  assert.match(read("../units/UnitWindow.jsx"), /TWIN_ENABLED && [\s\S]{0,160}act\.showIn3d\(itemRef\(item\.id\)\)/);
-  // all of them go to the 3D page through App's goTo("twin", { ref })
+test("Show in 3D: Racks on the rack card and the rack detail; a server and a unit from their windows (the Racks dialogs are gone)", () => {
+  assert.match(dcim, /\{!detail && floors && <ShowIn3dButton target=\{rackRef\(r\.rack\)\} name=\{r\.rack\}\/>\}/);   // a storage rack (no floors) has no place in the 3D
+  assert.match(dcim, /\{rackHasFloors\(r\.rack\) && <ShowIn3dButton target=\{rackRef\(r\.rack\)\} name=\{r\.rack\} text className="racks-btn racks-btn-sm"\/>\}/);
+  assert.match(dcim, /const label = `Show \$\{name\} in 3D`;/);
+  assert.match(dcim, /aria-label=\{label\}/);
+  // the text button's visible words are its whole accessible name (WCAG 2.5.3 label in name)
+  assert.match(dcim, /\{Icon\.cube\} Show <bdi>\{name\}<\/bdi> in 3D<\/button>/);
+  assert.doesNotMatch(dcim, /Show<span className="sr-only">/);
+  // blocked (aria-disabled, the reason on click) stays available to a caller that cannot leave Racks now
+  assert.match(dcim, /"aria-disabled": blocked \? "true" : undefined/);
+  assert.match(dcim, /if \(blocked\) onBlocked\?\.\(\); else showIn3d\(target\);/);
+  assert.match(dcim, /<TwinLinkContext\.Provider value=\{onShowIn3d\}>/);
+  // Racks has no server or unit dialog of its own any more (WP-5): no Show in 3D for a server or a unit there
+  assert.doesNotMatch(dcim, /<ShowIn3dButton target=\{(?:serverRef|itemRef)\(/);
+  assert.doesNotMatch(dcim, /ServerDetailsDialog|asset-details-title|twinBlocked/);
+  // the server window's header tools: 3D for every role (outside the Operator-only Console and SSH), its first DCIM id
+  const tools = read("../server/HeaderTools.jsx");
+  assert.match(tools, /<button type="button" className="lab-window-btn" data-tool="3d" title=\{`Show \$\{record\.name\} in 3D`\} onClick=\{\(\) => act\.showIn3d\(\)\}>3D<\/button>/);
+  assert.doesNotMatch(slice(tools, "  return <>", "</>;"), /operate && <button[^>]*data-tool="3d"/);
+  assert.match(read("../server/ServerWindow.jsx"), /showIn3d: ref => base\.goTo\("twin", \{ ref: ref \|\| serverRef\(record\.dcim_ids\[0\] \?\? record\.name\) \}\)/);
+  // the unit window's header tools: 3D on item:<id>
+  assert.match(read("../units/UnitWindow.jsx"), /title=\{`Show \$\{item\.name\} in 3D`\} onClick=\{\(\) => act\.showIn3d\(itemRef\(item\.id\)\)\}>3D<\/button>/);
+  // both go to the Twin tab through App's goTo("twin", { ref })
   assert.match(read("../window/LabWindowProvider.jsx"), /showIn3d: ref => appRef\.current\.goTo\?\.\("twin", \{ ref \}\)/);
 });
-
-test("the 3D twin is switched off: no 3D page in the bar, ?tab=twin opens the Lab page, no Show in 3D anywhere", () => {
+test("the 3D twin is switched off: no 3D Twin tab, ?tab=twin opens Racks, Racks has no Show in 3D", () => {
   assert.match(read("../twinLinks.js"), /export const TWIN_ENABLED = false;/);
-  const bar = read("../shell/TopBar.jsx");
-  assert.match(bar, /\{TWIN_ENABLED && link\("twin", "3D twin"\)\}/);
-  assert.match(bar, /TWIN_ENABLED && tool\(\{ id: "twin", label: "3D twin", icon: "box" \}\),/, "the phone's menu");
-  assert.equal(pageOfTab("twin", { twin: false }), "lab");
-  assert.equal(pageOfTab("twin", { twin: true }), "twin");
-  assert.equal(barEntry("twin"), "twin");
-  for (const use of app.match(/pageOfTab\([^\n]*?\{ twin: \w+/g)) assert.match(use, /twin: TWIN_ENABLED$/, use);
+  const header = read("../components/Header.jsx");
+  assert.match(header, /const tabs = TWIN_ENABLED \? allTabs : allTabs\.filter\(\(\[id\]\) => id !== "twin"\);/);
+  assert.match(app, /tab === "dcim" \|\| \(tab === "twin" && !TWIN_ENABLED\) \? "racks"/);
   assert.match(app, /const twinShown = TWIN_ENABLED && /);
-  // every "Show in 3D" is behind the switch
-  for (const file of ["../map/DockServer.jsx", "../map/DockPlace.jsx", "../server/HeaderTools.jsx", "../units/UnitWindow.jsx"]) {
-    const source = read(file);
-    for (const at of source.matchAll(/act\.showIn3d\(/g)) assert.match(source.slice(Math.max(0, at.index - 200), at.index), /TWIN_ENABLED && /, file);
-  }
+  assert.match(read("../pages/DcimView.jsx"), /if \(!TWIN_ENABLED\) return null;/);
 });

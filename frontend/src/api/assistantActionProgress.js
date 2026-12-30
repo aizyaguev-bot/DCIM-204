@@ -1,9 +1,60 @@
-// Assistant actions (v2.40.0): what a running action does, what came of it, the list of past ones, and the one shared
-// progress poller. Pure module: no DOM, no React, no fetch of its own, so node --test can import it. The poller receives
-// its fetch function by injection (useAssistantActions.js configures it with getProposal of assistantActions.js).
+// Assistant actions (v2.40.0): progress, results and history helpers, and the one shared progress poller.
+// Pure module: no DOM, no React, no fetch of its own, so node --test can import it. The poller receives its
+// fetch function by injection (ActionProgress.jsx configures it with getProposal from api/assistantActions.js).
 // Every proposal is the server's public JSON (backend/app/assistant/actions/contracts.py). The raw server objects
 // are kept as they are; these helpers only read them, defensively, for display.
-import { isFinal, joined, KINDS, outletsText, pdusText, plural, STATUS_LINES, statusLabel, STATUSES } from "./assistantActions.js";
+
+// ---------------------------------------------------------------------------------------------------------------
+// Statuses
+// ---------------------------------------------------------------------------------------------------------------
+export const ACTION_STATUSES = ["pending", "executing", "succeeded", "partial", "failed", "cancelled", "expired", "refused",
+  "interrupted", "ready"];
+export const FINAL_STATUSES = ["succeeded", "partial", "failed", "cancelled", "expired", "refused", "interrupted", "ready"];
+
+export function isFinalStatus(status) {
+  return FINAL_STATUSES.includes(status);
+}
+
+const STATUS_INFO = {
+  pending: { label: "ממתינה לאישור", tone: "info" },
+  executing: { label: "בביצוע…", tone: "running" },
+  succeeded: { label: "בוצע", tone: "ok" },
+  partial: { label: "בוצע חלקית", tone: "warn" },
+  failed: { label: "נכשל", tone: "error" },
+  cancelled: { label: "בוטלה", tone: "muted" },
+  expired: { label: "פג תוקף", tone: "muted" },
+  refused: { label: "נדחתה — המצב השתנה", tone: "warn" },
+  interrupted: { label: "נקטעה", tone: "warn" },
+  ready: { label: "קונסול זמין", tone: "info" },
+};
+
+// Chip classes per tone. Colour is never the only signal: every chip also carries its Hebrew label.
+export const TONE_CLASSES = {
+  running: "border-nv-400/60 bg-nv-400/10 text-nv-300",
+  ok: "border-emerald-800 bg-emerald-950/40 text-emerald-300",
+  warn: "border-amber-700 bg-amber-950/40 text-amber-200",
+  error: "border-rose-800 bg-rose-950/40 text-rose-300",
+  muted: "border-zinc-700 bg-zinc-900 text-zinc-400",
+  info: "border-sky-800 bg-sky-950/30 text-sky-300",
+};
+// Text colour for a line in the same tone.
+export const TONE_TEXT = {
+  running: "text-nv-300", ok: "text-emerald-300", warn: "text-amber-200", error: "text-rose-300", muted: "text-zinc-400",
+  info: "text-zinc-300",
+};
+
+export function statusLabel(status) {
+  return STATUS_INFO[status]?.label || "מצב לא ידוע";
+}
+
+export function statusTone(status) {
+  return STATUS_INFO[status]?.tone || "muted";
+}
+
+export function statusChip(status) {
+  const tone = statusTone(status);
+  return { label: statusLabel(status), tone, className: TONE_CLASSES[tone] };
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Safe readers (the UI never trusts the shape)
@@ -22,7 +73,7 @@ export function proposalId(p) {
 
 export function proposalStatus(p) {
   const s = obj(p)?.status;
-  return STATUSES.includes(s) ? s : "unknown";
+  return ACTION_STATUSES.includes(s) ? s : "unknown";
 }
 
 export function proposalTitle(p) {
@@ -30,14 +81,23 @@ export function proposalTitle(p) {
   return str(o.title_he) || str(o.title) || "פעולה מהעוזר";
 }
 
-// What a kind does to the power: off | on | cycle | maintenance_off | maintenance_on | none.
+// kind -> switch, as in contracts.KIND_SPECS.
+const KIND_SWITCH = {
+  server_off: "off", outlet_off: "off", server_on: "on", outlet_on: "on", server_cycle: "cycle", outlet_cycle: "cycle",
+  pdu_shutdown: "maintenance_off", rack_shutdown: "maintenance_off", lab_shutdown: "maintenance_off",
+  pdu_restore: "maintenance_on", batch_restore: "maintenance_on", open_console: "none",
+};
+
 export function kindSwitch(kind) {
-  const sw = KINDS[kind]?.sw || "none";
-  return sw === "data" ? "none" : sw;
+  return KIND_SWITCH[kind] || "none";
 }
 
-// A PDU, a rack, the lab and a restore run PDU after PDU and their progress counts PDUs; the other kinds count outlets.
 const isPduKind = kind => ["maintenance_off", "maintenance_on"].includes(kindSwitch(kind));
+
+// Progress is counted in PDUs for maintenance kinds (rack/lab/batch/pdu) and in outlets otherwise (runner.py).
+export function progressUnit(kind) {
+  return isPduKind(kind) ? "PDU" : "שקעים";
+}
 
 function impactOf(p) {
   const i = obj(obj(p)?.impact) || {};
@@ -70,12 +130,13 @@ function serverName(p) {
 // ---------------------------------------------------------------------------------------------------------------
 // Progress
 // ---------------------------------------------------------------------------------------------------------------
-// text: "4 מתוך 9 PDU"; "" for a single one, where "0 מתוך 1" says nothing.
 export function progressInfo(p) {
   const pr = obj(obj(p)?.progress) || {};
-  const total = count(pr.total), done = Math.min(count(pr.done), total);
-  return { done, total, percent: total ? Math.round((done * 100) / total) : 0,
-    text: total > 1 ? `${done} מתוך ${total} ${isPduKind(obj(p)?.kind) ? "PDU" : "שקעים"}` : "" };
+  const total = count(pr.total);
+  const done = total ? Math.min(count(pr.done), total) : 0;
+  const unit = progressUnit(obj(p)?.kind);
+  return { done, total, unit, percent: total ? Math.round((done * 100) / total) : 0,
+    text: total ? `${done} מתוך ${total} ${unit}` : "", short: total ? `${done}/${total} ${unit}` : "" };
 }
 
 const VERB_RUNNING = { maintenance_off: "מכבה חשמל", maintenance_on: "מחזיר חשמל", off: "מכבה חשמל", on: "מדליק חשמל", cycle: "מבצע ריסט" };
@@ -84,7 +145,7 @@ const VERB_RUNNING = { maintenance_off: "מכבה חשמל", maintenance_on: "מ
 export function executingLine(p) {
   const { text } = progressInfo(p);
   const verb = VERB_RUNNING[kindSwitch(obj(p)?.kind)] || "מבצע את הפעולה";
-  return text ? `${verb}: ${text}` : verb;
+  return text ? `${verb}: ${text}` : `${verb}…`;
 }
 
 export function executingNote(p) {
@@ -94,7 +155,7 @@ export function executingNote(p) {
   return "אי אפשר לעצור באמצע.";
 }
 
-// The PDU being processed now (they run one by one in impact.pdus order); null otherwise.
+// The PDU being processed now (maintenance kinds run their PDUs one by one in impact.pdus order); null otherwise.
 export function currentPdu(p) {
   if (proposalStatus(p) !== "executing" || !isPduKind(obj(p)?.kind)) return null;
   const ids = impactOf(p).pdus;
@@ -104,211 +165,271 @@ export function currentPdu(p) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// What came of it: one row per PDU (the kinds that run PDU after PDU) or per outlet. The sentence, the table under it
-// and the list of past actions are all made from these rows.
-//   {key, type: "pdu"|"target", pduId, pduName, rack, outlet, who, state, tone, text, notes: [str], detail,
-//    done, left, unknown, off, extra: [outlet number]}
-// done: switched, and read back that way. left: not switched. unknown: nobody knows. off: a restart that did not give the
-// power back. extra: was on without being in the proposal, so it stays on (D3). detail: the PDU's or the server's own words.
+// Results: one row per PDU (maintenance kinds) or per outlet (server/outlet kinds). Rows that were NOT switched
+// (failed, stayed off, unverified, not handled, left on) come first, then the successful ones.
+// row: {key, type: "pdu"|"target", pduName, rack, outlet, who, state, tone, mark, text, detail, notes: [str]}
 // ---------------------------------------------------------------------------------------------------------------
-// state -> [its place in the table: what was not switched comes first, the tone]
-const STATES = { off: [0, "error"], failed: [0, "error"], unknown: [1, "warn"], skipped: [2, "warn"], extra: [3, "warn"], ok: [4], current: [4], pending: [4] };
-const PAST = { off: ["כובה", "כובו"], on: ["הודלק", "הודלקו"], cycle: ["אותחל", "אותחלו"] };
-const pastOf = p => PAST[kindSwitch(obj(p)?.kind).replace("maintenance_", "")];
-const pick = (words, n) => words[n === 1 ? 0 : 1];
+// left = switched as planned, but outlets that were not in the proposal stayed on (D3).
+const ROW_RANK = { failed: 0, off: 0, unknown: 1, skipped: 2, left: 3, current: 4, processed: 4, pending: 5, ok: 6 };
+const ROW_TONE = { failed: "error", off: "error", unknown: "warn", skipped: "warn", left: "warn", current: "running", processed: "info", pending: "muted", ok: "ok" };
+const ROW_MARK = { failed: "✕", off: "✕", unknown: "?", skipped: "–", left: "!", current: "…", processed: "•", pending: "", ok: "✓" };
 
-// Answers of the server that mean that nothing was sent to that PDU or outlet (actions/power.py and runner.py).
-const NOT_SENT = {
-  "PDU is disabled": "ה-PDU מושבת", "PDU is in maintenance mode": "ה-PDU בתחזוקה", "PDU not found": "ה-PDU לא נמצא",
-  "PDU changed since the proposal": "ה-PDU השתנה מאז ההצעה", "PDU state changed": "מצב ה-PDU השתנה מאז ההצעה",
-  "PDU maintenance conflict": "ה-PDU הוכנס לתחזוקה או הוצא ממנה בינתיים", "PDU maintenance session changed": "התחזוקה של ה-PDU השתנתה בינתיים",
-  "PDU is not in the shutdown batch": "ה-PDU לא כובה בפעולה המקורית", "PDU credentials could not be decrypted": "פרטי הכניסה ל-PDU לא נקראו",
-  "Protected outlets configuration is invalid": "רשימת השקעים המוגנים לא תקינה", "Outlet is protected": "השקע מוגן", "Outlet is out of range": "אין שקע כזה ב-PDU",
-  "Outlet state is not known": "מצב השקע לא היה ידוע", "Power cycle was not started": "הריסט לא התחיל",
-};
-
-// [2, 3, 4, 5, 7] -> "2 עד 5, 7"
-export function rangesText(numbers) {
-  const runs = [];
-  for (const n of [...new Set(numbers)].sort((a, b) => a - b)) { const last = runs[runs.length - 1]; if (last && n === last[1] + 1) last[1] = n; else runs.push([n, n]); }
-  return runs.map(([from, to]) => (to - from > 1 ? `${from} עד ${to}` : to > from ? `${from}, ${to}` : `${from}`)).join(", ");
-}
-const portsText = numbers => `${numbers.length === 1 ? "שקע" : "שקעים"} ${rangesText(numbers)}`;
-
-// The server stopped the action early: {reason, pduId, pduName, text} or null. An older form is the bare reason.
-function abortOf(p) {
-  const r = obj(obj(p)?.result), a = r?.aborted ?? r?.abort_reason;
-  if (!a) return null;
-  const info = obj(a) || { reason: a }, pduId = str(info.pdu_id);
-  return { reason: str(info.reason), pduId, pduName: str(info.pdu_name) || (pduId ? pduInfo(p, pduId).name : ""), text: str(info.text_he) };
+function row(base, state, text, extra = {}) {
+  return { notes: [], detail: "", outlet: null, who: "", ...base, ...extra, state, text, tone: ROW_TONE[state], mark: ROW_MARK[state] };
 }
 
-const row = (base, state, more) => ({ outlet: null, who: "", notes: [], detail: "", done: [], left: [], unknown: [], off: [], extra: [], ...base, ...more, state, tone: STATES[state][1] });
+const outletList = nums => nums.join(", ");
 
 function pduRows(p, status) {
-  const { targets, pdus: ids } = impactOf(p), abort = abortOf(p), { done: reached } = progressInfo(p), past = pastOf(p);
-  const results = new Map((resultOf(p)?.pdus || []).map(r => [str(r.pdu_id), r]));
-  return [...new Set([...ids, ...results.keys()])].filter(Boolean).map((id, i) => {
-    const r = results.get(id), info = pduInfo(p, id), planned = targets.filter(t => str(t.pdu_id) === id).map(t => t.outlet).filter(Number.isInteger);
-    const base = { key: `pdu:${id}`, type: "pdu", pduId: id, pduName: str(r?.pdu_name) || info.name, rack: info.rack };
-    if (!r) {
-      if (status === "executing" && i >= reached) return i > reached ? row(base, "pending", { text: "ממתין" }) : row(base, "current", { text: "בביצוע" });
-      // Lab Manager was started again while this one was being switched, or what came of it was not kept.
-      if (i < reached || (i === reached && status === "interrupted")) return row(base, "unknown", { text: "לא ידוע", unknown: planned });
-      return row(base, "skipped", { text: "לא טופל", left: planned });
-    }
-    const error = str(r.error), done = intList(r.switched), failed = intList(r.failed), extra = intList(r.not_included), stopped = abort?.pduId === id ? abort.reason : "";
-    const notes = extra.length ? [`דלקו ולא היו בהצעה, ולכן נשארו דולקים: ${rangesText(extra)}`] : [];
+  const sw = kindSwitch(obj(p)?.kind);
+  const off = sw === "maintenance_off";
+  const ids = impactOf(p).pdus;
+  const result = resultOf(p);
+  const { done } = progressInfo(p);
+  if (status === "executing") {
+    if (ids.length < 2) return [];
+    return ids.map((id, i) => {
+      const info = pduInfo(p, id);
+      const base = { key: `pdu:${id}`, type: "pdu", pduName: info.name, rack: info.rack };
+      return i < done ? row(base, "processed", "טופל") : i === done ? row(base, "current", "בביצוע…") : row(base, "pending", "ממתין");
+    });
+  }
+  const rows = [];
+  const seen = new Set();
+  for (const r of result?.pdus || []) {
+    const id = str(r.pdu_id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const info = pduInfo(p, id);
+    const switched = intList(r.switched);
+    const failed = intList(r.failed);
+    const notIncluded = intList(r.not_included);
+    const base = { key: `pdu:${id}`, type: "pdu", pduName: str(r.pdu_name) || info.name, rack: info.rack, detail: str(r.error) };
+    const notes = [];
+    if (failed.length) notes.push(`${off ? "שקעים שלא כובו" : "שקעים שלא הודלקו"}: ${outletList(failed)}`);
+    if (notIncluded.length) notes.push(`דלקו ולא הוצגו בהצעה, ולכן נשארו דולקים: ${outletList(notIncluded)}`);
     if (r.ok === true) {
-      const text = done.length ? `${pick(past, done.length)} ${outletsText(done.length)}` : past === PAST.off ? "לא היה מה לכבות" : "הוחזר מתחזוקה";
-      return row(base, extra.length ? "extra" : "ok", { text, notes, done, extra });
+      const text = off
+        ? (switched.length ? `${switched.length}/${switched.length + failed.length} כובו ואומתו` : "לא היו שקעים דולקים לכיבוי")
+        : (switched.length ? `${switched.length} הודלקו ואומתו` : "הוחזר מתחזוקה");
+      rows.push(row(base, notIncluded.length ? "left" : "ok", text, { notes }));
+    } else {
+      if (switched.length) notes.unshift(`${off ? "כובו" : "הודלקו"}: ${outletList(switched)}`);
+      rows.push(row(base, "failed", "נכשל", { notes }));
     }
-    // Nothing could be read back after the command: the connection was lost, or Lab Manager itself failed there.
-    const lost = !NOT_SENT[error] && (stopped === "error" || (stopped === "unreachable" && failed.length > 0));
-    const detail = NOT_SENT[error] || stopped ? "" : error;
-    if (!lost && !done.length && !failed.length) return row(base, "skipped", { text: "לא טופל", notes: NOT_SENT[error] ? [NOT_SENT[error], ...notes] : notes, detail, left: planned, extra });
-    const rest = failed.length ? failed : planned.filter(n => !done.includes(n));
-    if (rest.length) notes.unshift(`${lost ? "לא ידוע אם" : "לא"} ${pick(past, rest.length)}: ${portsText(rest)}`);
-    const text = done.length ? `${pick(past, done.length)} ${done.length} מתוך ${done.length + rest.length}` : lost ? "לא ידוע" : `לא ${past[0]} אף שקע`;
-    return row(base, lost ? "unknown" : "failed", { text, notes, detail, done, [lost ? "unknown" : "left"]: rest, extra });
-  });
-}
-
-// "<pdu id>:<outlet>" -> the first entry about it
-function byOutlet(entries) {
-  const found = new Map();
-  for (const x of objList(entries)) { const at = `${str(x.pdu_id)}:${x.outlet}`; if (str(x.pdu_id) && Number.isInteger(x.outlet) && !found.has(at)) found.set(at, x); }
-  return found;
+  }
+  // PDUs in the plan with no result after the job ended: never reached (abort) or unknown (restart mid-job).
+  if (["succeeded", "partial", "failed", "interrupted"].includes(status)) {
+    ids.forEach((id, i) => {
+      if (seen.has(id)) return;
+      const info = pduInfo(p, id);
+      const base = { key: `pdu:${id}`, type: "pdu", pduName: info.name, rack: info.rack };
+      rows.push(status === "interrupted" && i <= done && !(result?.pdus || []).length
+        ? row(base, "unknown", "מצב לא ידוע — בדוק בעמוד ה-PDU")
+        : row(base, "skipped", "לא טופל"));
+    });
+  }
+  return rows;
 }
 
 function targetRows(p, status) {
   if (status === "executing") return [];
-  const sw = kindSwitch(obj(p)?.kind), result = resultOf(p), planned = byOutlet(impactOf(p).targets), results = byOutlet(result?.targets);
-  // A restart that was cut in the middle: Lab Manager gives the power back as soon as it runs again, and notes what came of it.
-  const cut = sw === "cycle" && status === "interrupted", again = byOutlet(cut ? result?.raw.recovery_targets : null), waits = cut && Array.isArray(result?.raw.pending_on) ? byOutlet(result.raw.pending_on) : null;
-  return [...new Set([...planned.keys(), ...results.keys()])].map(at => {
-    const t = planned.get(at), r = again.get(at) || results.get(at), pduId = str((t || r).pdu_id), outlet = (t || r).outlet;
-    const base = { key: `target:${at}`, type: "target", pduId, pduName: pduInfo(p, pduId).name, rack: str(t?.rack), outlet, who: str(t?.server) || str(t?.label) };
-    const make = (state, part, text, more) => row(base, state, { text, [part]: [outlet], ...more });
-    if (!r) {
-      if (waits && !waits.has(at)) return make("ok", "done", "דולק");
-      return abortOf(p) ? make("skipped", "left", "לא טופל") : make("unknown", "unknown", "לא ידוע");
+  const sw = kindSwitch(obj(p)?.kind);
+  const impact = impactOf(p);
+  const result = resultOf(p);
+  const lookup = (pduId, outlet) => impact.targets.find(t => str(t.pdu_id) === pduId && t.outlet === outlet) || {};
+  const rows = [];
+  const seen = new Set();
+  for (const r of result?.targets || []) {
+    const pduId = str(r.pdu_id);
+    const outlet = Number.isInteger(r.outlet) ? r.outlet : null;
+    const key = `target:${pduId}:${outlet}`;
+    if (!pduId || outlet === null || seen.has(key)) continue;
+    seen.add(key);
+    const t = lookup(pduId, outlet);
+    const base = { key, type: "target", pduName: str(t.pdu_name) || pduInfo(p, pduId).name, rack: str(t.rack), outlet,
+      who: str(t.server) || str(t.label), detail: str(r.error) };
+    const after = str(r.state_after);
+    if (r.ok === true) {
+      rows.push(row(base, "ok", sw === "off" ? "כבוי ואומת" : sw === "on" ? "דולק ואומת" : sw === "cycle" ? "אותחל ואומת" : "אומת"));
+    } else if (sw === "cycle" && after === "off") {
+      rows.push(row(base, "off", "נשאר כבוי"));
+    } else if (after === "unknown" || !after) {
+      rows.push(row(base, "unknown", "לא אומת — ייתכן שהמצב השתנה"));
+    } else {
+      rows.push(row(base, "failed", after === "on" ? "נכשל — כרגע דולק" : after === "off" ? "נכשל — כרגע כבוי" : "נכשל"));
     }
-    const after = str(r.state_after), detail = str(r.error);
-    if (r.ok === true) return make("ok", "done", again.has(at) ? "דולק שוב" : sw === "off" ? "כבוי ואומת" : sw === "on" ? "דולק ואומת" : "אותחל ואומת");
-    if (sw === "cycle" && after === "off") return make("off", "off", "נשאר כבוי", { detail });
-    if (NOT_SENT[detail]) return make("skipped", "left", "לא טופל", { notes: [NOT_SENT[detail]] });
-    if (!after || after === "unknown" || after === "cycling") return make("unknown", "unknown", "לא אומת", { notes: ["ייתכן שהמצב השתנה"], detail });
-    return make("failed", "left", sw === "cycle" ? "דולק, לא אותחל" : after === "on" ? "נשאר דולק" : "נשאר כבוי", { detail });
-  });
-}
-
-const RAN = ["succeeded", "partial", "failed", "interrupted"];
-function outcomeRows(p) {
-  const status = proposalStatus(p), kind = obj(p)?.kind;
-  if ((status !== "executing" && !RAN.includes(status)) || kindSwitch(kind) === "none") return [];
-  return isPduKind(kind) ? pduRows(p, status) : targetRows(p, status);
+  }
+  if (["succeeded", "partial", "failed", "interrupted"].includes(status)) {
+    for (const t of impact.targets) {
+      const key = `target:${str(t.pdu_id)}:${t.outlet}`;
+      if (seen.has(key) || !Number.isInteger(t.outlet)) continue;
+      seen.add(key);
+      rows.push(row({ key, type: "target", pduName: str(t.pdu_name), rack: str(t.rack), outlet: t.outlet, who: str(t.server) || str(t.label) },
+        "unknown", status === "interrupted" ? "מצב לא ידוע — בדוק בעמוד ה-PDU" : "לא אומת — ייתכן שהמצב השתנה"));
+    }
+  }
+  return rows;
 }
 
 export function resultRows(p) {
-  const rows = outcomeRows(p);
-  if (proposalStatus(p) === "executing") return rows.length > 1 ? rows : [];
-  return rows.map((r, i) => [r, i]).sort((a, b) => STATES[a[0].state][0] - STATES[b[0].state][0] || a[1] - b[1]).map(([r]) => r);
+  const status = proposalStatus(p);
+  if (!["executing", "succeeded", "partial", "failed", "interrupted"].includes(status)) return [];
+  const rows = isPduKind(obj(p)?.kind) ? pduRows(p, status) : kindSwitch(obj(p)?.kind) === "none" ? [] : targetRows(p, status);
+  if (status === "executing") return rows;
+  return rows.map((r, i) => [r, i]).sort((a, b) => ROW_RANK[a[0].state] - ROW_RANK[b[0].state] || a[1] - b[1]).map(([r]) => r);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The sentence for an action that is over: {text, tone, alert, lines: [str]}. It counts the outlets that were switched
-// and names the ones that were not. lines: more sentences (why it stopped, what stayed on, the reasons of a refusal).
+// Summary line for a finished action, and explanations for statuses where nothing (or not everything) ran.
+// {text, tone, alert, lines: [str]}; lines are extra sentences (abort reason, outlets left on, server notes).
 // ---------------------------------------------------------------------------------------------------------------
-const CHECK = "בדוק בעמוד Power.";
-const MOST_NAMED = 4;       // PDUs in a sentence; the table under it has them all
-const named = (names, mark) => (names.length > MOST_NAMED + 1 ? `${names.slice(0, MOST_NAMED).join(mark)} ועוד ${names.length - MOST_NAMED} PDU` : names.join(mark));
-
-// One part of the rows (left, unknown, off, extra), PDU by PDU -> {n, text: "PDU 01 שקע 5; PDU 02 שקעים 1 עד 8"}
-function gather(rows, part) {
-  const pdus = new Map();
-  for (const r of rows) if (r[part].length) pdus.set(r.pduId, { name: r.pduName, outlets: [...(pdus.get(r.pduId)?.outlets || []), ...r[part]] });
-  const all = [...pdus.values()];
-  return { n: all.reduce((n, x) => n + x.outlets.length, 0), text: named(all.map(x => `${x.name} ${portsText(x.outlets)}`), "; ") };
-}
-
-// untouched: the PDUs it never got to, named without their outlets.
-function tally(p) {
-  const rows = outcomeRows(p), untouched = rows.filter(r => r.type === "pdu" && r.state === "skipped"), handled = rows.filter(r => !untouched.includes(r));
-  const sum = part => rows.reduce((n, r) => n + r[part].length, 0), done = sum("done");
-  return { rows, done, total: done + sum("left") + sum("unknown") + sum("off"), left: gather(handled, "left"), unknown: gather(handled, "unknown"), off: gather(handled, "off"),
-    extra: gather(rows, "extra"), untouched: { n: untouched.length, text: named(untouched.map(r => r.pduName), ", ") } };
-}
-
-// "כובו 23 מתוך 24 שקעים", "כובו 8 שקעים", "כובה שקע אחד", "לא כובה אף שקע"
-function switchedText([one, many], n, total = n) {
-  if (!n) return `לא ${one} אף שקע`;
-  if (n >= total) return `${n === 1 ? one : many} ${outletsText(n)}`;
-  return n === 1 ? `${one} שקע אחד מתוך ${total}` : `${many} ${n} מתוך ${total} שקעים`;
-}
-
-const offText = t => (t.off.n === 1 ? `נשאר כבוי: ${t.off.text}. הדלק אותו בעמוד Power.` : `נשארו כבויים: ${t.off.text}. הדלק אותם בעמוד Power.`);
-const unknownText = (p, t) => `לא ידוע אם ${pick(pastOf(p) === PAST.cycle ? ["דולק", "דולקים"] : pastOf(p), t.unknown.n)}: ${t.unknown.text}. ${CHECK}`;
-const restText = (p, t) => [t.left.n && `לא ${pick(pastOf(p), t.left.n)}: ${t.left.text}.`, t.unknown.n && unknownText(p, t), t.untouched.n && `לא ${pick(["טופל", "טופלו"], t.untouched.n)}: ${t.untouched.text}.`]
-  .filter(Boolean).join(" ");
-// After a restart: every one of its outlets was read back as on.
-const onNow = t => (t.rows.every(r => r.state === "ok" || r.state === "failed") ? `${t.total === 1 ? "השקע דולק" : "כל השקעים דולקים"} עכשיו.` : "");
-
-function succeededText(p, t) {
-  const past = pastOf(p), isPdu = isPduKind(obj(p)?.kind), server = isPdu ? "" : serverName(p), n = t.done, pdus = [...new Set(t.rows.map(r => r.pduName))];
-  if (past === PAST.cycle) return `${server ? `${server} אותחל` : "הריסט הושלם"}: החשמל נותק והוחזר ${joined("ב", outletsText(n))}.`;
-  if (!n) return past === PAST.off ? `${plural(pdus.length, "PDU אחד הוכנס", "PDU הוכנסו")} לתחזוקה. לא היו שקעים דולקים לכיבוי.` : `${plural(pdus.length, "PDU אחד הוחזר", "PDU הוחזרו")} מתחזוקה.`;
-  const state = pick(past === PAST.off ? ["ככבוי", "ככבויים"] : ["כדולק", "כדולקים"], n);
-  return `${switchedText(past, n)} ${server ? `של ${server}` : joined("ב", pdus.length === 1 ? pdus[0] : pdusText(pdus.length))}, ${n === 1 ? "ואומת" : "וכולם אומתו"} ${state}.`;
-}
-
-function endedText(p, status, t) {
-  const past = pastOf(p), reset = past === PAST.cycle, server = serverName(p);
-  if (status === "succeeded") return succeededText(p, t);
-  if (status === "interrupted") {
-    const start = "Lab Manager הופעל מחדש באמצע הביצוע, ולכן הפעולה נקטעה.";
-    if (reset) return [start, t.off.n && offText(t), t.unknown.n && unknownText(p, t), onNow(t)].filter(Boolean).join(" ");
-    return [start, t.done && `${switchedText(past, t.done, t.total)}.`, restText(p, t), t.done && kindSwitch(p.kind) === "maintenance_off" && "PDU שכובה נשאר בתחזוקה."].filter(Boolean).join(" ");
-  }
-  if (t.off.n) return `החשמל לא הוחזר ${server ? joined("ל", server) : "אחרי הריסט"}. ${offText(t)}${t.unknown.n ? ` ${unknownText(p, t)}` : ""}`;
-  if (t.done) return `${status === "partial" ? "בוצע חלקית" : "הפעולה נכשלה באמצע"}: ${switchedText(past, t.done, t.total)}. ${restText(p, t)}`.trim();
-  const start = reset ? "הריסט נכשל." : "הפעולה נכשלה.";
-  if (t.unknown.n) return `${start} ${restText(p, t)}`;
-  return `${start} ${(reset && onNow(t)) || `${switchedText(past, 0)}.`}`;
-}
-
-// Why it stopped early (D7): [with the PDU's name, without it].
+const AFTER_ABORT = "ה-PDU שאחריו לא טופלו.";
+// [text with the PDU name, text without it]
 const ABORT_TEXT = {
-  unreachable: ["{pdu} לא היה זמין, ולכן הפעולה נעצרה.", "אחד ה-PDU לא היה זמין, ולכן הפעולה נעצרה."],
-  drift: ["המצב של {pdu} השתנה מאז ההצעה, ולכן הפעולה נעצרה.", "המצב של אחד ה-PDU השתנה מאז ההצעה, ולכן הפעולה נעצרה."],
-  flag_off: ["פעולות העוזר כובו בהגדרות השרת באמצע הביצוע, ולכן הפעולה נעצרה."],
+  unreachable: [`{pdu} לא היה זמין, ולכן הפעולה נעצרה. ${AFTER_ABORT}`, `אחד ה-PDU לא היה זמין, ולכן הפעולה נעצרה. ${AFTER_ABORT}`],
+  disabled: [`ביצוע פעולות מהעוזר כובה בהגדרות השרת באמצע הריצה, ולכן הפעולה נעצרה. ${AFTER_ABORT}`],
+  drift: [`המצב של {pdu} השתנה באמצע הריצה, ולכן הפעולה נעצרה. ${AFTER_ABORT}`, `המצב של אחד ה-PDU השתנה באמצע הריצה, ולכן הפעולה נעצרה. ${AFTER_ABORT}`],
+  maintenance: [`{pdu} הוכנס לתחזוקה על ידי מישהו אחר באמצע הריצה, ולכן הפעולה נעצרה. ${AFTER_ABORT}`,
+    `אחד ה-PDU הוכנס לתחזוקה על ידי מישהו אחר באמצע הריצה, ולכן הפעולה נעצרה. ${AFTER_ABORT}`],
 };
-const ABORT_ERROR = ["הפעולה נעצרה בגלל שגיאה ב־{pdu}.", "הפעולה נעצרה בגלל שגיאה."];
+const ABORT_DEFAULT = [`הפעולה נעצרה באמצע, ב-{pdu}. ${AFTER_ABORT}`, `הפעולה נעצרה באמצע. ${AFTER_ABORT}`];
+
+// Hebrew reason when the job stopped early (D7). Reads result.aborted ({reason, pdu_id?, pdu_name?} or a reason
+// string) or result.abort_reason. null when the job was not aborted.
 export function abortText(p) {
-  const abort = abortOf(p);
-  if (!abort) return null;
-  if (hasHebrew(abort.text)) return abort.text;
-  const [withName, without = withName] = ABORT_TEXT[abort.reason] || ABORT_ERROR;
-  return abort.pduName ? withName.replace("{pdu}", abort.pduName) : without;
+  const r = obj(obj(p)?.result);
+  if (!r) return null;
+  const a = r.aborted ?? r.abort_reason;
+  if (!a) return null;
+  const info = obj(a) || {};
+  if (hasHebrew(str(info.text_he))) return str(info.text_he);
+  const reason = typeof a === "string" ? a : str(info.reason) || str(info.code);
+  const pduId = str(info.pdu_id);
+  const pdu = str(info.pdu_name) || (pduId ? pduInfo(p, pduId).name : "");
+  const [withName, withoutName = withName] = ABORT_TEXT[reason] || ABORT_DEFAULT;
+  return pdu ? withName.replace("{pdu}", pdu) : withoutName;
 }
 
-// null while it waits, runs, or only opens a console.
-export function summarizeResult(p) {
-  const status = proposalStatus(p), result = resultOf(p);
-  if (["refused", "expired", "cancelled"].includes(status)) {
-    // The server's general sentence for a refusal says what this one says.
-    const reasons = status === "refused" ? [result?.summary, ...(Array.isArray(result?.raw.details) ? result.raw.details : [])].filter(line => hasHebrew(line) && !line.startsWith("המצב השתנה")) : [];
-    return { text: STATUS_LINES[status], tone: status === "refused" ? "warn" : "muted", alert: false, lines: reasons };
+// Outlets that were on at execution but not shown in the proposal, left on (D3).
+export function notIncludedCount(p) {
+  const r = resultOf(p);
+  if (!r) return 0;
+  const fromPdus = r.pdus.reduce((n, x) => n + intList(x.not_included).length, 0);
+  const list = Array.isArray(r.raw.not_included) ? r.raw.not_included.length : 0;
+  return fromPdus + list;
+}
+
+function pduSummary(p, status) {
+  const off = kindSwitch(obj(p)?.kind) === "maintenance_off";
+  const result = resultOf(p);
+  const pdus = result?.pdus || [];
+  const planned = impactOf(p).pdus.length;
+  const total = Math.max(planned, progressInfo(p).total, pdus.length);
+  const ok = pdus.filter(x => x.ok === true).length;
+  const failedN = pdus.filter(x => x.ok !== true).length;
+  const skippedN = Math.max(0, total - pdus.length);
+  const outlets = pdus.reduce((n, x) => n + intList(x.switched).length, 0);
+  const anySwitched = outlets > 0;
+  const tail = !skippedN ? "" : skippedN === 1 ? " PDU אחד לא טופל ונשאר כפי שהיה." : ` ${skippedN} לא טופלו ונשארו כפי שהיו.`;
+  const failedPart = still => (!failedN ? "" : failedN === 1 ? ` PDU אחד נכשל, וייתכן שהציוד שלו עדיין ${still}.`
+    : ` ${failedN} נכשלו, וייתכן שהציוד שלהם עדיין ${still}.`);
+  if (status === "succeeded") {
+    if (off) return { text: outlets ? `החשמל כובה ב־${ok} מתוך ${total} PDU (${outlets} שקעים). כל השקעים אומתו ככבויים.`
+      : `${ok} מתוך ${total} PDU הוכנסו לתחזוקה. לא היו שקעים דולקים לכיבוי.`, tone: "ok", alert: false };
+    return { text: outlets ? `החשמל הוחזר ב־${ok} מתוך ${total} PDU (${outlets} שקעים הודלקו ואומתו).`
+      : `${ok} מתוך ${total} PDU הוחזרו מתחזוקה.`, tone: "ok", alert: false };
   }
-  if (status === "unknown") return { text: `מצב הפעולה לא ידוע כאן. ${CHECK}`, tone: "muted", alert: false, lines: [] };
-  if (!RAN.includes(status)) return null;
-  const t = tally(p), abort = abortText(p), lines = [];
+  if (status === "partial") {
+    return off
+      ? { text: `בוצע חלקית: ${ok} מתוך ${total} PDU כובו.${failedPart("דולק")}${tail}`, tone: "warn", alert: true }
+      : { text: `בוצע חלקית: החשמל הוחזר ב־${ok} מתוך ${total} PDU.${failedPart("כבוי")}${tail}`, tone: "warn", alert: true };
+  }
+  // failed
+  if (ok) return { text: `הפעולה נכשלה באמצע: ${ok} מתוך ${total} PDU ${off ? "כובו" : "הוחזרו"} לפני התקלה. בדוק את השאר בעמוד ה-PDU.`, tone: "error", alert: true };
+  if (off) {
+    return anySwitched || pdus.length === 0 && progressInfo(p).done > 0
+      ? { text: "הפעולה נכשלה. מצב חלק מהשקעים לא ידוע — בדוק בעמוד ה-PDU.", tone: "error", alert: true }
+      : { text: "הפעולה נכשלה. לא כובה אף שקע.", tone: "error", alert: true };
+  }
+  return { text: "החזרת החשמל נכשלה. ייתכן שהציוד עדיין כבוי — בדוק בעמוד ה-PDU.", tone: "error", alert: true };
+}
+
+function targetSummary(p, status) {
+  const sw = kindSwitch(obj(p)?.kind);
+  const rows = targetRows(p, status);
+  const total = Math.max(rows.length, progressInfo(p).total);
+  const ok = rows.filter(r => r.state === "ok").length;
+  const stayedOff = rows.filter(r => r.state === "off");
+  const unknown = rows.filter(r => r.state === "unknown").length;
+  const failedN = rows.length - ok - unknown;
+  const server = serverName(p);
+  if (sw === "cycle" && stayedOff.length) {
+    const list = stayedOff.map(r => `${r.pduName} · ${r.outlet}`).join(", ");
+    return { text: `החשמל לא הוחזר ל־${server || "השקעים"}! שקעים כבויים: ${list}. הדלק אותם מעמוד ה-PDU.`, tone: "error", alert: true };
+  }
+  const past = sw === "off" ? "כובו" : sw === "on" ? "הודלקו" : "אותחלו";
+  if (status === "succeeded") {
+    if (sw === "cycle") return { text: server ? `${server} אותחל: החשמל נותק והוחזר בכל השקעים שלו (${total}).`
+      : `הריסט הושלם: החשמל נותק והוחזר ב־${total} שקעים ואומת.`, tone: "ok", alert: false };
+    const what = sw === "off" ? "כובה" : "הודלק";
+    return { text: `החשמל ${what} ואומת ב־${total} ${total === 1 ? "שקע" : "שקעים"}${server ? ` של ${server}` : ""}.`, tone: "ok", alert: false };
+  }
+  if (status === "partial") {
+    const parts = [`בוצע חלקית: ${ok} מתוך ${total} שקעים ${past} ואומתו.`];
+    if (failedN) parts.push(failedN === 1 ? "שקע אחד נכשל." : `${failedN} נכשלו.`);
+    if (unknown) parts.push(`${unknown === 1 ? "מצב שקע אחד" : `מצב ${unknown} שקעים`} לא אומת — בדוק בעמוד ה-PDU.`);
+    return { text: parts.join(" "), tone: "warn", alert: true };
+  }
+  if (unknown || ok) return { text: "הפעולה נכשלה. מצב חלק מהשקעים לא ידוע — בדוק בעמוד ה-PDU.", tone: "error", alert: true };
+  return { text: sw === "off" ? "הפעולה נכשלה. לא כובה אף שקע." : sw === "on" ? "הפעולה נכשלה. לא הודלק אף שקע."
+    : "הריסט נכשל. בדוק את מצב השקעים בעמוד ה-PDU.", tone: "error", alert: true };
+}
+
+export const STATUS_EXPLANATIONS = {
+  refused: "המצב במעבדה השתנה מאז שההצעה נוצרה, ולכן הפעולה לא בוצעה. בקש מהעוזר הצעה מעודכנת.",
+  expired: "ההצעה פגה ולא בוצעה.",
+  cancelled: "ההצעה בוטלה. לא בוצעה שום פעולה.",
+  interrupted: "השרת הופעל מחדש באמצע הביצוע, ולכן הפעולה נקטעה.",
+};
+
+// The final line for a proposal (null while pending/executing/ready).
+export function summarizeResult(p) {
+  const status = proposalStatus(p);
+  const kind = obj(p)?.kind;
+  const result = resultOf(p);
+  const lines = [];
+  const abort = abortText(p);
   if (abort) lines.push(abort);
-  if (t.extra.n) lines.push(`${t.extra.n === 1 ? "דלק ולא היה בהצעה, ולכן נשאר דולק" : "דלקו ולא היו בהצעה, ולכן נשארו דולקים"}: ${t.extra.text}.`);
-  const said = t.rows.some(r => status !== "succeeded" || r.state === "ok" || r.state === "extra");
-  const text = said ? endedText(p, status, t) : hasHebrew(result?.summary) ? result.summary : status === "succeeded" ? "הפעולה הושלמה." : `הפעולה לא הושלמה. ${CHECK}`;
-  const good = status === "succeeded" && !abort;
-  return { text, tone: good ? "ok" : status === "failed" || t.off.n ? "error" : "warn", alert: !good, lines };
+  const left = notIncludedCount(p);
+  if (left) lines.push(left === 1 ? "שקע אחד שדלק ולא הוצג בהצעה נשאר דולק." : `${left} שקעים שדלקו ולא הוצגו בהצעה נשארו דולקים.`);
+  if (status === "refused" || status === "expired" || status === "cancelled") {
+    if (status === "refused") {
+      if (hasHebrew(result?.summary) && result.summary !== STATUS_EXPLANATIONS.refused) lines.push(result.summary);
+      for (const d of Array.isArray(result?.raw.details) ? result.raw.details : []) if (hasHebrew(d)) lines.push(d);
+    }
+    return { text: STATUS_EXPLANATIONS[status], tone: status === "refused" ? "warn" : "muted", alert: false, lines };
+  }
+  if (status === "interrupted") {
+    const { done, total, unit } = progressInfo(p);
+    let text = STATUS_EXPLANATIONS.interrupted;
+    if (total) text += ` הושלמו ${done} מתוך ${total} ${unit} לפני ההפסקה.`;
+    if (obj(p)?.can_restore === true) text += " ה-PDU שכבר כובו נשארו בתחזוקה, ואפשר להחזיר להם חשמל.";
+    else if (kindSwitch(kind) === "maintenance_off") text += " PDU שכבר כובו נשארו בתחזוקה — בדוק אותם בעמוד ה-PDU.";
+    else text += " מצב השקעים לא ידוע — בדוק בעמוד ה-PDU.";
+    return { text, tone: "warn", alert: true, lines };
+  }
+  if (status === "unknown") return { text: "מצב הפעולה לא ידוע כאן. בדוק את המצב בעמוד ה-PDU.", tone: "muted", alert: false, lines };
+  if (!["succeeded", "partial", "failed"].includes(status)) return null;
+  const sw = kindSwitch(kind);
+  let base;
+  if (sw === "none") base = { text: "הפעולה הושלמה.", tone: "ok", alert: false };
+  else if (!result || (!result.pdus.length && !result.targets.length && !impactOf(p).pdus.length && !impactOf(p).targets.length)) {
+    base = hasHebrew(result?.summary) ? { text: result.summary, tone: statusTone(status), alert: status !== "succeeded" }
+      : { text: status === "succeeded" ? "הפעולה הושלמה." : "הפעולה לא הושלמה. בדוק את המצב בעמוד ה-PDU.", tone: statusTone(status), alert: status !== "succeeded" };
+  } else base = isPduKind(kind) ? pduSummary(p, status) : targetSummary(p, status);
+  if (abort && base.tone === "ok") base = { ...base, tone: "warn", alert: true };
+  return { ...base, lines };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -329,7 +450,7 @@ export function parseConsoleTarget(url) {
 // console object as it is, for onOpenConsole(entry). Without a `devices` list no KVM is known, so no button.
 export function consoleTargets(p, devices) {
   const result = resultOf(p);
-  if (!isFinal(proposalStatus(p)) || !result) return { buttons: [], invalid: 0, unknown: 0 };
+  if (!isFinalStatus(proposalStatus(p)) || !result) return { buttons: [], invalid: 0, unknown: 0 };
   const known = new Set((Array.isArray(devices) ? devices : []).filter(d => obj(d) && d.kind === "kvm").map(d => str(d.id)).filter(Boolean));
   const buttons = [];
   let invalid = 0;
@@ -346,6 +467,12 @@ export function consoleTargets(p, devices) {
   return { buttons, invalid, unknown };
 }
 
+export const CONSOLE_NOTES = {
+  popup: "הקונסול נפתח בלשונית חדשה.",
+  inline: "הדפדפן חסם חלון חדש, ולכן הקונסול נפתח בתוך האתר.",
+  denied: "פתיחת KVM דורשת הרשאת Operator.",
+};
+export const CONSOLE_INVALID_NOTE = "כתובת הקונסול שהתקבלה אינה תקינה. פתח את ה-KVM מעמוד Consoles.";
 export const CONSOLE_UNKNOWN_NOTE = "ה-KVM של השרת לא נמצא ברשימת הציוד באתר. פתח אותו מעמוד Consoles.";
 export const CONSOLE_AFTER_CYCLE_NOTE = "השרת עולה מחדש; ייתכן שהמסך יהיה שחור עד כדקה.";
 
@@ -411,8 +538,8 @@ export function restoreErrorText(err) {
   return `יצירת הצעת ההחזרה נכשלה (HTTP ${status}).`;
 }
 
-export const RESTORE_BUTTON = "החזר חשמל לאותם שקעים";
-export const RESTORE_HELP = "יודלקו בהדרגה רק השקעים שכובו בפעולה הזו. PDU שהיו בתחזוקה לפני כן יישארו כמו שהם.";
+export const RESTORE_BUTTON = "החזר חשמל לאותם שקעים…";
+export const RESTORE_HELP = "יודלקו בהדרגה רק השקעים שכובו בפעולה הזו. PDU שהיו בתחזוקה לפני כן לא ייגעו.";
 export const RESTORE_CREATED = "נוצרה הצעה להחזרת חשמל. בדוק ואשר אותה בכרטיס החדש.";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -432,7 +559,15 @@ export function nextPollDelay({ status, startedAt, now = Date.now(), failures = 
   return visible ? POLL_INTERVAL_MS : POLL_HIDDEN_INTERVAL_MS;
 }
 
-const RANK = s => (s === "pending" ? 0 : s === "executing" ? 1 : isFinal(s) ? 2 : -1);
+// Why polling is not running: "final", "idle" (pending), "timeout", or null (it should run).
+export function pollStopReason({ status, startedAt, now = Date.now(), maxMs = POLL_MAX_MS } = {}) {
+  if (isFinalStatus(status)) return "final";
+  if (status !== "executing") return "idle";
+  if (Number.isFinite(startedAt) && now - startedAt >= maxMs) return "timeout";
+  return null;
+}
+
+const RANK = s => (s === "pending" ? 0 : s === "executing" ? 1 : isFinalStatus(s) ? 2 : -1);
 const progressDone = p => count(obj(obj(p)?.progress)?.done);
 
 // May `incoming` (a copy from the parent, a list or a chat answer) replace `current`? Never go back in the
@@ -456,7 +591,7 @@ export function acceptPolled(current, incoming) {
   if (!obj(current)) return true;
   if (proposalId(current) !== proposalId(incoming)) return false;
   if (RANK(incoming.status) < 0) return false;
-  return !(isFinal(current.status) && !isFinal(incoming.status));
+  return !(isFinalStatus(current.status) && !isFinalStatus(incoming.status));
 }
 
 export function sameProposal(a, b) {
@@ -474,11 +609,11 @@ export function proposalSignature(p) {
     str(o.restore_of), r ? [objList(r.targets).length, objList(r.pdus).length, objList(r.consoles).length, !!(r.aborted ?? r.abort_reason)] : null]);
 }
 
-const OFFLINE_SHORT = "החיבור לשרת נקטע. הפעולה ממשיכה לרוץ בשרת, והחיבור מתחדש מעצמו.";
-const OFFLINE_LONG = `אין חיבור כבר דקה. מצב הפעולה לא ידוע כאן. ${CHECK}`;
+const OFFLINE_SHORT = "החיבור לשרת נקטע. הפעולה ממשיכה לרוץ בשרת; מתחבר מחדש…";
+const OFFLINE_LONG = "אין חיבור כבר דקה. מצב הפעולה לא ידוע כאן — בדוק בעמוד ה-PDU.";
 const STOP_NOTICES = {
   timeout: { text: "הפעולה עדיין רצה בשרת אחרי 15 דקות, והעדכון האוטומטי נעצר. לחץ \"בדוק מצב\" כדי לרענן.", tone: "warn", action: "check" },
-  gone: { text: `ההצעה כבר לא קיימת בשרת. מצב הפעולה לא ידוע כאן. ${CHECK}`, tone: "warn", action: null },
+  gone: { text: "ההצעה כבר לא קיימת בשרת. מצב הפעולה לא ידוע כאן — בדוק בעמוד ה-PDU.", tone: "warn", action: null },
   forbidden: { text: "דרושה הרשאת Operator כדי לראות את מצב הפעולה.", tone: "warn", action: null },
   disabled: { text: "ביצוע פעולות מהעוזר כבוי בהגדרות השרת, ולכן מצב הפעולה לא מתעדכן כאן.", tone: "warn", action: null },
   session: { text: "ההתחברות לאתר פגה. התחבר מחדש כדי לראות את מצב הפעולה.", tone: "warn", action: null },
@@ -560,7 +695,7 @@ export function createActionPoller(options = {}) {
     if (e.inFlight || e.stopReason) return;
     const status = e.proposal?.status;
     if (status !== "executing") {
-      if (isFinal(status)) e.stopReason = "final";
+      if (isFinalStatus(status)) e.stopReason = "final";
       e.startedAt = null;
       return;
     }
@@ -629,7 +764,7 @@ export function createActionPoller(options = {}) {
 
   function refresh(id) {
     const e = entries.get(String(id));
-    if (!e || isFinal(e.proposal?.status) || e.inFlight) return;
+    if (!e || isFinalStatus(e.proposal?.status) || e.inFlight) return;
     if (e.stopReason) { e.stopReason = null; e.startedAt = null; }
     if (e.proposal?.status !== "executing") return;
     clear(e);
@@ -692,12 +827,21 @@ export function mergeHistory(fresh, newerCopy = () => null) {
   });
 }
 
-// Display data for one row: {id, title, status, label, by, createdAt, running, progress: "1 מתוך 3 PDU" while it runs, "23 מתוך 24 שקעים" after}.
+// Display data for one row: {id, title, status, chip, by, createdAt, progress ("9/9 PDU"), running}.
 export function historyRow(p) {
-  const status = proposalStatus(p), running = status === "executing", { done, total, unknown } = tally(p);
-  const ended = total < 2 || (!done && unknown.n) ? "" : done === total ? outletsText(done) : `${done} מתוך ${total} שקעים`;
-  return { id: proposalId(p), title: proposalTitle(p), status, label: statusLabel(status), by: str(obj(p)?.created_by) || "לא ידוע",
-    createdAt: str(obj(p)?.created_at) || null, running, progress: running ? progressInfo(p).text : ended };
+  const status = proposalStatus(p);
+  const prog = progressInfo(p);
+  return { id: proposalId(p), title: proposalTitle(p), status, chip: statusChip(status), by: str(obj(p)?.created_by) || "לא ידוע",
+    createdAt: str(obj(p)?.created_at) || null, running: status === "executing",
+    progress: ["executing", "succeeded", "partial", "failed", "interrupted"].includes(status) ? prog.short : "" };
 }
 
-export const HISTORY_TEXT = { heading: "פעולות אחרונות", refresh: "רענון", empty: "עדיין לא בוצעו פעולות מהעוזר." };
+export const HISTORY_TEXT = {
+  heading: "פעולות אחרונות",
+  refresh: "רענון",
+  loading: "טוען פעולות…",
+  empty: "עדיין לא בוצעו פעולות מהעוזר.",
+  retry: "נסה שוב",
+  pending: "ההצעה ממתינה לאישור. אפשר לאשר או לבטל אותה בכרטיס שבשיחה.",
+  ready: "הצעה לפתיחת KVM, ללא שינוי בחשמל. פותחים אותה מהכרטיס שבשיחה.",
+};

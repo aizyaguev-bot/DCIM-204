@@ -19,7 +19,7 @@ from .contracts import ROLE_ORDER, Principal, ToolSpec
 log = logging.getLogger(__name__)
 
 # Order matters only for duplicate names (the first declaration wins).
-TOOL_MODULES = ("tools_status", "tools_layout", "tools_use", "analysis")
+TOOL_MODULES = ("tools_status", "tools_layout", "analysis")
 # Loaded after the read-only modules, and only when actions_enabled(settings) is true.
 ACTION_TOOL_MODULES = ("actions.tools",)
 
@@ -64,7 +64,7 @@ def _valid(spec) -> bool:
 
 
 def all_tools(settings=None) -> list[ToolSpec]:
-    """The TOOLS of TOOL_MODULES (+ actions.tools.TOOLS when the settings enable
+    """tools_status.TOOLS + tools_layout.TOOLS + analysis.TOOLS (+ actions.tools.TOOLS when the settings enable
     assistant actions), skipping missing modules and invalid specs."""
     result: list[ToolSpec] = []
     seen: set[str] = set()

@@ -13,27 +13,27 @@ This file is the contract that the wave 1 and wave 2 packages build on. It cover
 | Path | What | Built by |
 |---|---|---|
 | `window/windowUrl.js` | URL rules, twin message parser, assistant detail (pure) | WP-0 (done) |
-| `window/labWindowContext.js` | context, `useLabWindow`, `useLabData` | WP-0 (done) |
+| `window/labWindowContext.js` | context, `useLabWindow`, `useServerWindow` (alias), `useLabData` | WP-0 (done) |
 | `window/LabWindowProvider.jsx` | provider, window registry, toasts, power and delete dialogs, `WindowBackdrop` | WP-0 (done) |
 | `window/WindowShell.jsx` | the frame of every window, `WindowSection` | WP-0 (done) |
 | `window/useWindowFocus.js` | keys and focus of a window | WP-0 (done) |
 | `window/window.css` | width bands, shell styles, toasts | WP-0 (done) |
-| `window/format.js` | small helpers | WP-0 (done) |
+| `window/format.js`, `window/StubDialog.jsx` | small helpers | WP-0 (done) |
 | `server/serverKey.js`, `ownerKey.js`, `serverRecord.js`, `useServerRecord.js`, `useServerPower.js` | server foundation | WP-0 (done) |
-| `server/ServerWindow.jsx` | server window composition | WP-0 (done) |
+| `server/ServerWindow.jsx`, `server/ServerLink.jsx` | server window composition, the link | WP-0 (done) |
 | `server/PlaceActions.jsx`, `server/sections/PlaceBlock.jsx` | stubs | WP-1 |
 | `server/RenameAction.jsx`, `server/RemoveAction.jsx`, `server/sections/OwnerNetworkBlock.jsx`, `server/sections/UnitsSection.jsx` | stubs | WP-2 |
 | `server/PowerAction.jsx`, `server/HeaderTools.jsx`, `server/sections/PowerBlock.jsx`, `server/sections/ActivitySection.jsx` | stubs | WP-3 |
 | `devices/DeviceWindow.jsx` | dispatcher (done) | WP-DW may change |
-| `devices/PduWindow.jsx`, `KvmWindow.jsx`, `RackWindow.jsx`, `AddDeviceDialog.jsx`, `DeviceEditDialog.jsx` | stubs | WP-DW |
+| `devices/PduWindow.jsx`, `KvmWindow.jsx`, `RackWindow.jsx`, `AddDeviceDialog.jsx`, `DeviceEditDialog.jsx`, `CorrectRackDialog.jsx` | stubs | WP-DW |
 | `units/UnitWindow.jsx`, `CoolingWindow.jsx`, `AddUnitDialog.jsx` | stubs | WP-2 |
 | `lab/TwinItemWindow.jsx` | stub | WP-DW |
-| `lab/DeleteDialog.jsx` | the one Delete dialog, servers too | WP-D (done) |
+| `lab/DeleteDialog.jsx` | stub: a server target uses `RemoveServerDialog` | WP-D |
 | `lab/twinRecords.js` | `classifyTwin` (full) | WP-0 (done) |
 | `lab/labIndex.js` | the contract plus server rows | WP-M (other kinds) |
 | `api/twinData.js` | `loadTwinData` (full) | WP-0 (done) |
 | `api/shelves.js` | v3 shelves: pure helpers and the `/api/shelves` requests (section 11) | lead (done) |
-| `equipment/EquipmentPage.jsx` | the Equipment page (`?tab=inventory`), once the Manage page | new layout |
+| `pages/ManageView.jsx` | stub: today's table via `DcimView section="inventory"` | WP-M |
 | `backend/tests/fixtures/twin_classify.json` | the link rule's cases | WP-0 (WP-7 and WP-D read it) |
 
 The tests are:
@@ -70,7 +70,7 @@ The tests are:
 - `open(target)` pushes a history entry `{...history.state, labWindow: token}`. It drops `kvmConsole`, and an old `view: {kind: pdu|kvm}` becomes `dashboard`.
 - `open(target, { replace: true })` replaces the entry instead. Use it after a rename (`act.rekey`) and for "No server named X" → Open.
 - Opening another window while one is open replaces it with a push, so Back returns to the previous window.
-- `close()` calls `history.back()` when the current entry is a window's own step (`labWindow` in its state, also after the page was loaded again). Otherwise it calls `replaceState` without `srv`, `open` and `sec`.
+- `close()` calls `history.back()` when this page pushed the current entry. Otherwise it calls `replaceState` without `srv`, `open` and `sec`.
 - Back, Escape and × all close the window. Escape and × wait while the window's `busyRef.current` is set.
 - The provider re-reads the address on `popstate` and after every render, so a `pushState` from `navigate()` is seen too.
 - An unknown key shows "No server named X" with a search box. An unknown kind opens nothing.
@@ -112,7 +112,7 @@ App mounts the provider once, around the page:
   app={{ goTo, outletAction(device, n, action, confirmed), turnOnAll(device, numbers), openMaintenance(mode, pduId),
          saveLabels(id, labels, revision), markKvmFree(id), openConsole(deviceId, port),
          switchFeeds(targets, action, opts), refresh() }}>   ← deleteDevice is gone (R1, 12.3): use act.openDelete
-  <TopBar/>                      ← stays clickable while a window is open (a tab change closes it)
+  <Header/>                      ← stays clickable while a window is open (a tab change closes it)
   <WindowBackdrop> …page… </WindowBackdrop>   ← aria-hidden + inert while a window is open
   …App's own dialogs (console z-[65], maintenance, What's new, assistant, footer)…
 </LabWindowProvider>
@@ -121,6 +121,8 @@ App mounts the provider once, around the page:
 App reaches the provider only through `apiRef.current = { open, openServer, close, current }`. App's `openDetail({kind: "pdu" | "kvm", id})` is `open({kind: "dev", id})`.
 
 ### 3.1 `useLabWindow()`
+
+`useServerWindow` is the same hook.
 
 ```js
 {
@@ -132,12 +134,12 @@ App reaches the provider only through `apiRef.current = { open, openServer, clos
   data,             // see 3.2
   ready,            // the server list has loaded
   errors,           // { storeName: text } for stores that failed to load
-  reload(domains?, { together }?), // reload the loaded stores (all, or those of these change-feed domains); together: shown in one render, once the last has come
+  reload(domains?), // reload the loaded stores (all, or those of these change-feed domains)
   act,              // see section 4 (window-agnostic parts)
   can,              // { operate, admin } of the signed-in account (legacy mode: both true)
   want(level),      // used by useLabData
   lastChange(key), dismissLastChange(key),
-  dialog, closeDialog,   // the open window's own dialog: { type, ...props } (act.openDialog); it goes with the window it was opened in
+  dialog, closeDialog,   // the window's own open dialog: { type, ...props } (act.openDialog)
 }
 ```
 
@@ -147,7 +149,7 @@ App reaches the provider only through `apiRef.current = { open, openServer, clos
 - `"shelves"`: that and `GET /api/shelves` (v3, section 11);
 - `"all"`: every store in 3.2.
 
-A component that shows lab data outside a window (a page, the bar's search, a dialog) calls it. A window does not need it.
+A component that shows lab data outside a window (the Manage page, a `ServerLink`, a search box) calls it. A window does not need it.
 
 ### 3.2 `data`
 
@@ -166,7 +168,6 @@ All reads below are Viewer reads.
 | `shelves` | `GET /api/shelves` (v3, section 11): `null` while loading, `unavailableShelves()` without the backend |
 | `removed`, `hidden` | `useRemovedServers()` data and its hidden `Set` |
 | `engineers` | `useEngineers()` list |
-| `use` | `GET /api/ssh/use`, who uses the servers over SSH, an option: `null` while loading; without accounts always `{ enabled: false, can_check: false, servers: {} }` and no request |
 | `etags` | `{ rackItems, switches, chillers, twin, removed }`: the If-Match of a later save |
 
 Stores reload on the change feed:
@@ -174,15 +175,12 @@ Stores reload on the change feed:
 | Domain | Stores reloaded |
 |---|---|
 | layout | locations, switches, shelves |
-| devices | locations, shelves, use |
-| removed | locations, use |
-| monitoring | monitoring, locations, use |
+| devices | locations, shelves |
+| removed | locations |
+| monitoring | monitoring, locations |
 | inventory | rackItems, chillers |
 | owners | owners |
 | twin | twin |
-| use | use |
-
-`use` follows the other domains only while the option is on, and is then read again every 5 minutes as well.
 
 Previous data stays on screen while a store reloads. Wrap your saves in `act.during(fn)`. Never call `pokeChanges()`: the feed pokes itself after every successful write.
 
@@ -196,8 +194,7 @@ open(target, opts), openServer(key, opts), close(),
 openDelete(targets, { options, onDone }),   // the one DeleteDialog (lab/DeleteDialog.jsx), z-[60]
 openDialog(type, props), closeDialog(),     // a window's own dialog; the window renders it (see 5.3)
 openAddServer({ rack, shelf, seat, name }, { onAdded }),   // v3: the add-server dialog (section 11.3)
-toast(text, { undo, tone: "ok" | "info" | "error", timeout, about }),  // provider toasts: 7 s, 15 s with an Undo (its button), an error until it is dismissed
-dismissToast(id | about),                   // about: what the message is about ("delete:<batch>"), when its Undo has nothing left to do
+toast(text, { undo, tone: "ok" | "error", timeout }),  // provider toasts, 15 s; undo() is the Undo button
 showResult(key, result),                    // the "Last change" panel: result = { title, lines: [text] }
 showOnRacks(rack), goTo(tab, target), showIn3d(ref),
 during(fn), reload(domains?),
@@ -210,7 +207,7 @@ openPorts()  → dialog { type: "ports", key }      openClear() → dialog { typ
 rekey(newKey)            // replaceState to srv=<newKey> (after a rename, before the reload)
 showResult(result)       // bound to this server's key
 power: { group, pending, request(action, opener, { scope, feedId }) }   // bound to this server
-openConsole(kvmPort)     // kvmPort from record.kvm: asks when the port is in use (App's openKvmConsole)
+openConsole(kvmPort)     // kvmPort from record.kvm: asks when the port is IN USE (App's openKvmConsole)
 showIn3d(ref?)           // default serverRef(record.dcim_ids[0] ?? record.name); leaves for the Twin tab
 showOnRacks(rack?)       // default the record's rack
 ```
@@ -228,7 +225,7 @@ showOnRacks(rack?)       // default the record's rack
 
 `server/serverKey.js` provides:
 
-- `NON_SERVER_LABEL`: byte for byte the regex in `backend/app/ping_monitor.py`, `backend/app/routers/devices.py` and `lab-twin/app.js`. Tests keep them equal.
+- `NON_SERVER_LABEL`: byte for byte the regex in `DcimView.jsx`, `backend/app/ping_monitor.py` and `lab-twin/app.js`. A test keeps them equal.
 - `isServerLabel(label)`
 - `windowKey(label)`: returns `null` for `""`, `Outlet 3`, `Port 3` and placeholders. Otherwise it returns `serverIdentity(label)`, so `"OPTN45 (PSU2)"` gives `"optn45"`.
 
@@ -291,7 +288,7 @@ The window is composed of the following parts:
 - **Delete…**:
   - `WindowShell` places it from `deleteTarget={{kind:"server", id:key}}` and `deleteRole="admin"`;
   - it goes in the bar when the server has no PDU or KVM port ("maybe gone"); otherwise it is last in More, in red;
-  - it calls `act.openDelete`.
+  - it calls `act.openDelete`. Until WP-D, `DeleteDialog` uses `RemoveServerDialog` for one server.
 - **Section links**:
   - `sec=move` opens `act.openMove({ mode, moveTo, swapWith })` once, for Operators;
   - `sec=delete` opens `act.openDelete` once, for Admins.
@@ -321,6 +318,14 @@ The window's own dialogs:
 - Full-screen overlays that still use `z-50` (MaintenanceDialog) are lifted to 60 while a window is open (`window.css`).
 - The KVM console layers are `z-[65]`.
 
+### 5.4 ServerLink
+
+`<ServerLink label="OPT23 (PSU1)"/>` or `<ServerLink serverKey="opt23">OPT23</ServerLink>`. React keeps the `key` prop for itself, so pass the key as `serverKey`.
+
+- It is a button only for a server the provider knows (`windowKey` in `servers`). Otherwise it renders the text as it is.
+- `sec` picks the part of the window to open on.
+- Clicks stop propagation.
+
 ## 6. WindowShell (`window/WindowShell.jsx`)
 
 ```jsx
@@ -338,6 +343,7 @@ The window's own dialogs:
 | `bar` | rendered only when `can.operate`; otherwise the line says `readOnlyText` (default "Viewer · read only"), followed by Delete… when `deleteTarget` is set and the role may delete (12.3) |
 | `more` | `[MenuItem]` |
 | `deleteRole` | `"operator"` (units, 3D-only records) or `"admin"` (servers, devices, racks, cooling units) |
+| `size` | `"normal"` or `"wide"` (the PDU / KVM detail stubs: a centred sheet up to 1200 px at every width) |
 
 **Element**
 
@@ -375,8 +381,9 @@ Dialog stubs and their props:
 
 | Dialog | Props |
 |---|---|
-| `AddDeviceDialog` | `{ kind?, rack?, racks, onClose, onAdded(device) }` |
+| `AddDeviceDialog` | `{ kind?, rack?, racks, onClose, onAdded(device) }` (today: `AddDeviceModal`) |
 | `DeviceEditDialog` | `{ device, onClose, onSaved }` |
+| `CorrectRackDialog` | `{ device, onClose, onSaved }` |
 | `AddUnitDialog` | `{ rack?, u?, onClose, onAdded(unit) }` |
 | `DeleteDialog` | `{ targets: [{ kind, id }], options?, onClose, onDone(result) }`, `data-dialog="delete"` |
 
@@ -389,6 +396,7 @@ buildLabIndex(data, role /* "viewer" | "operator" | "admin" or { operate, admin 
   { rows: [{ uid, kind, type, id, name, rack, place, connection, state, owner, address, badges, problems: Set, twinIds, searchText,
              open: target, deleteTarget, deleteRole, bulkBlockedWhy }],
     counts: { total, types: { type: n }, problems: { problem: n } }, mismatch: { unlinked, total } }
+filterRows(rows, { types, problem, q, rack })   // "deleted" rows show only under problem "deleted"
 liveForTwin(data)                               // the live side of classifyTwin
 classifyTwin(twinDoc, live) -> { linked: Map<twin id, uid>, only: [{ id, type, name, reason }] }
 classifyTwinJson(twinDoc, live)                 // the same with linked as a plain object (the fixture's shape)
@@ -469,8 +477,8 @@ The users are `viewer`, `operator` and `admin`, with the password `test-password
 1. **Fixture flags.** The new fixture states sit behind `DCIM_FIXTURE_ONE_PLACE=1`. The v1 Accept requires `racks-ui.cjs` and the others to pass unchanged, and `racks-ui.cjs` asserts 9 racks, while v2 §F adds Rack-08 and Rack-09.
 2. **Focus hook.** The shell uses `useWindowFocus`, not `useDialogFocus`. `useDialogFocus` stops Escape for every dialog on its stack, which would close the window under the inline console and the maintenance dialog, which handle Escape themselves. The dialogs a window opens still use `useDialogFocus`.
 3. **The page behind a window is `aria-hidden` and `inert`.** The header stays outside, so a tab change still closes the window.
-4. **Device details are windows.** Browser tests scope the detail selectors to `[data-window]` (`pdu-kvm-detail.cjs`, `kvm-launch.cjs`).
-5. **v1 to v2 names.** v1's `server/ServerWindowProvider.jsx`, `serverWindowUrl.js` and `server-window.css` are `window/LabWindowProvider.jsx`, `windowUrl.js` and `window.css` (v2 §I). v1's `pages/InventoryView.jsx` stub became the Manage page and is `equipment/EquipmentPage.jsx` now.
+4. **Device details are windows.** The PDU / KVM detail pages render inside the shell (`size="wide"`) until WP-DW. Browser tests now scope the detail selectors to `[data-window]` (`pdu-kvm-detail.cjs`, `kvm-launch.cjs`).
+5. **v1 to v2 names.** v1's `server/ServerWindowProvider.jsx`, `serverWindowUrl.js` and `server-window.css` are `window/LabWindowProvider.jsx`, `windowUrl.js` and `window.css` (v2 §I). v1's `pages/InventoryView.jsx` stub is `pages/ManageView.jsx`.
 
 ## 11. Shelves (v3)
 
@@ -517,7 +525,7 @@ The spec is `C:/t/one-place-spec-v3-shelf-ports.md` (v3, a delta on v1 and v2; v
 - The apply answers `{key, name, place, ports, names}`.
 - Refusals: 422 (name), 409 with a code (`deleted` with `{key, name, deleted_at, batch}`, `exists`, `taken`, `no_ports`), 403 (an Operator with `assign` or `reuse_deleted`).
 
-**Refusal bodies.** `detail` is a string, a pydantic list, or an object `{code, text | message, …}`. `shelfError` turns each into an `Error` (see 11.2).
+**Refusal bodies.** `detail` is a string, a pydantic list, or an object `{code, text | message, …}`. The request helpers turn each into an `Error` (see 11.2).
 
 ### 11.2 `api/shelves.js` (pure helpers and request helpers; node --test imports it)
 
@@ -527,15 +535,33 @@ normalizePlace(place) -> {rack, shelf, seat, feed?, source?, places?} | null    
 portKey(port) -> "3"                                  // decimal text without a leading zero
 seatLetter(seat) -> "A" | "B" | … | "AA" | ""
 placeText(place, { seats }) -> "Rack-05 · floor 3" | "Rack-06 · floor 1 · B" | ""   // seats > 1: seat 1 reads "· A"
+shelfTag(place) -> "R05·S3" | "Storage-Main·S3" | "R06·S1·B" | ""                  // a rack without digits keeps its name
 portPlace(device, port) -> {rack, shelf, seat, feed} | null                         // device.places of GET /api/devices
+isFreePortLabel(label) -> bool                         // §6.1 free
+seatPortsText(seat) -> "PDU 05 · outlets 3 and 4 · KVM 02 · port 3" | ""            // feed order
 
 // the document
 loadShelves() -> {revision, seeded, seed_report, racks, unmapped, off_shelf, problems, etag}   // 404 / not JSON: unavailableShelves()
 unavailableShelves() -> {unavailable: true, revision: null, …, racks: [], unmapped: {pdu: [], kvm: []}, off_shelf: [], problems: [], etag: null}
 normalizeShelves(body, etag) ; shelvesAvailable(locations) -> bool (shelves_revision is present) ; hasShelfMap(shelves) -> bool
+findRack(shelves, rack) ; findSeat(shelves, { rack, shelf, seat = 1 }) -> seat | null
 serverSeat(shelves, key) -> {rack, shelf, seat, seats, status, mapped, kvm_only} | null    // the seat that shows the server
 
-// refusals
+// Add server and Assign (§7.1, §7.10)
+pduServes(pdu, rack) -> bool                           // its own rack or "shared:<rack>" in its notes (split on ",", trimmed, exact)
+freeShelfCandidates({devices, pduStatuses, shelves, rack, shelf}) -> {pdu:[…], kvm:[…], suggested:{pdu, kvm}}
+//   candidate = { value: "<device_id>:<port>", kind, device_id, device_name, rack, port, label, own, text: "PDU 05 · outlet 2 · Spare" }
+//   pdu: free unmapped outlets of the PDUs that serve the rack (own first, then shared); kvm: free unmapped ports of every KVM
+//   (the rack's own first). From shelves.unmapped (free only); without it (no backend), from the devices (ports with no
+//   places entry). A reachable PDU whose live name of the outlet is a server, "KVM Power" or "PDU" never offers it.
+//   suggested.pdu: the one candidate whose label is a placeholder ("Spare", "empty") and whose number is the shelf's (the
+//   old floorOutlet rule, shared PDUs included); null when none or two match. suggested.kvm: the same among the rack's own KVMs.
+addServerBody(input) -> {name, rack, shelf, seat?, owner_id?, assign?, reuse_deleted?}   // accepts candidates and "<id>:<port>"
+shelfPortChanges(changes) -> [{device_id, port, place|null}]
+
+// requests (fetch; the account transport adds the CSRF header)
+previewAddServer(body) ; addServer(body, planRevision)                       // POST /api/shelves/add-server, dry_run true / false
+previewShelfPorts(changes, revision) ; saveShelfPorts(changes, revision, planRevision)   // PUT /api/shelves/ports
 shelfError(status, body) -> Error { message, status, detail?, code?, info?, unavailable? }
 //   message: the server's text (detail, or detail.text / detail.message); code and info: an object detail;
 //   unavailable: a 404 "Not found" (the backend has no such route yet), message UNAVAILABLE_TEXT
@@ -571,6 +597,7 @@ withPlaceConflict(group, conflict) -> {...group, placeConflict, wholeServerBlock
 - The provider renders its default export lazily (`import.meta.glob`, so the build works without the file), with props `{ rack, shelf, seat, name, onClose, onAdded }`. It also passes `u` (= shelf) for WP-5's current dialog, which reads `{ rack, u }`.
 - `data-dialog="add-server"`, `useDialogFocus`, a portal to `document.body`.
 - On success the dialog shows the toast (§8.1), calls `onAdded(result)`, then `onClose()`, then `act.openServer(key)`. The provider's `onAdded` calls the opener's `onAdded` and reloads `devices` and `layout`.
+- WP-5S reads `data.shelves` (call `useLabData("shelves")`) and uses `previewAddServer` / `addServer`, and `freeShelfCandidates` for the Admin assign sub-form.
 
 **Power.** The provider passes `conflicts = placeConflicts(locations, shelves)` to `useServerPower` and adds `blocked` to `act.power`.
 
@@ -615,7 +642,7 @@ The twin's "Add server here" (WP-7) sends that message; App passes the target to
 
 - `blocked(name, scope = "server")` returns the reason, or `null`.
 - `groupFor(name)` returns the group with `placeConflict` and `wholeServerBlocked`, so the menus and the Racks pill can show the reason.
-- `request(name, action, opener, { scope: "server" })` opens no confirmation. It shows the reason as a toast (tone "info") and answers `"blocked"` (not `false`, so callers do not add "no PDU outlet").
+- `request(name, action, opener, { scope: "server" })` opens no confirmation. It shows the reason as an error toast and answers `"blocked"` (not `false`, so callers do not add "no PDU outlet").
 - The switch checks again on the latest map and refuses: "… — nothing was switched."
 - One outlet (`scope: "feed"`) stays switchable.
 
@@ -627,11 +654,11 @@ WP-P disables the whole-server items in `PowerAction` and `PowerBlock` with `rec
 |---|---|
 | WP-S | builds the backend shapes of 11.1 (`shelves_revision` always on `/locations`) |
 | WP-P | `record.place`, `placeConflict`, `pdu[i].place`, `act.power.blocked`; `target_place` moves |
-| WP-5S | the dialog props of 11.3, `act.openAddServer` everywhere |
-| WP-DW | `portPlace`, `placeText`, `act.openAddServer({ rack, shelf, seat })` |
+| WP-5S | the dialog props of 11.3, `useLabData("shelves")`, `previewAddServer`, `addServer`, `freeShelfCandidates`, `seatPortsText`, `act.openAddServer` everywhere |
+| WP-DW | `portPlace`, `placeText`, `findSeat`, `previewShelfPorts`, `saveShelfPorts`, `act.openAddServer({ rack, shelf, seat })` |
 | WP-M | `data.shelves` (`off_shelf`, `problems`, `seed_report`), `act.openAddServer({})` |
 | WP-7 | the twin message of 11.4 |
-| WP-4 | `portPlace(device, port)` |
+| WP-4 | `shelfTag(portPlace(device, port))` |
 | lead | `tests/browser/preview-server.py` `DCIM_FIXTURE_SHELVES=1`, after WP-S |
 
 ### 11.8 Interpretations made by the lead
@@ -639,8 +666,8 @@ WP-P disables the whole-server items in `PowerAction` and `PowerBlock` with `rec
 1. **Detecting the backend.** The provider asks `GET /api/shelves` only when `/locations` names `shelves_revision` (spec §3.3), so today's fixture and an older VM never see a 404 in the console. `loadShelves()` called directly still turns a 404 into `unavailableShelves()`.
 2. **Add server is a dialog, not a window.** It opens over the open window, and the server window opens after a successful add. `parseWindow` ignores `add=`.
 3. **Conflict power.** Only whole-server requests are refused, as the spec's "whole-server power" says; a single feed stays switchable in the server window too. The refusal is a toast, because `PowerConfirmDialog` (WP-5's file) has no room for an outside reason.
-4. **Seat letters.** `placeText` shows the letter for seat 2 and up, and for seat 1 only when it is told the shelf has more than one seat.
-5. **Pre-selection.** `floorOutlet` (`components/racks/serverMove.js`) pre-selects an outlet only when the PDUs that serve the rack, shared ones included, label exactly one as free ("Spare", "empty") with the floor's number, so two matches (one on a shared PDU) pre-select nothing.
+4. **Seat letters.** `placeText` shows the letter for seat 2 and up, and for seat 1 only when it is told the shelf has more than one seat. `shelfTag` writes "R06·S1·B".
+5. **Pre-selection.** `suggested.pdu` follows the old `floorOutlet` rule over the PDUs that serve the rack, shared ones included, so two matches (one on a shared PDU) pre-select nothing. `suggested.kvm` looks at the rack's own KVMs only.
 6. **An empty map is no map.** With WP-S installed but nothing in `shelf_ports`, `GET /api/shelves` lists every drawn server as `used, mapped: false`. Screens use `hasShelfMap` before acting on `mapped: false` (the record's `shelfSeat` is `null` then), so the fixture without `DCIM_FIXTURE_SHELVES` reads exactly as before.
 
 ## 12. One place, release R1 (INT-A)
@@ -676,8 +703,8 @@ are kept.
 | `?tab=admin&section=locations`, `?tab=locations` | `?tab=inventory&type=server&show=no-location` |
 | `?tab=admin&section=connections`, `?tab=connections` | `?tab=inventory&type=server` |
 
-- The files of these pages, and of the old Dashboard, Racks and Manage pages, are deleted. `docs/layout.md` says where
-  things are now.
+- The page files (`pages/SyncView.jsx`, `LocationsView.jsx`, `ConnectionsView.jsx`, `RemovedServersView.jsx`) stay in
+  the tree until WP-8 deletes them. App no longer imports them.
 - `tests/browser/sync.cjs`, `locations.cjs` and `connections.cjs` drove those pages; they are retired.
 - `navigate()` and `onPop` know only `assistant` as an Admin tab with its own `?tab=`.
 

@@ -1,281 +1,185 @@
-// The Ping monitor (?tab=monitoring): what is wrong now, then everything. One sentence says how many servers answer and
-// when the rounds run; under it what stops the checks, if anything; then every server on one line, what needs a look
-// first. A click opens a server beside the list (its checks, its failures, its settings) without leaving the list. The
-// schedule and the email alerts are the quiet end of the page.
-//   ?tab=monitoring[&view=failures][&show=<filter>][&focus=<server>][&q=<text>]     words and order: monitor/monitorModel.js
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useAccounts } from "../accounts";
+import { useEffect, useId, useRef, useState } from "react";
+import {useAccounts} from "../accounts";
+import { useRemovedServers } from "../removedServers.jsx";
 import { withoutRemovedTargets } from "../api/removedServers.js";
 import { useLiveReload } from "../api/useLiveReload";
-import { pollWhileVisible } from "../api/visiblePolling";
-import { useConfirm } from "../components/ConfirmDialog.jsx";
-import MonitorDetails, { monitorRequest } from "../components/monitoring/MonitorDetails.jsx";
-import TargetSettings from "../components/monitoring/TargetSettings.jsx";
-import { prefersReducedMotion, useMediaQuery } from "../components/racks/hooks.js";
 import { isPlaceholderMonitor } from "../labDisplay.js";
-import { ActBtn } from "../map/dockParts.jsx";
-import { buildMap } from "../map/mapModel.js";
-import { deviceProblems } from "../monitorAttention.js";
-import { useRemovedServers } from "../removedServers.jsx";
-import { leavesFor } from "../shell/nav.js";
-import { usePageSearch, useSearch } from "../shell/searchContext.js";
-import { Btn, Mark, MenuBtn, Page, Seg, Toggle, cx } from "../ui/kit.jsx";
-import { useLabData } from "../window/labWindowContext.js";
-import { unreadText } from "../window/unreadText.js";
-import { otherModalOpen } from "../window/useWindowFocus.js";
-import DeviceProblems from "../monitor/DeviceProblems.jsx";
-import FailureTable from "../monitor/FailureTable.jsx";
-import MonitorFoot from "../monitor/MonitorFoot.jsx";
-import { AddPanel, LatestFailures, OftenFailing, ServerFailures, ServerPanel, StartMonitoring } from "../monitor/MonitorSide.jsx";
-import MonitorTable from "../monitor/MonitorTable.jsx";
-import { FAILURES_READ, MONITOR_FILTERS, bare, emailState, findFailures, findRows, focusOf, headline, monitorFilter, monitorRows, monitorSearch, monitorState, rowAt, serviceProblem, sortMonitorRows, stripsShown } from "../monitor/monitorModel.js";
-import { useStick } from "../monitor/useStick.js";
-import "../monitor/monitor.css";
+import { useLabWindow } from "../window/labWindowContext.js";
+import MonitorDetails, { Connections, StatusBadge as Badge, elapsed, lastKnown, monitorRequest as request, when } from "../components/monitoring/MonitorDetails.jsx";
+import TargetSettings from "../components/monitoring/TargetSettings.jsx";
 
-const PHONE = "(max-width: 1000px)", WIDE = "(min-width: 1700px)";
-const typing = el => !!el?.closest?.("input, textarea, select, [contenteditable=true]");
-const rowEl = id => document.querySelector(`[data-row="${CSS.escape(id)}"]`);
+const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:outline-none focus:border-nv-400";
+const button = "rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 disabled:opacity-40";
+const primary = "rounded-lg bg-nv-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-nv-300 disabled:opacity-40";
 
-// visit: App counts every way to this page (the bar, a server's window), also while it is open already.
-export default function MonitoringView({ visit = 0 }) {
-  const { preferences } = useAccounts();
-  const { hidden } = useRemovedServers();
-  const { data: lab, errors: labErrors, can, act, reload: readLab } = useLabData("all");
-  const confirm = useConfirm();
-  const phone = useMediaQuery(PHONE), wide = useMediaQuery(WIDE);
-
-  // ── what the server says: the monitors and the latest failures, read together ──
-  const [overview, setOverview] = useState(null);
-  const [incidents, setIncidents] = useState(null);
-  const [error, setError] = useState("");
-  const latestRefresh = useRef(0);
-  const manualReads = useRef(0);
-  async function refresh(signal) {
-    // Explicit refreshes may supersede a poll, never the other way round.
-    if (signal && manualReads.current) return;
-    if (!signal) manualReads.current++;
-    const id = ++latestRefresh.current;
-    try {
-      const [next, events] = await Promise.all([monitorRequest("", "GET", undefined, signal), monitorRequest("/incidents", "GET", undefined, signal)]);
-      if (!signal?.aborted && id === latestRefresh.current) { setOverview(next); setIncidents(Array.isArray(events) ? events : []); setError(""); }
-    } catch (e) {
-      if (!signal) throw e; // the caller's form or action says it
-      if (!signal.aborted && id === latestRefresh.current) setError(e.message);
-    } finally {
-      if (!signal) manualReads.current--;
-    }
-  }
-  const retry = () => refresh().catch(e => setError(e.message));
-  useEffect(() => pollWhileVisible(refresh, preferences.refresh_seconds * 1000), [preferences.refresh_seconds]);
-  // Live sync: a server moved, swapped, renamed or relabelled anywhere, or a monitor changed, shows here at once. An open
-  // settings form keeps what is typed in it (TargetSettings).
-  useLiveReload(["monitoring", "layout", "devices", "removed", "power"], retry);
-
-  // Servers an Admin removed from the lab are not listed (their monitors are paused, their history is kept). Nor are
-  // monitors imported for placeholder labels ("empty", "KVM Power", "OptXXX"): no servers, the next check deletes them. A
-  // monitor added by hand stays listed whatever its name, so it can still be edited or paused here.
-  const targets = useMemo(() => withoutRemovedTargets(overview?.targets || [], hidden).filter(t => t.removed !== true && !isPlaceholderMonitor(t)), [overview, hidden]);
-  const failures = useMemo(() => { const listed = new Set(targets.map(t => t.id)); return (incidents || []).filter(i => listed.has(i.target_id)); }, [incidents, targets]);
-  const map = useMemo(() => (overview ? buildMap({ ...lab, monitoring: overview }, { operate: can.operate }) : null), [lab, overview, can.operate]);
-  const rows = useMemo(() => monitorRows({ targets, map: map?.ready ? map : null, incidents: failures }), [targets, map, failures]);
-  const failing = useMemo(() => deviceProblems(targets), [targets]);
-  const time = useMemo(() => ({ timeZone: overview?.timezone, now: Date.now() }), [overview, incidents]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const rowOf = incident => rows.find(r => r.target?.id === incident.target_id) || null;
-
-  // ── how the page is looked at: kept in the address ──
-  // A phone shows a server's details under its own line, so an address with one opens the whole list there.
-  const fromAddress = () => { const next = monitorState(window.location.search); return phone && next.focus ? { ...next, view: "servers", show: "all" } : next; };
-  const [state, setState] = useState(fromAddress);
-  const [sort, setSort] = useState({ key: "", dir: 1 });        // "": what needs a look first
-  const [adding, setAdding] = useState(false);
-  const holding = useRef(false);                                // a Back of this page itself: the filter and the text stay
-  const listView = state.view !== "failures";
-  // The server the address names: it stays open when it is renamed, and one that is not in the list (removed elsewhere,
-  // an old link) is said, not passed over.
-  const seen = useRef(null);                                    // { focus, id, name } of the server that was open last
-  const wasOpen = seen.current?.focus === state.focus ? seen.current : null;
-  const open = rowAt(rows, state.focus, wasOpen);
-  if (open) seen.current = { focus: state.focus, id: open.id, name: open.name };
-  const openKey = open && focusOf(open), missing = !open && !!state.focus && !!map?.ready;
-  useEffect(() => { if (openKey && !rowAt(rows, state.focus)) setState(s => ({ ...s, focus: openKey })); }, [openKey, rows, state.focus]);
-  const { q, setQ } = useSearch();
-  const shown = useMemo(() => (listView ? sortMonitorRows(findRows(rows, { show: state.show, q }), sort) : findFailures(failures, { q, open: state.show === "down" })), [listView, rows, failures, state.show, q, sort]);
-  const lines = phone && listView && open && !shown.includes(open) ? [open, ...shown] : shown;      // what is typed there is not lost by a search
-  usePageSearch({ id: "monitoring", placeholder: "Find server, address, owner, place", found: q.trim() && overview ? shown.length : null, onKey: onSearchKey, hold: holding });
-  const latest = useRef(null);
-  latest.current = { ...state, q };
-  const write = (value, push = false) => {
-    if (leavesFor("monitoring")) return;
-    const next = monitorSearch(window.location.search, value);
-    if (push) window.history.pushState({ ...window.history.state, monitorPanel: true }, "", next);
-    else if (next !== window.location.search) window.history.replaceState(window.history.state, "", next);
-  };
-  // Asked for again: the page is what the address says now, as after a Back.
-  const asked = useRef(visit);
-  useEffect(() => { if (asked.current === visit) return; asked.current = visit; popped.current(); }, [visit]);
-  // Two effects, each for its own part of the address: a Back brings the text first (shell/searchContext.js), and what else
-  // that address says must still be in it when this page reads it.
-  useEffect(() => { write({ ...state, q: new URLSearchParams(window.location.search).get("q") || "" }); }, [state]);
-  useEffect(() => { write({ ...monitorState(window.location.search), q }); }, [q]);
-
-  // ── the open server: one step in the history, so Back closes it ──
-  const unsaved = useRef(false), opener = useRef(null);          // opener: the line of the failures that opened it
-  const headRef = useRef(null), sideRef = useRef(null), addRef = useRef(null);
-  const headAt = useStick(sideRef, !phone);
-  const focusNext = find => requestAnimationFrame(() => find()?.focus({ preventScroll: true }));      // when it is drawn
-  const lineOf = id => rowEl(id)?.querySelector("[data-focus]");
-  const stays = () => (opener.current?.isConnected && opener.current !== document.body ? opener.current : null);
-  async function mayLeave() {
-    if (!unsaved.current) return true;
-    const yes = await confirm({ title: "Close without saving?", action: "Close without saving", impact: `The settings of ${open?.name || "this monitor"} have changes that are not saved.` });
-    if (yes) unsaved.current = false;
-    return yes;
-  }
-  async function pick(row) {
-    if (!row) return;
-    if (open?.id === row.id && listView) { if (phone) closePanel(); else headRef.current?.focus({ preventScroll: true }); return; }
-    if (!(await mayLeave())) return;
-    setAdding(false);
-    opener.current = document.activeElement;
-    const next = { ...latest.current, focus: focusOf(row), ...(phone ? { view: "servers", show: "all" } : {}) };
-    if (!latest.current.focus) write(next, true);
-    setState({ view: next.view, show: next.show, focus: next.focus });
-    if (phone && !listView) setQ("");
-    focusNext(() => lineOf(row.id) || (stays() ? null : headRef.current));      // a failure whose server the filter hides has no line
-  }
-  async function closePanel(e, refocus = true) {
-    if (!(await mayLeave())) return;
-    const id = open?.id;
-    if (window.history.state?.monitorPanel) { holding.current = true; window.history.back(); }
-    setState(s => ({ ...s, focus: "" }));
-    if (refocus) focusNext(() => (id && lineOf(id)) || stays() || document.querySelector(".pm-list [data-focus]") || document.querySelector(".pm-list button"));
-  }
-  const popped = useRef(null);
-  popped.current = async () => {
-    const mine = latest.current;
-    if (holding.current) { holding.current = false; write(mine); return; }
-    const next = fromAddress();
-    if (unsaved.current && next.focus !== mine.focus) {         // Back asks as the close button does
-      write(mine, true);
-      if (await mayLeave()) closePanel();
-      return;
-    }
-    setState(next);
-  };
-  useEffect(() => {
-    const onPop = () => popped.current();
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  // A server opened from a link, a failure or, on a phone, further down is brought into view, and so is the head of its details.
-  const openId = open?.id || null, wanted = useRef(false);       // wanted: a monitor was just made, its line takes the focus
-  useEffect(() => { if (openId && wanted.current) { wanted.current = false; focusNext(() => lineOf(openId)); } }, [openId]);
-  useEffect(() => {
-    const el = openId && rowEl(openId), box = el?.getBoundingClientRect(), calm = prefersReducedMotion() ? "auto" : "smooth";
-    if (phone) { if (el && (box.top < 52 || box.top > window.innerHeight * .4)) el.scrollIntoView({ block: "start", behavior: calm }); return; }
-    const far = el && (box.bottom < 90 || box.top > window.innerHeight);
-    const to = Math.max(0, window.scrollY + (far ? Math.round((box.top + box.bottom - window.innerHeight) / 2) : 0));
-    headAt(to);
-    if (far) window.scrollTo({ top: to, behavior: calm });
-  }, [openId, phone, headAt]);
-
-  const show = key => setState(s => ({ ...s, show: s.show === key ? "all" : key }));
-  const seeAll = () => { setQ(""); setState(s => ({ ...s, show: "all" })); };
-  const setView = view => setState(s => ({ ...s, view, show: "all" }));
-  async function startAdding() { if (adding) { setAdding(false); return; } if (state.focus) { if (!(await mayLeave())) return; closePanel(null, false); } setAdding(true); }
-  function stopAdding() { setAdding(false); focusNext(() => addRef.current); }
-
-  // ── the keyboard: the box's Enter opens the first line, Escape goes back one step ──
-  function onSearchKey(e) {
-    if (e.key === "Escape") { e.preventDefault(); if (q) setQ(""); else e.currentTarget.blur(); return true; }
-    if (e.key === "Enter" && shown.length) { e.preventDefault(); e.currentTarget.blur(); pick(listView ? shown[0] : rowOf(shown[0])); return true; }
-    if (e.key === "ArrowDown" && shown.length) { e.preventDefault(); document.querySelector(".pm-list [data-focus]")?.focus(); return true; }
-    return false;
-  }
-  const keys = useRef(null);
-  keys.current = e => {
-    if (e.key !== "Escape" || e.defaultPrevented || otherModalOpen(null) || document.querySelector(".k-pop")) return;
-    if (typing(e.target)) { if (e.target.closest(".pm")) { e.preventDefault(); e.target.blur(); } return; }   // a typed value is not lost by one key
-    if (open) closePanel(); else if (state.show !== "all") show("all"); else return;
-    e.preventDefault();
-  };
-  useEffect(() => { const onKey = e => keys.current(e); window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, []);
-
-  // ── actions ──
+function AddServer({ onSaved, onClose }) {
+  const [name, setName] = useState("");
+  const [host, setHost] = useState("");
+  const [rack, setRack] = useState("");
   const [busy, setBusy] = useState(false);
-  const running = overview?.service === "running";
-  const whyNot = !overview ? "The monitors are not read yet." : overview.service === "disabled" ? "Monitoring is switched off in the server configuration." : running ? "A round is running now." : "";
-  async function check() {
-    setBusy(true);
-    try { await monitorRequest("/check", "POST"); await refresh(); act.toast(`Check queued. The list is read again every ${preferences.refresh_seconds} seconds.`); }
-    catch (e) { act.toast(e.message, { tone: "error" }); }
+  const [error, setError] = useState("");
+  async function save(e) {
+    e.preventDefault(); setBusy(true); setError("");
+    try { await request("/targets", "POST", { name, host, rack }); await onSaved(); onClose(); }
+    catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
-  async function added(target) {
-    await refresh();
-    setAdding(false);
-    act.toast(`${target.name} is monitored now, at ${target.host}.`);
-    seeAll();
-    write({ ...latest.current, view: "servers", show: "all", q: "", focus: target.server_key || target.id }, true);
-    setState({ view: "servers", show: "all", focus: target.server_key || target.id });
-    wanted.current = true;
+  return <form onSubmit={save} className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 space-y-4">
+    <div className="grid gap-3 md:grid-cols-3">
+      <label className="text-xs text-zinc-400">Server name<input className={`${input} mt-2`} value={name} onChange={e => setName(e.target.value)} required maxLength={160} disabled={busy} /></label>
+      <label className="text-xs text-zinc-400">IP address / hostname<input className={`${input} mt-2`} value={host} onChange={e => setHost(e.target.value)} required maxLength={253} disabled={busy} /></label>
+      <label className="text-xs text-zinc-400">Rack (optional)<input className={`${input} mt-2`} value={rack} onChange={e => setRack(e.target.value)} maxLength={120} disabled={busy} /></label>
+    </div>
+    {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+    <div className="flex gap-2"><button className={primary} disabled={busy}>{busy ? "Adding…" : "Add server"}</button><button type="button" className={button} onClick={onClose} disabled={busy}>Cancel</button></div>
+  </form>;
+}
+
+// The side panel of a monitor that is no server (no server_key, e.g. a "device:" target). A server's monitor opens the
+// server window instead (Activity), which shows the same MonitorDetails and TargetSettings.
+function ServerHistory({ target, timezone, onSaved, onClose, panelRef }) {
+  const {canOperate} = useAccounts();
+  const headingId = useId();
+  return <aside ref={panelRef} aria-labelledby={headingId} onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }} className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-5 min-w-0 scroll-mt-4">
+    <div className="flex justify-between items-start mb-4 gap-3">
+      <div className="min-w-0"><h2 id={headingId} tabIndex={-1} data-panel-heading className="font-semibold text-lg break-words rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-nv-400/60">{target.name}</h2><p className="text-xs text-zinc-500 mt-1">{target.rack || "No rack"} · <span className="font-mono">{target.host || "Address needed"}</span></p></div>
+      <button className={button} onClick={onClose} aria-label="Close server details">×</button>
+    </div>
+    <MonitorDetails target={target} timezone={timezone} settings={canOperate ? <TargetSettings key={target.id} target={target} onSaved={onSaved} /> : null} />
+  </aside>;
+}
+
+export default function MonitoringView() {
+  const {canOperate,preferences} = useAccounts();
+  const { hidden: removedHidden } = useRemovedServers();
+  const { openServer } = useLabWindow();
+  const [data, setData] = useState(null);
+  const [incidents, setIncidents] = useState([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [selectedId, setSelectedId] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reveal, setReveal] = useState(0);
+  const panelRef = useRef(null);
+  const openerRef = useRef(null);
+  const searchRef = useRef(null);
+  const latestRefresh = useRef(0);
+
+  async function refresh(signal) {
+    // Polls and post-save refreshes overlap; only the most recently started one may update the page.
+    const id = ++latestRefresh.current;
+    const [next, events] = await Promise.all([request("", "GET", undefined, signal), request("/incidents", "GET", undefined, signal)]);
+    if (!signal?.aborted && id === latestRefresh.current) { setData(next); setIncidents(events); setError(""); }
   }
-  const started = () => { wanted.current = true; return refresh(); };
 
-  const head = headline(rows, overview, { now: time.now }), problem = serviceProblem(overview), mail = emailState(overview?.email_alerts);
-  const counts = key => rows.filter(monitorFilter(key).test).length;
-  const chip = f => { const n = counts(f.key), on = state.show === f.key; return <Toggle key={f.key} on={on && f.key !== "all"} aria-current={on && f.key === "all" ? "true" : undefined} tone={n ? f.tone : null} data-filter={f.key} disabled={!n && !on} onClick={() => show(f.key)}>
-    {f.mark && <Mark kind={f.mark} size={13}/>}<span><b>{overview ? n : "–"}</b> {f.word(n)}</span></Toggle>; };
-  const inLine = f => (phone ? f.small : f.main);
-  const more = () => MONITOR_FILTERS.filter(f => !inLine(f)).map(f => { const n = counts(f.key); return { id: f.key, label: f.label, icon: "filter", checked: state.show === f.key || undefined, hint: n, disabled: !n && state.show !== f.key, onSelect: () => show(f.key) }; });
-  const notOver = failures.filter(i => !i.ended_at).length, counted = !!overview && incidents != null;      // not read: a dash, not 0
-  const missed = unreadText(labErrors, ["locations", "owners"]);                 // what this page shows beside the monitors
+  // A server's monitor (server_key) opens the server window on Activity (the monitor, its settings and its history);
+  // a monitor that is no server keeps the side panel here.
+  function openDetails(id, event) {
+    const target = (data?.targets || []).find(t => t.id === id);
+    if (target?.server_key) { openServer(target.server_key, { sec: "activity" }); return; }
+    openerRef.current = event?.currentTarget || null;
+    setSelectedId(id);
+    setReveal(n => n + 1);
+  }
+  function closeDetails() {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    setSelectedId(null);
+    (opener?.isConnected ? opener : searchRef.current)?.focus();
+  }
+  // The panel sits beside the table on wide screens and below it otherwise: bring it into view and move focus to it.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!reveal || !panel) return;
+    const top = panel.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight / 3) {
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+    }
+    panel.querySelector("[data-panel-heading]")?.focus({ preventScroll: true });
+  }, [reveal]);
+  useEffect(() => {
+    const controller = new AbortController();
+    let pending = false;
+    async function load() {
+      if (pending) return;
+      pending = true;
+      try { await refresh(controller.signal); }
+      catch (e) { if (!controller.signal.aborted) setError(e.message); }
+      finally { pending = false; }
+    }
+    load(); const timer = setInterval(load, preferences.refresh_seconds * 1000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [preferences.refresh_seconds]);
 
-  const details = open && <ServerPanel row={open} can={can} act={act} headRef={headRef} onClose={closePanel} phone={phone}>
-    {open.target ? <MonitorDetails key={open.target.id} target={open.target} timezone={overview.timezone} failures={<ServerFailures key={open.target.id} targetId={open.target.id} time={time}/>}
-      settings={can.operate ? <TargetSettings key={open.target.id} target={open.target} onSaved={refresh} during={act.during} onDirty={value => { unsaved.current = value; }}/> : null}/>
-      : <StartMonitoring key={open.id} row={open} can={can} act={act} onSaved={started}/>}
-  </ServerPanel>;
+  // Live sync: a server moved, swapped, renamed or relabelled anywhere, or a monitor changed, shows here at once (the Rack
+  // column follows the rack layout). An open settings form keeps what is typed in it (TargetSettings).
+  useLiveReload(["monitoring", "layout", "devices", "removed", "power"], () => refresh().catch(e => setError(e.message)));
 
-  return <Page name="monitoring" title="Ping monitor" note={overview ? <><span className="pm-answer">{head.answer}</span> {head.rounds}</> : error ? null : "Reading the monitors"}
-    tools={can.operate ? <><Btn ref={addRef} icon="plus" aria-expanded={adding} onClick={startAdding}>Add monitor</Btn>
-      <ActBtn kind="go" why={whyNot} disabled={busy} onClick={check}>{busy ? "Queueing" : running ? "Checking" : "Check all now"}</ActBtn></>
-      : <p className="pm-role">An Operator can check, add and change monitors.</p>}>
-    <div className="pm-notes">
-      {error && <div className="k-note" data-tone={overview ? "warn" : "bad"} role="alert"><p>{overview ? `The monitors could not be read again: ${bare(error)}. What is shown may be out of date.` : `The monitors could not be read: ${bare(error)}. The page keeps trying by itself.`}</p><Btn size="sm" onClick={retry}>Try again</Btn></div>}
-      {problem && <div className="k-note" data-tone="warn" role="alert"><p>{problem}</p></div>}
-      {missing && <div className="k-note" role="status"><p>{wasOpen ? <><bdi>{wasOpen.name}</bdi> is no longer in this list.</> : <>There is no server named <bdi>{state.focus}</bdi> in this list.</>}</p><Btn size="sm" onClick={closePanel}>Close</Btn></div>}
-      {mail?.broken && <div className="k-note" data-tone="warn" role="alert"><p>Email alerts do not go out. {mail.why.join(". ")}.</p><Btn size="sm" onClick={() => { const el = document.getElementById("pm-email"); el?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" }); el?.focus({ preventScroll: true }); }}>Email settings</Btn></div>}
-      {missed && <div className="k-note" data-tone="warn" role="alert"><p>{missed}</p><Btn size="sm" onClick={() => readLab()}>Try again</Btn></div>}
-      {failing.length > 0 && <DeviceProblems devices={failing} time={time} filtered={state.show === "device"} onFilter={() => { if (!listView) setView("servers"); show("device"); }} onOpen={id => act.open({ kind: "dev", id })}/>}
+  async function check() {
+    setBusy(true); setError(""); setNotice("");
+    try { await request("/check", "POST"); await refresh(); setNotice("Check queued. Results refresh automatically every 15 seconds."); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+  // Servers an Admin removed from the lab are not listed (their monitors are paused, history kept). Nor are monitors
+  // imported for placeholder labels ("empty", "KVM Power", "OptXXX"): no servers, the next check deletes them. A
+  // monitor added by hand stays listed whatever its name, so it can still be edited or paused here.
+  const placeholderIds = new Set((data?.targets || []).filter(isPlaceholderMonitor).map(t => t.id));
+  const targets = withoutRemovedTargets(data?.targets || [], removedHidden).filter(t => !placeholderIds.has(t.id));
+  const shownIncidents = incidents.filter(i => !placeholderIds.has(i.target_id));
+  const timezone = data?.timezone || "Asia/Jerusalem";
+  const selected = targets.find(t => t.id === selectedId);
+  const attention = t => ["error", "stale", "unconfigured", "pending"].includes(t.status) || ["pdu", "kvm"].some(kind => !t[kind]?.length || t[kind].some(link => !["on", "active", "idle"].includes(link.status)));
+  const visible = targets.filter(t => `${t.name} ${t.host} ${t.rack}`.toLowerCase().includes(query.toLowerCase()) && (filter === "all" || (filter === "attention" ? attention(t) : t.status === filter)));
+  const problem = data && ["disabled", "not_started", "overdue", "error"].includes(data.service);
+  return <main className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 space-y-5">
+    <div className="flex flex-wrap justify-between items-start gap-4">
+      <div><div className="text-xs text-nv-400 uppercase tracking-widest font-semibold mb-2">Network monitoring</div><h1 className="text-2xl font-semibold text-zinc-100">Server health</h1><p className="text-sm text-zinc-400 mt-2 max-w-2xl">Ping, PDU outlet power and KVM port observations for each server. Device connections are matched by server name.</p></div>
+      {canOperate && <div className="flex gap-2"><button className={button} onClick={() => setAdding(!adding)}>+ Add server</button><button className={primary} onClick={check} disabled={busy || !data || data.service === "running" || data.service === "disabled"}>{busy ? "Queueing…" : data?.service === "running" ? "Checking…" : "Check all now"}</button></div>}
     </div>
-    <div className="pm">
-      <div className="pm-two">
-        <div className="pm-line">
-          <div className="pm-filters" role="group" aria-label="Show only">
-            {listView ? <>{MONITOR_FILTERS.filter(f => inLine(f) || f.key === state.show).map(chip)}<MenuBtn kind="quiet" items={more} menuLabel="More filters">More</MenuBtn></>
-              : <><Toggle aria-current={state.show === "all" ? "true" : undefined} onClick={() => setState(s => ({ ...s, show: "all" }))}><span><b>{counted ? failures.length : "–"}</b> {counted && failures.length === 1 ? "failure" : "failures"}</span></Toggle>
-                <Toggle on={state.show === "down"} tone={notOver ? "bad" : null} disabled={!notOver && state.show !== "down"} onClick={() => show("down")}><Mark kind="down" size={13}/><span><b>{counted ? notOver : "–"}</b> with no reply yet</span></Toggle></>}
-          </div>
-          <Seg label="Show" value={state.view} onChange={setView} options={[["servers", "Servers"], ["failures", "Failures"]]}/>
-        </div>
-        <section className="pm-list" aria-label={listView ? "Servers" : "Failures"}>
-          {!overview ? <div className="pm-empty">{error ? <p>Nothing to show yet.</p> : <p role="status">Reading the monitors</p>}</div>
-            : listView ? (lines.length ? <MonitorTable rows={lines} sort={sort} onSort={setSort} selected={openId} onPick={pick} onConsole={can.operate ? port => act.app.openConsole(port.kvmId, port.n) : null} strips={stripsShown(failures, { now: time.now })} wide={wide} time={time} phone={phone} open={phone ? details : null}/>
-              : rows.length ? <div className="pm-empty"><p>No server matches{q.trim() ? <> “<bdi>{q.trim()}</bdi>”</> : null}.</p><Btn size="sm" onClick={seeAll}>Show all servers</Btn></div>
-                : <div className="pm-empty"><p>No server is monitored yet. Servers named on a PDU outlet, a KVM port or in the computer inventory come into this list by themselves at the next check.{can.operate ? " You can also add one by hand." : ""}</p>{can.operate && <Btn size="sm" icon="plus" onClick={startAdding}>Add monitor</Btn>}</div>)
-            : shown.length ? <FailureTable incidents={shown} time={time} rowOf={rowOf} selected={openId} onPick={pick} phone={phone}/>
-              : <div className="pm-empty"><p>{!failures.length ? "No failed ping check is recorded yet." : "No failure matches."}</p>{failures.length > 0 && <Btn size="sm" onClick={seeAll}>Show all failures</Btn>}</div>}
-        </section>
-        {(listView || open || adding || failures.length > 0) && <div className="pm-beside"><aside ref={sideRef} className={cx("k-card pm-side", adding && "is-first")} aria-label={adding ? "Add a monitor" : open && !phone ? `Details of ${open.name}` : "Failures"}>
-          {adding && can.operate ? <AddPanel racks={(map?.racks || []).map(r => r.name)} onAdded={added} onClose={stopAdding}/>
-            : open && !phone ? details
-              : listView ? <LatestFailures incidents={failures} time={time} known={incidents != null} failed={!!error} onPick={i => { const row = rowOf(i); return row ? () => pick(row) : null; }} onAll={() => { setView("failures"); window.scrollTo({ top: 0 }); }}/>
-                : <OftenFailing incidents={failures} onPick={e => { const row = rowOf(e); return row ? () => pick(row) : null; }}/>}
-        </aside></div>}
-      </div>
-      {!listView && (incidents?.length || 0) >= FAILURES_READ && <p className="k-dim pm-older">The latest {FAILURES_READ} failures are listed. The CSV file has the older ones too, up to 90 days back.</p>}
-      {overview && <MonitorFoot overview={overview} time={time}/>}
+    {error && <div role="alert" className="rounded-lg border border-rose-900 bg-rose-950/30 p-3 text-sm text-rose-300">Monitoring could not refresh: {error}. Previously displayed results may be out of date.</div>}
+    {notice && <div role="status" className="text-sm text-nv-400">{notice}</div>}
+    {problem && <div role="alert" className="rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-sm text-amber-300">{data.service === "disabled"
+      ? "Monitoring is turned off in the server configuration, so no checks run. Ask a lab administrator to enable it."
+      : <>Monitor {data.service.replaceAll("_", " ")}. {data.error || "Check that the Lab Manager backend is running and monitoring is enabled."}</>}</div>}
+    {adding && <AddServer onSaved={refresh} onClose={() => setAdding(false)} />}
+    <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap gap-x-8 gap-y-3 text-sm"><div><span className="text-zinc-500 text-xs block mb-1">07:00–20:00</span><strong className="font-medium">Every 5 minutes</strong></div><div><span className="text-zinc-500 text-xs block mb-1">20:00–07:00</span><strong className="font-medium">Every 30 minutes</strong></div><div><span className="text-zinc-500 text-xs block mb-1">Timezone · every day</span><strong className="font-medium">{timezone}</strong></div></div>
+      <div className="text-xs text-zinc-400 space-y-1"><p>Next check: <span className="text-zinc-200">{when(data?.next_run_at, timezone)}</span></p><p>Last round completed: {when(data?.last_completed_at, timezone)}</p></div>
+    </section>
+    {data?.email_alerts && <section aria-label="Email alerts" className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+      <div className="flex flex-wrap justify-between gap-3"><h2 className="font-semibold">Email alerts</h2><span className={`text-xs ${data.email_alerts.ready ? "text-nv-300" : "text-amber-300"}`}>{data.email_alerts.enabled ? data.email_alerts.ready ? `Configured · worker ${data.email_alerts.worker.replaceAll("_", " ")}` : "Setup required" : "Not enabled"}</span></div>
+      <p className="mt-2 text-sm text-zinc-400 break-words">Recipient: {data.email_alerts.recipient}</p>
+      <p className="mt-2 text-xs text-zinc-500">{data.email_alerts.minute_probes ? "Additional ping checks every minute, 24/7. Alert after failures span more than 5 minutes." : "Uses scheduled checks. Nighttime outage alerts can be delayed by the 30-minute interval."} One notification per incident, followed by a recovery message.</p>
+      <p className="mt-2 text-xs text-zinc-500">PDU and KVM API failures also alert after failed checks span more than 5 minutes. These checks use the 5/30-minute schedule, so notification can be delayed. An API failure does not prove that a server has lost power.</p>
+      <p className="mt-2 text-xs text-zinc-500">{data.email_alerts.power_rules.length ? `PDU inlet thresholds: ${data.email_alerts.power_rules.map(r=>`${r.metric} ${r.side} ${r.value} ${r.unit}`).join(" · ")}` : "Electrical alerts await configured voltage, current or power thresholds."}</p>
+      {!data.email_alerts.ready && data.email_alerts.problems.length > 0 && <p className="mt-2 text-xs text-amber-300">{data.email_alerts.problems.join(" · ")}</p>}
+      <details className="mt-3 text-xs text-zinc-400"><summary className="cursor-pointer">Delivery log · {data.email_alerts.pending} pending</summary>
+        <div className="mt-3 space-y-2">{data.email_alerts.recent.length ? data.email_alerts.recent.map(row=><div key={row.id} className="border-t border-zinc-800 pt-2"><p className="break-words">{row.subject}</p><p className="text-zinc-500 mt-1">{when(row.created_at, timezone)} · {row.sent_at ? "Accepted by mail relay" : row.error ? `Retry pending (${row.error})` : "Queued"}</p></div>) : <p>No emails queued yet.</p>}</div>
+      </details>
+    </section>}
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {[["Registered servers", targets.length, "text-zinc-100"], ["Ping reachable", targets.filter(t => t.status === "up").length, "text-emerald-300"], ["No reply", targets.filter(t => t.status === "down").length, "text-rose-300"], ["Needs attention", targets.filter(attention).length, "text-amber-300"]].map(([label, count, color]) => <div key={label} className="rounded-xl border border-zinc-800 p-4"><div className="text-xs text-zinc-500">{label}</div><div className={`text-3xl font-semibold mt-2 tabular-nums ${color}`}>{data ? count : "—"}</div></div>)}
     </div>
-  </Page>;
+    <div className={`grid gap-5 items-start ${selected ? "xl:grid-cols-[minmax(0,1fr)_390px]" : ""}`}>
+      <section className="rounded-xl border border-zinc-800 overflow-hidden min-w-0">
+        <div className="p-4 flex flex-wrap items-center gap-3 border-b border-zinc-800"><h2 className="font-semibold mr-auto">Servers <span className="text-zinc-500 font-normal text-sm">{visible.length}</span></h2><input ref={searchRef} aria-label="Search monitored servers" placeholder="Search name, IP, rack…" value={query} onChange={e => setQuery(e.target.value)} className={`${input} sm:!w-60`} /><select aria-label="Filter server status" value={filter} onChange={e => setFilter(e.target.value)} className={`${input} !w-auto`}><option value="all">All statuses</option><option value="up">Reachable</option><option value="down">No reply</option><option value="attention">Needs attention</option><option value="paused">Paused</option></select></div>
+        <div className="relative overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-zinc-900/60 text-xs text-zinc-500"><tr>{["Server / address", "Rack", "Ping", "PDU", "KVM", "Last ping", "RTT", ""].map((h, i) => <th key={i} scope="col" className="px-4 py-3 font-medium">{h || <span className="sr-only">Details</span>}</th>)}</tr></thead><tbody>
+          {visible.map(t => <tr key={t.id} className={`border-t border-zinc-800/60 ${selectedId === t.id ? "bg-nv-400/5" : "hover:bg-zinc-900/50"}`}><td className="px-4 py-3"><button onClick={e => openDetails(t.id, e)} className="font-medium text-zinc-100 hover:text-nv-400 text-left" aria-label={`View history for ${t.name}`}>{t.name}</button><div className="font-mono text-xs text-zinc-500 mt-1">{t.host || "Set an address →"}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{t.rack || "—"}</td><td className="px-4 py-3"><Badge status={t.status} />{lastKnown(t) && <div className="text-xs text-rose-300 mt-1 whitespace-nowrap">{lastKnown(t)}</div>}</td>{["pdu", "kvm"].map(kind => <td key={kind} className="px-4 py-3 align-top"><Connections links={t[kind]} kind={kind} timezone={timezone} /></td>)}<td className="px-4 py-3 text-xs text-zinc-400 whitespace-nowrap">{when(t.checked_at, timezone)}</td><td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{t.rtt_ms != null ? `${t.rtt_ms} ms` : "—"}</td><td className="px-4 py-3"><button className="text-xs text-nv-400 hover:underline" onClick={e => openDetails(t.id, e)} aria-label={`Configure ${t.name}`}>Details</button></td></tr>)}
+          {!visible.length && <tr><td colSpan={8} className="px-5 py-10 text-center text-zinc-500">{!data ? "Loading monitor…" : targets.length ? "No servers match this filter." : "Servers are imported from PDU/KVM labels and computer inventory during a check. You can also add a server here."}</td></tr>}
+        </tbody></table></div>
+        <p className="px-4 py-3 text-xs text-zinc-500 border-t border-zinc-800">Click a server to open its window: its address, pause and check history are under Activity. A monitor that is not a server opens a panel here. All matching outlets and ports are listed. Not linked means no matching port label; configured or unverified KVM ports have no confirmed live state. Details show each device check time.</p>
+      </section>
+      {selected && <ServerHistory key={selected.id} panelRef={panelRef} target={selected} timezone={timezone} onSaved={refresh} onClose={closeDetails} />}
+    </div>
+    <section className="rounded-xl border border-zinc-800 overflow-hidden">
+      <div className="p-4 border-b border-zinc-800 flex flex-wrap justify-between items-center gap-3"><div><h2 className="font-semibold">Ping failure & recovery log</h2><p className="text-xs text-zinc-500 mt-1">Latest 200 incidents across all servers · closed incidents retained for 90 days</p></div><a href="/api/monitoring/incidents.csv" className={button} download>Export CSV</a></div>
+      <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="text-xs text-zinc-500 bg-zinc-900/60"><tr>{["Server", "First failed check", "Last failed check", "First reply / closed", "Observed window", "Failed checks"].map(h => <th key={h} scope="col" className="px-4 py-3 font-medium">{h}</th>)}</tr></thead><tbody>{shownIncidents.map(i => <tr key={i.id} className="border-t border-zinc-800/60"><td className="px-4 py-3"><button onClick={e => openDetails(i.target_id, e)} className="font-medium hover:text-nv-400">{i.name}</button><div className="text-xs font-mono text-zinc-500 mt-1">{i.host}</div></td><td className="px-4 py-3 text-xs whitespace-nowrap text-rose-300">{when(i.first_failed_at, timezone)}</td><td className="px-4 py-3 text-xs whitespace-nowrap text-zinc-400">{when(i.last_failed_at, timezone)}</td><td className="px-4 py-3 text-xs whitespace-nowrap">{i.ended_at ? <><span className={i.end_reason === "recovered" ? "text-emerald-300" : "text-zinc-400"}>{when(i.ended_at, timezone)}</span><div className="text-zinc-500 mt-1">{i.end_reason === "recovered" ? "Reply received" : i.end_reason?.replaceAll("_", " ")}</div></> : <span className="text-rose-300">No recovery observed</span>}</td><td className="px-4 py-3 text-xs text-zinc-400 whitespace-nowrap">{elapsed(i.observed_seconds)}</td><td className="px-4 py-3 text-zinc-400 tabular-nums">{i.failed_checks}</td></tr>)}{!shownIncidents.length && <tr><td colSpan={6} className="text-center text-zinc-500 px-5 py-8">{data ? "No failed ICMP checks recorded yet." : "Loading incidents…"}</td></tr>}</tbody></table></div>
+    </section>
+    <p className="text-xs text-zinc-500 leading-relaxed max-w-4xl">PDU power and KVM observations do not verify the operating system, applications or a working remote console session. A missing ICMP reply indicates a reachability problem, not necessarily a server crash. Brief failures between checks may be missed. Incident windows show observations at check times; they do not establish continuous downtime or the exact failure time. DNS or local probe errors appear separately. Monitoring continues while the backend is running, even with this page closed.</p>
+  </main>;
 }

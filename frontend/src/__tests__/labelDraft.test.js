@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { labelChanges, labelEditState, labelPatchBody } from "../api/locations.js";
-import { latestDevice, rebaseLabelDraft } from "../api/labelDraft.js";
-import { LATEST_NAMES_MISSING, rebasedNamesText } from "../devices/portNames.js";
+import { LATEST_NOT_LOADED, latestDevice, rebaseLabelDraft, rebaseNote } from "../api/labelDraft.js";
 
 const outlets = [1, 2, 3, 4].map(n => ({ number: n, label: `OPT1${n}`, state: "on" }));
 const saved = { 1: "OPT11", 2: "OPT12", 3: "OPT13", 4: "OPT14" };
@@ -36,9 +35,9 @@ test("the same port changed on both sides is a conflict; the draft keeps our tex
   assert.equal(r.draft["3"], "MINE-3");
   assert.equal(r.original["3"], "THEIRS-3");
   assert.equal(labelPatchBody(r.base, r.draft, r.original)["3"], "MINE-3");
-  const note = rebasedNamesText(r, "outlet");
-  assert.match(note, /What you typed for outlet 1 is kept/);
-  assert.match(note, /Outlet 3 was also changed, to "THEIRS-3"; your text is kept and Save replaces theirs/);
+  const note = rebaseNote(r, "outlet");
+  assert.match(note, /outlet 1 are kept/);
+  assert.match(note, /Outlet 3 was also changed to "THEIRS-3"; your text is kept and Save will replace it/);
   assert.doesNotMatch(note, /reload/i);
 });
 
@@ -66,7 +65,7 @@ test("KVM ports without a saved label come from the live list", () => {
   assert.deepEqual(r.kept, ["2"]);
   assert.equal(r.draft["3"], "ADMIN-3");
   assert.deepEqual(labelPatchBody(r.base, r.draft, r.original), { 1: "OPT11", 2: "MY-PORT-2", 3: "ADMIN-3" });
-  assert.match(rebasedNamesText(r, "port"), /What you typed for port 2 is kept/);
+  assert.match(rebaseNote(r, "port"), /Your changes to port 2 are kept/);
 });
 
 test("latestDevice prefers the error's fresh copy, then a reloaded device with a newer revision", () => {
@@ -75,7 +74,6 @@ test("latestDevice prefers the error's fresh copy, then a reloaded device with a
   assert.equal(latestDevice({ status: 409 }, fresh, "r1"), fresh);
   assert.equal(latestDevice({ status: 409 }, { labels: {}, labels_revision: "r1" }, "r1"), undefined);
   assert.equal(latestDevice({ status: 409 }, undefined, "r1"), undefined);
-  // Then the editor says that what was typed is kept; it never asks for a reload, which would lose it.
-  assert.match(LATEST_NAMES_MISSING, /What you typed is kept; save again/);
-  assert.doesNotMatch(LATEST_NAMES_MISSING, /reload/i);
+  assert.doesNotMatch(LATEST_NOT_LOADED, /reload/i);
+  assert.match(LATEST_NOT_LOADED, /Your changes are kept; click Save to try again/);
 });

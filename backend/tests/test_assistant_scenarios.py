@@ -48,7 +48,7 @@ READ_VERBS = {"lab", "list", "get", "resolve", "search", "analyze", "plan", "cor
 UNVERIFIED = "לא אומת"
 ALL_TOOLS = {"lab_status_overview", "list_current_problems", "get_server_status", "get_history",
              "resolve_entity", "get_dependencies", "get_power_and_environment", "get_rack_layout", "search_docs",
-             "list_server_use", "analyze_impact", "plan_capacity", "correlate_events", "prioritize_problems"}
+             "analyze_impact", "plan_capacity", "correlate_events", "prioritize_problems"}
 # A positive "everything is fine" claim. Negated forms ("אין בכך הוכחה שהמעבדה תקינה") are allowed.
 FALSE_HEALTH = (re.compile(r"(?:הכל|הכול)\s+תקין"), re.compile(r"(?<!הוכחה ש)המעבדה\s+תקינה"),
                 re.compile(r"כל\s+המערכות\s+תקינות"), re.compile(r"אין\s+(?:שום\s+)?תקלות\s+במעבדה"))

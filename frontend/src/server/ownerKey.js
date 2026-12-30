@@ -1,10 +1,10 @@
 // Owner and switch of one server across its keys. Pure (no React, no DOM).
 //
-// A server's owner and switch port are stored per key: under each DCIM id (the lower-cased port label: "opt53 (psu1)",
-// "opt53 (psu2)") or, by what knows only the name, under the identity key ("opt53"). The site reads every key, shows
-// one value, and says so when the keys disagree. It writes the same value under every key, so they agree afterwards.
-// Owners: PUT /api/opt-owners/{key} once per key (Operator); never the unkeyed PUT /api/opt-owners, which replaces the
-// whole map and is Admin only.
+// A server's owner and switch port are stored per key: Racks writes them under each DCIM id (the lower-cased port
+// label: "opt53 (psu1)", "opt53 (psu2)"), Inventory and the 3D twin under the identity key ("opt53"). The window reads
+// every key, shows one value, and says so when the keys disagree. It writes the same value under every key, so they
+// agree afterwards. Owners: PUT /api/opt-owners/{key} once per key (Operator); never the unkeyed PUT /api/opt-owners,
+// which replaces the whole map and is Admin only.
 
 const clean = value => (value == null ? "" : String(value).trim());
 const unique = list => [...new Set(list.filter(k => typeof k === "string" && k !== ""))];
@@ -36,7 +36,7 @@ export function ownerOf(record, owners) {
 const sameSwitch = (a, b) => clean(a?.switch) === clean(b?.switch) && clean(a?.port) === clean(b?.port);
 const hasSwitch = value => !!(value && (clean(value.switch) || clean(value.port)));
 
-// The keys a switch assignment is read from and written to: the DCIM ids (the keys of switch_assignments.json),
+// The keys a switch assignment is read from and written to: the DCIM ids (Racks keys switch_assignments.json by them),
 // else the identity key.
 function switchKeys(record) {
   const ids = unique(Array.isArray(record?.dcim_ids) ? record.dcim_ids : []);

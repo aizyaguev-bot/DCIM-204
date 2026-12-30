@@ -1,13 +1,12 @@
-// The pure part of Add server (server/AddServerDialog.jsx, map/DockPlace.jsx): which racks can take a new server, its
-// floor, the free PDU outlets of the rack, the name check and the rack_slots pin that keeps the floor chosen (the console
-// ports it can have: moveText.js consoleChoices). No React, no DOM: node --test imports it.
+// The pure part of Add server (server/AddServerDialog.jsx): which racks can take a new server, its floor, the free PDU
+// outlets and KVM ports of the rack, the name check and the rack_slots pin that keeps the floor chosen. No React, no
+// DOM: node --test imports it.
 //
-// The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A new server is a name on an
-// outlet (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor is pinned in
-// rack_slots first, so it lands on the floor chosen and no other server's floor changes.
-import { floorsFor, placeWord, rackLabel, validFloor } from "../components/racks/floors.js";
-import { rackPdus } from "../components/racks/serverMove.js";
-import { floorKvmPort, kvmValue, moveServers, occupants } from "./moveModel.js";
+// The owner's rules (2026-11-10): the PDU outlet and the KVM port belong to the FLOOR. A new server is written exactly
+// as Racks' old "+ OPT" did it (PATCH /api/devices/{id}/labels with the PDU's saved labels and If-Match), and its floor
+// is pinned in rack_slots first, so it lands on the floor chosen and no other server's floor changes.
+import { floorsFor, placeWord, validFloor } from "../components/racks/floors.js";
+import { floorKvmPort, freeKvmPorts, kvmValue, moveServers, occupants } from "./moveModel.js";
 import { isServerLabel, windowKey } from "./serverKey.js";
 
 const asArray = value => (Array.isArray(value) ? value : []);
@@ -18,10 +17,10 @@ const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeri
 const INFRASTRUCTURE = /^(kvm[\s_-]*power|pdu)$/i;
 // "Nothing runs here": a default name, blank, or a free placeholder. Offered first.
 const FREE_FIRST = /^((outlet|port)\s*\d+|empty|free|spare|n\/a|-+)?$/i;
+const PLACEHOLDER = /^(empty|free|spare|n\/a|-+)$/i;
 
-// The PDUs of a rack, and those a new server there gets its outlet from: the rack's own, else the ones shared with it.
+// The PDUs of a rack (its own; a PDU shared from another rack would draw the server on that rack).
 export const rackOwnPdus = (devices, rack) => asArray(devices).filter(d => d && d.kind === "pdu" && d.rack === rack);
-const outletPdus = (devices, rack) => { const own = rackOwnPdus(devices, rack); return own.length ? own : rackPdus(asArray(devices).filter(d => d?.kind === "pdu"), rack); };
 
 // The racks a server can be added to: every rack with a PDU, in natural order, plus `also` (the rack the dialog was
 // opened from) when it has none, so the dialog can say why.
@@ -35,12 +34,11 @@ export function addRacks(devices, also = null) {
 // label is what the pages show: the reachable PDU's live name, else its saved label. Free: not a server name and not
 // "KVM Power" / "PDU". empty: GET /api/devices/locations empty_ports.pdu; an outlet within the PDU's outlet count that
 // it does not list names a server the backend knows of (for example a name only the PDU itself reports). Blank, default
-// and "empty" / "spare" outlets come first (rank 0), other placeholders ("OptXXX") after them (rank 1). shared: the PDU
-// stands in another rack, so the number of an outlet says nothing about a floor here (serverMove.js floorOutlet).
+// and "empty" / "spare" outlets come first (rank 0), other placeholders ("OptXXX") after them (rank 1).
 export function addOutlets(devices, pduStatuses, rack, empty = null) {
   const open = Array.isArray(empty) ? new Set(empty.map(p => `${p.device_id}:${Number(p.port)}`)) : null;
   const out = [];
-  for (const pdu of outletPdus(devices, rack)) {
+  for (const pdu of rackOwnPdus(devices, rack)) {
     const status = pduStatuses?.[pdu.id];
     const live = status?.reachable ? asArray(status.outlets) : [];
     const liveBy = new Map(live.map(o => [Number(o.number), o]));
@@ -53,24 +51,52 @@ export function addOutlets(devices, pduStatuses, rack, empty = null) {
       if (isServerLabel(label) || INFRASTRUCTURE.test(label)) continue;
       if (open && n <= portCount && !open.has(`${pdu.id}:${n}`)) continue;
       out.push({ value: `${pdu.id}:${n}`, pduId: pdu.id, pduName: text(pdu.name || pdu.id), outlet: n, label,
-        rank: FREE_FIRST.test(label) ? 0 : 1, ...(pdu.rack !== rack && { shared: true }) });
+        rank: FREE_FIRST.test(label) ? 0 : 1 });
     }
   }
   return out.sort((a, b) => a.rank - b.rank || natural(a.pduName, b.pduName) || a.outlet - b.outlet);
 }
 
-// The console port a floor starts on, out of the free ones of the rack's own KVM: the port labelled as a placeholder with
-// the floor's number when there is exactly one, else none ("").
+// "PDU 05 · outlet 2 · Spare"
+export const outletText = o => `${o.pduName} · outlet ${o.outlet}${o.label ? ` · ${o.label}` : ""}`;
+
+// The outlet the dialog starts on for a floor: the one outlet labelled "empty" / "spare" with the floor's number (the
+// PDU says it feeds that floor), else the first free one, else "".
+export function defaultOutlet(outlets, floor) {
+  const list = asArray(outlets);
+  const numbered = list.filter(o => PLACEHOLDER.test(o.label) && o.outlet === floor);
+  if (numbered.length === 1) return numbered[0].value;
+  return list[0]?.value || "";
+}
+
+// The rack's free KVM ports ({ value, kvmId, kvmName, port, label }) and the one the dialog starts on: the port labelled
+// as a placeholder with the floor's number when there is exactly one, else none ("").
+export function addKvmPorts(devices, rack, empty = null) {
+  return freeKvmPorts(devices, rack, empty).map(p => ({ ...p, value: kvmValue(p) }));
+}
 export function defaultKvm(ports, floor) {
   const known = floorKvmPort(ports, floor);
   return known ? kvmValue(known) : "";
 }
 
-// Every floor (storage: shelf) of the rack with the servers on it: [{ u, taken: [names] }].
+// Every floor (storage: shelf) of the rack: [{ u, label, taken: [names] }], "Floor 2 · free" or "Floor 1 · OPT51".
 export function addFloors(locations, hidden, rack) {
   if (!rack) return [];
   const servers = moveServers(locations, hidden);
-  return Array.from({ length: floorsFor(rack) }, (_, i) => i + 1).map(u => ({ u, taken: occupants(servers, rack, u).map(s => s.name) }));
+  const word = placeWord(rack);
+  const Word = word[0].toUpperCase() + word.slice(1);
+  return Array.from({ length: floorsFor(rack) }, (_, i) => i + 1).map(u => {
+    const taken = occupants(servers, rack, u).map(s => s.name);
+    return { u, taken, label: `${Word} ${u} · ${taken.length ? taken.join(", ") : "free"}` };
+  });
+}
+
+// The floor the dialog starts on: the one asked for when it is free, else the first free one, else null.
+export function defaultFloor(floors, asked = null) {
+  const list = asArray(floors);
+  const free = list.filter(f => !f.taken.length);
+  if (Number.isInteger(asked) && free.some(f => f.u === asked)) return asked;
+  return free[0]?.u ?? null;
 }
 
 // Why the typed name cannot be added, or null: { text, key } (key: the existing server to open). A name must be a
@@ -88,14 +114,14 @@ export function nameProblem(name, locations, removed = null) {
     return { key, removed: true, name: shown, text: `${shown} was removed from the lab. Restore it, or choose another name.` };
   }
   if (row) {
-    const where = row.drawn?.rack ? `${rackLabel(row.drawn.rack)}${validFloor(row.drawn.u, row.drawn.rack) ? `, ${placeWord(row.drawn.rack)} ${row.drawn.u}` : ""}`
-      : rackLabel(row.rack) || "not on a rack";
+    const where = row.drawn?.rack ? `${row.drawn.rack}${validFloor(row.drawn.u, row.drawn.rack) ? ` · ${placeWord(row.drawn.rack)} ${row.drawn.u}` : ""}`
+      : row.rack ? row.rack : "not on a rack";
     return { key, name: row.name, text: `${row.name} already exists (${where}). Open it to change its place or ports.` };
   }
   return null;
 }
 
-// The DCIM id the new server is drawn by (its label trimmed and lower-cased, a key of rack_slots).
+// The DCIM id the new server is drawn by (its label trimmed and lower-cased, as Racks keys rack_slots).
 export const dcimId = name => text(name).trim().toLowerCase();
 
 // rack_slots with the new server pinned on its floor. A malformed entry for the rack is never replaced.
@@ -103,7 +129,7 @@ export function withPin(doc, rack, id, floor) {
   const slots = doc && typeof doc === "object" && !Array.isArray(doc) ? { ...doc } : {};
   const entry = slots[rack];
   if (entry != null && (typeof entry !== "object" || Array.isArray(entry))) {
-    throw new Error(`The saved floors of ${rackLabel(rack)} cannot be read, so nothing was added.`);
+    throw new Error(`The saved floors of ${rack} cannot be read, so nothing was added.`);
   }
   slots[rack] = { ...(entry || {}), [id]: floor };
   return slots;
@@ -120,14 +146,5 @@ export function withoutPin(doc, rack, id, floor) {
   return slots;
 }
 
-// rack_overrides with the rack the new server stands on. Without it a server is drawn on the rack of its outlet's PDU, and
-// that is another one when the racks share the PDU. withoutRack takes it back, when it is still the one written.
-export const withRack = (doc, id, rack) => ({ ...(doc && typeof doc === "object" && !Array.isArray(doc) ? doc : {}), [id]: rack });
-export function withoutRack(doc, id, rack) {
-  const next = doc && typeof doc === "object" && !Array.isArray(doc) ? { ...doc } : {};
-  if (next[id] === rack) delete next[id];
-  return next;
-}
-
-// The labels to save on a device: its saved labels with the new name on that port.
+// The labels to save on a device: its saved labels with the new name on that port (Racks' "+ OPT" did the same).
 export const labelsWith = (device, port, name) => ({ ...(device?.labels && typeof device.labels === "object" ? device.labels : {}), [String(port)]: text(name).trim() });

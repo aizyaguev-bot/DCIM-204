@@ -21,7 +21,6 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import OperationalError
 
 from .. import inventory_store
-from ..config import twin_enabled
 from ..models import (
     AlertCondition, AlertEmail, AssetOwner, Device, Engineer, MonitorDeviceError,
     MonitorDeviceSnapshot, PduMaintenance, PduMaintenanceLog, PingIncident,
@@ -268,9 +267,6 @@ def _valid_file(name, data):
 def _files(ctx, ev, names=None):
     result = {}
     for name in names or _FILES:
-        if name == "twin" and not twin_enabled():
-            result[name] = {}   # no page of the site uses the switched-off 3D twin's data, so no answer does either
-            continue
         path = _file_path(ctx, name)
         filename = Path(_FILES[name][0]).name
         source_id = "file:" + filename

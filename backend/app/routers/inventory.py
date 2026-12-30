@@ -162,13 +162,8 @@ async def link_barcode(item_id: str, body: Barcode, response: Response, if_match
         return view_item(rack, item)
 
 
-class ItemMove(Placement):
-    # Undo of a scan: when the unit was confirmed before the move that is taken back ("" = never). Nobody saw it there now.
-    seen: str | None = Field(default=None, max_length=64)
-
-
 @router.post("/{item_id}/location")
-async def move(item_id: str, body: ItemMove, response: Response, if_match: str | None = Header(default=None), db: AsyncSession = Depends(get_db)):
+async def move(item_id: str, body: Placement, response: Response, if_match: str | None = Header(default=None), db: AsyncSession = Depends(get_db)):
     racks = await known_racks(db)
     with store.locked_items() as data:
         store.check_revision(data, if_match)
@@ -181,14 +176,8 @@ async def move(item_id: str, body: ItemMove, response: Response, if_match: str |
             data.setdefault(body.rack, []).append(item)
         item["u"] = body.u
         item["shelf_position"] = body.position
-        history = item.get("tracking_history") or [{}]
-        undone = body.seen is not None and (history[-1].get("action"), history[-1].get("from"), history[-1].get("to")) == ("moved", after, before)
-        event = store.record(item, "confirmed" if before == after else "moved", before, after, "The scan was undone" if undone else "")
+        event = store.record(item, "confirmed" if before == after else "moved", before, after)
         item["last_seen_at"] = event["at"]
-        if undone and not body.seen:
-            del item["last_seen_at"]
-        elif undone and body.seen in {earlier.get("at") for earlier in history}:
-            item["last_seen_at"] = body.seen
         store.write_items(data)
         set_headers(response, data)
         return view_item(body.rack, item)

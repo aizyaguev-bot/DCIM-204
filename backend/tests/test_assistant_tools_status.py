@@ -44,12 +44,6 @@ def write_json(ctx, name, value):
 
 
 @pytest.fixture
-def twin_on(monkeypatch):
-    """For a site that runs the 3D twin. It is switched off by default, and then no answer uses its data."""
-    monkeypatch.setenv("TWIN_ENABLED", "1")
-
-
-@pytest.fixture
 async def status_lab(db_session, tmp_path, monkeypatch):
     """Use conftest's in-memory DB, separate short tool sessions and fake files."""
     settings = SimpleNamespace(
@@ -311,7 +305,6 @@ async def test_saved_suffix_layout_keys_join_current_canonical_labels(status_lab
     assert result.data["owner_names"] == ["Saved Suffix Owner"]
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_twin_rack_uses_item_setup_and_preserves_mapping_confidence(status_lab):
     ctx, db = status_lab
     db.add(target())
@@ -326,20 +319,6 @@ async def test_twin_rack_uses_item_setup_and_preserves_mapping_confidence(status
     assert candidate["setup_id"] == "SETUP-FIXTURE"
     assert candidate["confidence"] == "low"
     assert candidate["source_id"] in source_ids(result)
-
-
-async def test_the_switched_off_twin_is_no_source_of_a_servers_rack(status_lab):
-    ctx, db = status_lab
-    db.add(target())
-    await db.commit()
-    (ctx.project_root / "lab-twin" / "lab-data.json").write_text(json.dumps({
-        "setups": [{"id": "SETUP-FIXTURE", "dcimRack": "Rack-Twin", "dcimMappingConfidence": "low"}],
-        "items": [{"id": "TWIN-84", "type": "opt", "name": "Opt84", "setup": "SETUP-FIXTURE"}],
-    }), encoding="utf-8")
-
-    result = await tools_status.get_server_status(ctx, server="opt84")
-    assert "Rack-Twin" not in {row["rack"] for row in result.data["rack_candidates"]}
-    assert "file:lab-data.json" not in source_ids(result)
 
 
 @pytest.mark.parametrize("changed", [{"ip": "192.0.2.99"}, {"kind": "kvm"}])
@@ -987,7 +966,6 @@ async def test_nested_list_clipping_sets_root_truncation_even_with_one_record(st
     assert_json_safe(result)
 
 
-@pytest.mark.usefixtures("twin_on")
 @pytest.mark.parametrize("store", RUNTIME_STORES)
 @pytest.mark.parametrize("content,expected", [(None, "missing"), ("{invalid-json", "unavailable")])
 async def test_configured_runtime_store_failure_wins_over_valid_project_root_decoy(status_lab, store, content, expected):
@@ -1029,7 +1007,6 @@ async def test_configured_runtime_store_failure_wins_over_valid_project_root_dec
         "items": [{"id": "twin-84", "type": "opt", "name": "Opt84", "setup": "setup-test"}],
     }, "Configured Twin Rack"),
 ])
-@pytest.mark.usefixtures("twin_on")
 async def test_server_and_history_read_configured_store_contents_instead_of_project_root_decoys(
     status_lab, store, configured_data, marker,
 ):

@@ -1,7 +1,0 @@
-/* The PXE image of a server (server/sections/ImageBlock.jsx) in the band and in its window. Prefix im-. */
-.im { min-width: 0; } .im > p, .im dd { overflow-wrap: anywhere; }
-.im .im-name { font-size: 14px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; } .im .im-name.is-dim { font-weight: 400; color: var(--ink-2); }
-.im-read { display: flex; flex-wrap: wrap; gap: 0 10px; }
-.im .k-lk[aria-disabled="true"] { color: var(--ink-3); text-decoration: none; cursor: default; }
-.im-more { margin: 6px 0 4px; grid-template-columns: minmax(84px, max-content) minmax(0, 1fr); } .im-more > div { display: contents; }
-@media (min-width: 1700px) { .d-b .im-name { font-size: 15px; } }

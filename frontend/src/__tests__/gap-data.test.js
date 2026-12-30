@@ -4,21 +4,19 @@
 // Every request goes to a fake fetch; nothing here reaches a device, the VM or the site.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, deviceState, errorMessage } from "../api/client.js";
+import { readFileSync } from "node:fs";
+import { api, deviceState, errorMessage, STATE_TEXT, STATE_DOT } from "../api/client.js";
 import {
   loadInventory, updateInventory, loadRackItems, saveRackItems, parseLocationCode, locationCode, rackCode, labelCode,
   MAIN_STORAGE, mainStorageCode,
 } from "../api/inventory.js";
 import {
-  normalizeLocations, formatLocation, buildMoveRequest, describeChange, normalizeMoveResult, labelEditState,
+  normalizeLocations, formatLocation, buildMoveRequest, describeChange, normalizeMoveResult, moveErrorText,
+  clearPorts, clearFailureText, labelEditState, takenPorts,
 } from "../api/locations.js";
 import { loadLayout, saveLayout } from "../api/layout.js";
 import { splitSections, sectionHeading, releaseNotesSince, versionOf } from "../api/changelog.js";
-import { sumKnown } from "../power.js";
-import { deviceStatus } from "../equipment/equipmentModel.js";
-import { deviceReach } from "../lab/labIndex.js";
-import { deviceTrouble } from "../map/mapModel.js";
-import { portChoices } from "../server/moveText.js";
+import { sumKnown, reading } from "../power.js";
 
 const realFetch = globalThis.fetch;
 const realWindow = globalThis.window;
@@ -37,7 +35,7 @@ function serve(t, replies) {
   return calls;
 }
 
-// saveRackItems never alerts: a refused save rejects with its reason and the caller shows it. Records any alert.
+// saveRackItems reports through window.alert (older equipment dialogs do not render errors themselves).
 function alerts(t) {
   const shown = [];
   globalThis.window = { alert: message => shown.push(message) };
@@ -47,29 +45,39 @@ function alerts(t) {
 
 const rejection = promise => promise.then(() => null, error => error);
 
+// Strict expected failure (like pytest xfail(strict=True) / vitest it.fails): passes while the bug is present and
+// fails as soon as it is fixed, so the marker has to be removed then.
+function xfail(name, reason, fn) {
+  test(`${name} [xfail: ${reason}]`, async t => {
+    await assert.rejects(async () => fn(t), assert.AssertionError, `XPASS (bug fixed?): ${reason}. Remove the xfail marker.`);
+  });
+}
+
 // ---- api/client.js ----
 
 test("client: a 204 reply resolves to null without reading a body; a create sends its JSON body", async t => {
   const calls = serve(t, [{ status: 204 }, { status: 201, body: { id: "d1", name: "PDU-01" } }]);
-  assert.equal(await api.markKvmFree("kvm1"), null);
+  assert.equal(await api.deleteDevice("d1"), null);
   assert.deepEqual(await api.createDevice({ name: "PDU-01", kind: "pdu" }), { id: "d1", name: "PDU-01" });
-  assert.deepEqual(calls[0], { url: "/api/kvms/kvm1/mark-free", method: "POST", headers: {}, body: undefined, cache: undefined });
+  assert.deepEqual(calls[0], { url: "/api/devices/d1", method: "DELETE", headers: {}, body: undefined, cache: undefined });
   assert.equal(calls[1].method, "POST");
   assert.deepEqual(calls[1].headers, { "Content-Type": "application/json" });
   assert.deepEqual(JSON.parse(calls[1].body), { name: "PDU-01", kind: "pdu" });
 });
 
 test("client: maintenance calls escape the PDU id and send only the fields each action takes", async t => {
-  const calls = serve(t, [{ body: {} }, { body: {} }, { body: {} }, { body: {} }]);
+  const calls = serve(t, [{ body: {} }, { body: {} }, { body: {} }, { body: {} }, { body: {} }]);
   await api.maintenanceShutdown("pdu 1/a?b", "s3cret", "Rewiring rack 2");
   await api.maintenanceRestore("pdu 1/a?b", "s3cret");
   await api.outletPower("pdu1", 7, "cycle");
   await api.renameOpt("OPT1", "OPT2");
-  assert.deepEqual(calls.map(c => [c.method, c.url, JSON.parse(c.body)]), [
+  await api.getViewerUrl("kvm1", 12);
+  assert.deepEqual(calls.map(c => [c.method, c.url, c.body === undefined ? undefined : JSON.parse(c.body)]), [
     ["POST", "/api/pdus/pdu%201%2Fa%3Fb/maintenance/shutdown", { password: "s3cret", reason: "Rewiring rack 2" }],
     ["POST", "/api/pdus/pdu%201%2Fa%3Fb/maintenance/restore", { password: "s3cret" }],
     ["POST", "/api/pdus/pdu1/outlets/7/power", { action: "cycle" }],
     ["POST", "/api/devices/rename-opt", { old_name: "OPT1", new_name: "OPT2" }],
+    ["GET", "/api/kvms/kvm1/ports/12/viewer", undefined],
   ]);
   assert.ok(calls.every(c => !c.url.includes("s3cret")), "the maintenance password never travels in the URL");
 });
@@ -94,29 +102,18 @@ test("client: error details without readable text fall back to the status line; 
   assert.equal(errorMessage(e), '404: {"detail":""}');
 });
 
-test("client: every device state has its words, the same on every page; a failed request outranks stale reachability", () => {
+test("client: every device state has a label and a StatusDot colour; a failed request outranks stale reachability", () => {
   const statuses = [undefined, null, {}, { requestFailed: true, reachable: true }, { reachable: false, error: "timeout" },
     { reachable: true, error: "auth" }, { reachable: true, error: "" }, { reachable: true }];
-  const states = ["unknown", "unknown", "unknown", "unavailable", "offline", "error", "online", "online"];
-  assert.deepEqual(statuses.map(deviceState), states);
-  assert.deepEqual(statuses.map(deviceReach), states, "lab/labIndex.js has its own copy, for the Lab page, Equipment and Power");
-  // The map (nothing is said of a device that answers) and Equipment. A request of Lab Manager itself that failed is
-  // never called offline, nor red like a device that does not answer.
-  for (const kind of ["pdu", "kvm"]) {
-    const device = reach => ({ name: "X", enabled: true, reach, error: "", device: { kind } });
-    const map = Object.fromEntries(states.map(reach => [reach, deviceTrouble(device(reach))])), list = Object.fromEntries(states.map(reach => [reach, deviceStatus(device(reach))]));
-    assert.equal(map.online, null);
-    assert.deepEqual([list.online.word, list.online.tone], ["Online", "ok"]);
-    for (const state of ["offline", "error", "unavailable", "unknown"]) assert.equal(list[state].word, map[state].word, `${kind} ${state}`);
-    assert.equal(new Set(Object.values(list).map(s => s.word)).size, 5, `${kind}: a word of its own for each state`);
-    assert.deepEqual(Object.keys(map).filter(state => map[state]?.tone === "bad"), ["offline"]);
-    assert.deepEqual(Object.keys(list).filter(state => list[state].tone === "bad"), ["offline"]);
+  assert.deepEqual(statuses.map(deviceState), ["unknown", "unknown", "unknown", "unavailable", "offline", "error", "online", "online"]);
+  const dot = readFileSync(new URL("../components/StatusDot.jsx", import.meta.url), "utf8");
+  const colours = new Set([.../const map = \{([^}]*)\}/.exec(dot)[1].matchAll(/(\w+):\s*"/g)].map(m => m[1]));
+  for (const state of ["online", "offline", "error", "unavailable", "unknown"]) {
+    assert.equal(typeof STATE_TEXT[state], "string", `${state} has text`);
+    assert.ok(colours.has(STATE_DOT[state]), `${state} -> ${STATE_DOT[state]} is a StatusDot colour`);
   }
-  // What a PDU that answers reports as wrong itself is red in the lists too, with a sentence of its own.
-  const alarm = more => deviceStatus({ name: "PDU 1", enabled: true, reach: "online", device: { kind: "pdu" }, ...more });
-  assert.deepEqual([{ leak: true }, { temperature: 38 }, { load: 0.89 }].map(alarm).map(s => [s.key, s.word, s.tone, s.mark, s.detail]),
-    [["alarm", "Water leak", "bad", "error", "It reports a water leak"], ["alarm", "38 °C", "bad", "error", "It reports 38 °C"], ["alarm", "89 % load", "bad", "error", "It reports 89 % load"]]);
-  assert.deepEqual([alarm({ leak: true, enabled: false }).word, alarm({ leak: false, temperature: 22, load: 0.3 }).word], ["Disabled", "Online"]);
+  // A failed status request is grey, never the red of an offline alert.
+  assert.notEqual(STATE_DOT.unavailable, STATE_DOT.offline);
 });
 
 // ---- api/inventory.js: labels ----
@@ -174,7 +171,7 @@ test("inventory: a save without a loaded revision is refused before any request;
 });
 
 test("inventory: a rejected request shows the server's text, or the status when the reply is not JSON", async t => {
-  const detail = "Equipment changed in another session. Nothing was saved; check its place and try again.";
+  const detail = "Equipment changed in another session. Refresh, review its location, and try again.";
   serve(t, [{ status: 409, body: { detail } }, { status: 502, text: "<html>Bad gateway</html>" }]);
   await assert.rejects(updateInventory("", {}, '"r1"'), e => e.status === 409 && e.message === detail);
   await assert.rejects(loadInventory("x"), e => e.status === 502 && e.message === "Request failed (502). Check the fields and try again.");
@@ -199,17 +196,17 @@ test("inventory: equipment edits based on a list that was not loaded here are re
   // A structurally equal copy has no known revision either: only the loaded object carries one.
   for (const previous of [{ "Rack-01": [] }, structuredClone(loaded)]) {
     const error = await rejection(saveRackItems({ "Rack-01": [{ id: "ci-1" }] }, previous));
-    assert.match(error?.message, /Reload Lab Manager before editing equipment/);
+    assert.match(error?.message, /Reload DCIM before editing equipment/);
     assert.equal(error.reloaded, undefined);
   }
-  assert.deepEqual(shown, [], "the caller shows the reason; the helper never alerts");
+  assert.equal(shown.length, 2);
   assert.deepEqual(calls.map(c => c.method), ["GET"]);
 });
 
 test("inventory: a 428 also reloads the list; when the reload fails the server's reason stays and nothing is offered", async t => {
   const shown = alerts(t);
   const fresh = { "Rack-01": [{ id: "ci-1", u: 2 }] };
-  const conflict = "Equipment changed in another session. Nothing was saved; check its place and try again.";
+  const conflict = "Equipment changed in another session. Refresh, review its location, and try again.";
   const calls = serve(t, [
     { body: { "Rack-01": [] }, etag: '"v1"' },
     { status: 428, body: { detail: "Reload the equipment inventory before saving." } },
@@ -225,7 +222,7 @@ test("inventory: a 428 also reloads the list; when the reload fails the server's
   assert.equal(second.status, 409);
   assert.equal(second.reloaded, null);
   assert.equal(second.message, conflict);
-  assert.deepEqual(shown, []);
+  assert.deepEqual(shown, [first.message, conflict]);
   assert.deepEqual(calls.map(c => `${c.method} ${c.headers["If-Match"] ?? ""}`.trim()), ["GET", 'PUT "v1"', "GET", 'PUT "v2"', "GET"]);
 });
 
@@ -245,30 +242,27 @@ test("inventory: each accepted equipment save hands its revision to the next edi
   assert.equal(denied.status, 403);
   assert.equal(denied.message, "CSRF check failed");
   assert.equal("reloaded" in denied, false);
-  assert.deepEqual(shown, []);
+  assert.deepEqual(shown, ["CSRF check failed"]);
   assert.deepEqual(calls.map(c => `${c.method} ${c.headers["If-Match"] ?? ""}`.trim()), ["GET", 'PUT "v1"', 'PUT "v2"', 'PUT "v3"']);
 });
 
 // ---- api/locations.js ----
 
 test("locations: partial server rows get a key, a numeric slot, text ports and no invented labels", () => {
-  const raw = {
+  const loc = normalizeLocations({
     servers: [null, { rack: "R1" },
       { key: "opt5", slot: "12", rack: "", pdu: "bad", kvm: [{ device_id: "k1", port: 3, label: null }] },
       { name: "Jetson", slot: "" }],
     empty_ports: { pdu: [{ device_id: "pa", device_name: "PDU-A", port: "A1" }, { device_id: "pa", device_name: "PDU-A", port: "10" }, { device_id: "pa", device_name: "PDU-A", port: 9 }] },
     racks: [1, "R2"],
-  };
-  const loc = normalizeLocations(raw);
+  });
   assert.deepEqual(loc.servers, [
-    { key: "opt5", name: "opt5", rack: null, slot: 12, pdu: [], kvm: [{ device_id: "k1", device_name: "k1", port: "3" }] },
-    { key: "jetson", name: "Jetson", rack: null, slot: null, pdu: [], kvm: [] },
+    { key: "opt5", name: "opt5", rack: null, slot: 12, pdu: [], kvm: [{ device_id: "k1", device_name: "k1", port: "3" }], kept: null, keptKnown: false },
+    { key: "jetson", name: "Jetson", rack: null, slot: null, pdu: [], kvm: [], kept: null, keptKnown: false },
   ]);
+  assert.deepEqual(loc.empty_ports.pdu.map(p => p.port), ["9", "10", "A1"]);
+  assert.deepEqual(loc.empty_ports.kvm, []);
   assert.deepEqual(loc.racks, ["1", "R2"]);
-  // The empty ports, as Choose ports offers them: by number, whatever has none last; a kind the server leaves out has none.
-  const free = kind => portChoices(kind, { locations: raw, devices: [], server: loc.servers[1] }).map(p => p.port);
-  assert.deepEqual(free("pdu"), ["9", "10", "A1"]);
-  assert.deepEqual(free("kvm"), []);
 });
 
 test("locations: change and position text fall back gracefully when the server omits names or sends odd types", () => {
@@ -296,9 +290,36 @@ test("locations: the move form trims rack and slot, accepts U99, refuses U100 an
   assert.match(buildMoveRequest(server, { pdu: [{ device_id: "pa", port: 7 }, { device_id: "pa", port: "7" }] }, true).error, /twice/);
 });
 
-test("locations: the label form skips port rows without a number", () => {
+test("locations: clearing continues past failures and names each failed port with a readable reason", async () => {
+  const ports = [
+    { device_id: "pa", device_name: "PDU-A", kind: "pdu", port: "5" },
+    { device_id: "k1", device_name: "KVM-1", kind: "kvm", port: "2", label: "OPT9" },
+    { device_id: "pb", device_name: "PDU-B", kind: "pdu", port: "6", label: "OPT9 (PSU2)" },
+  ];
+  const calls = [];
+  const { cleared, failed } = await clearPorts(ports, async (...args) => {
+    calls.push(args);
+    if (args[0] === "k1") throw new TypeError("Failed to fetch");
+    if (args[0] === "pb") throw Object.assign(new Error("423"), { status: 423 });
+  });
+  // A port without a shown label is sent with expected "" (not undefined), so the server still checks it.
+  assert.deepEqual(calls, [["pa", "5", "", ""], ["k1", "2", "", "OPT9"], ["pb", "6", "", "OPT9 (PSU2)"]]);
+  assert.deepEqual(cleared.map(p => p.device_id), ["pa"]);
+  assert.equal(clearFailureText(failed),
+    "KVM-1 port 2: The request failed. Check the connection and try again.; PDU-B outlet 6: Labels are being saved elsewhere. Try again in a moment.");
+  assert.match(moveErrorText({ status: 401 }), /Sign in again/);
+  assert.equal(moveErrorText({ status: 418 }), "The request failed (HTTP 418).");
+});
+
+test("locations: the label form skips port rows without a number; a chosen port nobody lists is 'another server'", () => {
   const { draft } = labelEditState({ 1: null, 3: "OPT3" }, [{ number: 0, label: null }, { label: "orphan" }, null, { number: 4 }]);
   assert.deepEqual(draft, { 0: "", 1: "", 3: "OPT3", 4: "" });
+  const loc = normalizeLocations({
+    servers: [{ key: "opt1", name: "OPT1", kvm: [{ device_id: "k1", device_name: "KVM-1", port: "1" }] }],
+    empty_ports: { kvm: [{ device_id: "k1", device_name: "KVM-1", port: "2" }] },
+  });
+  const chosen = ["1", "2", "3"].map(port => ({ device_id: "k1", device_name: "KVM-1", port }));
+  assert.deepEqual(takenPorts(chosen, loc, { key: "opt2", name: "OPT2", kvm: [] }, "kvm"), { "k1:1": "OPT1", "k1:3": "another server" });
 });
 
 // ---- api/layout.js ----
@@ -343,9 +364,14 @@ test("changelog: What's new shows at most six sections by default, and only the 
 
 // ---- power.js ----
 
-test("power: totals skip missing readings but keep a real zero", () => {
+test("power: totals skip missing readings but keep a real zero; unknown readings show a dash", () => {
   assert.equal(sumKnown([]), null);
   assert.equal(sumKnown([null, undefined, NaN, Infinity]), null);
   assert.equal(sumKnown([0, null]), 0);
   assert.equal(sumKnown([120.5, null, 79.5, undefined]), 200);
+  assert.equal(reading(null, 0, " W"), "—");
+  assert.equal(reading(NaN, 1, " A"), "—");
+  assert.equal(reading(0, 0, " W"), "0 W");
+  assert.equal(reading(12.345, 1, " A"), "12.3 A");
+  assert.equal(reading(1499.6), "1500");
 });

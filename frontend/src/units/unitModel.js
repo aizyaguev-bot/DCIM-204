@@ -3,7 +3,7 @@
 // (__tests__/server-identity.test.js); units/UnitWindow.jsx, UnitForm.jsx, AddUnitDialog.jsx and the server window's
 // Units section use it.
 import { MAIN_STORAGE } from "../api/inventory.js";
-import { placeWord, rackHasFloors, rackLabel, validFloor } from "../components/racks/floors.js";
+import { floorsFor, placeWord, rackHasFloors, validFloor } from "../components/racks/floors.js";
 import { itemOwnerKey } from "../unitOwner.js";
 import { drawnOf } from "../server/serverRecord.js";
 import { ownerOf } from "../server/ownerKey.js";
@@ -12,7 +12,7 @@ import { windowKey } from "../server/serverKey.js";
 const asArray = value => (Array.isArray(value) ? value : []);
 const text = value => (value == null ? "" : String(value).trim());
 
-// The unit types, in the order they are offered: [value, label].
+// The unit types (DcimView ITEM_TYPES, in its order): [value, label].
 export const UNIT_TYPES = [["switch", "Switch"], ["computer", "Computer"], ["patchpanel", "Patch Panel"], ["cable", "Cable Mgmt"],
   ["pdu", "PDU"], ["kvm", "KVM"], ["ups", "UPS"], ["blank", "Blank Panel"], ["other", "Other"]];
 export const unitTypeText = type => (UNIT_TYPES.find(([value]) => value === type) || UNIT_TYPES[UNIT_TYPES.length - 1])[1];
@@ -26,23 +26,23 @@ export function findUnit(rackItems, id) {
   return null;
 }
 
-// A unit's floor as the map draws it: a whole number 0-42 (an old record can have it as text), else 0 (the rack level).
+// A unit's floor as Racks draws it (serverMove.js unitFloor): a whole number 0-42, else 0 (the rack level).
 export function unitU(item) {
   const n = typeof item?.u === "string" && item.u.trim() ? Number(item.u) : item?.u;
   return Number.isInteger(n) && n >= 0 && n <= 42 ? n : 0;
 }
 
-// "Rack-01 · floor 3", "Main storage · shelf 3", "Main storage", "Rack-01 · rack level", "Rack-01 · U 7".
+// "Rack-01 · floor 3", "Storage-Main · shelf 3", "Storage-Main", "Rack-01 · rack level", "Rack-01 · U 7".
 export function unitPlace(item, rack) {
-  const u = unitU(item), name = rackLabel(rack);
-  if (validFloor(u, rack)) return `${name} · ${placeWord(rack)} ${u}`;
-  if (u === 0) return rackHasFloors(rack) ? `${name} · rack level` : name;
-  return `${name} · U ${u}`;
+  const u = unitU(item);
+  if (validFloor(u, rack)) return `${rack} · ${placeWord(rack)} ${u}`;
+  if (u === 0) return rackHasFloors(rack) ? `${rack} · rack level` : rack;
+  return `${rack} · U ${u}`;
 }
 
-// The server whose owner a unit on (rack, u) takes (unitOwner.js rule): the first server the map draws on that floor or
-// shelf (u 1 and up), never a removed one. Several servers on one floor: the first in the order of the map and of the
-// 3D twin: a server listed in rack_positions[rack] (`order`, GET /api/rack-positions) by its first listed DCIM
+// The server whose owner a unit on (rack, u) takes (unitOwner.js rule): the first server Racks draws on that floor or
+// shelf (u 1 and up), never a removed one. Several servers on one floor: the first in the Racks order (buildRackRows,
+// and the 3D twin): a server listed in rack_positions[rack] (`order`, GET /api/rack-positions) by its first listed DCIM
 // id, before every unlisted one; the unlisted ones by name. /locations rows: { key, name, dcim_ids, drawn }. Returns
 // { key, name, dcim_ids } or null.
 export function floorServer(locations, rack, u, hidden = null, order = null) {
@@ -65,8 +65,8 @@ export function floorServer(locations, rack, u, hidden = null, order = null) {
 }
 
 // A unit's owner by the lab owner's rule: { owner, server }. server: the server on its floor it takes the owner from
-// (then the owner is read-only in the unit's window); null: its own saved owner ("item:<id>"). rackOrder: the saved
-// order (data.rackOrder) that picks the server on a shared floor.
+// (then the owner is read-only in the unit's window); null: its own saved owner ("item:<id>"). rackOrder: the Racks
+// order (useRackOrder) that picks the server on a shared floor.
 export function unitOwner(item, rack, { locations, owners, hidden, rackOrder } = {}) {
   const server = floorServer(locations, rack, unitU(item), hidden, rackOrder);
   if (server) return { owner: ownerOf(server, owners).value, server };
@@ -90,6 +90,16 @@ export function rackChoices({ locations, rackItems, devices } = {}) {
   for (const d of asArray(devices)) if (d && text(d.rack)) names.add(String(d.rack));
   const rest = [...names].filter(r => r !== MAIN_STORAGE).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   return [MAIN_STORAGE, ...rest];
+}
+
+// The places of a rack a unit can go to: [{ value, label }] — its floors (or a storage rack's shelves), then the rack
+// level (a storage rack: the whole storage, no shelf), value "0".
+export function placeChoices(rack) {
+  const word = placeWord(rack);
+  const out = [];
+  for (let u = 1; u <= floorsFor(rack); u++) out.push({ value: String(u), label: `${word === "floor" ? "Floor" : "Shelf"} ${u}` });
+  out.push({ value: "0", label: rackHasFloors(rack) ? "Rack level (no floor)" : "Whole storage (no shelf)" });
+  return out;
 }
 
 // ── equipment-list edits (each returns a new document; the input is not changed) ──
@@ -120,4 +130,13 @@ export function addUnit(doc, rack, unit) {
 
 export function newUnitId() {
   return `ci-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+// The unit's history (tracking_history), newest first: [{ at, text }].
+export function historyRows(item) {
+  return asArray(item?.tracking_history).filter(h => h && typeof h === "object").map(h => {
+    const what = text(h.action) || "changed";
+    const move = h.from || h.to ? ` ${h.from ? `from ${h.from} ` : ""}${h.to ? `to ${h.to}` : ""}`.trimEnd() : "";
+    return { at: h.at || null, text: `${what[0].toUpperCase()}${what.slice(1)}${move}${text(h.note) ? ` · ${text(h.note)}` : ""}` };
+  }).reverse();
 }

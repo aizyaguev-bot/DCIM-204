@@ -24,7 +24,9 @@ async function req(method, path, body, headers) {
     err.status = res.status;
     try {
       const detail = JSON.parse(text).detail;
-      err.detail = (typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(e => e?.msg).filter(Boolean).join("; ") : "") || undefined;
+      err.detail = typeof detail === "string" ? detail
+        : Array.isArray(detail) ? detail.map(e => e?.msg).filter(Boolean).join("; ") || undefined
+        : undefined;
     } catch {}
     throw err;
   }
@@ -232,7 +234,7 @@ export function classifyReason(reason) {
   if (/idle/i.test(text)) return "idle";
   if (/limit|too many|maximum/i.test(text)) return "limit";
   if (/sign.?in|signed.?out|session expired|access revoked|role does not allow/i.test(text)) return "auth";
-  if (/not allowed|not approved|must approve|last checked the addresses/i.test(text)) return "not-allowed";
+  if (/not allowed|not approved|must approve/i.test(text)) return "not-allowed";
   if (/timed out|timeout/i.test(text)) return "timeout";
   if (/generate the ssh key|has not been generated|no ssh key/i.test(text)) return "no-key";
   if (/not found/i.test(text)) return "not-found";
@@ -240,7 +242,6 @@ export function classifyReason(reason) {
   if (/did not answer|unreachable|no route to host/i.test(text)) return "no-answer";
   if (/port 22\b.*\bclosed|connection refused/i.test(text)) return "port-closed";
   if (/did not accept|permission denied|authentication failed|auth_failed/i.test(text)) return "auth-failed";
-  if (/storage is busy|reservation is unavailable/i.test(text)) return "busy";
   if (/^ssh action denied$/i.test(text.trim())) return "denied";
   if (/connection failed|could not connect|refused|authentication/i.test(text)) return "failed";
   return "other";
@@ -250,19 +251,20 @@ export const NOT_INSTALLED_TEXT = "SSH support is not installed on the Lab Manag
 export const DISABLED_TEXT = "The SSH terminal is turned off in the Lab Manager settings.";
 export const NO_ACCOUNTS_TEXT = "SSH terminals need user accounts (sign-in) to be enabled on Lab Manager.";
 export const INSECURE_TEXT = "SSH terminals stay off until the owner sets SSH_ALLOW_INSECURE_TRANSPORT=true on the VM: Lab Manager uses plain HTTP, so keystrokes would cross the network unencrypted.";
-export const NO_KEY_TEXT = "Lab Manager has no SSH key yet. An Admin must generate one in the SSH settings.";
-export const SYSTEM_SSH_UNAVAILABLE_TEXT = "Lab Manager cannot run this VM's ssh command (it needs Linux and the OpenSSH client). An Admin can choose another key source in the SSH settings.";
-const NOT_NOW_TEXT = "Lab Manager cannot do this right now. Wait a few seconds and try again.";
+export const NO_KEY_TEXT = "Lab Manager has no SSH key yet. An Admin must generate one in Admin → SSH.";
+export const SYSTEM_SSH_UNAVAILABLE_TEXT = "Lab Manager cannot run this VM's ssh command (it needs Linux and the OpenSSH client). An Admin can choose another key source in Admin → SSH.";
 
 const CLOSE_CODES = {
   4400: "The terminal sent a message the server did not accept. Reconnect to start again.",
   4401: "Your sign-in session ended. Sign in again, then reconnect.",
   4403: "The terminal could not be authorized. Reload the page and try again.",
   4404: "Lab Manager does not know this server.",
+  4409: "The server's host key changed. An Admin must check it and accept the new key in Admin → SSH.",
   4429: "Too many SSH terminals are open. Close another terminal and try again.",
+  4503: NOT_INSTALLED_TEXT,
 };
 
-// How Lab Manager signs in (the SSH settings): "system" (the default) = the VM's own OpenSSH ssh command, run as the VM
+// How Lab Manager signs in (Admin → SSH): "system" (the default) = the VM's own OpenSSH ssh command, run as the VM
 // account that runs Lab Manager exactly as typing ssh in its shell (its ~/.ssh/config, ssh-agent, Kerberos tickets and
 // known_hosts; the Lab Manager key and host key pins are not used); "vm" = Lab Manager reads that account's key files
 // (~/.ssh/id_ed25519, id_ecdsa, id_rsa and IdentityFile lines), then the Lab Manager key; "site" = only the Lab Manager key.
@@ -271,7 +273,7 @@ export const DEFAULT_KEY_SOURCE = "system";
 export const normalizeKeySource = value => KEY_SOURCES.includes(value) ? value : "";
 // A missing or unknown key source is the default ("system").
 const effectiveKeySource = value => normalizeKeySource(value) || DEFAULT_KEY_SOURCE;
-// The option names in the SSH settings.
+// The option names in Admin → SSH.
 export const KEY_SOURCE_LABELS = {
   system: "This VM's ssh command (same as typing ssh on the VM)",
   vm: "VM account key files",
@@ -300,14 +302,14 @@ export const systemSshUnavailable = status => status?.system_ssh?.available === 
 // The backend's fixed sentence for that, as plain text.
 export const systemSshReason = status =>
   typeof status?.system_ssh?.reason === "string" ? stripControls(status.system_ssh.reason).trim().slice(0, 400) : "";
-export const VM_NO_KEY_TEXT = "Lab Manager has no SSH key to sign in with: the VM account that runs it has no usable key in ~/.ssh and the Lab Manager key has not been generated. An Admin can generate the Lab Manager key in the SSH settings.";
+export const VM_NO_KEY_TEXT = "Lab Manager has no SSH key to sign in with: the VM account that runs it has no usable key in ~/.ssh and the Lab Manager key has not been generated. An Admin can generate the Lab Manager key in Admin → SSH.";
 // The keys a refused sign-in tried ("vm" / "site").
 const triedKeys = keySource => normalizeKeySource(keySource) === "site" ? "the Lab Manager key" : "the VM's keys or the Lab Manager key";
 
 // What to show after a terminal closes. `reason` is the server's final status reason (or the close
 // frame's reason) and is only classified, never displayed; `server`/`user`/`keySource` come from /api/ssh/status.
 export function describeClose({ code, reason, opened, server, user, keySource } = {}) {
-  const kind = classifyReason(reason) || (code === 4409 ? "host-key-changed" : code === 4503 ? "busy" : "");
+  const kind = classifyReason(reason) || (code === 4409 ? "host-key-changed" : code === 4503 ? "not-installed" : "");
   const who = server || "this server";
   const account = user && isPosixUser(user) ? user : "the SSH user";
   const system = effectiveKeySource(keySource) === "system";
@@ -315,16 +317,15 @@ export function describeClose({ code, reason, opened, server, user, keySource } 
     "no-answer": ["error", `${who} did not answer. Check that it is powered on and connected to the network.`],
     "port-closed": ["error", `Port 22 on ${who} is closed. Check that the SSH service (sshd) is running on it.`],
     "auth-failed": ["error", system
-      ? `${who} did not accept the sign-in of this VM's ssh command for ${account}. On the VM, check that ssh to ${who} as ${account} signs in without any prompt when run by the account that runs Lab Manager, or choose another key source in the SSH settings.`
-      : `${who} did not accept ${triedKeys(keySource)} for ${account}. Install the Lab Manager key on ${who} with the command on this page, or check the SSH user in the SSH settings.`],
-    "denied": ["error", `Lab Manager did not allow this SSH session to ${who}: its address is not allowed (for example it points to the Lab Manager VM or a local address) or SSH is turned off for it. An Admin can check the server in the SSH settings.`],
+      ? `${who} did not accept the sign-in of this VM's ssh command for ${account}. On the VM, check that ssh to ${who} as ${account} signs in without any prompt when run by the account that runs Lab Manager, or choose another key source in Admin → SSH.`
+      : `${who} did not accept ${triedKeys(keySource)} for ${account}. Install the Lab Manager key on ${who} with the command on this page, or check the SSH user in Admin → SSH.`],
+    "denied": ["error", `Lab Manager did not allow this SSH session to ${who}: its address is not allowed (for example it points to the Lab Manager VM or a local address) or SSH is turned off for it. An Admin can check the server in Admin → SSH.`],
     "host-key-changed": ["error", system
       ? `The host key of ${who} changed. It no longer matches the key saved for it in ~/.ssh/known_hosts of the VM account that runs Lab Manager. If the server was reinstalled, that account must remove the old line on the VM (ssh-keygen -R with the server's address), then you can reconnect. If it was not reinstalled, do not connect: someone may be intercepting the connection.`
-      : `The host key of ${who} changed. If the server was reinstalled, an Admin can compare and accept the new key in the SSH settings, then you can reconnect. If it was not reinstalled, do not connect: someone may be intercepting the connection.`],
+      : `The host key of ${who} changed. If the server was reinstalled, an Admin can compare and accept the new key in Admin → SSH, then you can reconnect. If it was not reinstalled, do not connect: someone may be intercepting the connection.`],
     "system-unavailable": ["error", SYSTEM_SSH_UNAVAILABLE_TEXT],
     "outside-networks": ["error", outsideNetworksText(who)],
     "not-installed": ["error", NOT_INSTALLED_TEXT],
-    "busy": ["error", "Lab Manager could not open the terminal right now. Wait a few seconds, then reconnect."],
     "no-accounts": ["error", NO_ACCOUNTS_TEXT],
     "insecure": ["error", INSECURE_TEXT],
     "disabled": ["error", DISABLED_TEXT],
@@ -335,21 +336,21 @@ export function describeClose({ code, reason, opened, server, user, keySource } 
     "connect-rate": ["error", "Too many connection attempts in the last minute. Wait a minute, then reconnect."],
     "input-rate": ["error", "Input arrived faster than the allowed rate, so the session was closed. Reconnect and paste smaller pieces."],
     "lifetime": ["info", "The session reached its maximum length. Reconnect to continue."],
-    "target": ["error", `Lab Manager refused to connect: the address of ${who} is not allowed or could not be checked safely (for example it points to the Lab Manager VM or a local address). Check the server's address in the Ping monitor.`],
+    "target": ["error", `Lab Manager refused to connect: the address of ${who} is not allowed or could not be checked safely (for example it points to the Lab Manager VM or a local address). Check the server's host in Ping Monitor.`],
     "auth": ["error", "Your sign-in session ended or your access changed. Sign in again, then reconnect."],
-    "not-allowed": ["error", `SSH is not allowed for ${who}. An Admin can allow it in the SSH settings.`],
+    "not-allowed": ["error", `SSH is not allowed for ${who}. An Admin can allow it in Admin → SSH.`],
     "timeout": ["error", `${who} did not answer in time. Check that it is powered on and reachable on port 22.`],
     "no-key": ["error", normalizeKeySource(keySource) === "site" ? NO_KEY_TEXT : VM_NO_KEY_TEXT],
     "not-found": ["error", CLOSE_CODES[4404]],
     "ended": ["info", "The SSH session ended."],
     "failed": ["error", system
-      ? `Could not open an SSH session to ${who}. Check that the server is up, that ssh to ${who} as ${account} works on the VM for the account that runs Lab Manager, and that the SSH user in the SSH settings is right.`
-      : `Could not open an SSH session to ${who}. Check that the server is up, that it accepts ${triedKeys(keySource)} for ${account}, and that the SSH user in the SSH settings is right.`],
+      ? `Could not open an SSH session to ${who}. Check that the server is up, that ssh to ${who} as ${account} works on the VM for the account that runs Lab Manager, and that the SSH user in Admin → SSH is right.`
+      : `Could not open an SSH session to ${who}. Check that the server is up, that it accepts ${triedKeys(keySource)} for ${account}, and that the SSH user in Admin → SSH is right.`],
     "other": ["error", "The terminal connection was refused or closed by Lab Manager."],
   }[kind];
   if (fixed) return { tone: fixed[0], kind, text: fixed[1] };
   if (CLOSE_CODES[code]) return { tone: "error", kind: `code-${code}`, text: CLOSE_CODES[code] };
-  if (!opened) return { tone: "error", kind: "unreachable", text: "Lab Manager refused the terminal connection before it started. Reload the page and try again; if it keeps failing, check the SSH settings." };
+  if (!opened) return { tone: "error", kind: "unreachable", text: "Lab Manager refused the terminal connection before it started. Reload the page and try again; if it keeps failing, check Admin → SSH." };
   if (code === 1000) return { tone: "info", kind: "ended", text: "The SSH session ended." };
   return { tone: "error", kind: "lost", text: "The connection to Lab Manager was lost. Reconnect to start a new session." };
 }
@@ -360,7 +361,7 @@ export function describeClose({ code, reason, opened, server, user, keySource } 
 export const INITIAL_CONNECTION = { phase: "idle", attempt: 0, opened: false, finalReason: "", notice: "", closed: null };
 export const BUSY_PHASES = ["opening", "authorizing", "connecting"];
 
-const PINNED_NOTICE = fp => `First connection: the server's host key ${fp} is now pinned but not yet confirmed. An Admin can confirm it in the SSH settings after comparing it with the key on the server's own console.`;
+const PINNED_NOTICE = fp => `First connection: the server's host key ${fp} is now pinned but not yet confirmed. Ask an Admin to compare it with the key shown on the server's console (Admin → SSH).`;
 
 export function connectionReducer(state, event) {
   if (event.type === "start") {
@@ -389,6 +390,11 @@ export function connectionReducer(state, event) {
       return state;
   }
 }
+
+export const PHASE_LABEL = {
+  idle: "Not connected", opening: "Connecting…", authorizing: "Connecting…", connecting: "Opening SSH session…",
+  connected: "Connected", closed: "Disconnected",
+};
 
 // The terminal page connects by itself once, when the status says SSH is available for this server.
 // A failed or missing status never auto-connects (the Connect button stays available).
@@ -435,9 +441,8 @@ export function httpErrorText(err, { accountMode } = {}) {
   const kind = classifyReason(detail);
   if (kind === "no-accounts") return NO_ACCOUNTS_TEXT;
   if (kind === "insecure") return INSECURE_TEXT;
-  // What Lab Manager itself lacks, or its own words; a proxy in front of it sends none.
-  if (err.status >= 500) return { disabled: DISABLED_TEXT, "not-installed": NOT_INSTALLED_TEXT, "system-unavailable": SYSTEM_SSH_UNAVAILABLE_TEXT, busy: NOT_NOW_TEXT }[kind] || detail || NOT_NOW_TEXT;
   switch (err.status) {
+    case 503: return kind === "disabled" ? DISABLED_TEXT : NOT_INSTALLED_TEXT;
     case 401: return accountMode === "legacy" ? NO_ACCOUNTS_TEXT : "Your session has expired. Sign in again.";
     case 403: return detail || "Your role does not allow this action.";
     case 404: return detail && detail !== "Not Found" ? detail : "SSH is not available on this Lab Manager version.";
@@ -482,7 +487,7 @@ export function sshAvailability({ status, error, loading, name, accountMode, pro
   if (!serverKey(name)) return { enabled: false, reason: "Not a server name." };
   if (!status) {
     if (error) return { enabled: false, reason: `SSH status could not load: ${httpErrorText(error, { accountMode })}` };
-    return { enabled: false, reason: loading === false ? "SSH status is not loaded." : "Checking whether SSH is available." };
+    return { enabled: false, reason: loading === false ? "SSH status is not loaded." : "Checking SSH availability…" };
   }
   if (status.enabled === false) return { enabled: false, reason: DISABLED_TEXT };
   if (status.installed === false) return { enabled: false, reason: NOT_INSTALLED_TEXT };
@@ -493,18 +498,17 @@ export function sshAvailability({ status, error, loading, name, accountMode, pro
   if (keySource === "system" && systemSshUnavailable(status)) return { enabled: false, reason: SYSTEM_SSH_UNAVAILABLE_TEXT };
   if (!status.key_exists && keySource === "site") return { enabled: false, reason: NO_KEY_TEXT };
   const server = findServer(status.servers, name);
-  if (!server) return { enabled: false, reason: `Lab Manager does not know an address for ${name} yet.` };
+  if (!server) return { enabled: false, reason: `Lab Manager does not know a host for ${name} yet.` };
   const label = server.name || name;
   if (server.allowed === false) return { enabled: false, server, reason: notAllowedText(server, label) };
   // With "system" the VM account's known_hosts checks host keys; Lab Manager's pins are not used.
-  if (keySource !== "system" && hostKeyState(server).state === "changed") return { enabled: false, server, reason: `The host key of ${label} changed. An Admin must check and accept the new key in the SSH settings.` };
+  if (keySource !== "system" && hostKeyState(server).state === "changed") return { enabled: false, server, reason: `The host key of ${label} changed. An Admin must check and accept the new key in Admin → SSH.` };
   const target = server.user && (server.approved_host || server.host) ? ` as ${server.user}@${server.approved_host || server.host}` : "";
   return { enabled: true, server, reason: `Open an SSH terminal to ${label}${target} (new tab)` };
 }
 
 // ─── Admin settings ───────────────────────────────────────────────────────────────────────────────
 // Same rule as the backend: lowercase POSIX user names, at most 32 characters.
-export const USER_RULE = "Use small letters, digits, _ or -, starting with a letter, at most 32 characters.";
 export function isPosixUser(name) {
   return typeof name === "string" && name === name.trim() && /^[a-z_][a-z0-9_-]{0,31}$/.test(name);
 }
@@ -539,7 +543,7 @@ export const APPROVAL_LABELS = {
   address_changed: "Needs address check", none: "Not allowed",
   outside: "Outside the lab networks", unresolved: "Address not found",
 };
-// Not allowed because of the server's address (listed under Allowed networks; a tick cannot allow them).
+// Not allowed automatically because of the server's address (listed in Admin → SSH; the checkbox cannot allow them).
 export const ADDRESS_SKIP_STATES = ["skipped", "outside", "unresolved"];
 export const outsideNetworksText = label => `${label} is outside the lab networks, so Lab Manager does not open SSH to it. The owner can add its network to SSH_ALLOWED_NETWORKS on the VM.`;
 
@@ -547,22 +551,30 @@ export const outsideNetworksText = label => `${label} is outside the lab network
 export function notAllowedText(server, label = server?.name || "this server") {
   // The lab-network guard of the VM's ssh command: fixed sentences.
   if (server?.approval === "outside") return outsideNetworksText(label);
-  if (server?.approval === "unresolved") return `Lab Manager cannot find an IP address for ${label}. Give ${label} its IP address in the Ping monitor (or fix its DNS name).`;
+  if (server?.approval === "unresolved") return `Lab Manager cannot find an IP address for ${label}. Give ${label} its IP address in Ping Monitor (or fix its DNS name).`;
   // The backend's own sentence (Operator+) is exact, e.g. an alias of a turned-off host or a server the Admin's
   // "Check addresses again" pass has not seen yet; shown as plain text, never as markup.
   const own = typeof server?.not_allowed_reason === "string" ? stripControls(server.not_allowed_reason).trim().slice(0, 400) : "";
   if (own) return own;
   switch (server?.approval) {
-    case "denied": return `An Admin turned SSH off for ${label}. An Admin can allow it again in the SSH settings.`;
-    case "skipped": return `Lab Manager cannot use the saved address of ${label}: the VM cannot resolve it, or it points to a local or VM address. Give ${label} its IP address in the Ping monitor (or fix its DNS name).`;
-    case "address_changed": return `The address of ${label} changed. An Admin must allow it again in the SSH settings.`;
-    default: return `SSH is not allowed for ${label}. An Admin can allow it in the SSH settings.`;
+    case "denied": return `An Admin turned SSH off for ${label}. An Admin can allow it again in Admin → SSH.`;
+    case "skipped": return `Lab Manager cannot use the saved address of ${label}: the VM cannot resolve it, or it points to a local or VM address. Give ${label} its IP address in Ping Monitor (or fix its DNS name).`;
+    case "address_changed": return `The address of ${label} changed. An Admin must allow it again in Admin → SSH.`;
+    default: return `SSH is not allowed for ${label}. An Admin can allow it in Admin → SSH.`;
   }
 }
 
 // The backend supports "allow every server" when its status or config reports the flag.
 export const supportsAutoAllow = (status, config) =>
   typeof config?.auto_allow === "boolean" || typeof status?.auto_allow === "boolean";
+
+// Servers the "allow every server" pass (or the VM's ssh command's automatic allow: `system`) left out because of their
+// address, with the backend's owner-facing reason (shown as plain text).
+export function skippedServers(status, { system = false } = {}) {
+  if (!status?.auto_allow && !system) return [];
+  return (status?.servers || []).filter(s => s?.key && ADDRESS_SKIP_STATES.includes(s.approval))
+    .map(s => ({ key: s.key, name: String(s.name || s.key), reason: typeof s.not_allowed_reason === "string" ? s.not_allowed_reason.slice(0, 400) : "" }));
+}
 
 // Editable copy of the saved settings:
 // { default_user, auto_allow, servers: { key: { allowed, approved_host, user, explicit, denied } } }.
@@ -614,7 +626,7 @@ export const sameHost = (a, b) => String(a ?? "").trim().toLowerCase() === Strin
 export function buildConfigPayload(form, servers, { optIn = false, autoAllow } = {}) {
   const errors = {};
   const def = String(form?.default_user ?? "").trim();
-  if (!isPosixUser(def)) errors.default_user = USER_RULE;
+  if (!isPosixUser(def)) errors.default_user = "Use a lowercase POSIX user name (letters, digits, _ or -, at most 32 characters).";
   const auto = typeof autoAllow === "boolean";
   const per = {};
   const allowed = {};
@@ -625,7 +637,7 @@ export function buildConfigPayload(form, servers, { optIn = false, autoAllow } =
     const user = String(entry.user ?? "").trim();
     if (user) {
       if (isPosixUser(user)) per[s.key] = user;
-      else errors[s.key] = USER_RULE;
+      else errors[s.key] = "Use a lowercase POSIX user name.";
     }
     if (auto && entry.denied) { denied.push(s.key); continue; }
     // Older forms have no `explicit` flag: every allowed server is in the Admin's list.
@@ -633,9 +645,9 @@ export function buildConfigPayload(form, servers, { optIn = false, autoAllow } =
     if (optIn && listed) {
       const host = entry.approved_host || s.host || "";
       const moved = !!(s.host && !sameHost(host, s.host));
-      if (!host) errors[`${s.key}:host`] = "Lab Manager has no address for this server.";
+      if (!host) errors[`${s.key}:host`] = "Lab Manager has no host for this server.";
       else if (moved && autoAllow === true) continue;
-      else if (moved) errors[`${s.key}:host`] = "The address of this server changed. Approve the new address, or turn SSH off for this server.";
+      else if (moved) errors[`${s.key}:host`] = "The server's host changed. Approve the new host or turn SSH off for this server.";
       else allowed[s.key] = host;
     }
   }
@@ -647,20 +659,16 @@ export const EVENT_LABELS = {
   terminal: "Terminal", key_generated: "Key generated", key_rotated: "Key replaced", config_updated: "Settings saved",
   host_key_accepted: "Host key accepted", sessions_revoked: "Sessions ended", denied: "Denied",
   auto_allow_on: "Every server allowed", auto_allow_off: "Allow every server turned off", key_source_changed: "Key source changed",
-  connect_failed: "Could not connect", use_check_on: "SSH use turned on", use_check_off: "SSH use turned off", use_check_changed: "SSH use interval changed",
-  use_address_named: "Address named", use_address_changed: "Counts as use changed",
-  image_menu_changed: "PXE menu settings saved",
 };
 export const END_REASON_LABELS = {
   remote_closed: "Session ended", browser_disconnected: "Browser closed", idle_timeout: "Idle timeout", session_expired: "Signed out or ended by an Admin",
   lifetime_limit: "Maximum length", disabled: "SSH turned off", host_key_changed: "Host key changed", connect_timeout: "Connection timed out",
   connection_failed: "Connection failed", invalid_message: "Invalid message", input_rate_limit: "Input rate limit", cancelled: "Cancelled",
-  denied: "Denied", service_interrupted: "Service restarted", admin_action: "",
+  denied: "Denied", service_interrupted: "Service restarted", admin_action: "—",
   unreachable: "No answer", refused: "Port 22 closed", auth_failed: "Keys not accepted",
 };
 export const eventLabel = event => EVENT_LABELS[event] || (event ? String(event) : "Terminal");
-// "" when there is nothing to say.
-export const endReasonLabel = reason => (reason ? END_REASON_LABELS[reason] ?? String(reason) : "");
+export const endReasonLabel = reason => reason ? END_REASON_LABELS[reason] || String(reason) : "—";
 
 // Which key signed a terminal in (audit: key type and key file name only, never key material or a path). Rows of the
 // "system" key source have no key name or type: Lab Manager does not know which key the VM's ssh command used.
@@ -669,12 +677,12 @@ const KEY_TEXT = /^[A-Za-z0-9@._+:-]{1,72}$/;
 export function sessionKeyLabel(row) {
   const name = typeof row?.key_name === "string" && KEY_TEXT.test(row.key_name) ? row.key_name : "";
   const type = typeof row?.key_type === "string" && KEY_TEXT.test(row.key_type) ? row.key_type : "";
-  if (name || type) return [name, type].filter(Boolean).join(", ");
+  if (name || type) return [name, type].filter(Boolean).join(" · ");
   const source = normalizeKeySource(row?.key_source);
-  return source === "system" ? "VM ssh command" : source === "vm" ? "VM account keys" : source === "site" ? "Lab Manager key" : "";
+  return source === "system" ? "VM ssh command" : source === "vm" ? "VM account keys" : source === "site" ? "Lab Manager key" : "—";
 }
 
-// The VM account's default keys as the SSH settings list them (GET /api/ssh/config `vm_keys`): the key files that exist,
+// The VM account's default keys as Admin → SSH lists them (GET /api/ssh/config `vm_keys`): the key files that exist,
 // by file name, with the key type, whether Lab Manager can use it and why not when known. A bare file name
 // (string) is accepted too; `usable` is then unknown (null). Anything else is dropped.
 export function vmKeyRows(config) {
@@ -701,9 +709,15 @@ export function toMillis(value) {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-// "" when the size is not known.
+export function formatDuration(startMs, endMs) {
+  if (startMs == null || endMs == null || endMs < startMs) return "—";
+  const total = Math.round((endMs - startMs) / 1000);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
+}
+
 export function formatBytes(n) {
-  if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "";
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "—";
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
