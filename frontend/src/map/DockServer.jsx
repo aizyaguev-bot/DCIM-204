@@ -8,6 +8,7 @@ import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { AssignBtn, Given } from "../server/AssignAction.jsx";
+import { BurnBtn } from "../server/BurnAction.jsx";
 import { powerItems } from "../server/PowerAction.jsx";
 import { ImageFacts } from "../server/sections/ImageBlock.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
@@ -91,7 +92,7 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
     <Power {...ctx}/>
     <Network {...ctx}/>
     <Units {...ctx}/>
-    {imaged && <Column title="PXE image" className="d-image" rail={<Btn data-action="images" onClick={() => act.goTo("images")}>All PXE images</Btn>}><ImageFacts server={server} act={act}/></Column>}
+    {imaged && <Column title="PXE image" className="d-image" rail={<><BurnBtn server={server} onOpen={() => act.openDialog("burn", { key })}/><Btn data-action="images" onClick={() => act.goTo("images")}>All PXE images</Btn></>}><ImageFacts server={server} act={act}/></Column>}
     {(!imaged || phone) && <Activity {...ctx} settled={settled === key}/>}{/* the band has room for one of the two: the history is in More then */}
     {dialogs}
   </>;

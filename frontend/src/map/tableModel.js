@@ -8,7 +8,7 @@ import { cellOf as imageCell } from "../api/serverImages.js";
 import { seenUse, shortKvm, wattsText } from "./mapModel.js";
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
-const STATUS_ORDER = ["down", "error", "stale", "noaddr", "pending", "off", "paused", "unmonitored", "unread", "up"];
+const STATUS_ORDER = ["down", "error", "stale", "noaddr", "burning", "pending", "off", "paused", "unmonitored", "unread", "up"];
 
 export const placeText = s => (!s.rack ? "" : s.floor ? floorName(s.rack, s.floor) : rackLabel(s.rack));
 // … and that nobody chose it: a floor the site gave because it was the next free one.

@@ -122,7 +122,7 @@ const dropped = (floor, moving, drop, on) => (moving ? { onDragOver: e => { if (
 // Its status word, mark and colour on the map: a problem in its own colour, a server that is off with its ring. use: who
 // uses it over SSH, while that is known or nothing else is wrong; its word stands where a problem has its own.
 function seenAs(s) {
-  const bad = !!s?.problem && ["bad", "warn"].includes(s.status.tone), off = s?.power.state === "off", use = s && seenUse(s);
+  const bad = !!s?.problem && ["bad", "warn"].includes(s.status.tone), off = s?.power.state === "off", burning = s?.status.key === "burning", use = burning ? { state: "burning", short: "Burning", text: s.status.detail } : s && seenUse(s);
   return { bad, off, tone: bad ? s.status.tone : undefined, mark: bad ? s.status.mark : off ? "off" : null, use: bad && use?.state === "unknown" ? null : use };
 }
 const Use = ({ of, state = of.state }) => <span className="use-word" data-use={state}>{of.short}</span>;
@@ -138,7 +138,7 @@ const Floor = memo(function Floor({ floor, under, selected, hit, moving, self, t
   return <div className={cx("map-floor", !s && "is-free", selected && "is-sel", hit && "is-hit", drop && "is-target", self && "is-self")} data-tone={tone} data-off={off ? "" : undefined} data-given={given ? "" : undefined} data-floor={floor.key} data-key={s?.key || undefined}
     onClick={e => { if (!e.target.closest("[data-own]")) on.floor(floor); }} {...dropped(floor, moving, drop, on)}>
     <button type="button" className="map-srv" data-focus="" tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
-      aria-label={s ? said([s.name, phone && word, others > 0 && `+${others}`, !long && auto && "auto", !long && draw, who, long && auto && "auto", bad ? s.status.word : long && draw, !phone && word], place, ...givenTip(s), s.auto && "automatic floor", !bad && s.status.word, use?.text, !who && "owner not read yet", s.power.waiting ? "power is being read" : s.power.state === "unknown" && "no power reading",
+      aria-label={s ? said([s.name, phone && word, others > 0 && `+${others}`, !long && auto && "auto", !long && draw, who, long && auto && "auto", bad ? s.status.word : long && draw, !phone && word], place, ...givenTip(s), s.auto && "automatic floor", !bad && use?.state !== "burning" && s.status.word, use?.text, !who && "owner not read yet", s.power.waiting ? "power is being read" : s.power.state === "unknown" && "no power reading",
         others > 0 && `shares the floor with ${floor.more.map(x => x.name).join(", ")}`) : said([moving ? "Move here" : "Free"], place)} {...dragged(s, drag, on)}>
       {s ? <>
         <span className="map-ln" title={tip}>{mark && <Mark kind={mark} size={13}/>}<Mid as="b" className={cx("map-nm", long && "is-long")}>{s.name}</Mid> <Plus of={floor.more}/> {!long && <span className="map-way is-two">{auto} {watts}</span>}</span>{" "}
@@ -165,7 +165,7 @@ const Shelf = memo(function Shelf({ floor, selected, hit, moving, self, tabStop,
   const s = floor.server, unit = floor.slot[0], more = [...floor.more, ...(s ? floor.slot : floor.slot.slice(1))], { bad, off, tone, mark, use } = seenAs(s);
   const title = s?.name || unit?.name, drop = moving && !self, here = drop && !s && !unit, type = !s && unit ? (unit.kind === "cooling" ? "cooling" : unit.type) : undefined;
   const given = s?.assigned, under = s ? [bad ? s.status.word : off ? "Off" : "", given ? `${given.name}${given.late ? ", late" : ""}` : s.owner || (s.noOwner ? "No owner" : "")].filter(Boolean).join(", ") : unit?.pn || unit?.sn || "";
-  const taken = !bad && ["in_use", "running"].includes(use?.state) && use;        // the rest is in its tooltip: a shelf has no room for it
+  const taken = !bad && ["in_use", "running", "burning"].includes(use?.state) && use;        // the rest is in its tooltip: a shelf has no room for it
   return <><button type="button" className={cx("map-shelf", title && "has", selected && "is-sel", hit && "is-hit", drop && "is-target", here && "is-open", self && "is-self")} data-focus="" data-floor={floor.key} data-key={s?.key || undefined} data-tone={tone} data-off={off ? "" : undefined} data-given={given ? "" : undefined} data-type={type} tabIndex={tabStop ? 0 : -1} aria-pressed={selected}
     title={s ? [s.name, under, ...givenTip(s), use?.text, s.auto && autoTip("shelf")].filter(Boolean).join("\n") : unit && unitTip(unit)} aria-label={title ? said([floor.n, title, s?.auto && "auto", taken && taken.short, more.length > 0 && `+${more.length}`, under], sayHere(floor), ...givenTip(s), use?.text, s?.auto && "automatic shelf", unit?.pn && unit.sn && !s && `S/N ${unit.sn}`, !s && unit?.owner && `owner ${unit.owner}`) : said([floor.n, here && "Move here"], sayHere(floor), known ? "free" : "not read yet")}
     onClick={() => on.floor(floor)} {...dragged(s, drag, on)} {...dropped(floor, moving, drop, on)}>

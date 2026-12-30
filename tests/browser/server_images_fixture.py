@@ -2,7 +2,8 @@
 preview-server.py.
 
 A Box prints what the reading script of the site prints on a real server, so the site's own code reads it, compares it with
-the menu and keeps it. Nothing is contacted: no server, no PXE server, no web server."""
+the menu and keeps it. Nothing is contacted: no server, no PXE server, no web server. A burn is never carried out here: to
+its script every server is silent."""
 import asyncio
 import hashlib
 import re

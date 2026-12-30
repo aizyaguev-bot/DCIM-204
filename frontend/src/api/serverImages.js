@@ -1,33 +1,46 @@
-// PXE images (/api/server-images): which image of the lab's PXE menu every server was installed from, and the menu itself.
-// The requests, the site's words for what the server says in codes, and what a page may say of one server: an image nobody
-// can tell is "not known", never guessed. Pure but for the requests, so node --test imports it.
-import { serverKey } from "./ssh.js";
+// PXE images (/api/server-images): which image of the lab's PXE menu every server was installed from, the menu itself, and
+// burning one of its images on a server. The requests, the site's words for what the server says in codes, and what a page
+// may say of one server: an image nobody can tell is "not known", never guessed. Pure but for the requests, so node --test
+// imports it.
+import { serverKey, toMillis } from "./ssh.js";
 import { atText, reasonText, requester } from "./serverUse.js";
 import { stamp } from "../monitor/time.js";
 
 const req = requester("/api/server-images"), of = key => `/${encodeURIComponent(key)}`;
 
-// The list every page shows: { can_read, why_not, reading, read_at, servers, menu }. Most requests answer with it.
+// The list every page shows: { can_read, why_not, reading, read_at, servers, menu, burns }. Most requests answer with it.
 export const serverImagesApi = {
   get: () => req("GET", ""),
   readAll: () => req("POST", "/read"),                          // Operator: { started }; the change feed tells when it is done
   read: key => req("POST", `${of(key)}/read`),                  // Operator, up to a minute
   readMenu: () => req("POST", "/menu"),                         // Operator: { started }, as readAll
-  settings: () => req("GET", "/settings"),                      // Admin: { pxe_server, default_server, menu_path, menu_text, old_host, new_host }
-  saveSettings: values => req("PUT", "/settings", values),      // Admin: any of them -> the settings; the menu is read after that
+  burn: (key, what) => req("POST", `${of(key)}/burn`, what),    // Operator: { image, name, although, password }
+  cancel: key => req("POST", `${of(key)}/burn/cancel`),         // Operator, until the server restarts
+  settings: () => req("GET", "/settings"),                      // Admin: { pxe_server, default_server, menu_path, menu_text, burn_servers, old_host, new_host }
+  saveSettings: values => req("PUT", "/settings", values),      // Admin: any of them -> the settings; when its place changed, the menu is read after that
 };
 
 const asArray = value => (Array.isArray(value) ? value : []);
 const text = value => (value == null ? "" : String(value)).trim();
+const inside = sentence => sentence.replace(/^(Its?|The|An)\b/, word => word.toLowerCase());
 const either = names => (names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] || "");
 
 // ── the words ──
 // How an image is known, a sentence of its own.
 const HOW = {
+  burnt: "It was burnt from this site",
   installer: "Its installer wrote down that it was started from this image",
   kickstart: "It was installed with the kickstart file of this image",
   repo: "It was installed from the repository of this image",
 };
+// Why an image of the menu cannot be burnt from here.
+const WHY = {
+  variables: "Only the PXE server knows some of its values",
+  no_kickstart: "It has no kickstart file, so its installer would wait at the screen",
+  unsafe: "It has characters that the site does not pass on",
+  address: "Its repository or its kickstart file has no http address",
+};
+export const whyText = why => (why ? WHY[why] || "It cannot be burnt from here" : "");
 // Why the PXE menu could not be read.
 const MENU = {
   no_answer: "The PXE server did not answer",
@@ -39,28 +52,86 @@ const MENU = {
 };
 export const menuErrorText = error => (error ? MENU[error] || "The PXE menu could not be read" : "");
 
+// Why a burn did not work: the rest of a sentence. detail is the server's own word (an Operator gets it).
+const NOT_BURNT = {
+  not_in_lab: "it is not in the lab any more, or it has another address",
+  not_allowed_here: "an Admin does not allow burning on it any more",
+  in_use: detail => (detail ? `it is in use, by ${detail}` : "it is in use"),
+  other_name: detail => `the server at its address calls itself ${detail || "something else"}`,
+  other_hardware: "another computer has its address now",
+  old_system: "it came back with the system it had, so the installer did not run",
+  not_restarted: "it did not restart",
+  installer_runs: "an installer is running on it",
+  not_root: "Lab Manager does not sign in to it as root",
+  not_x86: "its processor is not an x86-64 one",
+  no_curl: "it has no curl to fetch the installer with",
+  two_loaders: "it has the boot menus of two systems",
+  no_grub: "its boot menu (GRUB) was not found",
+  no_custom: "its boot menu takes no entry from outside (custom.cfg)",
+  custom_used: "its boot menu has entries that somebody else added (custom.cfg)",
+  secure_boot: "Secure Boot is on",
+  boot_disk: "its boot menu cannot be changed on this kind of disk (LVM, RAID or encrypted)",
+  starts_from_network: "it has no boot entry for its own disk",
+  no_kickstart: "it could not get the kickstart file of the image",
+  no_kernel: "it could not get the files of the installer",
+  no_space: detail => { const [need, have] = detail.split(" "); return have ? `/boot has ${have} MB free and the installer needs ${need} MB` : "/boot has no room for the installer"; },
+  busy: "an earlier try is still copying to it",
+  no_write: "nothing could be written to its /boot",
+  damaged: "the files of the installer came damaged",
+  bad_entry: "its boot menu did not accept the new entry",
+  changed: "the files on it changed before it restarted",
+  no_card: "its network card is not known, and this image needs it",
+  failed: "something went wrong in Lab Manager",
+};
+const notBurnt = ({ reason, detail }) => { const said = NOT_BURNT[reason]; return typeof said === "function" ? said(text(detail)) : said || inside(reasonText(reason)); };
+
+export const BURN_MINUTES = 45;           // so long an installation takes, by the lab's own guide
+// How a burn stands, in a word for a list; and in a sentence of its own. options: { timeZone, now } (monitor/time.js).
+const STATES = { checking: "Checking", copying: "Copying", restarting: "Restarting", installing: "Installing", done: "Burnt", failed: "Not burnt", cancelled: "Cancelled", unknown: "Not known" };
+export const burnWord = burn => STATES[burn.state] || STATES.unknown;
+export function burnText(burn, options) {
+  const at = atText(burn.restart_at, options);
+  switch (burn.state) {
+    case "checking": return "The server is being checked, nothing is changed yet";
+    case "copying": return "The installer is being copied to it";
+    case "restarting": return "It restarts into the installer";
+    case "installing": return `The installer runs${at ? ` since ${at.replace(/^at /, "")}` : ""}, about ${BURN_MINUTES} minutes in all`;
+    case "done": return burn.reason === "new_host_key" ? "It is burnt. The new system has a new host key: an Admin accepts it in the SSH settings" : `It was burnt ${atText(burn.ended_at, options)}`.trim();
+    case "cancelled": return burn.busy ? "It is being cancelled" : "It was cancelled before the restart";
+    case "failed": return `Not burnt: ${notBurnt(burn)}`;
+    default: return `How it ended is not known: ${notBurnt(burn)}`;
+  }
+}
+
 // ── one server ──
 // The server answers, but not as the one that was read: it may have been installed anew.
 const DOUBT = ["host_key_changed", "auth_failed"];
 // images: the answer of get(), null before it was read. null: there is nothing to say of this server. Else its entry with
 //   known   the image itself is known, not only the system on it
 //   note    it could not be read the last time: why, and from when is what is known of it. doubt: it may be another system by now
+//   burn    the burn that is under way, or null; last: the newest one, for a day, when it left something to say
 //   why     why this VM can sign in to no server now, or ""
+const DAY = 24 * 3600000;
 export function imageOf(images, name, { hasAddress = true, ...time } = {}) {
   const list = images?.servers, own = list ? serverKey(name) : null;
   if (!own) return null;
   const key = Object.hasOwn(list, own) ? own : Object.keys(list).find(k => serverKey(list[k]?.name) === own);
   const entry = key ? list[key] : hasAddress ? null : { name, read_at: null, tried_at: null, reason: "no_address" };
-  if (!entry || (images.can_read === false && !entry.read_at)) return null;
-  const old = !!entry.read_at && !!entry.reason && entry.reason !== "waiting";
-  return { ...entry, key: key || own, image: text(entry.image), os: text(entry.os), known: !!text(entry.image) && entry.how !== "system", several: asArray(entry.several), more: entry.more || 0, nics: asArray(entry.nics),
+  if (!entry) return null;
+  const burns = key ? asArray(images.burns).filter(b => b.server === key) : [], burn = burns.find(b => b.busy) || null, last = burn ? null : burns[0] || null, ended = toMillis(last?.ended_at) || 0;
+  if (images.can_read === false && !entry.read_at && !burns.length) return null;
+  const says = !!last && (last.state !== "done" ? (time.now ?? Date.now()) - ended < DAY : last.reason === "new_host_key" && entry.reason === "host_key_changed");
+  // What the last reading says is not from before when a burn is under way, or put the image on it since.
+  const old = !burn && !(last?.state === "done" && ended > (toMillis(entry.read_at) || 0)) && !!entry.read_at && !!entry.reason && entry.reason !== "waiting";
+  return { ...entry, key: key || own, image: text(entry.image), os: text(entry.os), known: !!text(entry.image) && entry.how !== "system", several: asArray(entry.several), more: entry.more || 0, nics: asArray(entry.nics), burn, last: says ? last : null,
     note: old ? `${reasonText(entry.reason)}, this is from ${stamp(entry.read_at, time)}` : "", doubt: old && DOUBT.includes(entry.reason), why: images.can_read === false ? text(images.why_not).replace(/\.$/, "") : "" };
 }
 
+const burnt = image => !!image.burn || !!image.last || image.how === "burnt";
 // Whether a server's window has a word on it: a Viewer is told what was read, and an Operator can have it read.
-export const tellsImage = (image, operate) => !!image && (!!image.read_at || (!!operate && image.reason !== "no_address"));
+export const tellsImage = (image, operate) => !!image && (!!image.read_at || burnt(image) || (!!operate && image.reason !== "no_address"));
 // Whether the narrow details on the Lab page give it the place of "Recent activity": only once it was read, or tried.
-export const showsImage = (image, operate) => !!image && (!!image.read_at || (!!operate && !!image.tried_at));
+export const showsImage = (image, operate) => !!image && (!!image.read_at || burnt(image) || (!!operate && !!image.tried_at));
 // "RHEL 9.4 dev, RHEL 9.4 test or one of 2 more".
 const canBe = image => (image.more ? `${image.several.join(", ")} or one of ${image.more} more` : either(image.several));
 
@@ -83,9 +154,10 @@ export const plainSystem = os => text(os).replace(/\s*\([^)]*\)$/, "");
 // In one line, for a file: "RHEL 9.4 dev", "Red Hat Enterprise Linux 9.4, image not known", "Not known", and why it is from before.
 export const cellOf = image => [image?.known ? image.image : image?.os ? `${image.os}, image not known` : "Not known", image?.note].filter(Boolean).join(". ");
 // What a server is found by, and what a text found there. has(value): the text, or a word of it, is in it.
-export const wordsOf = image => [image.known && `pxe image ${image.image}`, image.os, ...image.several, image.host, image.model, image.serial,
+export const wordsOf = image => [image.known && `pxe image ${image.image}`, image.os, ...image.several, image.burn && `burning ${image.burn.image}`, image.host, image.model, image.serial,
   ...image.nics.flatMap(nic => [nic.mac, portOf(nic)])].filter(Boolean);
 export function foundImage(image, has) {
+  if (image.burn && has(`burning ${image.burn.image}`)) return `Burning ${image.burn.image}`;
   if (image.known && has(`pxe image ${image.image}`)) return `PXE image ${image.image}`;
   if (image.several.some(has)) return `Its PXE image is ${canBe(image)}`;
   if (has(image.os)) return `System ${image.os}`;
@@ -104,6 +176,17 @@ export function detailsOf(image, options) {
     ["Host name", list([image.host, image.running_since && `running since ${stamp(image.running_since, options)}`])], ["Repository", image.repo], ["Kickstart", image.kickstart],
     ...image.nics.map(nic => [nic.name, list([nic.mac, nic.up ? speedText(nic.speed) : "no link", portOf(nic) && `on ${portOf(nic)}`, nic.pxe && `PXE server ${nic.pxe}`])]),
   ].filter(([, value]) => value);
+}
+
+// ── burning ──
+// Why nothing can be burnt on it now, "" when it can. An Admin allows it in the dialog itself.
+export function burnBlock(image, images, { admin = false } = {}) {
+  if (!image) return "What is on it is not known to Lab Manager yet";
+  if (image.why) return image.why;
+  if (image.burn) return "An image is being burnt on it now";
+  if (image.reason === "no_address") return reasonText("no_address");
+  if (!asArray(images?.menu?.images).some(entry => !entry.why)) return images?.menu?.reading ? "The PXE menu is being read" : images?.menu?.error ? `${menuErrorText(images.menu.error)}, so there is no list of images` : "The PXE menu was not read yet, so there is no list of images";
+  return image.burnable || admin ? "" : "An Admin has not allowed burning on this server";
 }
 
 // The menu by its groups, in the menu's own order: [{ group, images }]. What stands in no group comes first, so that it does

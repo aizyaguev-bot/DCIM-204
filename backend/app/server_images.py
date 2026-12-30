@@ -1,10 +1,16 @@
-"""Which PXE image every lab server was installed from, and the images of the lab's PXE menu (docs/pxe-images.md).
+"""Which PXE image every lab server was installed from, the images of the lab's PXE menu, and burning one of them
+(docs/pxe-images.md).
 
-A server is asked over the site's SSH, with the same approvals, networks, keys and host keys as the terminal: its installer
-left its own arguments, its kickstart file and the repository behind. The menu is the grub.cfg of the PXE server, read as a
-text the way a server gets it when it starts from the network. The old name of the repository server (PXE_OLD_REPO_HOST) is
-read as its address (PXE_NEW_REPO_HOST), as it is typed by hand in the menu. Nothing is changed anywhere: not on a server,
-not on the PXE server.
+By hand an image is burnt like this: the server starts from the network, GRUB shows the menu of the PXE server, and in the
+entry that was chosen the old name of the repository server (PXE_OLD_REPO_HOST) is replaced by its address
+(PXE_NEW_REPO_HOST) in inst.repo and inst.ks. Here the same entry is read as a text, and the server itself starts the same
+installer with the same arguments: over the site's SSH (same approvals, networks, keys and host keys as the terminal) it
+fetches the installer's two files, adds one entry to its own boot menu, and is told in the moment it restarts to use that
+entry for this one start. Nobody needs the screen or the keys. Before the restart nothing is changed that is not taken back
+when a step fails; a server whose installer does not run comes back with the system it had.
+
+Three locks: an Admin names the servers that may be burnt (none at first), whoever burns types the server's name and the
+password, and a server that somebody uses or was given is burnt only when that is said too.
 
 What is read of a server is told by its own files, never guessed: an image it cannot tell is "not known".
 """
@@ -31,6 +37,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from . import changes, server_use, ssh_store
 from .config import get_settings
 from .database import AsyncSessionLocal, Base
+from .ping_monitor import server_identity
 from .server_use import CheckFailure, clean, number
 
 log = logging.getLogger(__name__)
@@ -40,6 +47,12 @@ LEASE_SECONDS = 90
 REFUSED_SECONDS = 150           # a server that refused the sign-in is not asked again so soon: it might shut this VM out
 MENU_LIMIT, MENU_FILES, MENU_ENTRIES = 1024 * 1024, 200, 200
 MENU_SECONDS, SUM_SECONDS = 150, 60        # so long the menu is looked for, and then the kickstart files it names
+COPY_SECONDS = 1200             # the installer's files to the server
+INSTALL_SECONDS = 3 * 3600      # after that nobody can tell from here; an installation takes about 45 minutes
+DOWN_SECONDS = 600              # a server that still answers after this long has not restarted
+WATCH_SECONDS = 20
+MAX_BURNS = 4                   # at the same time
+KEEP_BURNS = 200
 
 
 class ServerImage(Base):
@@ -53,7 +66,7 @@ class ServerImage(Base):
 
 
 class ImageState(Base):
-    """One row: where the PXE menu is, and what was read there."""
+    """One row: where the PXE menu is, what was read there, and the servers that may be burnt."""
     __tablename__ = "server_images_state"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     pxe_server: Mapped[str] = mapped_column(String, default="")         # empty: PXE_NEW_REPO_HOST
@@ -65,12 +78,40 @@ class ImageState(Base):
     menu_error: Mapped[str] = mapped_column(String, default="")
     menu_tried_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     menu_until: Mapped[float] = mapped_column(Float, default=0.0)       # it is being read, at the latest until then
-    burn_json: Mapped[str] = mapped_column(String, default="[]")        # not used yet: the servers an image may be installed on from here
+    burn_json: Mapped[str] = mapped_column(String, default="[]")        # the keys of the servers that may be burnt
     round_at: Mapped[float] = mapped_column(Float, default=0.0)         # when all servers were read last; 0: wanted now
     round_wanted: Mapped[int] = mapped_column(Integer, default=0)
     lease_owner: Mapped[str] = mapped_column(String, default="")
     lease_until: Mapped[float] = mapped_column(Float, default=0.0)
 
+
+class ImageBurn(Base):
+    """One burn. active_key is the server's while it is under way, so that a server is burnt once at a time."""
+    __tablename__ = "server_image_burns"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    active_key: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
+    server_key: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String)
+    host: Mapped[str] = mapped_column(String, default="")
+    title: Mapped[str] = mapped_column(String)
+    entry_json: Mapped[str] = mapped_column(String)
+    by: Mapped[str] = mapped_column(String, default="")
+    by_name: Mapped[str] = mapped_column(String, default="")
+    although: Mapped[int] = mapped_column(Integer, default=0)                  # 1: also when somebody uses it
+    state: Mapped[str] = mapped_column(String, default="checking")
+    reason: Mapped[str] = mapped_column(String, default="")
+    detail: Mapped[str] = mapped_column(String, default="")
+    before_json: Mapped[str] = mapped_column(String, default="{}")             # the system that is replaced
+    after_json: Mapped[str] = mapped_column(String, default="{}")              # and the one that came
+    started_at: Mapped[float] = mapped_column(Float)
+    restart_at: Mapped[float | None] = mapped_column(Float, nullable=True)      # written before the server is told to restart
+    ended_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lease_owner: Mapped[str] = mapped_column(String, default="")
+    lease_until: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+UNDER_WAY = ("checking", "copying", "restarting", "installing")
+BEFORE_RESTART = ("checking", "copying")
 
 # ── what a server says about itself ───────────────────────────────────────
 
@@ -204,6 +245,14 @@ def parse(text, mark):
             "kickstarts": kickstarts[:2], "told": "=" in part["installer"], "installer": [clean(line, 400) for line in part["installer"] if line != "="][:20], "installing": bool(part["cmdline"]),
             "model": model if model.casefold().startswith(maker.casefold()) and model else " ".join(filter(None, (maker, model))), "bios": " ".join(filter(None, (dmi.get("bios_version"), dmi.get("bios_date")))),
             "boot": boot, "nics": sorted(nics.values(), key=lambda nic: (not nic["main"], not nic["up"], nic["name"]))[:16], "lldp": "on" in part["lldp"][:1]}
+
+
+def new_system(before, reading):
+    """Whether another system answers now than before: its disk was made anew, or its own files are younger. Both times are
+    the server's own, so its clock does not matter."""
+    if before.get("disk") and reading["disk"]:
+        return before["disk"] != reading["disk"]
+    return bool(before.get("installed") and reading["installed"] and reading["installed"] > before["installed"] + 60)
 
 
 # ── the PXE menu ───────────────────────────────────────────────────────
@@ -683,14 +732,27 @@ def compared(images):
     return [{"name": name, "sum": image["ks_sha"], "own": setup_of(map(unasked, image["args"]))} for image, name in zip(images, names_of(images))]
 
 
-def identify(reading, entries):
-    """{image, how, several, more}; entries: compared(). how it is known: "installer" the installer's own arguments,
-    "kickstart" the very file, "repo" the only image of that repository; "system": only the system's own name is known.
-    several: the images it can be when more than one fits, more: how many of them are not named.
+def said_by(burns, reading):
+    """The burn that made the system that was read, when one of this site did. burns: of this server, the newest first."""
+    for burn in burns:
+        after = server_use.loads(burn.after_json) or {}
+        if burn.state == "done" and (after["disk"] == reading["disk"] if after.get("disk") and reading["disk"]
+                                     else bool(reading["installed"]) and reading["installed"] > (burn.restart_at or 0) - 300):
+            return burn
+    return None
+
+
+def identify(reading, entries, burns=()):
+    """{image, how, several, more}; entries: compared(). how it is known: "burnt" from this site, "installer" the installer's
+    own arguments, "kickstart" the very file, "repo" the only image of that repository; "system": only the system's own name is
+    known. several: the images it can be when more than one fits, more: how many of them are not named.
 
     An entry that differs from what the server itself wrote down is not its image, however well the rest of it fits: it was
     changed since, or another one takes the system from the same place. An argument that no entry has (HOSTNAME=opt12, typed
     at the start) tells nothing."""
+    burn = said_by(burns, reading)
+    if burn is not None:
+        return {"image": burn.title, "how": "burnt", "several": [], "more": 0}
     names = {"ks", "repo"}.union(*(entry["own"] for entry in entries))
     used = {name: value for name, value in setup_of(reading["installer"]).items() if name in names}
     sums = {ks["sha"] for ks in reading["kickstarts"] if ks["sha"]}
@@ -714,6 +776,169 @@ def identify(reading, entries):
     return {"image": reading["os"], "how": "system", "several": several[:SEVERAL], "more": len(several[SEVERAL:])}
 
 
+# ── burning: what is run on the server ─────────────────────────────────────
+
+# One start of the installer, prepared on the server itself. Its values are set in front of it (burn_script). It stops at the
+# first thing that is not as it must be and takes back what it made. DO: check (only reads), copy, restart, undo. Between copy
+# and restart there is one more entry in the server's boot menu, which nobody starts by accident: only "restart" makes it
+# the next start, in the moment the server goes down.
+BURN = r"""exec 2>/dev/null
+LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin; export LC_ALL PATH; umask 077
+ID=lab-manager-burn; DIR=/boot/$ID; NOTE="# $ID: written by Lab Manager for one start of the installer"; MADE=; G=; NEXT=
+say() { printf '%s\n' "$*"; }
+end() { say "@@lm-burn MARK end"; exit 0; }
+fail() { [ -z "$MADE" ] || undo; say "@fail $*"; end; }
+either() { command -v "grub2-$1" || command -v "grub-$1"; }
+web() { curl -sS -L -f --connect-timeout 10 "$@"; }
+hardware() { set -- $(head -n 1 /sys/class/dmi/id/product_uuid) $(head -n 1 /sys/class/dmi/id/product_serial | tr -d ' '); echo "$*"; }
+
+loader() {          # G: the folder of the menu this server starts with, E: the file with the entry of the next start
+  n=0
+  if [ -d /sys/firmware/efi ]; then
+    for f in /boot/efi/EFI/*/grub.cfg; do if grep -q next_entry "$f"; then G=${f%/grub.cfg}; n=$((n + 1)); fi; done
+    [ $n -le 1 ] || { G=; fail two_loaders; }
+  fi
+  if [ -z "$G" ]; then for f in /boot/grub2 /boot/grub; do if grep -q next_entry "$f/grub.cfg"; then G=$f; break; fi; done; fi
+  [ -n "$G" ] || fail no_grub
+  EDIT=$(either editenv) && LOOK=$(either probe) && PLACE=$(either mkrelpath) || fail no_grub
+  E=$(readlink -f "$G/grubenv"); [ -s "$E" ] || fail no_grub
+}
+ours() { head -n 1 "$G/custom.cfg" | grep -qxF "$NOTE"; }
+chosen() { "$EDIT" "$E" list | grep -qx "next_entry=$ID"; }
+undo() {
+  if [ -n "$G" ]; then
+    if chosen; then "$EDIT" "$E" unset next_entry; fi
+    if ours; then rm -f "$G/custom.cfg"; fi
+  fi
+  if [ -n "$NEXT" ] && efibootmgr | grep -qix "BootNext: $NEXT"; then efibootmgr -q -N; fi
+  rm -rf "$DIR"; sync
+}
+sum() { cat "$DIR/vmlinuz" "$DIR/initrd.img" "$G/custom.cfg" | sha256sum | cut -c1-64; }
+pick() {            # the first of these addresses that has a file worth the name: URL and SIZE
+  for u in $1; do
+    SIZE=$(web -m 20 -I "$u" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
+    if [ "${SIZE:-0}" -gt 1000000 ]; then URL=$u; return 0; fi
+  done
+  return 1
+}
+own() { say "$ALL" | grep -i "^Boot$1" | grep -qi '\\EFI\\.*\.efi'; }
+disk_first() {      # UEFI: the next start must be from the server's own disk, also where the network comes first. NEXT: its entry
+  [ -d /sys/firmware/efi ] && command -v efibootmgr >/dev/null || return 0
+  ALL=$(efibootmgr -v); now=$(say "$ALL" | sed -n 's/^BootCurrent: *//p'); order=$(say "$ALL" | sed -n 's/^BootOrder: *//p' | tr ',' ' ')
+  if [ -z "$now" ] || ! own "$now"; then
+    now=; for b in $order; do if own "$b"; then now=$b; break; fi; done
+    [ -n "$now" ] || fail starts_from_network
+  fi
+  [ "$now" = "${order%% *}" ] || NEXT=$now
+}
+whole_disk() { case " $("$LOOK" -t abstraction "$1") " in *lvm*|*raid*|*crypt*|*luks*) return 1;; esac; case "$("$LOOK" -t fs "$1")" in ext2|xfs|fat) ;; *) return 1;; esac; }
+
+check() {
+  [ "$(id -u)" = 0 ] || fail not_root
+  [ "$HARDWARE" = "$(hardware)" ] || fail other_hardware
+  [ "$(uname -m)" = x86_64 ] || fail not_x86
+  if tr ' ' '\n' < /proc/cmdline | grep -q '^inst\.'; then fail installer_runs; fi
+  command -v curl >/dev/null || fail no_curl
+  loader
+  grep -q 'custom\.cfg' "$G/grub.cfg" || fail no_custom
+  [ ! -s "$G/custom.cfg" ] || ours || fail custom_used
+  [ "$(od -An -tu1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | awk '{ print $NF }')" != 1 ] || fail secure_boot
+  whole_disk /boot && whole_disk "${E%/*}" || fail boot_disk
+  UUID=$("$LOOK" -t fs_uuid /boot); [ -n "$UUID" ] || fail boot_disk
+  disk_first
+  [ "$(web -m 30 "$KS" | wc -c)" -gt 20 ] || fail no_kickstart
+  pick "$KERNELS" || fail no_kernel; KERNEL=$URL; A=$SIZE
+  pick "$INITRDS" || fail no_kernel; INITRD=$URL; B=$SIZE
+  have=$(df -Pk /boot | awk 'NR == 2 { print $4 }'); if [ -d "$DIR" ]; then have=$((have + $(du -sk "$DIR" | cut -f1))); fi
+  need=$(((A + B) / 1024 + 20480)); [ "${have:-0}" -gt "$need" ] || fail no_space "$((need / 1024)) $((have / 1024))"
+  say "@size $((A + B))"
+}
+
+copy() {
+  exec 9>/run/$ID.lock; if command -v flock >/dev/null; then flock -n 9 || fail busy; fi
+  MADE=1; check
+  rm -rf "$DIR"; mkdir "$DIR" || fail no_write
+  web -m 1000 -o "$DIR/vmlinuz" "$KERNEL" && web -m 1000 -o "$DIR/initrd.img" "$INITRD" || fail damaged
+  [ "$(wc -c < "$DIR/vmlinuz")" -eq "$A" ] && [ "$(wc -c < "$DIR/initrd.img")" -eq "$B" ] || fail damaged
+  [ "$(od -An -tx1 -j514 -N4 "$DIR/vmlinuz" | tr -d ' \n')" = 48647253 ] || fail damaged
+  tree=$(web -m 30 "${KERNEL%/images/pxeboot/vmlinuz}/.treeinfo")
+  for f in vmlinuz initrd.img; do
+    want=$(say "$tree" | sed -n "s|^images/pxeboot/$f *= *sha256:\([0-9a-f]\{64\}\).*|\1|p" | head -n 1)
+    [ -z "$want" ] || [ "$want" = "$(sha256sum < "$DIR/$f" | cut -c1-64)" ] || fail damaged
+  done
+  L=linux; I=initrd; if grep -q '^[[:space:]]*linuxefi[[:space:]]' "$G/grub.cfg"; then L=linuxefi; I=initrdefi; fi
+  P=$("$PLACE" "$DIR"); [ -n "$P" ] || fail no_grub
+  { say "$NOTE"; say "menuentry 'Lab Manager: burn an image' --unrestricted --id $ID {"; say "  search --no-floppy --fs-uuid --set=root $UUID"
+    say "  $L $P/vmlinuz $ARGS"; say "  $I $P/initrd.img"; say "}"; } > "$G/custom.cfg" || fail no_write
+  test=$(either script-check); [ -z "$test" ] || "$test" "$G/custom.cfg" || fail bad_entry
+  sync; say "@ready $(sum)"
+}
+
+restart() {
+  trap '' HUP PIPE; MADE=1
+  [ "$HARDWARE" = "$(hardware)" ] || fail other_hardware
+  loader; disk_first
+  ours && [ -s "$DIR/vmlinuz" ] && [ "$SUM" = "$(sum)" ] || fail changed
+  "$EDIT" "$E" set "next_entry=$ID"; chosen || fail no_write
+  [ -z "$NEXT" ] || efibootmgr -q -n "$NEXT" || fail starts_from_network
+  sync; say "@restarting"
+  systemctl reboot || shutdown -r now || reboot || fail not_restarted
+}
+
+main() {
+  say "@@lm-burn MARK begin"
+  case "$DO" in check) check;; copy) copy;; restart) restart;; undo) loader; undo; say "@undone";; esac
+  end
+}
+main </dev/null
+"""
+
+
+def installer_files(image, server):
+    """Where the installer's kernel and first disk are: in its repository, where every installation tree has them, else as
+    the menu names them, from the PXE server. ([kernel], [initrd]), addresses."""
+    repo, own = image["repo"].rstrip("/"), lambda path: f"http://{server}/{place(path)}"
+    return [f"{repo}/images/pxeboot/vmlinuz", own(image["kernel"])], [f"{repo}/images/pxeboot/initrd.img", *map(own, image["initrd"][:1])]
+
+
+def burn_script(do, mark, image=None, *, server="", hardware="", total="", mac=""):
+    """BURN with its values. This runs as root: every value went through SAFE or WEB when the menu was read, and does again."""
+    values = {"DO": do, "HARDWARE": hardware, "SUM": total}
+    if image is not None:
+        kernels, initrds = installer_files(image, server)
+        arguments = [word.replace(MAC, mac) for word in image["args"]]
+        if (image["why"] or not all(SAFE.fullmatch(word) for word in arguments) or any(MAC in word for word in arguments)
+                or not all(WEB.fullmatch(url) for url in (image["ks"], image["repo"], *kernels, *initrds))):
+            raise ValueError("This image cannot be burnt")
+        values |= {"KERNELS": " ".join(kernels), "INITRDS": " ".join(initrds), "KS": image["ks"], "ARGS": " ".join(f"'{word}'" for word in arguments)}
+    return "".join(f"{name}={shlex.quote(value)}\n" for name, value in values.items()) + BURN.replace("MARK", mark)
+
+
+class BurnFailure(Exception):
+    """A step that did not work; code: one of the words api/serverImages.js knows. How far it came: "undone", the server said
+    so itself and took back what it had made; "not_sent", the step was not begun; "unknown", it may have been done."""
+
+    def __init__(self, code, detail="", came="not_sent"):
+        super().__init__(code)
+        self.code, self.detail, self.came = code, detail, came
+
+
+def burn_answer(text, mark):
+    """What BURN said: {word: the rest of its line}. BurnFailure when a step failed or the answer has no end."""
+    lines, head = text.replace("\r", "").split("\n"), f"@@lm-burn {mark} "
+    if head + "begin" not in lines or head + "end" not in lines:
+        raise BurnFailure("no_answer", came="unknown")
+    said = {}
+    for line in lines[lines.index(head + "begin") + 1:lines.index(head + "end")]:
+        if line.startswith("@"):
+            word, _, rest = line[1:].partition(" ")
+            said[word] = clean(rest, 300)
+    if "fail" in said:
+        code, _, detail = said["fail"].partition(" ")
+        raise BurnFailure(code if re.fullmatch(r"[a-z_0-9]{2,40}", code) else "failed", detail, "undone")
+    return said
+
+
 # ── reading the servers and the menu ───────────────────────────────────────
 
 async def state(db):
@@ -734,6 +959,14 @@ def images_of(row, part="images"):
     """The images of the menu; part "others": the titles of the entries that are left out."""
     found = server_use.loads(row.menu_json) if row is not None else None
     return found.get(part, []) if isinstance(found, dict) else []
+
+
+def burnable(row):
+    """The servers an Admin named for burning; none when that cannot be read."""
+    found = None
+    with suppress(TypeError, ValueError):
+        found = json.loads(row.burn_json) if row is not None else None
+    return [key for key in found if isinstance(key, str)] if isinstance(found, list) else []
 
 
 async def ask(server, config, known, networks):
@@ -944,6 +1177,175 @@ async def read_all(session_factory=None):
     await refresh_menu(factory)
 
 
+# ── a burn from its start to its end ───────────────────────────────────────
+
+async def change(session_factory, burn_id, states, **values):
+    """Write to a burn that still is in one of these states: False when it is not any more (somebody cancelled it)."""
+    async with session_factory() as db:
+        done = (await db.execute(update(ImageBurn).where(ImageBurn.id == burn_id, ImageBurn.state.in_(states)).values(**values))).rowcount == 1
+        await db.commit()
+    await changes.record(("use",))
+    return done
+
+
+async def end_burn(session_factory, burn, outcome, reason="", detail="", **values):
+    """The end of a burn, in the log of SSH too."""
+    if await change(session_factory, burn.id, UNDER_WAY, state=outcome, reason=reason, detail=detail, ended_at=time.time(), active_key=None, **values):
+        async with session_factory() as db:
+            await ssh_store.audit_event(db, {"username": burn.by, "name": burn.by_name}, f"burn_{outcome}", burn.server_key, burn.host)
+            old = select(ImageBurn.id).where(ImageBurn.active_key.is_(None)).order_by(ImageBurn.started_at.desc()).offset(KEEP_BURNS)
+            await db.execute(delete(ImageBurn).where(ImageBurn.id.in_(old)))
+            await db.commit()
+
+
+def who_is_on(use, book, ignored):
+    """Whom a fresh look finds on a server, by name or address, and what was left running."""
+    now = time.time()
+    people = [person["name"] or person["address"] for person in server_use.people_of(use, now, book, ignored)]
+    return ", ".join(dict.fromkeys(filter(None, [*people, *(job["name"] for job in server_use.jobs_of(use, now, book, ignored))])))[:200]
+
+
+class Burning:
+    """One burn, from where it stands. A restart of the site takes it up again: nothing that may be done once is done twice."""
+
+    def __init__(self, burn, session_factory):
+        self.burn, self.factory, self.image = burn, session_factory, json.loads(burn.entry_json)
+        self.before = server_use.loads(burn.before_json) or {}
+
+    async def way(self, allowed=True):
+        """What a sign-in needs, as it is now: an Admin may have taken something back meanwhile."""
+        from .routers import ssh
+        async with self.factory() as db:
+            known, servers = await server_use.lab_servers(db)
+            networks, row = await ssh.lab_networks(db), await state(db)
+        server = next((server for server in servers if server["key"] == self.burn.server_key), None)
+        if server is None or server["host"] != self.burn.host:
+            raise BurnFailure("not_in_lab")
+        if allowed and self.burn.server_key not in burnable(row):
+            raise BurnFailure("not_allowed_here")
+        self.pxe_server = row.pxe_server or repo_hosts()[1]
+        return server, await ssh_store.run_file_op(ssh_store.read_config), known, networks
+
+    async def run(self, do, seconds, *, total="", allowed=True):
+        mark, way = secrets.token_hex(8), await self.way(allowed)
+        script = burn_script(do, mark, self.image if do in ("check", "copy") else None, server=self.pxe_server, hardware=self.before.get("hardware", ""), total=total,
+                             mac=self.before.get("mac", ""))
+        for _ in range(15):
+            try:
+                return burn_answer(await server_use.ask(*way, script, seconds), mark)
+            except CheckFailure as failure:     # it did not sign in; or it did, and the answer never came
+                raise BurnFailure(failure.reason, came="unknown" if failure.reason in ("no_answer", "connection_failed", "connect_timeout") else "not_sent") from None
+            except BurnFailure as failure:
+                if failure.code != "busy":      # what an earlier try left behind still copies there
+                    raise
+            await asyncio.sleep(WATCH_SECONDS)
+        raise BurnFailure("busy")
+
+    async def undo(self):
+        """Take back what is on the server, as far as it can be reached. Without it there is one entry more in its boot menu."""
+        for pause in (0, 10, 30):
+            await asyncio.sleep(pause)
+            try:
+                await self.run("undo", 60, allowed=False)
+                return True
+            except BurnFailure:
+                continue
+        return False
+
+    async def look_first(self):
+        """The server as it is now: is it the right one, does nobody use it, and could the image be burnt there?"""
+        way = await self.way()
+        async with self.factory() as db:
+            book = await server_use.address_book(db)
+        try:
+            reading = await ask(*way)
+            if not self.burn.although:
+                mark = secrets.token_hex(8)
+                use = server_use.parse(await server_use.probe(*way, mark), mark)
+                ignored = {address for address, entry in book.items() if not entry.counts}
+                if server_use.state_of(use, ignored) in ("in_use", "running"):
+                    raise BurnFailure("in_use", who_is_on(use, book, ignored))
+        except CheckFailure as failure:
+            raise BurnFailure(failure.reason) from None
+        await keep(self.burn.server_key, reading, "", self.factory)
+        if reading["installing"]:
+            raise BurnFailure("installer_runs")
+        named = server_identity(reading["host"].split(".")[0])
+        if named and named[0] != self.burn.server_key and any(ssh_store.slug(named[0]) == other["key"] for other in way[2]):
+            raise BurnFailure("other_name", reading["host"])        # its name in the network leads to another server
+        main = next((nic for nic in reading["nics"] if nic["main"]), {})
+        self.before = {"hardware": reading["hardware"], "disk": reading["disk"], "installed": reading["installed"], "since": reading["since"],
+                       "os": reading["os"], "mac": main.get("mac", "")}
+        await self.run("check", 150)
+
+    async def carry_on(self):
+        burn, first = self.burn, time.time()
+        try:
+            if burn.state == "checking":
+                await self.look_first()
+                if not await change(self.factory, burn.id, ("checking",), state="copying", before_json=json.dumps(self.before)):
+                    return await self.cancelled()
+                burn.state = "copying"
+            if burn.state == "copying":
+                total = (await self.run("copy", COPY_SECONDS)).get("ready", "")
+                burn.restart_at = time.time()       # written down first: whatever happens now, it is told to restart only once
+                if not await change(self.factory, burn.id, ("copying",), state="restarting", restart_at=burn.restart_at):
+                    return await self.cancelled()
+                burn.state = "restarting"
+                try:
+                    await self.run("restart", 60, total=total)
+                except BurnFailure as failure:
+                    if failure.came != "unknown":
+                        raise
+            if burn.state == "cancelled":
+                return await self.cancelled()
+        except BurnFailure as failure:
+            if burn.state != "checking" and failure.came != "undone":
+                await self.undo()
+            return await end_burn(self.factory, burn, "failed", failure.code, failure.detail)
+        await self.watch()
+
+    async def cancelled(self):
+        await self.undo()
+        async with self.factory() as db:
+            await db.execute(update(ImageBurn).where(ImageBurn.id == self.burn.id).values(active_key=None))
+            await db.commit()
+        await changes.record(("use",))
+
+    async def watch(self):
+        """The server restarted, or is about to. The burn ended when a system answers: another one than before, or the old."""
+        burn, installer_answers = self.burn, any(word.startswith("inst.sshd") for word in self.image["args"])
+        while True:
+            reading, reason = None, ""
+            try:
+                reading = await ask(*await self.way(allowed=False))
+            except CheckFailure as failure:
+                reason = failure.reason
+            except BurnFailure:                 # it was taken out of the lab, or renamed, while the installer ran
+                return await end_burn(self.factory, burn, "unknown", "not_in_lab")
+            now = time.time()
+            if reading is not None and self.before.get("hardware") and reading["hardware"] != self.before["hardware"]:
+                return await end_burn(self.factory, burn, "unknown", "other_hardware")      # another computer has its address now
+            if reading is not None and not reading["installing"]:
+                if new_system(self.before, reading):
+                    await keep(burn.server_key, reading, "", self.factory)
+                    return await end_burn(self.factory, burn, "done", after_json=json.dumps({"disk": reading["disk"], "installed": reading["installed"]}))
+                again = (reading["since"] or 0) > (self.before.get("since") or 0) + 60
+                if again or now > burn.restart_at + DOWN_SECONDS:
+                    await self.undo()
+                    return await end_burn(self.factory, burn, "failed", "old_system" if again else "not_restarted")
+            elif reason == "host_key_changed" and not installer_answers:
+                # Another system answers, with a key of its own. Whether to trust it is an Admin's decision, as it always is.
+                await keep(burn.server_key, None, reason, self.factory)
+                return await end_burn(self.factory, burn, "done", "new_host_key")
+            elif burn.state == "restarting" and (reading is not None or reason in ("unreachable", "refused", "connect_timeout", "connection_failed")):
+                if await change(self.factory, burn.id, ("restarting",), state="installing"):
+                    burn.state = "installing"
+            if now > burn.restart_at + INSTALL_SECONDS:
+                return await end_burn(self.factory, burn, "unknown", reason or "installer_runs")
+            await asyncio.sleep(WATCH_SECONDS)
+
+
 # ── the loop ────────────────────────────────────────────────────────
 
 _wake = None
@@ -959,6 +1361,17 @@ def free(until, now):
     return or_(until <= now, until > now + LEASE_SECONDS + server_use.CLOCK_SLACK)
 
 
+async def claim_burns(db, owner):
+    now, mine = time.time(), []
+    waiting = (await db.execute(select(ImageBurn.id).where(ImageBurn.active_key.is_not(None), free(ImageBurn.lease_until, now)))).scalars().all()
+    for burn_id in waiting:
+        if (await db.execute(update(ImageBurn).where(ImageBurn.id == burn_id, ImageBurn.active_key.is_not(None), free(ImageBurn.lease_until, now))
+                             .values(lease_owner=owner, lease_until=now + LEASE_SECONDS))).rowcount == 1:
+            mine.append(burn_id)
+    await db.commit()
+    return mine
+
+
 async def claim_round(db, owner):
     """Whether this process reads all servers now: somebody asked for it, or a day went by while the SSH use is checked."""
     now, row = time.time(), await state(db)
@@ -971,13 +1384,13 @@ async def claim_round(db, owner):
     return done
 
 
-async def _round(owner, session_factory):
-    """read_all() while the lease is held, which is given back after."""
-    ending = {"round_at": time.time(), "round_wanted": 0}
+async def _leased(table, row_id, owner, session_factory, work, **ending):
+    """Do the work while the lease on that row is held, and give it back after."""
+    mine = (table.id == row_id, table.lease_owner == owner)
 
     async def write(**values):
         async with session_factory() as db:
-            await db.execute(update(ImageState).where(ImageState.id == 1, ImageState.lease_owner == owner).values(**values))
+            await db.execute(update(table).where(*mine).values(**values))
             await db.commit()
 
     async def hold():
@@ -987,12 +1400,12 @@ async def _round(owner, session_factory):
                 await write(lease_until=time.time() + LEASE_SECONDS)
     holding = asyncio.create_task(hold())
     try:
-        await read_all(session_factory)
-    except asyncio.CancelledError:              # the site restarts: it is done as soon as it is back
+        await work()
+    except asyncio.CancelledError:              # the site restarts: the rest is done as soon as it is back
         ending = {}
         raise
     except Exception:
-        log.exception("PXE images: the servers could not be read")
+        log.exception("PXE images: the work on %s failed", table.__tablename__)
     finally:
         holding.cancel()
         with suppress(Exception):
@@ -1001,31 +1414,58 @@ async def _round(owner, session_factory):
 
 
 async def images_loop(session_factory=None):
-    """Reads the servers and the menu when it is time to; one process at a time does it."""
+    """Reads the servers when it is time to, and carries every burn to its end; one process at a time does each."""
     global _wake
-    factory, owner, task = session_factory or AsyncSessionLocal, uuid4().hex, None
+    factory, owner, tasks = session_factory or AsyncSessionLocal, uuid4().hex, {}
     _wake = asyncio.Event()
+
+    async def burn(burn_id):
+        async with factory() as db:
+            row = await db.get(ImageBurn, burn_id)
+            db.expunge(row)
+        burning = Burning(row, factory)
+        try:
+            await burning.carry_on()
+        except Exception:                       # nobody thought of this: it must not begin again and again
+            log.exception("PXE images: a burn failed")
+            if row.state in BEFORE_RESTART:
+                await burning.undo()
+                await end_burn(factory, row, "failed", "failed")
+            else:
+                await asyncio.sleep(WATCH_SECONDS)
     try:
         while True:
             try:
-                if (task is None or task.done()) and not await ssh_store.run_file_op(server_use.unavailable):
+                if not await ssh_store.run_file_op(server_use.unavailable):
                     async with factory() as db:
-                        if await claim_round(db, owner):
-                            task = asyncio.create_task(_round(owner, factory))
+                        for burn_id in await claim_burns(db, owner):
+                            tasks[burn_id] = asyncio.create_task(_leased(ImageBurn, burn_id, owner, factory, lambda burn_id=burn_id: burn(burn_id)))
+                        if "round" not in tasks and await claim_round(db, owner):
+                            tasks["round"] = asyncio.create_task(_leased(ImageState, 1, owner, factory, lambda: read_all(factory), round_at=time.time(), round_wanted=0))
             except Exception:
                 log.exception("PXE images: the loop failed")
+            for name in [name for name, task in tasks.items() if task.done()]:
+                tasks.pop(name)
             _wake.clear()
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(_wake.wait(), 5)
     finally:
-        if task is not None:
+        for task in tasks.values():
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
+
+
+async def burning(db, key):
+    """Whether an image is being burnt on this server (its key of the inventory) now."""
+    return await db.scalar(select(ImageBurn.id).where(ImageBurn.active_key == ssh_store.slug(key))) is not None
 
 
 async def renamed(db, old, new):
-    """A server got another name (keys of the inventory): what is known of it goes with it."""
+    """A server got another name (keys of the inventory): what is known of it goes with it. Whether it may be burnt does not:
+    that is for the server an Admin named."""
     old, new = ssh_store.slug(old), ssh_store.slug(new)
     if old != new and await db.get(ServerImage, old) is not None:
         await db.execute(delete(ServerImage).where(ServerImage.server_key == new))
         await db.execute(update(ServerImage).where(ServerImage.server_key == old).values(server_key=new))
+    if old != new:
+        await db.execute(update(ImageBurn).where(ImageBurn.server_key == old).values(server_key=new))

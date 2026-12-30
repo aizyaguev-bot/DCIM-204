@@ -1,6 +1,6 @@
 // What the page "PXE images" shows (pages/ImagesPage.jsx), on top of the lab's one model (map/mapModel.js) and the words for
 // an image (api/serverImages.js). Pure, so node --test imports it.
-import { entryName, mainCard, menuErrorText, menuGroups, plainSystem, portOf } from "../api/serverImages.js";
+import { entryName, mainCard, menuErrorText, menuGroups, plainSystem, portOf, whyText } from "../api/serverImages.js";
 import { atText, reasonText } from "../api/serverUse.js";
 import { hasWords, many, searchWords, serverText } from "../map/mapModel.js";
 import { stamp } from "../monitor/time.js";
@@ -14,9 +14,10 @@ export const COLUMNS = [["name", "Server"], ["image", "PXE image"], ["installed"
 export const columnsFor = operate => COLUMNS.filter(([key]) => operate || key !== "port");
 export const firstDown = column => column === "installed";
 
-// The image as one cell of the table: { text, tone, note }. tone: "" known, "dim" not known, "warn" it could not be read.
-// note: that this is from before, and why.
+// The image as one cell of the table: { text, tone, note }. tone: "" known, "dim" not known, "warn" it could not be read,
+// "burn" one is being burnt. note: that this is from before, and why.
 export function imageCell(image) {
+  if (image?.burn) return { text: `Burning ${image.burn.image}`, tone: "burn", note: "" };
   if (!image || (!image.read_at && !image.image)) return image?.reason && image.reason !== "waiting" ? { text: reasonText(image.reason), tone: "warn", note: "" } : { text: "Not read yet", tone: "dim", note: "" };
   const text = image.known ? image.image : image.several.length ? `One of ${image.several.join(", ")}${image.more ? ` and ${image.more} more` : ""}` : "Not known";
   return { text, tone: image.known && !image.doubt ? "" : "dim", note: image.note };
@@ -28,7 +29,7 @@ export function imageRows(map, { q = "", sort = "name", down = false, options = 
   const rows = map.servers.filter(server => !words.length || hasWords(serverText(server), words)).map(server => {
     const { image } = server, cell = imageCell(image), at = toMs(image?.installed_at);
     return { key: server.key, name: server.name, server, cell, os: image?.os || "", system: plainSystem(image?.os), at, installed: at == null ? "" : stamp(at, options), port: portOf(image && mainCard(image)),
-      by: { name: server.name, image: image?.known ? cell.text : "", installed: at, os: image?.os || "", port: portOf(image && mainCard(image)) } };
+      by: { name: server.name, image: image?.known || image?.burn ? cell.text : "", installed: at, os: image?.os || "", port: portOf(image && mainCard(image)) } };
   });
   // What is not known stands last, whichever way the column is sorted.
   const empty = value => value == null || value === "";
@@ -40,7 +41,7 @@ export function imageRows(map, { q = "", sort = "name", down = false, options = 
 }
 
 // The image is known, and nothing speaks against it.
-const sure = image => !!image?.known && !image.doubt;
+const sure = image => !!image?.known && !image.doubt && !image.burn;
 
 // The line under the page's title.
 export function noteOf(map, images, options) {
@@ -48,13 +49,13 @@ export function noteOf(map, images, options) {
   return `The image of ${count(sure)} of ${many(map.servers.length, "server")} is known${at ? `, read ${at}` : ""}${old ? `. ${many(old, "server")} could not be read again` : ""}`;
 }
 
-// The PXE menu by its groups: [{ group, images: [{ id, name, n, from }] }], and how many images are found.
+// The PXE menu by its groups: [{ group, images: [{ id, name, n, why, from }] }], and how many images are found.
 // n: the servers that have it, by its name, which no other image has.
 export function menuRows(map, images, q = "") {
   const all = asArray(images?.menu?.images), words = searchWords(q), counts = new Map();
   for (const { image } of map.servers) if (sure(image)) counts.set(image.image, (counts.get(image.image) || 0) + 1);
   const shown = all.filter(entry => !words.length || hasWords([entry.name, entry.group, entry.repo].filter(Boolean).join(" ").toLowerCase(), words));
-  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, from: entry.repo || "" })) })) };
+  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, why: whyText(entry.why), from: entry.repo || "" })) })) };
 }
 // What stands of the menu: "28 images, read today at 16:02", and why it could not be read. Neither while it is read for the
 // first time.
@@ -63,6 +64,14 @@ export function menuNote(menu, options) {
   return { text: n ? `${many(n, "image")}, ${menu.pasted ? "pasted by an Admin" : `read ${at}`.trim()}` : error || menu?.reading ? "" : "It was not read yet",
     error: error ? `${menuErrorText(error)}${tried ? `, tried ${tried}` : ""}${n ? ". What you see is from before" : ""}` : "" };
 }
+
+// The burns: those under way, then the newest others. most: how many of those.
+export function burnRows(images, most = 5) {
+  const all = asArray(images?.burns), busy = all.filter(burn => burn.busy), rest = all.filter(burn => !burn.busy);
+  return { rows: [...busy, ...rest.slice(0, most)], more: Math.max(0, rest.length - most) };
+}
+
+export const mayBeBurnt = images => Object.values(images?.servers || {}).filter(server => server.burnable).length;
 
 // The page's address with the search's text in it, so that a link and Back keep it.
 export function imagesSearch(search, q) {
@@ -77,5 +86,7 @@ export function imagesSearch(search, q) {
 export function changedSettings(saved, form) {
   const changed = {};
   for (const field of ["pxe_server", "menu_path", "menu_text"]) if (form[field].trim() !== (saved[field] || "")) changed[field] = form[field].trim();
+  const before = [...asArray(saved.burn_servers)].sort().join("\n"), now = [...form.burn_servers].sort();
+  if (now.join("\n") !== before) changed.burn_servers = now;
   return changed;
 }

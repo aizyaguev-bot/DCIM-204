@@ -10,9 +10,10 @@ import AssignAction from "./AssignAction.jsx";
 import RenameAction from "./RenameAction.jsx";
 import PowerAction from "./PowerAction.jsx";
 import RemoveAction from "./RemoveAction.jsx";
+import BurnAction from "./BurnAction.jsx";
 
 // Their order is the order in the window's bar and in More.
-export const PACKAGES = [AssignAction, PlaceActions, RenameAction, PowerAction, RemoveAction];
+export const PACKAGES = [AssignAction, PlaceActions, RenameAction, PowerAction, BurnAction, RemoveAction];
 
 export function useServerAct(record, key) {
   const lab = useLabWindow();

@@ -12,7 +12,7 @@ import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
 import { assignedOf } from "../api/assignments.js";
 import { foundUse, sentenceOf, STATES, useOf, wordsOf } from "../api/serverUse.js";
-import { foundImage, imageOf, wordsOf as imageWords } from "../api/serverImages.js";
+import { burnText, foundImage, imageOf, wordsOf as imageWords } from "../api/serverImages.js";
 import { placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
 import { stamp } from "../monitor/time.js";
@@ -70,6 +70,9 @@ export function serverStatus({ power, monitor, read = true, timeZone = undefined
       : { key: "noaddr", word: "No address", tone: "warn", mark: "noaddr", detail: "No address to ping yet" };
   }
 }
+
+// While an image is burnt on it a server is silent for a while, and that is no fault.
+const burningStatus = (burn, options) => ({ key: "burning", word: "Burning", tone: "idle", mark: "none", detail: burnText(burn, options), brief: `Burning ${burn.image}` });
 
 // A server's feeds as one reading: on when any feed is on, "cycling" while one is being power-cycled and none is on, off only
 // when every one is off (a feed without a reading may still be live); watts of the feeds that report (null when none does).
@@ -236,10 +239,12 @@ export function buildMap(data, { operate = false } = {}) {
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
     const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned);     // not known whether it was given to somebody: not called free
+    const image = imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), burn = image?.burn;
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
-      feeds, ports, power, monitor, image: imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
+      feeds, ports, power, monitor, image,
+      status: burn ? burningStatus(burn, { timeZone }) : serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: burn ? [] : attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
       switchPort: sw ? `${sw.switch}${sw.port ? `:${sw.port}` : ""}` : "",
       address: operate ? text(monitor?.host) : "", use: use && { ...use, text: sentenceOf(use, { timeZone }) },

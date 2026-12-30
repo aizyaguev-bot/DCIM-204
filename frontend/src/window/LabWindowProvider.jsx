@@ -50,7 +50,7 @@ const STORES = {
   // addresses.
   use: { domains: ["use", "devices", "removed", "monitoring"], load: () => serverUseApi.get() },
   assigned: { domains: ["owners", "devices", "removed"], load: () => assignmentsApi.get() },      // which servers were given to an engineer
-  images: { domains: ["use"], load: () => serverImagesApi.get() },      // the PXE image of every server, and the PXE menu; also when the servers themselves change (labKey)
+  images: { domains: ["use"], load: () => serverImagesApi.get() },      // the PXE image of every server, the PXE menu and the burns; also when the servers themselves change (labKey)
 };
 const ALL = Object.keys(STORES);
 const LEGACY = ALL.filter(name => !["use", "images"].includes(name)), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts Lab Manager signs in to no server
