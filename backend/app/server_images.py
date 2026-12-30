@@ -1510,7 +1510,7 @@ async def _leased(table, row_id, owner, session_factory, work, **ending):
 async def images_loop(session_factory=None):
     """Reads the servers when it is time to, and carries every burn to its end; one process at a time does each."""
     global _wake
-    factory, owner, tasks = session_factory or AsyncSessionLocal, uuid4().hex, {}
+    factory, owner, tasks, first = session_factory or AsyncSessionLocal, uuid4().hex, {}, True
     _wake = asyncio.Event()
 
     async def burn(burn_id):
@@ -1532,6 +1532,9 @@ async def images_loop(session_factory=None):
             try:
                 if not await ssh_store.run_file_op(server_use.unavailable):
                     async with factory() as db:
+                        if first and any(image["why"] == "older" for image in images_of(await state(db))):
+                            read_menu_soon()        # the site was updated since, and a burn needs more of the menu than was kept
+                        first = False
                         for burn_id in await claim_burns(db, owner):
                             tasks[burn_id] = asyncio.create_task(_leased(ImageBurn, burn_id, owner, factory, lambda burn_id=burn_id: burn(burn_id)))
                         if "round" not in tasks and await claim_round(db, owner):

@@ -74,7 +74,7 @@ function Settings({ admin, accountMode, who }) {
       {part === "keys" ? <KeysPart s={s} admin={admin} go={go} choice={choice} setChoice={setChoice} onGenerate={() => setDialog({ kind: s.status.key_exists ? "rotate" : "generate", fingerprint: s.status.public_key_fingerprint || s.key.data?.fingerprint || "" })}/>
         : part === "use" ? <UsePart u={use} admin={admin} go={go} focus={focus} phone={phone} timeZone={timeZone} act={act}/>
         : part === "networks" ? <NetworksPart s={s} focus={focus} devices={data.devices} act={act}/>
-        : part === "host-keys" ? <HostKeysPart s={s} refused={changedKeys(use.use.data)} admin={admin} focus={focus} act={act} onAccept={(server, pinned, fingerprint) => setDialog({ kind: "accept", server, pinned, fingerprint })}/>
+        : part === "host-keys" ? <HostKeysPart s={s} refused={[...changedKeys(use.use.data), ...changedKeys(data.images)]} admin={admin} focus={focus} act={act} onAccept={(server, pinned, fingerprint) => setDialog({ kind: "accept", server, pinned, fingerprint })}/>
         : part === "log" ? (admin ? <LogPart s={s} accountMode={accountMode} timeZone={timeZone} phone={phone} onEndAll={() => setDialog({ kind: "end-sessions" })}/> : <p role="alert" className="ss-none">The audit log needs the Admin role.</p>)
         : <ServersPart s={s} admin={admin} accountMode={accountMode} go={go} focus={focus} phone={phone} act={act}/>}
       <SaveBar s={s} part={part} go={go} onSave={save}/>

@@ -892,6 +892,28 @@ async def test_the_loop_reads_when_somebody_asks_and_once_a_day_while_the_use_is
         await asyncio.gather(*loops, return_exceptions=True)
 
 
+async def test_after_an_update_a_menu_that_an_earlier_version_read_is_read_again_once(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(images, "read_menu_soon", lambda: asked.append(1))
+
+    async def started(seconds=0.3):
+        task = asyncio.create_task(images.images_loop())
+        for _ in range(3):
+            await asyncio.sleep(seconds / 3)
+            images.wake()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return len(asked)
+    assert await started() == 0                                      # nobody read a menu yet
+    await images.refresh_menu()
+    assert await started() == 0
+    async with lab.factory() as db:
+        row = await images.state(db)
+        row.menu_json = json.dumps({name: value for name, value in json.loads(row.menu_json).items() if name != "version"})
+        await db.commit()
+    assert await started() == 1
+
+
 async def test_a_site_that_restarts_reads_again_and_one_that_cannot_sign_in_rests(lab, monkeypatch):
     began = asyncio.Event()
 

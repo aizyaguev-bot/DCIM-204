@@ -136,8 +136,10 @@ servers an Admin turned off stay off. An Admin can still choose another one, and
   works only through such an agent.
 - **Host keys** are checked by the VM account's `~/.ssh/known_hosts` (`accept-new`: a new server is added on first
   connection; a changed key is refused). The site's own pins (sections 5 and 6) do not apply. If a server was reinstalled,
-  remove its old line on the VM as the account that runs Lab Manager: `ssh-keygen -R <server>`. The part **Host keys** shows
-  this command; when the last session of a server was refused for that reason, an Admin sees it with that server's address.
+  remove its old line on the VM as the account that runs Lab Manager: `ssh-keygen -R <IP address of the server>` (the line
+  stands under the address, because `HostName` is passed, also when a name is saved for the server). The part **Host keys**
+  shows this command; when the last session or reading of a server was refused for that reason, an Admin sees it with that
+  server's address.
 - **Errors.** Nothing ssh prints on its own error output is shown or stored. A failure before the session starts (exit
   status 255) becomes one fixed reason: `auth_failed` (Permission denied), `refused` (Connection refused), `unreachable`
   (No route to host, Could not resolve hostname, Connection timed out), `host_key_changed` (REMOTE HOST IDENTIFICATION

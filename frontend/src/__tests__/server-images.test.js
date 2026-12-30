@@ -4,11 +4,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, showsImage, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
+import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedFor, serverImagesApi, showsImage, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
+import { assignedOf } from "../api/assignments.js";
+import { useOf } from "../api/serverUse.js";
 import { EVENT_LABELS } from "../api/ssh.js";
-import { buildMap, findInMap, foundBy, searchWords } from "../map/mapModel.js";
+import { buildMap, findInMap, foundBy, searchWords, seenUse, serverText } from "../map/mapModel.js";
 import { columnsFor as tableColumns, csvTable } from "../map/tableModel.js";
-import { burnRows, changedSettings, columnsFor, firstDown, imageCell, imageRows, imagesSearch, mayBeBurnt, menuNote, menuRows, noteOf } from "../pages/imagesModel.js";
+import { burnRows, changedSettings, columnsFor, firstDown, imageCell, imageRows, imagesSearch, mayBeBurnt, menuNote, menuRows, mergedServers, noteOf, toldBurn } from "../pages/imagesModel.js";
 import { pageOfTab } from "../shell/nav.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -17,7 +19,7 @@ const ago = hours => new Date(now - hours * 3600000).toISOString();
 const card = change => ({ name: "eno1", mac: "b8:3f:d2:00:11:22", up: true, speed: 25000, address: "10.7.1.11", main: true, switch: "sw-lab-2", port: "Eth1/7", pxe: "", file: "", ...change });
 const entry = change => ({ name: "OPT11", read_at: ago(1), tried_at: ago(1), reason: "", image: "RHEL 9.4 dev", how: "installer", several: [], installed_at: ago(24 * 50), os: "Red Hat Enterprise Linux 9.4 (Plow)",
   kernel: "5.14.0-427.el9.x86_64", model: "Dell PowerEdge R760", bios: "2.1.5 03/14/2026", boot: "uefi", serial: "7XK2P34", host: "opt11.lab.example", running_since: ago(30), lldp: true,
-  repo: "http://192.0.2.10/repo/rhel94", kickstart: "http://192.0.2.10/ks/dev.ks", nics: [card(), card({ name: "eno2", mac: "b8:3f:d2:00:11:23", up: false, speed: null, main: false, switch: "", port: "" })], ...change });
+  seen: "5e1f0c0a1b2c", repo: "http://192.0.2.10/repo/rhel94", kickstart: "http://192.0.2.10/ks/dev.ks", nics: [card(), card({ name: "eno2", mac: "b8:3f:d2:00:11:23", up: false, speed: null, main: false, switch: "", port: "" })], ...change });
 const bare = change => ({ name: "OPT11", read_at: null, tried_at: null, reason: "waiting", image: "", how: "", several: [], installed_at: null, os: "", ...change });
 const image = (id, title, group, repo, name = title) => ({ id, name, title, group, why: "", repo: `http://192.0.2.10/repo/${repo}` });
 const MENU = [image("a", "RHEL 9.4 dev", "RHEL", "rhel94"), image("b", "RHEL 8.10", "RHEL", "rhel810"), image("c", "Rocky 9", "Others", "rocky9")];
@@ -257,6 +259,8 @@ test("the menu of the page: how many servers have an image, its search, and what
   assert.deepEqual([menuNote(failed, at), menuNote({ ...failed, tried_at: null, error: "" }, at).text], [{ text: "", error: "No menu was found on the PXE server, tried at 11:00" }, "It was not read yet"]);
   assert.equal(menuNote({ ...menu, error: "no_answer" }, at).error, "The PXE server did not answer, tried at 11:00. What you see is from before");
   assert.deepEqual([menuNote({ ...failed, reading: true }, at), menuNote({ ...menu, error: "no_answer", reading: true }, at)], [{ text: "", error: "" }, { text: "3 images, read at 11:00", error: "" }], "while it is read, the trouble of the last time is not news");
+  const older = { ...menu, images: MENU.map(entry => ({ ...entry, why: "older" })) }, rows = menuRows(map, { ...LAB, menu: older }).groups.flatMap(group => group.images);
+  assert.deepEqual([menuNote(older, at).error, menuNote({ ...older, reading: true }, at).error, rows.map(row => row.why)], ["An earlier version of the site read it. It must be read again before an image is burnt", "", ["", "", ""]], "said once, not at every image");
 });
 
 test("of the settings only what was changed is sent, so that two Admins do not undo each other's work", () => {
@@ -264,6 +268,12 @@ test("of the settings only what was changed is sent, so that two Admins do not u
   assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: " grub/grub.cfg ", menu_text: "", burn_servers: new Set(["opt11", "opt12"]) }), {});
   assert.deepEqual(changedSettings(saved, { pxe_server: " 192.0.2.20 ", menu_path: "", menu_text: "", burn_servers: new Set(["opt12", "opt11"]) }), { pxe_server: "192.0.2.20", menu_path: "" });
   assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", burn_servers: new Set(["opt12"]) }), { burn_servers: ["opt12"] });
+  // Another Admin allowed opt21 and took back opt12 while this form was open: both stay as they made them.
+  assert.deepEqual(mergedServers(["opt11", "opt21"], ["opt11", "opt12"], new Set(["opt11", "opt12", "opt13"])), ["opt11", "opt13", "opt21"]);
+  assert.deepEqual([mergedServers(["opt11", "opt12"], ["opt11", "opt12"], new Set(["opt12"])), mergedServers(null, null, new Set())], [["opt12"], []]);
+  const page = read("../pages/ImagesPage.jsx");
+  assert.match(page, /burn_servers: mergedServers\(\(await serverImagesApi\.settings\(\)\)\.burn_servers, saved\.burn_servers, form\.burn_servers\)/);
+  assert.match(page, /server\.image && server\.image\.reason !== "no_address"/, "a server without an address could not be saved");
 });
 
 // ── burning ──
@@ -280,7 +290,9 @@ test("every reason of the server for not burning has words of its own", () => {
   }
   assert.equal(burnText(ended({ state: "failed", reason: "no_space", detail: "210 95" }), at), "Not burnt: /boot has 95 MB free and the installer needs 210 MB");
   assert.equal(burnText(ended({ state: "failed", reason: "in_use", detail: "Dana Levi, rsync" }), at), "Not burnt: it is in use, by Dana Levi, rsync");
-  for (const why of ["variables", "no_kickstart", "unsafe", "address"]) assert.match(whyText(why), /^[A-Z][^.]*$/);
+  const router = read("../../../backend/app/routers/server_images.py"), whys = [...router.match(/^WHY = \{([\s\S]*?)\}$/m)[1].matchAll(/"(\w+)": "/g)].map(found => found[1]);
+  assert.deepEqual(whys, ["variables", "no_kickstart", "unsafe", "address", "two_disks", "older"]);
+  for (const why of whys) { assert.match(whyText(why), /^[A-Z]/); assert.notEqual(whyText(why), whyText("something_new"), why); }
   assert.equal(whyText(""), "");
   for (const event of ["burn_started", "burn_cancelled", "burn_done", "burn_failed", "burn_unknown", "burn_servers_changed"]) assert.ok(EVENT_LABELS[event], event);
 });
@@ -290,7 +302,10 @@ test("how a burn stands, in a sentence of its own", () => {
   assert.deepEqual([said({ state: "checking", restart_at: null }), said({ state: "copying", restart_at: null }), said({ state: "restarting" }), said({})],
     ["The server is being checked, nothing is changed yet", "The installer is being copied to it", "It restarts into the installer", "The installer runs since 11:36, about 45 minutes in all"]);
   assert.deepEqual([said({ state: "cancelled" }), said({ state: "cancelled", busy: false })], ["It is being cancelled", "It was cancelled before the restart"]);
-  assert.equal(burnText(ended({ reason: "new_host_key" }), at), "It is burnt. The new system has a new host key: an Admin accepts it in the SSH settings");
+  assert.deepEqual([said({ restart_at: ago(1.5) }), said({ restart_at: ago(26) }), said({ restart_at: null })], ["No new system has answered since 10:30, longer than an installation takes: look at its screen",
+    "No new system has answered since 29 Dec 10:00, longer than an installation takes: look at its screen", "The installer runs, about 45 minutes in all"]);
+  assert.equal(burnText(ended({ reason: "new_host_key" }), at), "It is burnt. The new system has a new host key, so Lab Manager does not connect to it yet. What to do about it stands in the SSH settings, under Host keys");
+  assert.equal(burnText(ended(), at), "It was burnt at 11:30");
   assert.deepEqual([burnWord(burn()), burnWord(ended()), burnWord({ state: "?" })], ["Installing", "Burnt", "Not known"]);
 });
 
@@ -302,15 +317,30 @@ test("a server whose image is being burnt is no fault and in no doubt, and the p
   assert.deepEqual([server.status.word, server.problem, server.reasons], ["Burning", false, []], "it does not answer ping for a while, and that is as it must be");
   assert.deepEqual([keys(findInMap(made, { q: "burning rocky" }).servers), foundBy(server, "burning rocky")], [["opt11"], "Burning Rocky 9"]);
   assert.equal(menuRows(made, { ...LAB, burns: images.burns }).groups[0].images[0].n, 0, "what is being replaced counts for nothing");
+  const free = { state: "free", reason: "", checked_at: ago(0.2), people: [], jobs: [] }, using = { enabled: true, can_check: true, servers: { opt11: free, opt12: free } };
+  const both = buildMap(lab({ ...LAB, burns: images.burns }, { use: using, assigned: {} }), { operate: true }), burnt = both.byKey.get("opt11"), other = both.byKey.get("opt12");
+  assert.deepEqual([burnt.use.word, seenUse(burnt), other.use.word, seenUse(other)?.state, keys(findInMap(both, { show: "free" }).servers)], ["Not in use", null, "Free", "free", ["opt12"]], "nobody is told that it is free");
+  assert.doesNotMatch(serverText(burnt), /\b(free|not in use)\b/);
 });
 
 test("after a burn: the image from here, and for a day why one did not work", () => {
   const images = (change, last) => answer({ opt11: entry(change) }, { burns: [last] });
-  const fresh = imageOf(images({ image: "Rocky 9", how: "burnt", reason: "host_key_changed", read_at: ago(30), tried_at: ago(0.2) }, ended({ reason: "new_host_key" })), "OPT11", at);
-  assert.deepEqual([fresh.last.id, fresh.note, fresh.doubt, factsOf(fresh, at).how], ["b1", "", false, "It was burnt from this site"], "the last reading is from the system before: it says nothing of this one");
+  const fresh = imageOf(images({ image: "Rocky 9", how: "burnt", os: "", before_burn: true, installed_at: ago(0.5), reason: "host_key_changed", read_at: ago(30), tried_at: ago(0.2) }, ended({ reason: "new_host_key" })), "OPT11", at), told = factsOf(fresh, at);
+  assert.deepEqual([fresh.last.id, fresh.note, fresh.doubt, told.title, told.lines, told.how, told.read], ["b1", "", false, "Rocky 9", ["Installed at 11:30"], "It was burnt from this site", ""], "the last reading is from the system before: it says nothing of this one");
+  assert.equal(imageOf(images({ reason: "host_key_changed", read_at: ago(0.2) }, ended({ reason: "new_host_key" })), "OPT11", at).last, null, "it was read since, so the key of that time was put right");
   const failed = ended({ state: "failed", reason: "no_curl" });
   assert.deepEqual([imageOf(images({}, failed), "OPT11", at).last?.id, imageOf(images({}, { ...failed, ended_at: ago(25) }), "OPT11", at).last, imageOf(images({}, ended()), "OPT11", at).last], ["b1", null, null]);
   assert.deepEqual([tellsImage(imageOf(answer({ opt11: bare() }, { burns: [failed] }), "OPT11", at), false), showsImage(imageOf(answer({ opt11: bare() }, { burns: [burn()] }), "OPT11", at), false)], [true, true]);
+});
+
+test("a burn whose end nobody knows: what was read before it is in doubt, for as long as the server was not read again", () => {
+  const lost = ended({ state: "unknown", reason: "unreachable", ended_at: ago(50) }), seen = one({ before_burn: true, seen: undefined, reason: "unreachable", read_at: ago(60) }, { burns: [lost] }), told = factsOf(seen, at);
+  assert.deepEqual([seen.last, seen.doubt, seen.note, told.title, told.dim], [null, true, "A burn was started on it since, this is from 28 Dec 00:00", "RHEL 9.4 dev", true]);
+  assert.deepEqual([told.trouble, told.read], ["A burn was started on it after it was read. It did not answer, tried at 11:00", "Read on 28 Dec at 00:00"]);
+  assert.deepEqual([imageCell(seen).tone, imageCell(seen).note], ["dim", seen.note]);
+  assert.equal(factsOf(one({ before_burn: true, reason: "" }, { burns: [lost] }), at).trouble, "A burn was started on it after it was read");
+  const again = one({ before_burn: true, reason: "unreachable" }, { burns: [burn(), lost] });
+  assert.deepEqual([again.started, again.note, again.doubt], [false, "", false], "the next one is under way");
 });
 
 test("why nothing can be burnt on a server now, or that it can", () => {
@@ -320,14 +350,39 @@ test("why nothing can be burnt on a server now, or that it can", () => {
   assert.equal(block("OPT11", { can_read: false, why_not: "SSH is off." }), "SSH is off");
   const menu = change => ({ menu: { ...images.menu, images: [], ...change } });
   assert.deepEqual([block("OPT11", menu()), block("OPT11", menu({ reading: true })), block("OPT11", menu({ error: "no_answer" })), block("OPT11", menu({ images: [{ ...MENU[0], why: "variables" }] }))],
-    ["The PXE menu was not read yet, so there is no list of images", "The PXE menu is being read", "The PXE server did not answer, so there is no list of images", "The PXE menu was not read yet, so there is no list of images"]);
+    ["The PXE menu was not read yet, so there is no list of images", "The PXE menu is being read", "The PXE server did not answer, so there is no list of images", "No image of the PXE menu can be burnt from here"]);
+  assert.equal(block("OPT11", menu({ images: [{ ...MENU[0], why: "variables" }, { ...MENU[1], why: "older" }] })), "An earlier version of the site read the menu. Have it read again");
+  // Only what the dialog shows is erased, so it must be known which computer that is, and since the last burn.
+  const now = change => block("OPT11", { servers: { opt11: change } });
+  assert.deepEqual([now(entry({ burnable: true, seen: "" })), now(entry({ burnable: true, seen: undefined, before_burn: true })), now(bare({ burnable: true })), now(entry({ burnable: false, seen: "" }))],
+    ["It did not say which computer it is. Its SSH user must be root", "It was not read since the last burn. Have it read first", "It was not read yet. Have it read first", "An Admin has not allowed burning on this server"]);
   assert.equal(burnBlock(imageOf(images, "OPT14", { ...at, hasAddress: false }), images), "Lab Manager has no address for it");
+});
+
+test("the dialog of a burn names everybody who has the server, and what was said to it counts for them alone", () => {
+  const assigned = assignedOf({ opt11: { name: "Dana Levi", since: "2026-12-28", until: "" } }, "opt11", now), using = change => useOf({ enabled: true, can_check: true, servers: { opt11: { state: "free", reason: "", people: [], jobs: [], ...change } } }, "OPT11");
+  const noam = { name: "Noam Bar", kind: "named", address: "10.7.12.40", idle_minutes: 0, running: [] }, busy = using({ state: "in_use", people: [noam] }), idle = using({ state: "idle", people: [{ ...noam, idle_minutes: 300 }] });
+  const held = (given, rest) => heldBy({ image: one(), ...given }, at).map(line => (rest ? line : [line.kind, line.who, line.must]));
+  assert.deepEqual([held({}), held({ use: using() }), held({ use: null, assigned: null })], [[], [], []], "nobody has it");
+  assert.deepEqual(held({ assigned, use: busy }), [["assigned", "Dana Levi", true], ["used", "Noam Bar", true]]);
+  assert.deepEqual(heldBy({ image: one(), assigned, use: busy }, at).map(line => line.text), ["Assigned to Dana Levi since 28 Dec", "In use over SSH by Noam Bar"]);
+  assert.deepEqual(held({ use: idle }), [["", undefined, undefined]], "good to know; the server is not asked to spare it");
+  const tried = one({}, { burns: [ended({ state: "failed", reason: "in_use", detail: "Noam Bar, rsync" })] });
+  assert.deepEqual(heldBy({ image: tried }, at), [{ kind: "used", text: "Somebody was on it at the last try: Noam Bar, rsync", who: "Noam Bar, rsync", must: false }], "they may have gone: the server looks again by itself");
+  assert.deepEqual([heldBy({ image: tried, use: busy }, at).length, heldBy({ image: tried, said: ["used"] }, at)[0].must], [1, true]);
+  const router = read("../../../backend/app/routers/server_images.py");
+  assert.ok(router.includes('f"it is assigned to {name}"') && router.includes('"somebody uses it"'));
+  assert.deepEqual([refusedFor("Nothing was done: it is assigned to Dana Levi and somebody uses it. Say that it may be erased all the same."), refusedFor("The PXE menu changed meanwhile. Choose the image again.")], [["assigned", "used"], []]);
+  assert.deepEqual(heldBy({ image: one(), said: ["assigned", "used"] }, at).map(line => [line.kind, line.text, line.must]), [["assigned", "It is assigned to somebody", true], ["used", "Somebody uses it", true]], "the server knew it before this page");
 });
 
 test("the page's list of burns: those under way first, then the newest", () => {
   const list = [ended({ id: "1" }), burn({ id: "2" }), ...["3", "4", "5"].map(id => ended({ id }))];
   assert.deepEqual([burnRows({ burns: list }, 2).rows.map(row => row.id), burnRows({ burns: list }, 2).more, burnRows(null)], [["2", "1", "3"], 2, { rows: [], more: 0 }]);
   assert.deepEqual([mayBeBurnt(answer({ opt11: entry({ burnable: true }), opt12: entry() })), mayBeBurnt(null)], [1, 0]);
+  const fresh = ended({ reason: "new_host_key" }), server = last => ({ image: { last } });
+  assert.deepEqual([toldBurn(fresh, server(fresh)).reason, toldBurn(fresh, server(null)).reason, toldBurn(fresh, undefined).reason], ["new_host_key", "", ""], "what to do about its host key stands there until it is done");
+  assert.equal(toldBurn(ended({ state: "failed", reason: "no_curl" }), server(null)).reason, "no_curl");
   const why = menuRows(map, { ...LAB, menu: { ...LAB.menu, images: [{ ...MENU[0], why: "no_kickstart" }, MENU[1]] } }).groups[0].images.map(image => image.why);
   assert.deepEqual(why, ["It has no kickstart file, so its installer would wait at the screen", ""]);
 });
@@ -336,6 +391,8 @@ test("a burn asks for the server's name and the password, and the password never
   const dialog = read("../server/BurnAction.jsx");
   assert.match(dialog, /if \(form\.name\.trim\(\)\.toLowerCase\(\) !== name\.toLowerCase\(\)\) return refuse/);
   assert.match(dialog, /if \(!password\) return refuse/);
+  assert.match(dialog, /if \(must && !agreed\) return refuse/);
+  assert.match(dialog, /serverImagesApi\.burn\(image\.key, \{ image: chosen\.id, name: form\.name\.trim\(\), seen, although: agreed \? kinds : \[\], password \}\)/);
   assert.match(dialog, /secret\.current\.value = "";/);
   assert.doesNotMatch(dialog, /password: ""|put\(\{ password/);
   assert.match(dialog, /kind="danger" data-action="start-burn"/);

@@ -1,10 +1,12 @@
 // What a question that cuts a server off (Power, PDU maintenance, Remote install) says about who has it. SSH: who is
 // connected to the server now, or what was left running on it (api/serverUse.js). An option: while it is off, nothing is
-// said. Assigned: who it was given to (api/assignments.js), with that option on or off. Pure, so node --test imports it
-// (__tests__/ssh-words.test.js); server/SshNotice.jsx shows it. Times are the lab's: use.timeZone.
+// said. Assigned: who it was given to (api/assignments.js), with that option on or off. And whether an image is being burnt
+// on it (api/serverImages.js). Pure, so node --test imports it (__tests__/ssh-words.test.js); server/SshNotice.jsx shows it.
+// Times are the lab's: use.timeZone.
 import { serverDisplayName } from "../components/racks/serverPower.js";
 import { assignedOf } from "../api/assignments.js";
 import { cellOf, factsOf, sentenceOf, useOf } from "../api/serverUse.js";
+import { burnText, imageOf } from "../api/serverImages.js";
 import { toMillis } from "../api/ssh.js";
 import { windowKey } from "./serverKey.js";
 
@@ -62,12 +64,25 @@ export function givenLines(assigned, names, now) {
   });
 }
 
+// The burn that is under way on one server, or "". data: the lab's.
+export function burnLine(data, name, options = labTime(data?.use)) {
+  const burn = name ? imageOf(data?.images, name)?.burn : null;
+  return burn ? `${burn.image} is being burnt on it. ${burnText(burn, options)}.${burn.restart_at ? " If that is interrupted now, the server may be left without a system." : ""}` : "";
+}
+
+// … and several, each server once: ["OPT11: RHEL 9.4 dev. The installer runs since 14:05, about 45 minutes in all"].
+export function burnLines(data, names, options = labTime(data?.use)) {
+  const burning = new Map(names.map(name => [name && imageOf(data?.images, name), name]).filter(([image]) => image?.burn).map(([image, name]) => [image.key, [name, image.burn]]));
+  return [...burning.values()].map(([name, burn]) => `${serverDisplayName(name)}: ${burn.image}. ${burnText(burn, options)}`);
+}
+
 // What is not known because the list itself was not read (null in the lab's data): with no word about it the question would
 // say that nobody is there. lab: { data, errors } of useLabWindow().
 export function notRead(lab, several = false) {
   const { data, errors } = lab || {}, end = list => (errors?.[list] ? "could not be read." : "was not read yet.");
   return [data?.use === null && `Who uses ${several ? "these servers" : "it"} over SSH ${end("use")}`,
-    data?.assigned === null && `${several ? "Which of these servers are assigned" : "Whether it is assigned to somebody"} ${end("assigned")}`].filter(Boolean).join(" ");
+    data?.assigned === null && `${several ? "Which of these servers are assigned" : "Whether it is assigned to somebody"} ${end("assigned")}`,
+    data?.images === null && `Whether an image is being burnt on ${several ? "them" : "it"} ${end("images")}`].filter(Boolean).join(" ");
 }
 
 // The lab data with a newer reading of one server in it: entry is the answer of a check of that server alone.

@@ -319,7 +319,7 @@ export function describeClose({ code, reason, opened, server, user, keySource } 
       : `${who} did not accept ${triedKeys(keySource)} for ${account}. Install the Lab Manager key on ${who} with the command on this page, or check the SSH user in the SSH settings.`],
     "denied": ["error", `Lab Manager did not allow this SSH session to ${who}: its address is not allowed (for example it points to the Lab Manager VM or a local address) or SSH is turned off for it. An Admin can check the server in the SSH settings.`],
     "host-key-changed": ["error", system
-      ? `The host key of ${who} changed. It no longer matches the key saved for it in ~/.ssh/known_hosts of the VM account that runs Lab Manager. If the server was reinstalled, that account must remove the old line on the VM (ssh-keygen -R with the server's address), then you can reconnect. If it was not reinstalled, do not connect: someone may be intercepting the connection.`
+      ? `The host key of ${who} changed. It no longer matches the key saved for it in ~/.ssh/known_hosts of the VM account that runs Lab Manager. If the server was reinstalled, that account must remove the old line on the VM (ssh-keygen -R with the server's IP address), then you can reconnect. If it was not reinstalled, do not connect: someone may be intercepting the connection.`
       : `The host key of ${who} changed. If the server was reinstalled, an Admin can compare and accept the new key in the SSH settings, then you can reconnect. If it was not reinstalled, do not connect: someone may be intercepting the connection.`],
     "system-unavailable": ["error", SYSTEM_SSH_UNAVAILABLE_TEXT],
     "outside-networks": ["error", outsideNetworksText(who)],

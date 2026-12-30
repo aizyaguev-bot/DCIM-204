@@ -7,5 +7,7 @@
 .im .k-lk[aria-disabled="true"] { color: var(--ink-3); text-decoration: none; cursor: default; }
 .im-more { margin: 6px 0 4px; grid-template-columns: minmax(84px, max-content) minmax(0, 1fr); } .im-more > div { display: contents; }
 .im-now { margin-bottom: 12px; } .im-all.im-all { margin-top: 2px; padding-bottom: 0; color: inherit; }
-[data-dialog="burn"] .dlg-body > .k-field { margin-top: 12px; } .im-from { overflow-wrap: anywhere; }
+[data-dialog="burn"] .dlg-body > .k-field { margin-top: 12px; }
+.im-from { display: grid; gap: 2px; font-size: 12px; line-height: 16px; color: var(--ink-3); overflow-wrap: anywhere; } .im-from .k-warn { color: var(--warn-ink); }
+.im-from summary { min-height: 24px; line-height: 24px; color: var(--ink-2); cursor: pointer; } .im-from summary:hover { color: var(--ink); } .im-from ul { padding: 0 0 4px 14px; color: var(--ink-2); }
 @media (min-width: 1700px) { .d-b .im-name { font-size: 15px; } }

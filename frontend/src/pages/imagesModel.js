@@ -1,6 +1,6 @@
 // What the page "PXE images" shows (pages/ImagesPage.jsx), on top of the lab's one model (map/mapModel.js) and the words for
 // an image (api/serverImages.js). Pure, so node --test imports it.
-import { entryName, mainCard, menuErrorText, menuGroups, plainSystem, portOf, whyText } from "../api/serverImages.js";
+import { entryName, mainCard, menuErrorText, menuGroups, menuIsOlder, plainSystem, portOf, whyText } from "../api/serverImages.js";
 import { atText, reasonText } from "../api/serverUse.js";
 import { hasWords, many, searchWords, serverText } from "../map/mapModel.js";
 import { stamp } from "../monitor/time.js";
@@ -50,19 +50,19 @@ export function noteOf(map, images, options) {
 }
 
 // The PXE menu by its groups: [{ group, images: [{ id, name, n, why, from }] }], and how many images are found.
-// n: the servers that have it, by its name, which no other image has.
+// n: the servers that have it, by its name, which no other image has. why: not where it holds for the whole menu (menuNote).
 export function menuRows(map, images, q = "") {
   const all = asArray(images?.menu?.images), words = searchWords(q), counts = new Map();
   for (const { image } of map.servers) if (sure(image)) counts.set(image.image, (counts.get(image.image) || 0) + 1);
   const shown = all.filter(entry => !words.length || hasWords([entry.name, entry.group, entry.repo].filter(Boolean).join(" ").toLowerCase(), words));
-  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, why: whyText(entry.why), from: entry.repo || "" })) })) };
+  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, why: entry.why === "older" ? "" : whyText(entry.why), from: entry.repo || "" })) })) };
 }
 // What stands of the menu: "28 images, read today at 16:02", and why it could not be read. Neither while it is read for the
 // first time.
 export function menuNote(menu, options) {
   const at = atText(menu?.read_at, options), n = asArray(menu?.images).length, tried = atText(menu?.tried_at, options), error = menu?.reading ? "" : menu?.error;
   return { text: n ? `${many(n, "image")}, ${menu.pasted ? "pasted by an Admin" : `read ${at}`.trim()}` : error || menu?.reading ? "" : "It was not read yet",
-    error: error ? `${menuErrorText(error)}${tried ? `, tried ${tried}` : ""}${n ? ". What you see is from before" : ""}` : "" };
+    error: error ? `${menuErrorText(error)}${tried ? `, tried ${tried}` : ""}${n ? ". What you see is from before" : ""}` : menuIsOlder(menu) && !menu.reading ? "An earlier version of the site read it. It must be read again before an image is burnt" : "" };
 }
 
 // The burns: those under way, then the newest others. most: how many of those.
@@ -73,6 +73,9 @@ export function burnRows(images, most = 5) {
 
 export const mayBeBurnt = images => Object.values(images?.servers || {}).filter(server => server.burnable).length;
 
+// A burn as the list of the burns tells it: what to do about its new host key only as long as nobody did it.
+export const toldBurn = (burn, server) => (burn.state === "done" && server?.image?.last?.id !== burn.id ? { ...burn, reason: "" } : burn);
+
 // The page's address with the search's text in it, so that a link and Back keep it.
 export function imagesSearch(search, q) {
   const params = new URLSearchParams(search || "");
@@ -82,6 +85,12 @@ export function imagesSearch(search, q) {
 }
 
 // ── the settings ──
+// The servers that may be burnt, after another Admin may have changed them: saved, what this form began with; wanted, what is
+// ticked in it. Only its own changes are made to the list as it is now.
+export function mergedServers(now, saved, wanted) {
+  const had = new Set(asArray(saved)), ticked = new Set(wanted);
+  return [...new Set([...asArray(now).filter(key => !had.has(key) || ticked.has(key)), ...[...ticked].filter(key => !had.has(key))])].sort();
+}
 // What of the form differs from what is saved: only that is sent, so two Admins do not undo each other's work.
 export function changedSettings(saved, form) {
   const changed = {};

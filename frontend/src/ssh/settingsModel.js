@@ -328,4 +328,7 @@ export const autoSaved = (on, again) => (!on ? "Only the servers ticked below ar
 export const skippedText = skipped => (skipped?.length ? ` ${count(skipped.length, "server has", "servers have")} no usable address (listed under Allowed networks).` : "");
 // Servers the save left out because the VM cannot reach their address: ["OPT13: why"].
 export const refusedLines = skipped => (Array.isArray(skipped) ? skipped : []).map(s => `${text(s?.name || s?.key)}: ${onPage(s?.reason)}`.slice(0, 400));
+// What makes the VM account forget the old key of a server. Lab Manager starts ssh with the server's IP address (HostName), so
+// that is what the key is kept under, also when a name is saved for the server.
+export const forgetKeyCommand = address => (/^[\d.]+$|:/.test(address) ? `ssh-keygen -R ${address}` : `ssh-keygen -R "$(getent ahosts ${address} | awk '{ print $1; exit }')"`);
 export const HOST_KEY_CHECK = "for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"$f\"; done";

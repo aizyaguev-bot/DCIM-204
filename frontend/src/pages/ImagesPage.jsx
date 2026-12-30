@@ -12,7 +12,7 @@ import BurnAction, { BurnBtn } from "../server/BurnAction.jsx";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
 import { Btn, cx, Icon, Page } from "../ui/kit.jsx";
 import { useLabData } from "../window/labWindowContext.js";
-import { burnRows, changedSettings, columnsFor, firstDown, imageRows, imagesSearch, mayBeBurnt, menuNote, menuRows, noteOf } from "./imagesModel.js";
+import { burnRows, changedSettings, columnsFor, firstDown, imageRows, imagesSearch, mayBeBurnt, menuNote, menuRows, mergedServers, noteOf, toldBurn } from "./imagesModel.js";
 import "./images.css";
 
 const FRAME = { name: "images", title: "PXE images", className: "ip" };
@@ -111,7 +111,7 @@ function Burns({ burns, map, act, options, onAll }) {
       const server = map.servers.find(s => s.image?.key === burn.server);
       return <li key={burn.id} data-state={burn.state}>
         <span>{server ? <ServerLink id={server.key} name={server.name} act={act}/> : <bdi>{burn.name}</bdi>}</span><b dir="auto">{burn.image}</b>
-        <p role={burn.busy ? "status" : undefined} className={cx(["failed", "unknown"].includes(burn.state) && "k-warn", burn.busy && "ip-burn")} dir="auto">{burnText(burn, options)}</p>
+        <p role={burn.busy ? "status" : undefined} className={cx(["failed", "unknown"].includes(burn.state) && "k-warn", burn.busy && "ip-burn")} dir="auto">{burnText(toldBurn(burn, server), options)}</p>
         <small>{stamp(burn.started_at, options)}{burn.by && <>, <bdi>{burn.by}</bdi></>}</small>
         <span className="ip-do">{burn.busy && server && <BurnBtn server={server} size="xs"/>}</span></li>;
     })}</ul>
@@ -127,14 +127,15 @@ function Settings({ map, act, onClose }) {
   useEffect(() => { let gone = false; serverImagesApi.settings().then(values => { if (!gone) fill(values); }, e => { if (!gone) setState({ busy: false, error: `The settings could not be read: ${e.message}` }); }); return () => { gone = true; }; }, []);
   useEffect(() => { if (saved) first.current?.focus(); }, [!saved]);      // eslint-disable-line react-hooks/exhaustive-deps
   const put = next => { setForm(old => ({ ...old, ...next })); setState({ busy: false, error: "" }); };
-  const servers = map.servers.filter(server => server.image).map(server => ({ key: server.image.key, name: server.name })).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  const servers = map.servers.filter(server => server.image && server.image.reason !== "no_address").map(server => ({ key: server.image.key, name: server.name })).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
   const changed = form ? changedSettings(saved, form) : {}, dirty = Object.keys(changed).length > 0;
   async function save() {
     if (busyRef.current || !form) return;
     if (!dirty) { onClose(); return; }
     busyRef.current = true; setState({ busy: true, error: "" });
     try {
-      await serverImagesApi.saveSettings(changed);
+      const servers = changed.burn_servers && { burn_servers: mergedServers((await serverImagesApi.settings()).burn_servers, saved.burn_servers, form.burn_servers) };
+      await serverImagesApi.saveSettings({ ...changed, ...servers });
       busyRef.current = false;
       act.toast(Object.keys(changed).some(field => field !== "burn_servers") ? "The settings are saved. The PXE menu is being read." : "The settings are saved.");
       onClose();

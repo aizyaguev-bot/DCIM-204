@@ -1,13 +1,15 @@
 // Burn (Operator): an image of the lab's PXE menu onto one server, on the servers an Admin named for it. The dialog says
-// what is on the server now and who has it, and asks for the image, the server's name and the password. The site does the
-// rest by itself (backend/app/server_images.py): nobody presses F12 or edits the menu. Until the server restarts a burn can
-// be cancelled, and nothing on it was changed.
+// what is on the server now and who has it, and asks for the image, the server's name and the password. Just that computer
+// with just that system is erased, and nobody's who is not named here: the server looks again (image.seen, heldBy). The site
+// does the rest by itself (backend/app/server_images.py): nobody presses F12 or edits the menu. Until the server restarts a
+// burn can be cancelled, and nothing on it was changed.
 import { useEffect, useId, useRef, useState } from "react";
 import { assignedOf } from "../api/assignments.js";
-import { BURN_MINUTES, burnBlock, entryName, factsOf, imageOf, menuGroups, serverImagesApi } from "../api/serverImages.js";
-import { sentenceOf, useOf } from "../api/serverUse.js";
+import { BURN_MINUTES, burnBlock, entryName, factsOf, heldBy, imageOf, menuGroups, refusedFor, serverImagesApi } from "../api/serverImages.js";
+import { useOf } from "../api/serverUse.js";
 import { passwordLabel } from "../components/MaintenanceDialog.jsx";
 import { ActBtn } from "../map/dockParts.jsx";
+import { many } from "../map/mapModel.js";
 import { Btn } from "../ui/kit.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DialogFrame from "./DialogFrame.jsx";
@@ -52,52 +54,62 @@ function Allow({ image, record, act, close }) {
 }
 
 function Burn({ image, record, act, close }) {
-  const { data, can } = useLabWindow(), time = { timeZone: data.monitoring?.timezone }, menu = data.images?.menu?.images || [], id = useId();
-  const [form, setForm] = useState({ image: "", name: "", although: false }), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [taken, setTaken] = useState(false);          // the server said that somebody has it, which this page did not know
-  const busyRef = useRef(false), pick = useRef(null), typed = useRef(null), tick = useRef(null), secret = useRef(null);
+  const { data, can } = useLabWindow(), time = { timeZone: data.monitoring?.timezone }, menu = data.images?.menu?.images || [], id = useId(), seen = image?.seen || "";
+  const [form, setForm] = useState({ image: "", name: "", agreed: "" }), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [said, setSaid] = useState([]);               // who has it by the server's own refusal, which this page may not know of
+  const busyRef = useRef(false), pick = useRef(null), typed = useRef(null), tick = useRef(null), secret = useRef(null), before = useRef(seen);
   useEffect(() => { const field = secret.current; return () => { if (field) field.value = ""; }; }, []);      // the password is never kept in React's state
   const put = next => { setForm(old => ({ ...old, ...next })); setError(""); };
+  // Its name was typed for what was shown then.
+  useEffect(() => {
+    const was = before.current;
+    if (was === seen) return;
+    before.current = seen;
+    setForm(old => ({ ...old, name: "" }));
+    if (was && seen) setError("Another computer or another system was read there just now. Look at what is on it, then type its name again.");
+  }, [seen]);
   const name = image?.name || record.name, facts = image && factsOf(image, time), chosen = menu.find(entry => entry.id === form.image);
-  const assigned = assignedOf(data.assigned, record.key), use = useOf(data.use, record.name, true, !!assigned);
-  const has = [assigned?.text, use && ["in_use", "running"].includes(use.state) && sentenceOf(use, time)].filter(Boolean), asks = has.length > 0 || taken;
+  const assigned = assignedOf(data.assigned, record.key), held = heldBy({ image, assigned, use: useOf(data.use, record.name, true, !!assigned), said }, time), must = held.some(one => one.must);
+  // What was said to these lines counts for no others: when somebody else comes, it is asked again.
+  const kinds = [...new Set(held.map(one => one.kind).filter(Boolean))], lines = held.filter(one => one.kind).map(one => `${one.kind} ${one.who}`).join("\n"), agreed = !!lines && form.agreed === lines;
   const blocked = busy ? "" : burnBlock(image, data.images, can);      // also when that came up while the dialog is open
-  const refuse = (said, ref) => { setError(said); ref.current?.focus(); };
+  const refuse = (why, ref) => { setError(why); ref.current?.focus(); };
   async function submit() {
     if (busyRef.current || blocked) return;
     const password = secret.current?.value || "";
     if (!chosen) return refuse("Choose an image.", pick);
     if (form.name.trim().toLowerCase() !== name.toLowerCase()) return refuse(`Type the name of the server: ${name}.`, typed);
-    if (asks && !form.although) return refuse("Somebody has this server. Say that it may be erased all the same.", tick);
+    if (must && !agreed) return refuse("Somebody has this server. Say that it may be erased all the same.", tick);
     if (!password) return refuse("Type your password.", secret);
     secret.current.value = "";
     busyRef.current = true; setBusy(true); setError("");
     try {
-      await act.during(() => serverImagesApi.burn(image.key, { image: chosen.id, name: form.name.trim(), although: form.although, password }));
+      await act.during(() => serverImagesApi.burn(image.key, { image: chosen.id, name: form.name.trim(), seen, although: agreed ? kinds : [], password }));
       await act.reload(["use"]);
       busyRef.current = false;
       act.toast(`${chosen.name} is being burnt on ${name}.`);
       close();
     } catch (e) {
       busyRef.current = false; setBusy(false); setError(e.message || String(e));
-      if (e.status === 409) { if (/assigned|uses it/.test(e.message)) setTaken(true); act.reload(["use"]); }
+      if (e.status === 409) { setSaid(old => [...new Set([...old, ...refusedFor(e.message)])]); act.reload(["use", "owners"]); }
       requestAnimationFrame(() => secret.current?.focus());
     }
   }
   return <DialogFrame data-dialog="burn" title={<>Burn a PXE image on <bdi>{name}</bdi></>} sub={`Its disk is erased and the image is installed on it. That takes about ${BURN_MINUTES} minutes.`} busyRef={busyRef} initialRef={pick} onClose={close} onSubmit={submit} error={error || blocked || null}
     actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn type="submit" kind="danger" data-action="start-burn" disabled={busy || !!blocked}>{busy ? "Starting" : "Burn"}</Btn></>}>
-    {facts && <dl className="k-dl im-now"><dt>On it now</dt><dd dir="auto">{[facts.title, ...facts.lines].join(", ")}</dd>
+    {facts && <dl className="k-dl im-now"><dt>On it now</dt><dd dir="auto">{[facts.title, ...facts.lines].join(". ")}{facts.trouble && <p className="k-warn">{facts.trouble}</p>}</dd>
       {(image.host || image.model) && <><dt>Computer</dt><dd dir="auto">{[image.host, image.model, image.serial && `S/N ${image.serial}`].filter(Boolean).join(", ")}</dd></>}
       {record.owner?.value && <><dt>Owner</dt><dd dir="auto">{record.owner.value}</dd></>}</dl>}
-    {asks && <div className="dlg-note" data-tone="warn">{has.map(line => <p key={line} dir="auto">{line}</p>)}
-      <label className="dlg-check im-all"><input ref={tick} type="checkbox" checked={form.although} disabled={busy} onChange={e => put({ although: e.target.checked })}/><span>Burn it all the same</span></label></div>}
+    {held.length > 0 && <div className="dlg-note" data-tone={must ? "warn" : undefined}>{held.map(one => <p key={one.text} dir="auto">{one.text}</p>)}
+      {lines && <label className="dlg-check im-all"><input ref={tick} type="checkbox" checked={agreed} disabled={busy} onChange={e => put({ agreed: e.target.checked ? lines : "" })}/><span>{must ? "Burn it all the same" : "Burn it also when somebody is on it"}</span></label>}</div>}
     <div className="k-field"><label htmlFor={`${id}i`}>Image</label>
       <select id={`${id}i`} ref={pick} className="k-in" value={form.image} disabled={busy} onChange={e => put({ image: e.target.value })}>
         <option value="" disabled>Choose an image</option>
         {menuGroups(menu).map(({ group, images }) => { const options = images.map(entry => <option key={entry.id} value={entry.id} disabled={!!entry.why}>{entryName(entry)}{entry.why ? " (not from here)" : ""}</option>); return group ? <optgroup key={group} label={group}>{options}</optgroup> : options; })}
       </select>
-      {chosen && <small className="im-from">{chosen.repo && <>From <span className="k-mono">{chosen.repo}</span>, with <span className="k-mono">{chosen.kickstart}</span></>}
-        {chosen.left?.length > 0 && <>. {chosen.left.join(", ")} still names the old address: only those of the installer are replaced</>}</small>}</div>
+      {chosen && <div className="im-from">{chosen.repo && <p>From <span className="k-mono">{chosen.repo}</span>, with <span className="k-mono">{chosen.kickstart}</span></p>}
+        {chosen.left?.length > 0 && <p className="k-warn">The old address stays in <span className="k-mono">{chosen.left.join(", ")}</span>: only the repository and the kickstart file get the new one.</p>}
+        {chosen.args?.length > 0 && <details><summary>Its installer starts with {many(chosen.args.length, "argument")}</summary><ul className="k-mono">{chosen.args.map((word, i) => <li key={i}>{word}</li>)}</ul></details>}</div>}</div>
     <div className="k-field"><label htmlFor={`${id}n`}>Type {name} to confirm</label><input id={`${id}n`} ref={typed} className="k-in" dir="auto" value={form.name} maxLength={120} autoComplete="off" spellCheck={false} disabled={busy} onChange={e => put({ name: e.target.value })}/></div>
     <div className="k-field"><label htmlFor={`${id}p`}>{passwordLabel("account")}</label><input id={`${id}p`} ref={secret} className="k-in" type="password" autoComplete="current-password" maxLength={256} disabled={busy} onChange={() => { if (error) setError(""); }}/></div>
   </DialogFrame>;

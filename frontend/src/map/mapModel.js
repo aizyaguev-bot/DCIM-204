@@ -184,8 +184,8 @@ const EMPTY = { ready: false, known: { devices: false, monitoring: false, owners
   totals: { watts: null, partial: true, servers: 0, on: 0, problems: 0, freeFloors: 0, freeOutlets: 0, freePorts: 0, loadsWatts: null } };
 
 // Who uses a server over SSH (api/serverUse.js) as the map, the table and the filters say it: nothing about one that is
-// switched off, whose last reading tells of the time before.
-export const seenUse = s => (s.use && s.power.state !== "off" ? s.use : null);
+// switched off, or that an image is being burnt on: its last reading tells of the time before.
+export const seenUse = s => (s.use && s.power.state !== "off" && !s.image?.burn ? s.use : null);
 
 // The status line's filters, in their order. main: always shown; some: shown as soon as there is one; the others are in
 // its More menu. needs, also: what must have been read before their number is known (null until then, never 0). one: what a
@@ -238,8 +238,8 @@ export function buildMap(data, { operate = false } = {}) {
     const feeds = record.pdu.map(p => ({ pduId: p.device_id, pduName: p.device_name, n: Number(p.port), label: p.label, state: p.state, watts: p.watts }));
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
-    const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned);     // not known whether it was given to somebody: not called free
-    const image = imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), burn = image?.burn;
+    const image = imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), burn = image?.burn, sw = record.switch?.value, assigned = assignedOf(data.assigned, key);
+    const use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned || !!burn);      // it is being burnt, or not known whether somebody has it: not called free
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,

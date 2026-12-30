@@ -1,11 +1,12 @@
 // node --test src/__tests__/ssh-words.test.js
 // Who is connected to a server over SSH, in the questions that cut it off: Power for a server and for one outlet, PDU
-// maintenance and Remote install (server/sshWords.js, server/SshNotice.jsx). The words of the use itself: server-use.test.js.
+// maintenance and Remote install (server/sshWords.js, server/SshNotice.jsx), who a server was given to, and that an image is
+// being burnt on it. The words of the use itself: server-use.test.js.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { outletQuestion } from "../outletConfirm.js";
-import { givenLine, givenLines, notAsked, notAskedOf, notRead, sshLine, sshLines, sshUnread, withReading } from "../server/sshWords.js";
+import { burnLine, burnLines, givenLine, givenLines, notAsked, notAskedOf, notRead, sshLine, sshLines, sshUnread, withReading } from "../server/sshWords.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const at = "2026-12-28T13:40:00+00:00", later = "2026-12-28T13:44:00+00:00", options = { timeZone: "Asia/Jerusalem", now: Date.parse("2026-12-28T13:45:00Z") };
@@ -64,6 +65,18 @@ test("a list that was not read is said in the question: no word about it would s
   assert.equal(notRead({ data: data({ use: null }), errors: { use: "The request failed (503)." } }), "Who uses it over SSH could not be read.");
   assert.equal(notRead({ data: data({ use: null, assigned: null }), errors: {} }), "Who uses it over SSH was not read yet. Whether it is assigned to somebody was not read yet.");
   assert.equal(notRead({ data: data({ use: null, assigned: null }), errors: { use: "x", assigned: "x" } }, true), "Who uses these servers over SSH could not be read. Which of these servers are assigned could not be read.");
+  assert.deepEqual([notRead({ data: data({ images: null }), errors: { images: "x" } }), notRead({ data: data({ images: null }) }, true), notRead({ data: data({ images: undefined }) })],
+    ["Whether an image is being burnt on it could not be read.", "Whether an image is being burnt on them was not read yet.", ""], "without accounts no image is burnt from here");
+});
+
+test("a server on which an image is being burnt: the question says so, and what comes of a cut in the middle", () => {
+  const burn = change => ({ id: "b1", server: "opt11", name: "OPT11", image: "RHEL 9.4 dev", state: "installing", reason: "", started_at: at, restart_at: at, ended_at: null, busy: true, ...change });
+  const read = { name: "OPT11", read_at: at, reason: "", image: "Rocky 9", how: "repo" }, data = (...burns) => ({ use: { timeZone: "Asia/Jerusalem" }, images: { can_read: true, servers: { opt11: read, opt12: { ...read, name: "OPT12" } }, burns } });
+  assert.equal(burnLine(data(burn()), "OPT11 (PSU2)", options), "RHEL 9.4 dev is being burnt on it. The installer runs since 15:40, about 45 minutes in all. If that is interrupted now, the server may be left without a system.");
+  assert.equal(burnLine(data(burn({ state: "copying", restart_at: null })), "OPT11", options), "RHEL 9.4 dev is being burnt on it. The installer is being copied to it.", "its own system is still there");
+  assert.deepEqual([burnLine(data(burn({ busy: false, state: "done", ended_at: later })), "OPT11", options), burnLine(data(burn()), "OPT12", options), burnLine(data(burn()), "", options), burnLine(null, "OPT11"), burnLine({ images: null }, "OPT11")], ["", "", "", "", ""]);
+  assert.deepEqual(burnLines(data(burn()), ["OPT11 (PSU1)", "OPT12", "OPT11 (PSU2)", "Outlet 7", ""], options), ["OPT11: RHEL 9.4 dev. The installer runs since 15:40, about 45 minutes in all"], "each once");
+  assert.deepEqual([burnLines(data(), ["OPT11"]), burnLines(null, ["OPT11"])], [[], []]);
 });
 
 test("the question for one outlet says it for a server that loses its power, and only then", () => {
@@ -96,6 +109,6 @@ test("the lines stand in every question that cuts servers off, and ask the serve
   assert.equal(read("../pages/RemoteInstallView.jsx").match(/<SshNotice lab=\{\{ data, errors \}\} name=\{/g).length, 2, "the reboot and the install");
   for (const path of ["../pages/PowerPage.jsx", "../devices/PduWindow.jsx", "../map/DockDevice.jsx"]) assert.match(read(path), /outletQuestion\(\{[^}]*ssh: sshNote\(lab\),/, path);
   // With the lab's data goes what could not be read, and both kinds of question say it, and who a server was given to.
-  for (const part of [/\{given && <p /, /given\.length > 0 && list\("Assigned now:", given/]) assert.match(line, part);
+  for (const part of [/\{given && <p /, /given\.length > 0 && list\("Assigned now:", given/, /\{burning && <p className="power-note k-warn"/, /burning\.length > 0 && list\("An image is being burnt now:", burning/]) assert.match(line, part);
   assert.equal(line.match(/\{missed && <p /g).length, 2);
 });

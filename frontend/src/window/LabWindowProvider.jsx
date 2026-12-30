@@ -297,7 +297,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     rackItems: stores.rackItems?.data ?? null,
     owners: stores.owners ?? null,
     assigned: stores.assigned ?? null,
-    images: stores.images ?? null,
+    images: mode === "accounts" ? stores.images ?? null : undefined,      // null: not read yet; without accounts there are none
     switches: stores.switches?.data ?? null,
     rackOrder: stores.rackOrder ?? null,
     monitoring: stores.monitoring ?? null,
