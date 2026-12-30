@@ -21,6 +21,7 @@ const HOW = [
   ["See what is down", { tab: "lab", params: { show: "down" } }, <>The counts over the map: <b>no reply</b>, <b>check failed</b> and the rest show only those servers. <b>Equipment</b>, <b>Ping monitor</b> has the times and the history.</>],
   ["See which servers are free", null, <>While <b>SSH use</b> is on, every server on the map says <b>In use</b>, <b>Job</b>, <b>Idle</b> or <b>Free</b>, and a click on it shows who uses it. An Admin turns it on: <b>Admin</b>, <b>SSH</b>, <b>SSH use</b>.</>],
   ["See what a server was installed from", { tab: "images" }, operate => <>Click it: <b>PXE image</b> says from which image of the PXE menu, and when. <b>All PXE images</b> has every server and the menu.{operate && <> <b>Read all servers</b> there reads them again.</>}</>],
+  ["Burn a PXE image on a server", { tab: "images" }, <><b>Burn</b> in its line on <b>PXE images</b>, or beside the image in its window (<b>All details</b>). It erases the server and installs the image, about 45 minutes. An Admin names the servers it is allowed on: <b>Settings</b> on that page.</>],
   ["Use the keyboard", null, <><Key>/</Key> goes to the search. On the map the arrow keys walk over the floors, <Key>Enter</Key> opens the console of the chosen server, <Key>Esc</Key> goes back one step.</>],
 ];
 const OLD_PAGES = [["Dashboard, Racks", "lab", "Lab"], ["Manage, Inventory", "inventory", "Equipment"], ["Changelog", "changelog", "What’s new"]];

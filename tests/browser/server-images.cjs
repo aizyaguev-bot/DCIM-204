@@ -11,6 +11,10 @@
 //   ROLE-1 a Viewer reads the images, without a button, an address, a MAC or a serial number; ROLE-2 an Operator has no
 //     settings
 //   SET-1 a text without an image is refused and stays; SET-2 a pasted menu is used at once, and taken away again
+//   BURN-1 nothing can be burnt before an Admin names a server; BURN-2 the Admin does, and the other windows follow; BURN-3 the
+//     dialog says what is on the server and starts nothing without an image, the server's name and the password, nor with a
+//     wrong one; BURN-4 a burn that does not come about says so, on the page, in the band and in the log. (The made-up servers
+//     are silent to a burn: nothing is ever carried out here.) BURN-5 a Viewer has no button and is refused
 //   OFF-1 a VM without SSH says why no server can be read
 //
 //   DCIM_TEST_ACCOUNTS=1 DCIM_TEST_SERVER_IMAGES=1 DCIM_PREVIEW_DIST=<built frontend> python tests/browser/preview-server.py 8770
@@ -101,7 +105,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
 
   const menu = page.locator('.ip-menu'), entries = () => menu.locator('li').evaluateAll(list => list.map(li => li.innerText.replace(/\s+/g, ' ').trim()));
   assert.deepEqual(await menu.locator('h3').allInnerTexts(), ['RHEL', 'Rocky']);
-  const IMAGES = ['Fedora 41 for a rack', 'RHEL 9.4 dev on 1 server', 'RHEL 9.4 bring-up on 1 server', 'RHEL 8.10 lab on 1 server', 'Rocky 9.5 lab', 'Rocky 9.5 by hand'];
+  const IMAGES = ['Fedora 41 for a rack Only the PXE server knows some of its values', 'RHEL 9.4 dev on 1 server', 'RHEL 9.4 bring-up on 1 server', 'RHEL 8.10 lab on 1 server', 'Rocky 9.5 lab', 'Rocky 9.5 by hand It has no kickstart file, so its installer would wait at the screen'];
   assert.deepEqual(await entries(), IMAGES, 'what stands in no group comes first');
   await menu.getByText(/^6 images, read at \d\d:\d\d$/).waitFor();
   await menu.getByText('Left out, because no repository and no kickstart file is named there: Ubuntu 24.04 autoinstall', { exact: true }).waitFor();
@@ -189,8 +193,75 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   await until(async () => (await entries()).length === 6 && await cell(page, 'opt11', 0) === 'RHEL 9.4 dev', 'the PXE server is asked again');
   pass('SET-2 a pasted menu is used at once, and taken away again');
 
+  // ── burning ──
+  const BURN = 'Burn a PXE image on OPT11', burner = operator.page, burn = button(burner, BURN), none = 'No server may be burnt yet.';
+  const told401 = async () => { await burner.getByRole('dialog').locator('[data-dialog-error]').waitFor(); return text(burner.locator('[data-dialog-error]')); };
+  await burner.goto(origin + PAGE);
+  await burner.getByText(`${none} An Admin chooses the servers it is allowed on.`).waitFor();
+  assert.deepEqual([await burn.getAttribute('aria-disabled'), await burn.getAttribute('title')], ['true', 'An Admin has not allowed burning on this server']);
+  await burn.click({ force: true });
+  await burner.getByText('An Admin has not allowed burning on this server', { exact: true }).first().waitFor();
+  assert.equal(await burner.getByRole('dialog').count(), 0, 'no dialog, the reason is said');
+  const early = await burner.evaluate(async () => (await fetch('/api/server-images/opt11/burn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: 'x', name: 'OPT11', although: false, password: 'test-password-123' }) })).status);
+  assert.equal(early, 403, 'and the server refuses it as well');
+  pass('BURN-1 nothing can be burnt before an Admin names a server');
+
+  await page.getByText(`${none} Choose the servers it is allowed on.`).waitFor();
+  await same(burner);
+  await button(page, 'Choose servers').click();
+  await dialog.getByRole('checkbox', { name: 'OPT11', exact: true }).check();
+  await button(dialog, 'Save').click();
+  await dialog.waitFor({ state: 'detached' });
+  await until(async () => await burn.getAttribute('aria-disabled') == null, 'the Operator can burn on it now', 15000);
+  assert.deepEqual([await burner.getByText(none).count(), await button(burner, 'Burn a PXE image on OPT12').getAttribute('aria-disabled'), await stayed(burner)], [0, 'true', true], 'only on that one, and without a reload');
+  pass('BURN-2 an Admin names a server, and the other window follows');
+
+  await burn.click();
+  const ask = burner.getByRole('dialog', { name: 'Burn a PXE image on OPT11' }), start = button(ask, 'Burn'), pick = ask.getByLabel('Image'), typed = ask.getByLabel('Type OPT11 to confirm'), secret = ask.locator('input[type="password"]');
+  await ask.waitFor();
+  assert.match(await text(ask), /Its disk is erased and the image is installed on it\. That takes about 45 minutes\. On it now RHEL 9\.4 dev, Installed/);
+  assert.equal(await pick.evaluate(el => el === document.activeElement), true, 'the list of images has the focus');
+  assert.deepEqual(await pick.locator('option:disabled').evaluateAll(list => list.map(o => o.textContent).filter(t => /not from here/.test(t))), ['Fedora 41 for a rack (not from here)', 'Rocky 9.5 by hand (not from here)'], 'what cannot be burnt from here');
+  burner.writes.length = 0;
+  await start.click();
+  assert.equal(await told401(), 'Choose an image.');
+  await pick.selectOption({ label: 'RHEL 8.10 lab' });
+  await start.click();
+  assert.equal(await told401(), 'Type the name of the server: OPT11.');
+  await typed.fill('opt12'); await start.click();
+  assert.equal(await told401(), 'Type the name of the server: OPT11.');
+  await typed.fill('opt11'); await start.click();
+  assert.equal(await told401(), 'Type your password.');
+  assert.deepEqual(burner.writes, [], 'nothing was sent');
+  await secret.fill('not the password'); await start.click();
+  await until(async () => /password/i.test(await told401()) && await told401() !== 'Type your password.', 'a wrong password is refused');
+  assert.deepEqual([await secret.inputValue(), await pick.evaluate(el => el.selectedOptions[0].textContent), await typed.inputValue()], ['', 'RHEL 8.10 lab', 'opt11'], 'the password is gone, the rest stays');
+  const burns = async () => (await (await operator.context.request.get(origin + '/api/server-images')).json()).burns;
+  assert.deepEqual(await burns(), [], 'and nothing was started');
+  pass('BURN-3 without an image, the name of the server or the password nothing starts');
+
+  await secret.fill(PASSWORD); await start.click();
+  await ask.waitFor({ state: 'detached', timeout: 15000 });
+  const listed = burner.locator('.ip-burns li').first();
+  await until(async () => /^OPT11 RHEL 8\.10 lab Not burnt: it did not answer/.test(await text(listed)), 'the burn that did not come about says so', 30000);
+  assert.equal(await cell(burner, 'opt11', 0), 'RHEL 9.4 dev', 'the server has what it had');
+  const [last] = await burns();
+  assert.deepEqual([last.state, last.busy, last.server, last.image], ['failed', false, 'opt11', 'RHEL 8.10 lab']);
+  await until(async () => /RHEL 8\.10 lab/.test(await text(page.locator('.ip-burns li').first())), 'the other window has it too', 15000);
+  await burner.goto(`${origin}/?tab=lab&srv=opt11`);
+  await band.getByText(/^Not burnt: it did not answer/).waitFor();
+  const log = JSON.stringify(await (await admin.context.request.get(origin + '/api/ssh/sessions')).json());
+  for (const word of ['burn_servers_changed', 'burn_started', 'burn_failed']) assert.match(log, new RegExp(word), word);
+  pass('BURN-4 a burn that does not come about says so, and the log has who started it');
+
+  await viewer.page.goto(origin + PAGE);
+  await viewer.page.locator('.ip-burns li').first().waitFor();
+  assert.equal(await viewer.page.locator('[data-action="burn"]').count(), 0, 'a Viewer has no Burn');
+  assert.equal((await viewer.context.request.post(origin + '/api/server-images/opt11/burn')).status(), 403);
+  pass('BURN-5 a Viewer sees how it stands and cannot burn');
+
   const stopped = await open('operator', PAGE, { routes: page => page.route('**/api/server-images', async route => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...await answer.json(), can_read: false, why_not: 'SSH is switched off for this site.' } }); }) });
-  await stopped.page.getByText('No server can be read now: SSH is switched off for this site.').waitFor();
+  await stopped.page.getByText('No server can be read or burnt now: SSH is switched off for this site.').waitFor();
   assert.equal(await button(stopped.page, 'Read all servers').getAttribute('aria-disabled'), 'true');
   assert.equal(await cell(stopped.page, 'opt11', 0), 'RHEL 9.4 dev', 'what was read before stays');
   await close(stopped);

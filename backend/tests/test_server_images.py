@@ -630,7 +630,7 @@ async def test_every_server_is_read_and_compared_with_the_menu(lab):
     assert (other["image"], other["how"], other["several"]) == ("Ubuntu 24.04 LTS", "system", [])
     assert {key: said["servers"][key]["reason"] for key in ("opt13", "opt14")} == {"opt13": "auth_failed", "opt14": "unreachable"}
     assert [image["title"] for image in said["menu"]["images"]][:2] == ["Rocky 9.4 lab image", "RHEL 8.10 bring-up"] and said["menu"]["from"] == "tftp:grub/grub.cfg" and said["menu"]["error"] == ""
-    assert not {"args", "kernel", "initrd", "ks_sha", "why"} & set(said["menu"]["images"][0])
+    assert not {"args", "kernel", "initrd", "ks_sha"} & set(said["menu"]["images"][0])
 
 
 async def test_what_was_known_stays_when_a_server_or_the_menu_does_not_answer_any_more(lab):
@@ -652,8 +652,8 @@ async def test_a_viewer_learns_the_image_and_no_address(lab):
         for path, method, body in (("/read", "POST", None), ("/local/read", "POST", None), ("/menu", "POST", None), ("/settings", "GET", None), ("/settings", "PUT", {"menu_path": "x"})):
             assert client.request(method, f"/api/server-images{path}", json=body).status_code == 403, path
     said = json.loads(text)
-    assert set(said["servers"]["local"]) == {"name", "read_at", "tried_at", "reason", "image", "how", "several", "more", "installed_at", "os"} and said["servers"]["local"]["image"] == "Rocky 9.4 lab image"
-    assert set(said["menu"]["images"][0]) == {"id", "name", "title", "group"} and not {"from", "server"} & set(said["menu"])
+    assert set(said["servers"]["local"]) == {"name", "read_at", "tried_at", "reason", "image", "how", "several", "more", "installed_at", "os", "burnable"} and said["servers"]["local"]["image"] == "Rocky 9.4 lab image"
+    assert set(said["menu"]["images"][0]) == {"id", "name", "title", "group", "why"} and said["burns"] == [] and not {"from", "server"} & set(said["menu"])
     for secret in ("10.7.", "192.168.", "webrepo", "f4:39", "sw-mgmt", "CZC", "lab-post"):
         assert secret not in text, secret
 
@@ -696,9 +696,9 @@ async def test_where_the_menu_is_and_a_menu_that_is_pasted(lab):
         assert (await images.state(db)).pxe_server == ""
     with browser(lab) as client:
         settings = client.get("/api/server-images/settings").json()
-        assert settings == {"pxe_server": "", "default_server": PXE, "old_host": "webrepo", "new_host": PXE, "menu_path": "", "menu_text": ""}
+        assert settings == {"pxe_server": "", "default_server": PXE, "old_host": "webrepo", "new_host": PXE, "menu_path": "", "menu_text": "", "burn_servers": []}
         for body, words in (({"pxe_server": "a b"}, "address or a host name"), ({"pxe_server": 5}, "text"), ({"menu_path": "a b"}, "must be a path"), ({"menu_text": "set timeout=5"}, "No image was found"),
-                            ({"menu_text": "x" * 300_001}, "too long"), ({"burn_servers": []}, "Supply"), ({}, "Supply"), ([], "Supply")):
+                            ({"menu_text": "x" * 300_001}, "too long"), ({"burn_servers": ["nobody"]}, "servers of the lab"), ({"burn_servers": "opt12"}, "servers of the lab"), ({"burn": []}, "Supply"), ({}, "Supply"), ([], "Supply")):
             refused = client.put("/api/server-images/settings", json=body)
             assert refused.status_code == 400 and words in refused.json()["detail"], body
         lab.files["other/menu.cfg"] = b"menuentry 'Other' { linuxefi /v inst.repo=http://me:hunter2@webrepo/o?token=hunter2 inst.ks=http://webrepo/o.ks\ninitrdefi /i }"
@@ -860,6 +860,7 @@ async def test_a_site_without_accounts_reads_nothing(lab):
 
 
 @pytest.mark.parametrize("path,method,role", [("/api/server-images", "GET", "Viewer"), ("/api/server-images/read", "POST", "Operator"), ("/api/server-images/opt12/read", "POST", "Operator"),
+                                              ("/api/server-images/opt12/burn", "POST", "Operator"), ("/api/server-images/opt12/burn/cancel", "POST", "Operator"),
                                               ("/api/server-images/menu", "POST", "Operator"), ("/api/server-images/settings", "GET", "Admin"), ("/api/server-images/settings", "PUT", "Admin")])
 def test_the_roles_of_the_requests(path, method, role):
     assert accounts.required_role(path, method) == role

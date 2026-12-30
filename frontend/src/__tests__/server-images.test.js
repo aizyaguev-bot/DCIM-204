@@ -1,14 +1,14 @@
 // node --test src/__tests__/server-images.test.js
-// Which PXE image a server was installed from: the requests and the words (api/serverImages.js), the page "PXE images"
-// (pages/imagesModel.js), and what the Lab page makes of them (map/mapModel.js, map/tableModel.js).
+// Which PXE image a server was installed from, and burning one: the requests and the words (api/serverImages.js), the page
+// "PXE images" (pages/imagesModel.js), and what the Lab page makes of them (map/mapModel.js, map/tableModel.js).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, showsImage, tellsImage, wordsOf } from "../api/serverImages.js";
+import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, showsImage, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
 import { EVENT_LABELS } from "../api/ssh.js";
 import { buildMap, findInMap, foundBy, searchWords } from "../map/mapModel.js";
 import { columnsFor as tableColumns, csvTable } from "../map/tableModel.js";
-import { changedSettings, columnsFor, firstDown, imageCell, imageRows, imagesSearch, menuNote, menuRows, noteOf } from "../pages/imagesModel.js";
+import { burnRows, changedSettings, columnsFor, firstDown, imageCell, imageRows, imagesSearch, mayBeBurnt, menuNote, menuRows, noteOf } from "../pages/imagesModel.js";
 import { pageOfTab } from "../shell/nav.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -19,9 +19,11 @@ const entry = change => ({ name: "OPT11", read_at: ago(1), tried_at: ago(1), rea
   kernel: "5.14.0-427.el9.x86_64", model: "Dell PowerEdge R760", bios: "2.1.5 03/14/2026", boot: "uefi", serial: "7XK2P34", host: "opt11.lab.example", running_since: ago(30), lldp: true,
   repo: "http://192.0.2.10/repo/rhel94", kickstart: "http://192.0.2.10/ks/dev.ks", nics: [card(), card({ name: "eno2", mac: "b8:3f:d2:00:11:23", up: false, speed: null, main: false, switch: "", port: "" })], ...change });
 const bare = change => ({ name: "OPT11", read_at: null, tried_at: null, reason: "waiting", image: "", how: "", several: [], installed_at: null, os: "", ...change });
-const image = (id, title, group, repo, name = title) => ({ id, name, title, group, repo: `http://192.0.2.10/repo/${repo}` });
+const image = (id, title, group, repo, name = title) => ({ id, name, title, group, why: "", repo: `http://192.0.2.10/repo/${repo}` });
 const MENU = [image("a", "RHEL 9.4 dev", "RHEL", "rhel94"), image("b", "RHEL 8.10", "RHEL", "rhel810"), image("c", "Rocky 9", "Others", "rocky9")];
-const answer = (servers, change = {}) => ({ can_read: true, why_not: "", reading: false, read_at: ago(1), servers, menu: { images: MENU, others: [], reading: false, read_at: ago(1), tried_at: ago(1), error: "", pasted: false }, ...change });
+const answer = (servers, change = {}) => ({ can_read: true, why_not: "", reading: false, read_at: ago(1), servers, menu: { images: MENU, others: [], reading: false, read_at: ago(1), tried_at: ago(1), error: "", pasted: false }, burns: [], ...change });
+const burn = change => ({ id: "b1", server: "opt11", name: "OPT11", image: "Rocky 9", state: "installing", reason: "", detail: "", by: "Dana Levi", started_at: ago(0.5), restart_at: ago(0.4), ended_at: null, can_cancel: false, busy: true, ...change });
+const ended = change => burn({ state: "done", ended_at: ago(0.5), busy: false, ...change });
 const one = (change, rest) => imageOf(answer({ opt11: entry(change) }, rest), "OPT11", at);
 const none = (change, rest) => imageOf(answer({ opt11: bare(change) }, rest), "OPT11", at);
 
@@ -32,9 +34,9 @@ test("the requests go to /api/server-images and say why one was refused", async 
   t.after(() => { globalThis.fetch = before; });
   globalThis.fetch = async (url, { method, body }) => { calls.push([method, url, body ? JSON.parse(body) : undefined]); return replies.shift() || new Response("{}"); };
   await serverImagesApi.get(); await serverImagesApi.readAll(); await serverImagesApi.read("s-0a/1b"); await serverImagesApi.readMenu(); await serverImagesApi.settings();
-  await serverImagesApi.saveSettings({ menu_path: "grub/grub.cfg" });
+  await serverImagesApi.saveSettings({ menu_path: "grub/grub.cfg" }); await serverImagesApi.cancel("opt11");
   assert.deepEqual(calls, [["GET", "/api/server-images", undefined], ["POST", "/api/server-images/read", undefined], ["POST", "/api/server-images/s-0a%2F1b/read", undefined], ["POST", "/api/server-images/menu", undefined],
-    ["GET", "/api/server-images/settings", undefined], ["PUT", "/api/server-images/settings", { menu_path: "grub/grub.cfg" }]]);
+    ["GET", "/api/server-images/settings", undefined], ["PUT", "/api/server-images/settings", { menu_path: "grub/grub.cfg" }], ["POST", "/api/server-images/opt11/burn/cancel", undefined]]);
   replies.push(new Response(JSON.stringify({ detail: "It did not answer" }), { status: 409 }), new Response("<html>", { status: 502 }));
   await assert.rejects(serverImagesApi.read("opt11"), e => e.status === 409 && e.message === "It did not answer");
   await assert.rejects(serverImagesApi.read("opt11"), e => e.status === 502 && e.message === "The request failed (502).");
@@ -122,7 +124,7 @@ test("a server that was never read: an Operator finds the button for it in its w
 
 test("nobody waits for a reading: the live reload goes on, and the page shows what the server says of it", () => {
   for (const path of ["../pages/ImagesPage.jsx", "../server/sections/ImageBlock.jsx"]) assert.doesNotMatch(read(path), /during\(/, path);
-  assert.match(read("../pages/ImagesPage.jsx"), /waits = images\.reading \|\| sent\.all, menuWaits = images\.menu\.reading \|\| sent\.menu;/);
+  assert.match(read("../pages/ImagesPage.jsx"), /waits = images\.reading \|\| sent\.all, menuWaits = images\.menu\.reading \|\| sent\.menu,/);
 });
 
 test("the band is narrow: its times have no words around them", () => {
@@ -258,13 +260,83 @@ test("the menu of the page: how many servers have an image, its search, and what
 });
 
 test("of the settings only what was changed is sent, so that two Admins do not undo each other's work", () => {
-  const saved = { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", default_server: "192.0.2.10" };
-  assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: " grub/grub.cfg ", menu_text: "" }), {});
-  assert.deepEqual(changedSettings(saved, { pxe_server: " 192.0.2.20 ", menu_path: "", menu_text: "" }), { pxe_server: "192.0.2.20", menu_path: "" });
+  const saved = { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", default_server: "192.0.2.10", burn_servers: ["opt12", "opt11"] };
+  assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: " grub/grub.cfg ", menu_text: "", burn_servers: new Set(["opt11", "opt12"]) }), {});
+  assert.deepEqual(changedSettings(saved, { pxe_server: " 192.0.2.20 ", menu_path: "", menu_text: "", burn_servers: new Set(["opt12", "opt11"]) }), { pxe_server: "192.0.2.20", menu_path: "" });
+  assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", burn_servers: new Set(["opt12"]) }), { burn_servers: ["opt12"] });
 });
 
-test("this version reads and shows, and has no button that installs an image", () => {
-  const pages = ["../api/serverImages.js", "../pages/ImagesPage.jsx", "../pages/imagesModel.js", "../server/sections/ImageBlock.jsx", "../map/DockServer.jsx"].map(read).join("\n");
-  assert.doesNotMatch(pages, /burn/i);
-  assert.doesNotMatch(read("../../../backend/app/routers/server_images.py"), /burn|kexec|efibootmgr/i);
+// ── burning ──
+
+test("every reason of the server for not burning has words of its own", () => {
+  const backend = read("../../../backend/app/server_images.py"), script = backend.slice(backend.indexOf('BURN = r"""'), backend.indexOf("main </dev/null", backend.indexOf('BURN = r"""')));
+  const known = new Set([...script.matchAll(/\bfail ([a-z_0-9]+)/g), ...backend.matchAll(/BurnFailure\("([a-z_0-9]+)"/g), ...backend.matchAll(/end_burn\(self\.factory, burn, "(?:failed|unknown)", "([a-z_0-9]+)"/g)].map(found => found[1]));
+  assert.ok(known.size > 25 && known.has("no_space") && known.has("in_use") && known.has("old_system"), [...known].join());
+  const other = burnText(ended({ state: "failed", reason: "something_new" }), at);
+  for (const reason of known) {
+    const said = burnText(ended({ state: "failed", reason }), at);
+    assert.match(said, /^Not burnt: (?:[a-z/]|Lab Manager|Secure Boot)[^·—→…]*[^.]$/, said);
+    if (reason !== "no_answer") assert.notEqual(said, other, reason);
+  }
+  assert.equal(burnText(ended({ state: "failed", reason: "no_space", detail: "210 95" }), at), "Not burnt: /boot has 95 MB free and the installer needs 210 MB");
+  assert.equal(burnText(ended({ state: "failed", reason: "in_use", detail: "Dana Levi, rsync" }), at), "Not burnt: it is in use, by Dana Levi, rsync");
+  for (const why of ["variables", "no_kickstart", "unsafe", "address"]) assert.match(whyText(why), /^[A-Z][^.]*$/);
+  assert.equal(whyText(""), "");
+  for (const event of ["burn_started", "burn_cancelled", "burn_done", "burn_failed", "burn_unknown", "burn_servers_changed"]) assert.ok(EVENT_LABELS[event], event);
+});
+
+test("how a burn stands, in a sentence of its own", () => {
+  const said = change => burnText(burn(change), at);
+  assert.deepEqual([said({ state: "checking", restart_at: null }), said({ state: "copying", restart_at: null }), said({ state: "restarting" }), said({})],
+    ["The server is being checked, nothing is changed yet", "The installer is being copied to it", "It restarts into the installer", "The installer runs since 11:36, about 45 minutes in all"]);
+  assert.deepEqual([said({ state: "cancelled" }), said({ state: "cancelled", busy: false })], ["It is being cancelled", "It was cancelled before the restart"]);
+  assert.equal(burnText(ended({ reason: "new_host_key" }), at), "It is burnt. The new system has a new host key: an Admin accepts it in the SSH settings");
+  assert.deepEqual([burnWord(burn()), burnWord(ended()), burnWord({ state: "?" })], ["Installing", "Burnt", "Not known"]);
+});
+
+test("a server whose image is being burnt is no fault and in no doubt, and the pages say what comes", () => {
+  const images = answer({ opt11: entry({ reason: "unreachable", read_at: ago(3), tried_at: ago(0.1) }) }, { burns: [burn(), ended({ id: "b0", image: "RHEL 8.10" })] }), seen = imageOf(images, "OPT11", at);
+  assert.deepEqual([seen.burn.id, seen.last, seen.note, seen.doubt, imageCell(seen)], ["b1", null, "", false, { text: "Burning Rocky 9", tone: "burn", note: "" }]);
+  const made = buildMap(lab({ ...LAB, servers: { ...LAB.servers, opt11: images.servers.opt11 }, burns: images.burns }, { monitoring: { timezone: "Asia/Jerusalem", targets: [{ id: "OPT11", server_key: "opt11", name: "OPT11", host: "opt11.lab", status: "down", enabled: true, pdu: [], kvm: [] }] } }), { operate: true });
+  const server = made.byKey.get("opt11");
+  assert.deepEqual([server.status.word, server.problem, server.reasons], ["Burning", false, []], "it does not answer ping for a while, and that is as it must be");
+  assert.deepEqual([keys(findInMap(made, { q: "burning rocky" }).servers), foundBy(server, "burning rocky")], [["opt11"], "Burning Rocky 9"]);
+  assert.equal(menuRows(made, { ...LAB, burns: images.burns }).groups[0].images[0].n, 0, "what is being replaced counts for nothing");
+});
+
+test("after a burn: the image from here, and for a day why one did not work", () => {
+  const images = (change, last) => answer({ opt11: entry(change) }, { burns: [last] });
+  const fresh = imageOf(images({ image: "Rocky 9", how: "burnt", reason: "host_key_changed", read_at: ago(30), tried_at: ago(0.2) }, ended({ reason: "new_host_key" })), "OPT11", at);
+  assert.deepEqual([fresh.last.id, fresh.note, fresh.doubt, factsOf(fresh, at).how], ["b1", "", false, "It was burnt from this site"], "the last reading is from the system before: it says nothing of this one");
+  const failed = ended({ state: "failed", reason: "no_curl" });
+  assert.deepEqual([imageOf(images({}, failed), "OPT11", at).last?.id, imageOf(images({}, { ...failed, ended_at: ago(25) }), "OPT11", at).last, imageOf(images({}, ended()), "OPT11", at).last], ["b1", null, null]);
+  assert.deepEqual([tellsImage(imageOf(answer({ opt11: bare() }, { burns: [failed] }), "OPT11", at), false), showsImage(imageOf(answer({ opt11: bare() }, { burns: [burn()] }), "OPT11", at), false)], [true, true]);
+});
+
+test("why nothing can be burnt on a server now, or that it can", () => {
+  const images = answer({ opt11: entry({ burnable: true }), opt12: entry({ name: "OPT12", burnable: false }) }), block = (name, change = {}, who) => { const all = { ...images, ...change }; return burnBlock(imageOf(all, name, at), all, who); };
+  assert.deepEqual([block("OPT11"), block("OPT12"), block("OPT12", {}, { admin: true }), block("OPT13")], ["", "An Admin has not allowed burning on this server", "", "What is on it is not known to Lab Manager yet"]);
+  assert.equal(block("OPT11", { burns: [burn()] }), "An image is being burnt on it now");
+  assert.equal(block("OPT11", { can_read: false, why_not: "SSH is off." }), "SSH is off");
+  const menu = change => ({ menu: { ...images.menu, images: [], ...change } });
+  assert.deepEqual([block("OPT11", menu()), block("OPT11", menu({ reading: true })), block("OPT11", menu({ error: "no_answer" })), block("OPT11", menu({ images: [{ ...MENU[0], why: "variables" }] }))],
+    ["The PXE menu was not read yet, so there is no list of images", "The PXE menu is being read", "The PXE server did not answer, so there is no list of images", "The PXE menu was not read yet, so there is no list of images"]);
+  assert.equal(burnBlock(imageOf(images, "OPT14", { ...at, hasAddress: false }), images), "Lab Manager has no address for it");
+});
+
+test("the page's list of burns: those under way first, then the newest", () => {
+  const list = [ended({ id: "1" }), burn({ id: "2" }), ...["3", "4", "5"].map(id => ended({ id }))];
+  assert.deepEqual([burnRows({ burns: list }, 2).rows.map(row => row.id), burnRows({ burns: list }, 2).more, burnRows(null)], [["2", "1", "3"], 2, { rows: [], more: 0 }]);
+  assert.deepEqual([mayBeBurnt(answer({ opt11: entry({ burnable: true }), opt12: entry() })), mayBeBurnt(null)], [1, 0]);
+  const why = menuRows(map, { ...LAB, menu: { ...LAB.menu, images: [{ ...MENU[0], why: "no_kickstart" }, MENU[1]] } }).groups[0].images.map(image => image.why);
+  assert.deepEqual(why, ["It has no kickstart file, so its installer would wait at the screen", ""]);
+});
+
+test("a burn asks for the server's name and the password, and the password never stands in the page's state", () => {
+  const dialog = read("../server/BurnAction.jsx");
+  assert.match(dialog, /if \(form\.name\.trim\(\)\.toLowerCase\(\) !== name\.toLowerCase\(\)\) return refuse/);
+  assert.match(dialog, /if \(!password\) return refuse/);
+  assert.match(dialog, /secret\.current\.value = "";/);
+  assert.doesNotMatch(dialog, /password: ""|put\(\{ password/);
+  assert.match(dialog, /kind="danger" data-action="start-burn"/);
 });
