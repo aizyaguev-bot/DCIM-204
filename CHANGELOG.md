@@ -2,6 +2,32 @@
 
 ---
 
+## v4.2.0 — 2026-12-30 — Which PXE image every server was installed from
+
+### Added
+- **PXE images,** a new page in the **Equipment** menu: for every server the image of the PXE menu it was installed from,
+  when it was installed, its system and, for an Operator, its switch port. Beside it stands the PXE menu, with how many
+  servers have each image.
+- **Read all servers** on that page (Operator): Lab Manager signs in to every server that SSH is allowed for, looks what is
+  installed on it, and changes nothing. While SSH use is on, it does so once a day by itself.
+- **PXE image** in a server's details and in its window, with **Read again**. An Operator also finds the model, the S/N, the
+  BIOS, the kernel and the network cards in the window. The search on Lab finds a server by its image, and the CSV file of
+  the table has it as a column.
+- An image that a server does not tell of is **not known**, never guessed. When a server cannot be read any more, what is
+  known from before stays, with the reason and the date. Where the PXE menu is, an Admin sets under **Settings** on the
+  page; the menu can also be pasted there.
+
+### Changed
+- In the details of a server that was read, **PXE image** stands where the recent activity was. The activity is in **More**,
+  **History**.
+
+### Fixed
+- **Back** in the browser brings the filter and the view of the page before again, not only the text of its search.
+- **Assigned to** in the table has more room for the name while SSH use is on.
+- A screen reader reads **late** on the map as a word of its own.
+
+---
+
 ## v4.1.0 — 2026-12-29 — Mark a server that was given to an engineer
 
 ### Added

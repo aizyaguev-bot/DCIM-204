@@ -499,6 +499,12 @@ def test_the_reading_script_tells_what_is_installed_and_no_secret(machine):
     assert abs(said["installed"] - time.time()) < 60 and not said["installing"]
     assert said["told"] and said["installer"] == ["BOOT_IMAGE=/images/v", "inst.repo=http://webrepo/rocky", "inst.ks=http://webrepo/a.cfg", "POSTFILE=http://webrepo/p.sh", images.unasked("NOTE=http://webrepo/n?token=hunter2")]
     assert said["kickstarts"][0]["from"] == [{"kind": "url", "url": "http://webrepo/rocky"}] and said["boot"]["mode"] == "uefi" and said["boot"]["first"] == "0001"
+    machine.write("root/anaconda-ks.cfg", "url --url=http://me:p@hunter2@webrepo/rocky\n")          # a password with an "@" in it
+    machine.write("var/log/anaconda/syslog", "00:00:01 kernel:Command line: BOOT_IMAGE=/images/v inst.ks=http://me:p@hunter2@webrepo/a.cfg quiet\n")
+    text = machine.run(images.SCRIPT.replace("MARK", MARK))
+    said = parse(text, MARK)
+    assert "hunter2" not in text and said["installer"][1] == "inst.ks=http://webrepo/a.cfg" == images.unasked("inst.ks=http://me:p@hunter2@webrepo/a.cfg")
+    assert said["kickstarts"][0]["from"][0]["url"] == "http://webrepo/rocky" == images.address_only("http://me:p@hunter2@webrepo/rocky")
     machine.write("proc/cmdline", "BOOT_IMAGE=x inst.ks=http://webrepo/hunter2\n")
     machine.write("root/anaconda-ks.cfg", "url --url=http://webrepo/rocky?token=hunter2 --proxy=me:hunter2@proxy:3128\nnfs --server=webrepo --dir=/x --opts=password=hunter2\n")
     machine.write("var/log/anaconda/syslog", "00:00:01 kernel:Command line: BOOT_IMAGE=/images/v quiet\n")
