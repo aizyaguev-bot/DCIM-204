@@ -12,6 +12,7 @@ import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
 import { assignedOf } from "../api/assignments.js";
 import { foundUse, sentenceOf, STATES, useOf, wordsOf } from "../api/serverUse.js";
+import { burnText, foundImage, imageOf, wordsOf as imageWords } from "../api/serverImages.js";
 import { placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
 import { stamp } from "../monitor/time.js";
@@ -69,6 +70,9 @@ export function serverStatus({ power, monitor, read = true, timeZone = undefined
       : { key: "noaddr", word: "No address", tone: "warn", mark: "noaddr", detail: "No address to ping yet" };
   }
 }
+
+// While an image is burnt on it a server is silent for a while, and that is no fault.
+const burningStatus = (burn, options) => ({ key: "burning", word: "Burning", tone: "idle", mark: "none", detail: burnText(burn, options), brief: `Burning ${burn.image}` });
 
 // A server's feeds as one reading: on when any feed is on, "cycling" while one is being power-cycled and none is on, off only
 // when every one is off (a feed without a reading may still be live); watts of the feeds that report (null when none does).
@@ -192,6 +196,7 @@ export const FILTERS = [
   { key: "down", word: "no reply", tone: "bad", mark: "down", main: true, needs: "monitoring", test: s => s.status.key === "down" },
   { key: "error", word: "check failed", tone: "warn", mark: "error", main: true, needs: "monitoring", test: s => ["error", "stale"].includes(s.status.key) },
   { key: "noaddr", word: "no address", tone: "warn", mark: "noaddr", main: true, needs: "monitoring", test: s => s.status.key === "noaddr" },
+  { key: "burning", word: "burning", some: true, test: s => s.status.key === "burning" },
   { key: "noreading", word: "no power reading", main: true, needs: "power", test: s => s.power.state === "unknown" },
   { key: "off", word: "off", mark: "off", some: true, needs: "power", test: s => s.power.state === "off" || s.power.off > 0 },
   { key: "assigned", word: "assigned", some: true, needs: "assigned", test: s => !!s.assigned },
@@ -235,10 +240,12 @@ export function buildMap(data, { operate = false } = {}) {
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
     const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned);     // not known whether it was given to somebody: not called free
+    const image = imageOf(data.images, record.name), burn = image?.burn;
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
-      feeds, ports, power, monitor, status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
+      feeds, ports, power, monitor, image,
+      status: burn ? burningStatus(burn, { timeZone }) : serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: burn ? [] : attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
       switchPort: sw ? `${sw.switch}${sw.port ? `:${sw.port}` : ""}` : "",
       address: operate ? text(monitor?.host) : "", use: use && { ...use, text: sentenceOf(use, { timeZone }) },
@@ -360,12 +367,12 @@ export function buildMap(data, { operate = false } = {}) {
 }
 
 // ── finding ──
-// Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N, and
-// who uses it over SSH.
+// Everything a person may type: name, address, owner, rack and floor, outlet, console port, switch, unit, P/N, S/N, who
+// uses it over SSH, and its PXE image.
 // Main storage is found by its name and by its key, "Storage-Main".
 const rackWords = rack => (rackLabel(rack) === rack ? rack : `${rackLabel(rack)} ${rack}`);
 const slotText = entry => [entry.name, entry.pn, entry.sn, entry.owner, entry.kind === "cooling" && "cooling unit", entry.item?.barcode, entry.item?.model, entry.item?.serial_number, entry.item?.mac, entry.item?.notes];
-export const serverText = s => [s.name, s.key, s.address, s.owner, s.assigned && `assigned to ${s.assigned.name} ${s.assigned.note}`, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word, ...(seenUse(s) ? [s.use.word, ...wordsOf(s.use)] : []),
+export const serverText = s => [s.name, s.key, s.address, s.owner, s.assigned && `assigned to ${s.assigned.name} ${s.assigned.note}`, rackWords(s.rack), s.floor && `${placeWord(s.rack)} ${s.floor}`, s.switchPort, s.status.word, ...(seenUse(s) ? [s.use.word, ...wordsOf(s.use)] : []), ...(s.image ? imageWords(s.image) : []),
   ...s.feeds.flatMap(f => [f.pduName, `outlet ${f.n}`, f.label]), ...s.ports.flatMap(p => [p.kvmName, `port ${p.n}`, p.label]), ...s.units.flatMap(slotText)]
   .filter(Boolean).join(" ").toLowerCase();
 // The words of a search text, all of which must be found. "floor 2", "outlet 1" and "port 5" are one thing each, not two
@@ -482,8 +489,8 @@ export function devicesNeedLook(map) {
   });
 }
 
-// What the text found in a server that its row does not show by itself: a unit, its switch, its address, who uses it, an
-// outlet or a console port. "" when its name, owner or place did it.
+// What the text found in a server that its row does not show by itself: a unit, its switch, its address, who uses it, its
+// PXE image, an outlet or a console port. "" when its name, owner or place did it.
 export function foundBy(server, q = "") {
   const shown = [server.name, server.owner, rackWords(server.rack), server.floor && `${placeWord(server.rack)} ${server.floor}`].filter(Boolean).join(" ").toLowerCase();
   const words = searchWords(q).filter(w => !hasWords(shown, [w])), has = value => !!value && words.some(w => hasWords(String(value).toLowerCase(), [w]));
@@ -495,6 +502,8 @@ export function foundBy(server, q = "") {
   if (has(server.address)) return `Address ${server.address}`;
   const use = seenUse(server), user = use && (foundUse(use, has) || (has(use.word) && use.text));
   if (user) return user;
+  const image = server.image && foundImage(server.image, has);
+  if (image) return image;
   return server.feeds.map(f => `${f.pduName} outlet ${f.n}`).find(has) || server.ports.map(p => `${p.kvmName} port ${p.n}`).find(has) || "";
 }
 // Why a server is in a result: what the text found in it, who uses it when a filter of the SSH use shows it, else its

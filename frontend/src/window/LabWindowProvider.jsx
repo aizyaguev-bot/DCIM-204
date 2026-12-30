@@ -7,6 +7,7 @@ import { api, errorMessage } from "../api/client.js";
 import { loadLayout } from "../api/layout.js";
 import { loadTwinData } from "../api/twinData.js";
 import { serverUseApi } from "../api/serverUse.js";
+import { serverImagesApi } from "../api/serverImages.js";
 import { assignmentsApi } from "../api/assignments.js";
 import { loadShelves, placeConflicts, shelvesAvailable, unavailableShelves } from "../api/shelves.js";
 import { useLiveReload } from "../api/useLiveReload.js";
@@ -49,9 +50,10 @@ const STORES = {
   // addresses.
   use: { domains: ["use", "devices", "removed", "monitoring"], load: () => serverUseApi.get() },
   assigned: { domains: ["owners", "devices", "removed"], load: () => assignmentsApi.get() },      // which servers were given to an engineer
+  images: { domains: ["use", "devices", "removed"], load: () => serverImagesApi.get() },      // the PXE image of every server, the PXE menu, the burns
 };
 const ALL = Object.keys(STORES);
-const LEGACY = ALL.filter(name => name !== "use"), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts nobody is asked who uses a server
+const LEGACY = ALL.filter(name => !["use", "images"].includes(name)), NO_USE = { enabled: false, can_check: false, servers: {} };      // without accounts Lab Manager signs in to no server
 const SERVERS_ONLY = ["locations"];
 const SHELVES_ONLY = ["locations", "shelves"];
 const LIVE_DOMAINS = ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin", "use"];
@@ -288,6 +290,7 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
     rackItems: stores.rackItems?.data ?? null,
     owners: stores.owners ?? null,
     assigned: stores.assigned ?? null,
+    images: stores.images ?? null,
     switches: stores.switches?.data ?? null,
     rackOrder: stores.rackOrder ?? null,
     monitoring: stores.monitoring ?? null,

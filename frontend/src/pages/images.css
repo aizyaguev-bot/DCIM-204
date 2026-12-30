@@ -1,0 +1,22 @@
+/* The page "PXE images" (pages/ImagesPage.jsx): prefix ip-. The servers at the left, the PXE menu beside them. */
+.ip-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.ip-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 16px; align-items: start; }
+.ip-t { table-layout: fixed; min-width: 700px; } .ip-t :is(th, td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-t tbody :is(th, td) { height: 32px; padding: 2px 12px; border-top: 1px solid var(--line); font-weight: 400; } .ip-t tbody th { font-weight: 700; color: var(--ink); }
+.ip-t thead button { display: inline-flex; align-items: center; gap: 3px; height: 30px; min-width: 24px; font-size: 12px; color: var(--ink-3); } .ip-t thead button:hover, .ip-t thead [aria-sort] button { color: var(--ink); }
+.ip-t col[data-c="name"] { width: 16%; } .ip-t col[data-c="installed"] { width: 124px; } .ip-t col[data-c="os"] { width: 21%; } .ip-t col[data-c="port"] { width: 21%; } .ip-t col[data-c="do"] { width: 84px; }
+.ip-server { color: var(--ink); text-decoration: none; } .ip-server:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ip-burn { color: #8fc4ff; } .ip-t .ip-do { padding-right: 8px; text-align: right; }
+.ip-menu header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; } .ip-menu h2, .ip-burns h2 { font-size: 15px; line-height: 20px; font-weight: 700; color: var(--ink); }
+.ip-menu h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.ip-menu li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 5px 0; border-top: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; } .ip-menu li[data-why] > span { color: var(--ink-2); }
+.ip-menu em { font-style: normal; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; } .ip-menu small { grid-column: 1 / -1; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+.ip-burns { margin-bottom: 16px; } .ip-burns ul { margin-top: 6px; }
+.ip-burns li { display: grid; grid-template-columns: minmax(90px, 150px) minmax(120px, 1fr) minmax(0, 2.2fr) minmax(120px, auto) 72px; align-items: center; gap: 0 16px; min-height: 32px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.ip-burns li b { font-weight: 500; color: var(--ink); } .ip-burns li small { font-size: 12px; color: var(--ink-3); } .ip-burns .ip-do { text-align: right; }
+.ip-foot { margin-top: 12px; }
+.ip-allow { min-width: 0; margin: 0; padding: 0; border: 0; } .ip-allow legend { padding: 0; font-size: 14px; font-weight: 700; color: var(--ink); } .ip-allow > p { margin: 2px 0 8px; } .ip-allow .k-btn { margin-left: 6px; }
+.ip-ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 2px 14px; margin-bottom: 8px; } .ip-ticks .k-check { min-height: 24px; align-items: center; cursor: pointer; } .ip-ticks input { flex: none; margin: 0; }
+.ip-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } [data-dialog="image-settings"] :is(.ip-two, .dlg-body > .k-field) { margin-top: 14px; } .ip-hosts { margin-top: 12px; font-size: 12px; }
+@media (max-width: 1100px) { .ip-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) { .ip-burns li { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; } .ip-burns li > :is(p, small) { grid-column: 1 / -1; } .ip-two { grid-template-columns: 1fr; } }

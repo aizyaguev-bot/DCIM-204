@@ -100,7 +100,7 @@ export function agoText(value, now = Date.now()) {
 // "since 08:44", "since 21 Dec 08:44"; "" when it is not known. options, here and below: { timeZone, now } (monitor/time.js).
 export const sinceText = (value, options) => { const at = stamp(value, options); return at && `since ${at}`; };
 // "at 08:44", "on 21 Dec at 08:44", "on 21 Dec 2025"; "" when it is not known.
-function atText(value, options) {
+export function atText(value, options) {
   const said = stamp(value, options), time = /\d\d:\d\d$/.exec(said)?.[0] || "", day = said.slice(0, said.length - time.length).trim();
   return [day && `on ${day}`, time && `at ${time}`].filter(Boolean).join(" ");
 }

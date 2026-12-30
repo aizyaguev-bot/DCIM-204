@@ -1,0 +1,256 @@
+"""/api/server-images: which PXE image every server has, the images of the PXE menu, and burning one (server_images.py does
+the work; docs/pxe-images.md).
+
+Everyone who is signed in reads which image a server has; an Operator also sees addresses, reads a server now and burns an
+image on a server an Admin named for it, with the server's name and the own password; an Admin says where the menu is and
+which servers may be burnt."""
+import json
+import time
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import assignments, server_images, server_use, ssh_store
+from ..config import get_settings
+from ..database import get_db
+from ..ping_monitor import validate_host
+from ..server_images import BEFORE_RESTART, ImageBurn, ImageState, ServerImage
+from ..server_use import iso
+from . import ssh
+from .server_use import body_of, one_more_check, operates
+
+router = APIRouter(prefix="/api/server-images", tags=["server images"])
+MENU_TEXT_LIMIT = 300_000
+SHOWN_BURNS = 30
+WHY = {"variables": "it uses values only the PXE server knows", "no_kickstart": "it has no kickstart file, so the installer would wait for somebody at the screen",
+       "unsafe": "its arguments hold characters the site does not pass on", "address": "its repository or its kickstart file is not an http address"}
+
+
+def told(reading, row, images, burns, operator):
+    """What is known of one server. A Viewer learns the image, when it was installed, and the system."""
+    if reading is None:
+        return {"image": "", "how": "", "several": [], "installed_at": None, "os": ""}
+    result = {**server_images.identify(reading, images, burns), "installed_at": iso(reading["installed"]), "os": reading["os"]}
+    burn = server_images.said_by(burns, reading)
+    if burn is not None:
+        result["installed_at"] = iso(burn.ended_at)
+    if operator:
+        source = server_images.setup_of(reading["installer"])
+        result |= {"kernel": reading["kernel"], "model": reading["model"], "bios": reading["bios"], "boot": reading["boot"]["mode"], "serial": (reading["hardware"].split() + ["", ""])[1],
+                   "host": reading["host"], "running_since": iso(reading["since"]), "lldp": reading["lldp"],
+                   "repo": source.get("repo") or next((where["url"] for ks in reading["kickstarts"] for where in ks["from"]), ""), "kickstart": source.get("ks", ""),
+                   "nics": [{key: nic[key] for key in ("name", "mac", "up", "speed", "address", "main", "switch", "port", "pxe", "file")} for nic in reading["nics"]]}
+    return result
+
+
+def shown(server, row, images, burns, operator):
+    """One server as the pages show it. One answer nobody thought of must not hide the other servers."""
+    entry = {"name": server["name"], "read_at": iso(row.read_at) if row else None, "tried_at": iso(row.tried_at) if row else None, "reason": row.reason if row else "waiting"}
+    try:
+        entry |= told(server_use.loads(row.reading_json) if row else None, row, images, burns, operator)
+    except Exception:
+        server_images.log.exception("PXE images: what was read of a server could not be shown")
+        entry |= told(None, None, images, burns, operator) | {"reason": "no_answer"}
+    # Burnt from here, and the new system could not be read since: the burn itself is what is known.
+    newest = burns[0] if burns else None
+    if newest is not None and newest.state == "done" and (newest.ended_at or 0) > ((row.read_at if row else None) or 0):
+        entry |= {"image": newest.title, "how": "burnt", "several": [], "installed_at": iso(newest.ended_at), "os": ""}
+    return entry
+
+
+def burn_of(burn, operator):
+    entry = {"id": burn.id, "server": burn.server_key, "name": burn.name, "image": burn.title, "state": burn.state, "reason": burn.reason, "by": burn.by_name or burn.by,
+             "started_at": iso(burn.started_at), "restart_at": iso(burn.restart_at), "ended_at": iso(burn.ended_at), "can_cancel": burn.state in BEFORE_RESTART,
+             "busy": burn.active_key is not None}
+    return entry | ({"detail": burn.detail} if operator else {})
+
+
+async def answer(db, current):
+    row, why_not = await server_images.state(db), await ssh_store.run_file_op(server_use.unavailable)
+    operator, images, now = operates(current), server_images.images_of(row), time.time()
+    rows = {image.server_key: image for image in (await db.execute(select(ServerImage))).scalars()}
+    burns = (await db.execute(select(ImageBurn).order_by(ImageBurn.started_at.desc()))).scalars().all()
+    of_server = {}
+    for burn in burns:
+        of_server.setdefault(burn.server_key, []).append(burn)
+    _, servers = await server_use.lab_servers(db)
+    allowed = set(server_images.burnable(row))
+    public = [{"id": image["id"], "title": image["title"], "group": image["group"], "why": image["why"],
+               **({"repo": image["repo"], "kickstart": image["ks"], "changed": image["changed"], "left": image["left"]} if operator else {})} for image in images]
+    return {"can_read": not why_not, "why_not": why_not, "reading": bool(not why_not and (row.round_wanted or row.lease_until > now)), "read_at": iso(row.round_at) if row.round_at else None,
+            "servers": {server["key"]: {**shown(server, rows.get(server["key"]), images, of_server.get(server["key"], []), operator), "burnable": server["key"] in allowed} for server in servers},
+            "menu": {"images": public, "read_at": iso(row.menu_at), "tried_at": iso(row.menu_tried_at), "error": row.menu_error, "pasted": bool(row.menu_text),
+                     **({"from": row.menu_from, "server": row.pxe_server or server_images.repo_hosts()[1]} if operator else {})},
+            "burns": [burn_of(burn, operator) for n, burn in enumerate(burns) if n < SHOWN_BURNS or burn.active_key is not None]}
+
+
+def ready(why_not):
+    if why_not:
+        raise HTTPException(409, why_not)
+
+
+@router.get("")
+async def get_images(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    if not getattr(get_settings(), "accounts_enabled", False):
+        return {"can_read": False, "why_not": server_use.unavailable(), "reading": False, "read_at": None, "servers": {}, "burns": [],
+                "menu": {"images": [], "read_at": None, "tried_at": None, "error": "", "pasted": False}}
+    return await answer(db, ssh.principal(request, "Viewer"))
+
+
+@router.post("/read")
+async def read_all(request: Request, db: AsyncSession = Depends(get_db)):
+    """Read every server and the menu again; the loop does it, the pages are told when it is done."""
+    ssh.principal(request, "Operator")
+    ready(await ssh_store.run_file_op(server_use.unavailable))
+    await server_images.state(db)
+    await db.execute(update(ImageState).where(ImageState.id == 1).values(round_wanted=1))
+    await db.commit()
+    server_images.wake()
+    return {"started": True}
+
+
+@router.post("/{key}/read")
+async def read_one(key: str, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    current = ssh.principal(request, "Operator")
+    ready(await ssh_store.run_file_op(server_use.unavailable))
+    known, servers = await server_use.lab_servers(db)
+    server, networks = ssh.server_in(servers, key), await ssh.lab_networks(db)
+    if await db.scalar(select(ImageBurn.id).where(ImageBurn.active_key == key)):
+        raise HTTPException(409, "An image is being burnt on this server. The site reads it when that ends.")
+    one_more_check(current["user"]["id"])
+    await db.rollback()             # the sign-in below must not hold the read transaction
+    await server_images.read(server, await ssh_store.run_file_op(ssh_store.read_config), known, networks)
+    response.headers["Cache-Control"] = "no-store"
+    return await answer(db, current)
+
+
+def settings_of(row, servers):
+    old, new = server_images.repo_hosts()
+    known = {server["key"] for server in servers}
+    return {"pxe_server": row.pxe_server, "default_server": new, "old_host": old, "new_host": new, "menu_path": row.menu_path, "menu_text": row.menu_text,
+            "burn_servers": [key for key in server_images.burnable(row) if key in known]}
+
+
+@router.get("/settings")
+async def get_settings_of_images(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    ssh.principal(request, "Admin")
+    response.headers["Cache-Control"] = "no-store"
+    row = await server_images.state(db)
+    return settings_of(row, (await server_use.lab_servers(db))[1])
+
+
+@router.put("/settings")
+async def set_settings(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    ssh.principal(request, "Admin")
+    body = await body_of(request, {"pxe_server", "menu_path", "menu_text", "burn_servers"})
+    row, values = await server_images.state(db), {}
+    _, servers = await server_use.lab_servers(db)
+    for field, limit in (("pxe_server", 253), ("menu_path", 300), ("menu_text", MENU_TEXT_LIMIT)):
+        if field in body and (not isinstance(body[field], str) or len(body[field]) > limit):
+            raise HTTPException(400, "The menu is too long" if field == "menu_text" else f"{field} must be a text of at most {limit} characters")
+    if "pxe_server" in body:
+        try:
+            values["pxe_server"] = validate_host(body["pxe_server"].strip()) if body["pxe_server"].strip() else ""
+        except ValueError:
+            raise HTTPException(400, "The PXE server must be an address or a host name") from None
+    if "menu_path" in body:
+        values["menu_path"] = server_images.place(body["menu_path"]) if body["menu_path"].strip() else ""
+        if body["menu_path"].strip() and not values["menu_path"]:
+            raise HTTPException(400, "The place of the menu must be a path on the PXE server, such as grub/grub.cfg")
+    if "menu_text" in body:
+        values["menu_text"] = body["menu_text"].strip()
+        if values["menu_text"] and not server_images.parse_menu(values["menu_text"], *server_images.repo_hosts())[0]:
+            raise HTTPException(400, "No image was found in this text. Paste the whole grub.cfg of the PXE server.")
+    if "burn_servers" in body:
+        names = {server["key"] for server in servers}
+        if not isinstance(body["burn_servers"], list) or not all(isinstance(key, str) and key in names for key in body["burn_servers"]):
+            raise HTTPException(400, "burn_servers must be servers of the lab")
+        values["burn_json"] = json.dumps(sorted(set(body["burn_servers"])))
+    before = {field: getattr(row, field) for field in values}
+    if values != before:
+        await db.execute(update(ImageState).where(ImageState.id == 1).values(**values))
+        await db.commit()
+        await ssh.event(db, request, "burn_servers_changed" if values.get("burn_json", before.get("burn_json")) != before.get("burn_json") else "image_menu_changed")
+        if {field for field in values if values[field] != before[field]} - {"burn_json"}:
+            await server_images.refresh_menu()
+        await db.refresh(row)
+    response.headers["Cache-Control"] = "no-store"
+    return {**settings_of(row, servers), "menu_error": row.menu_error}
+
+
+@router.post("/menu")
+async def read_menu(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    current = ssh.principal(request, "Operator")
+    one_more_check(current["user"]["id"])
+    await db.rollback()
+    await server_images.refresh_menu()
+    response.headers["Cache-Control"] = "no-store"
+    return await answer(db, current)
+
+
+async def in_the_way(db, key):
+    """Who has the server or works on it, as far as the site knows: the burn asks once more on the server itself."""
+    taken = (await assignments.assignment_map(db)).get(key)
+    row, option = await db.get(server_use.ServerUse, key), await db.get(server_use.ServerUseState, 1)
+    used = option is not None and option.enabled and row is not None and row.state in ("in_use", "running") and (row.checked_at or 0) >= server_use.oldest_reading(option)
+    return ", ".join(filter(None, [f"it is assigned to {taken['name']}" if taken else "", "somebody uses it" if used else ""]))
+
+
+@router.post("/{key}/burn")
+async def burn(key: str, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    current = ssh.principal(request, "Operator")
+    ssh.enabled()
+    ready(await ssh_store.run_file_op(server_use.unavailable))
+    body = await ssh.reconfirm(request, db)
+    if set(body) != {"image", "name", "although"} or not isinstance(body["image"], str) or not isinstance(body["name"], str) or type(body["although"]) is not bool:
+        raise HTTPException(400, "Supply image, name and although")
+    known, servers = await server_use.lab_servers(db)
+    server, row = ssh.server_in(servers, key), await server_images.state(db)
+    if key not in server_images.burnable(row):
+        raise HTTPException(403, "An Admin has not allowed burning on this server")
+    if body["name"].strip().casefold() != server["name"].casefold():
+        raise HTTPException(400, f"Type the name of the server: {server['name']}")
+    image = next((image for image in server_images.images_of(row) if image["id"] == body["image"]), None)
+    if image is None:
+        raise HTTPException(409, "The PXE menu changed meanwhile. Choose the image again.")
+    if image["why"]:
+        raise HTTPException(409, f"This image cannot be burnt from the site: {WHY.get(image['why'], image['why'])}.")
+    config = await ssh_store.run_file_op(ssh_store.read_config)
+    ssh.approved_host(server, config, ssh.blocked_hosts(config, known))
+    # An assignment is kept under the server's own name, a page's key may be another spelling of it.
+    way = await in_the_way(db, server["name"].casefold())
+    if way and not body["although"]:
+        raise HTTPException(409, f"Nothing was done: {way}. Say that it may be erased all the same.")
+    if await db.scalar(select(func.count()).select_from(ImageBurn).where(ImageBurn.active_key.is_not(None))) >= server_images.MAX_BURNS:
+        raise HTTPException(409, f"{server_images.MAX_BURNS} servers are being burnt now. Wait until one of them is done.")
+    user = current["user"]
+    db.add(ImageBurn(id=uuid4().hex, active_key=key, server_key=key, name=server["name"], host=server["host"], title=image["title"], entry_json=json.dumps(image), by=user["username"],
+                     by_name=user.get("name") or user["username"], although=int(body["although"]), state="checking", reason="", detail="", before_json="{}", after_json="{}",
+                     started_at=time.time(), lease_owner="", lease_until=0.0))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "An image is already being burnt on this server") from None
+    await ssh.event(db, request, "burn_started", key, server["host"])
+    server_images.wake()
+    response.headers["Cache-Control"] = "no-store"
+    return await answer(db, current)
+
+
+@router.post("/{key}/burn/cancel")
+async def cancel(key: str, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    current = ssh.principal(request, "Operator")
+    # active_key stays until what was prepared on the server is taken back (Burning.cancelled).
+    done = (await db.execute(update(ImageBurn).where(ImageBurn.active_key == key, ImageBurn.state.in_(BEFORE_RESTART)).values(state="cancelled", ended_at=time.time()))).rowcount
+    await db.commit()
+    if not done:
+        raise HTTPException(409, "It cannot be stopped any more: the server was told to restart, or the burn has ended")
+    await ssh.event(db, request, "burn_cancelled", key)
+    server_images.wake()
+    response.headers["Cache-Control"] = "no-store"
+    return await answer(db, current)

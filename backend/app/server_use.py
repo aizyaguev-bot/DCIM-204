@@ -239,9 +239,9 @@ def seconds_of(etime):
     return age if age < AGE_LIMIT else 0
 
 
-def sections(text, mark):
+def sections(text, mark, tool="lm-use"):
     """The lines of the answer by their section, or CheckFailure when it did not come to its end."""
-    lines, head = text.replace("\r", "").split("\n"), f"@@lm-use {mark} "
+    lines, head = text.replace("\r", "").split("\n"), f"@@{tool} {mark} "
     start = next((n for n, line in enumerate(lines) if line == head + "begin"), len(lines))
     end = next((n for n in range(start, len(lines)) if lines[n] in (head + "end", head + "stuck")), None)
     if end is None or lines[end] != head + "end":
@@ -667,14 +667,20 @@ async def run_system(argv, env, script, timeout):
 
 
 async def probe(server, config, known, networks, mark):
-    """The answer of SCRIPT from one server as text, through the same doors as the SSH terminal; or CheckFailure."""
+    """The answer of SCRIPT from one server as text."""
+    return await ask(server, config, known, networks, SCRIPT.replace("MARK", mark))
+
+
+async def ask(server, config, known, networks, script, seconds=READ_SECONDS):
+    """What one server says to a script that is given to /bin/sh, as text, through the same doors as the SSH terminal; or
+    CheckFailure. seconds: for the script itself."""
     from .routers import ssh
     state, host, _ = ssh.approval(server, config, ssh.blocked_hosts(config, known))
     if state not in ssh.ALLOWED_STATES:
         raise CheckFailure("not_allowed")
     if not await ssh.host_addresses(host, cached=False):
         raise CheckFailure("unresolved")
-    timeout, script = getattr(get_settings(), "ssh_connect_timeout_seconds", 10), SCRIPT.replace("MARK", mark)
+    timeout = getattr(get_settings(), "ssh_connect_timeout_seconds", 10)
     try:
         host, user, address = await ssh.connection_target(server, config, known, networks)
     except HTTPException as error:
@@ -687,7 +693,7 @@ async def probe(server, config, known, networks, mark):
             raise CheckFailure("connection_failed")
         argv = ssh.system_argv(path, user, host, timeout, ssh.canonical_ip(address), command="/bin/sh -s")
         try:
-            out, err, status = await run_system(argv, ssh.system_env(), script.encode(), timeout + READ_SECONDS)
+            out, err, status = await run_system(argv, ssh.system_env(), script.encode(), timeout + seconds)
         except asyncio.TimeoutError:
             raise CheckFailure("connect_timeout") from None
         except OSError:
@@ -716,7 +722,7 @@ async def probe(server, config, known, networks, mark):
             process.stdin.write(script.encode())
             process.stdin.write_eof()
             return await limited_read(process.stdout)
-        return (await asyncio.wait_for(talk(), READ_SECONDS)).decode("utf-8", "replace")
+        return (await asyncio.wait_for(talk(), seconds)).decode("utf-8", "replace")
     except asyncio.TimeoutError:                # it signed in, and the command does not end
         raise CheckFailure("no_answer", pause=True) from None
     except CheckFailure:
@@ -815,6 +821,11 @@ _checks: dict = {}          # server key -> the check that is under way in this 
 _rooms = weakref.WeakKeyDictionary()        # event loop -> the room for all sign-ins of this process
 
 
+def room():
+    """All sign-ins of this process that nobody waits for at a terminal go through here, a few at a time."""
+    return _rooms.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(SIGN_INS))
+
+
 async def check(server, config, known, networks, session_factory=None):
     """Read one server and keep what came out. Two callers at once share one sign-in."""
     task = _checks.get(server["key"])
@@ -829,7 +840,7 @@ async def _check(server, config, known, networks, session_factory):
     ssh.lookup_threads.set(LOOKUPS)             # for this task only
     mark, reading, reason, pause = secrets.token_hex(8), None, "", False
     try:
-        async with _rooms.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(SIGN_INS)):
+        async with room():
             text = await probe(server, config, known, networks, mark)
         reading = await ssh_store.run_file_op(parse, text, mark)
     except CheckFailure as failure:

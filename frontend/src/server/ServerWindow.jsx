@@ -25,6 +25,7 @@ import PlaceBlock from "./sections/PlaceBlock.jsx";
 import PowerBlock from "./sections/PowerBlock.jsx";
 import UnitsSection from "./sections/UnitsSection.jsx";
 import { UseBlock } from "./sections/UseBlock.jsx";
+import { ImageBlock } from "./sections/ImageBlock.jsx";
 import "./server-ops.css";
 
 const READ_ONLY = { operate: false, admin: false };
@@ -131,6 +132,7 @@ export default function ServerWindow({ target, onClose }) {
     <NetworkBlock {...ctx}/>
     <OwnerBlock {...ctx}/>
     <UseBlock {...ctx}/>
+    <ImageBlock {...ctx}/>
     <UnitsSection {...ctx} wanted={target.sec === "units"}/>
     <ActivitySection {...ctx} wanted={target.sec === "activity"}/>
     <MonitorBlock {...ctx} wanted={target.sec === "activity"}/>

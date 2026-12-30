@@ -7,7 +7,9 @@ import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
 import { AssignBtn, Given } from "../server/AssignAction.jsx";
+import { BurnBtn } from "../server/BurnAction.jsx";
 import { powerItems } from "../server/PowerAction.jsx";
+import { ImageFacts } from "../server/sections/ImageBlock.jsx";
 import { feedNotes } from "../server/sections/PowerBlock.jsx";
 import { UseFacts, UseOff } from "../server/sections/UseBlock.jsx";
 import { buildTimeline, defaultMonitorHost } from "../server/serverHistory.js";
@@ -89,7 +91,8 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
     <Power {...ctx}/>
     <Network {...ctx}/>
     <Units {...ctx}/>
-    <Activity {...ctx} settled={settled === key}/>
+    {server.image && <Column title="PXE image" className="d-image" rail={<BurnBtn server={server} onOpen={() => act.openDialog("burn", { key })}/>}><ImageFacts server={server} act={act}/></Column>}
+    {(!server.image || phone) && <Activity {...ctx} settled={settled === key}/>}{/* the band has room for one of the two: the history is in More then */}
     {dialogs}
   </>;
 }
@@ -121,7 +124,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
         ports.length > 0 && { id: "console-tab", label: "Console in a new tab", icon: "external", onSelect: () => act.app.openConsole(ports[0].device_id, Number(ports[0].port), { newTab: true }) },
       ] : []),
       { id: "details", label: "All details", icon: "server", href: windowHref(window.location.href, { kind: "server", id: server.key, sec: "full" }), onSelect: () => open("full") },
-      !brief && { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
+      (!brief || server.image) && { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
       TWIN_ENABLED && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d() },
       server.floor && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: server.rack, u: server.floor }) },
       { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`srv=${encodeURIComponent(server.key)}`, server.name) },

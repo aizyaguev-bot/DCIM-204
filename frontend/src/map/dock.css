@@ -3,7 +3,7 @@
 .dock { position: relative; display: grid; grid-template-columns: var(--gut) repeat(8, minmax(0, 1fr)); column-gap: var(--gap); grid-template-rows: minmax(0, 1fr); padding: var(--dock-pad) var(--pad); background: var(--sheet); min-height: 0; }
 .d-c { grid-column: span 1; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .d-who { grid-column: 1 / 4; } .d-two { grid-column: span 2; } .d-three { grid-column: span 3; } .d-six { grid-column: span 6; } .d-five { grid-column: 1 / 7; } .d-wide { grid-column: 1 / -1; }
-.dock:has(form.d-c.d-two) .d-hush { display: none; }              /* the form for an address takes the room of the activity */
+.dock:has(form.d-c.d-two) :is(.d-hush, .d-image) { display: none; }              /* the form for an address takes the room of the last column */
 [data-dock="ask"] > .d-who { grid-column: 1 / 7; }
 .d-c > h3 { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--ink-3); padding-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d-c > h2 { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 26px; line-height: 32px; font-weight: 700; color: var(--ink); padding-bottom: 5px; white-space: nowrap; }

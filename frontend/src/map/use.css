@@ -1,7 +1,7 @@
 /* Who uses a server over SSH: its word on the map and in the table, and its facts in the band and in the server's window
    (server/sections/UseBlock.jsx). Prefix use-. Blue: somebody or something has the server, which is no fault (red, amber)
    and no selection (green). */
-.use-word { flex: none; font-weight: 400; color: var(--ink-3); } .use-word:is([data-use="in_use"], [data-use="running"]) { font-weight: 700; color: #8fc4ff; } .use-word[data-use="free"] { color: var(--ink); }
+.use-word { flex: none; font-weight: 400; color: var(--ink-3); } .use-word:is([data-use="in_use"], [data-use="running"], [data-use="burning"]) { font-weight: 700; color: #8fc4ff; } .use-word[data-use="free"] { color: var(--ink); }
 .use-head { --sp: 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp); } .use-head > .use-word { flex: 0 1 auto; } .use-head > [role="status"]:empty { margin-left: calc(-1 * var(--sp)); }
 .use li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; } .use li > * { min-width: 0; overflow-wrap: anywhere; } .use-who { display: contents; } .use-who > * { min-width: 0; overflow-wrap: anywhere; } .use-who > b { font-weight: 500; color: var(--ink); } .use li > small { flex: 1 0 100%; font-size: 12px; line-height: 17px; color: var(--ink-3); }
 .use .k-lk[aria-disabled="true"] { color: var(--ink-3); text-decoration: none; cursor: default; }
