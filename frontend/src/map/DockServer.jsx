@@ -3,6 +3,7 @@
 // power always asks, a move is previewed first, and an action that is refused says why.
 import { useEffect, useRef, useState } from "react";
 import { useAccounts } from "../accounts.jsx";
+import { tellsImage } from "../api/serverImages.js";
 import { sshStatusStore } from "../api/ssh.js";
 import SshButton from "../components/SshButton.jsx";
 import { floorName, placeWord, rackLabel } from "../components/racks/floors.js";
@@ -72,7 +73,7 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
   const label = [...server.feeds, ...server.ports].map(p => p.label).find(l => l && /\([^)]*\)\s*$/.test(l) && l !== server.name);
   const others = floor ? [floor.server, ...floor.more].filter(s => s && s.key !== key) : [], word = placeWord(server.rack);
   // What needs a look beyond the ping answer that the first line says already (a console port with no target).
-  const extra = server.reasons.filter(r => /^KVM port/.test(r)), again = shownAgain(record.removed);
+  const extra = server.reasons.filter(r => /^KVM port/.test(r)), again = shownAgain(record.removed), imaged = tellsImage(server.image, can.operate);
   return <>
     <Who mark={<Mark kind={server.status.mark} size={18}/>} name={server.name} rail={rail}
       flag={<>{server.assigned && <Given {...ctx}/>}{server.ports.some(p => p.inUse) && <span className="d-flag" title="Its console port is in use: someone may be working on it">Console in use</span>}</>}>
@@ -90,8 +91,8 @@ export default function DockServer({ server, thing, map, lab, phone, folded, rem
     <Power {...ctx}/>
     <Network {...ctx}/>
     <Units {...ctx}/>
-    {server.image && <Column title="PXE image" className="d-image" rail={<Btn data-action="images" onClick={() => act.goTo("images")}>All PXE images</Btn>}><ImageFacts server={server} act={act}/></Column>}
-    {(!server.image || phone) && <Activity {...ctx} settled={settled === key}/>}{/* the band has room for one of the two: the history is in More then */}
+    {imaged && <Column title="PXE image" className="d-image" rail={<Btn data-action="images" onClick={() => act.goTo("images")}>All PXE images</Btn>}><ImageFacts server={server} act={act}/></Column>}
+    {(!imaged || phone) && <Activity {...ctx} settled={settled === key}/>}{/* the band has room for one of the two: the history is in More then */}
     {dialogs}
   </>;
 }
@@ -123,7 +124,7 @@ function Rail({ server, record, lab, act, can, phone, brief, remoteInstall, onMo
         ports.length > 0 && { id: "console-tab", label: "Console in a new tab", icon: "external", onSelect: () => act.app.openConsole(ports[0].device_id, Number(ports[0].port), { newTab: true }) },
       ] : []),
       { id: "details", label: "All details", icon: "server", href: windowHref(window.location.href, { kind: "server", id: server.key, sec: "full" }), onSelect: () => open("full") },
-      (!brief || server.image) && { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
+      (!brief || tellsImage(server.image, can.operate)) && { id: "history", label: "History", icon: "history", onSelect: () => open("activity") },
       TWIN_ENABLED && { id: "3d", label: "Show in 3D", icon: "box", onSelect: () => act.showIn3d() },
       server.floor && { id: "label", label: "Print its shelf label", icon: "label", onSelect: () => onLabels({ rack: server.rack, u: server.floor }) },
       { id: "link", label: "Copy link", icon: "link", onSelect: () => copyLink(`srv=${encodeURIComponent(server.key)}`, server.name) },

@@ -20,8 +20,8 @@ const unitOf = s => s.units[0] || null;
 const perUnit = (s, key) => (s.units.some(u => u[key]) ? s.units.map(u => u[key] || "-").join("; ") : "");
 
 // key, label; sort: the value the column is ordered by ("" and null go last in both directions); csv: what the file says.
-// use: only while the SSH use is checked (map.known.use); given: only when a server is assigned; imaged: only when something
-// is known of the PXE images. file: only in the file.
+// use: only while the SSH use is checked (map.known.use); given: only when a server is assigned; imaged: only when the
+// PXE image of one was read. file: only in the file.
 export const COLUMNS = [
   { key: "name", label: "Server", sort: s => s.name, csv: s => s.name },
   { key: "status", label: "Status", sort: s => STATUS_ORDER.indexOf(s.status.key), csv: s => s.status.word },
@@ -73,4 +73,4 @@ export function groupRows(rows, sort) {
 
 export const consoleShort = s => (s.ports.length ? `${shortKvm(s.ports[0].kvmName)} port ${s.ports[0].n}` : "");
 // The table as a file: the rows as they are shown, watts as numbers, every unit of a floor.
-export const csvTable = (rows, operate, use = false) => csvText(allowed(operate, use, rows.some(s => s.assigned), rows.some(s => s.image)).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);
+export const csvTable = (rows, operate, use = false) => csvText(allowed(operate, use, rows.some(s => s.assigned), rows.some(s => s.image?.read_at)).map(c => [c.key === "power" ? "Power (W)" : c.label, c.csv]), rows);

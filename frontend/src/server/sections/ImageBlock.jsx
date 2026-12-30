@@ -1,9 +1,9 @@
 // PXE image: what a server was installed from and when. The window's block, and the same facts for the Lab page's band
 // (map/DockServer.jsx), so that both always say the same (api/serverImages.js factsOf). An Operator has the server read
 // again here.
-// server: of the lab's model (map/mapModel.js). server.image is null while nothing is known of it: then nothing is said.
+// server: of the lab's model (map/mapModel.js).
 import { useState } from "react";
-import { detailsOf, factsOf, serverImagesApi } from "../../api/serverImages.js";
+import { detailsOf, factsOf, serverImagesApi, tellsImage } from "../../api/serverImages.js";
 import { Lk } from "../../map/dockParts.jsx";
 import { cx } from "../../ui/kit.jsx";
 import { useLabWindow } from "../../window/labWindowContext.js";
@@ -11,7 +11,8 @@ import { Section } from "./parts.jsx";
 import "../image.css";
 
 export function ImageBlock({ server, act }) {
-  return server?.image ? <Section title="PXE image" id="image" data-image-block=""><ImageFacts server={server} act={act} full/></Section> : null;
+  const { can } = useLabWindow();
+  return tellsImage(server?.image, can.operate) ? <Section title="PXE image" id="image" data-image-block=""><ImageFacts server={server} act={act} full/></Section> : null;
 }
 
 export function ImageFacts({ server, act, full = false }) {

@@ -51,6 +51,9 @@ export function imageOf(images, name) {
     why: images.can_read === false ? text(images.why_not).replace(/\.$/, "") : "" };
 }
 
+// Whether a server's own details have a word on it: a Viewer is told what was read, and an Operator can have it read.
+export const tellsImage = (image, operate) => !!image && (!!operate || !!image.read_at);
+
 // What the band and the window say of it: { title, dim, lines, how, trouble, read }
 //   title     the image; or (dim) the system when only that is known, or that nothing is
 //   lines     when it was installed, what its image can be; how: how the image is known

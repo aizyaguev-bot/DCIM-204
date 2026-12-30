@@ -14,7 +14,8 @@ the PXE server.
 | The search on **Lab** | Finds a server by its image, its system, its host name, its model, its S/N, a MAC address or a switch port. A Viewer finds it by the image and the system |
 | **Save the table as a CSV file** | Has the column **PXE image** |
 
-As long as nothing was read, only the page **PXE images** says anything about it.
+As long as a server was not read, an Operator finds **Read it now** in its details, a Viewer sees nothing about it there, and
+the file has no such column.
 
 ## 2. How an image is known
 

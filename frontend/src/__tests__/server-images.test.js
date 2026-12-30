@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, wordsOf } from "../api/serverImages.js";
+import { cellOf, detailsOf, entryName, factsOf, foundImage, imageOf, mainCard, menuErrorText, menuGroups, plainSystem, portOf, serverImagesApi, tellsImage, wordsOf } from "../api/serverImages.js";
 import { EVENT_LABELS } from "../api/ssh.js";
 import { buildMap, findInMap, foundBy, searchWords } from "../map/mapModel.js";
 import { columnsFor, csvTable } from "../map/tableModel.js";
@@ -92,6 +92,13 @@ test("why it could not be read stands beside what is known from before", () => {
   assert.equal(facts(one({ reason: "waiting" }))[1], "", "waiting for its turn is no trouble");
 });
 
+test("a server that was never read: an Operator finds the button for it in its details, a Viewer reads nothing about it", () => {
+  assert.deepEqual([tellsImage(none(), true), tellsImage(none(), false), tellsImage(none({ reason: "unreachable", tried_at: ago(1) }), false), tellsImage(one(), false), tellsImage(null, true)], [true, false, false, true, false]);
+  const dock = read("../map/DockServer.jsx");
+  assert.equal(dock.match(/tellsImage\(server\.image, can\.operate\)/g).length, 2, "the column, and the history in More that gave it its place");
+  assert.match(read("../server/sections/ImageBlock.jsx"), /return tellsImage\(server\?\.image, can\.operate\) \?/);
+});
+
 test("the band is narrow: its times have no words around them", () => {
   const short = factsOf(one({ installed_at: ago(24 * 400) }), { ...at, short: true });
   assert.deepEqual([short.lines, short.read], [["Installed 25 Nov 2025"], "Read 11:00"]);
@@ -150,12 +157,12 @@ test("the search of the Lab page finds a server by its image, its MAC and its sw
   assert.ok(searchWords("rocky 9").length, "the words the page shares with the Lab page");
 });
 
-test("the file of the table has the image as soon as something is known of one, the table itself has no column for it", () => {
+test("the file of the table has the image as soon as one was read, the table itself has no column for it", () => {
   const lines = csvTable(map.servers, true).replace(/^\ufeff/, "").trim().split(/\r?\n/).map(line => [...line.matchAll(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)].map(cell => cell[1].replace(/^"|"$/g, "")));
   const column = lines[0].indexOf("PXE image");
   assert.ok(column > 0);
   assert.deepEqual(lines.slice(1).map(cells => cells[column]), ["RHEL 9.4 dev", "Rocky 9", "Red Hat Enterprise Linux 9.4 (Plow), image not known", "Not known"]);
-  assert.doesNotMatch(csvTable(buildMap(lab(null)).servers, true), /PXE image/);
+  for (const images of [null, answer({ opt11: bare(), opt12: bare({ name: "OPT12", reason: "unreachable", tried_at: ago(1) }) })]) assert.doesNotMatch(csvTable(buildMap(lab(images)).servers, true), /PXE image/, "nothing was read yet");
   assert.ok(!columnsFor(true, true, true).some(one => one.key === "image"));
 });
 

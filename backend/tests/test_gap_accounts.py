@@ -205,6 +205,10 @@ ROUTE_ROLES = {
     # names an address; the option itself, and which address counts, are an Admin's.
     "GET /api/ssh/use": "Viewer", "PUT /api/ssh/use": "Admin", "POST /api/ssh/use/check": "Operator", "POST /api/ssh/use/{key}/check": "Operator",
     "GET /api/ssh/use/addresses": "Operator", "PUT /api/ssh/use/addresses": "Operator",
+    # The PXE image of every server: everyone reads it (a Viewer without addresses and serial numbers), an Operator has the
+    # servers or the menu read; where the menu is, is an Admin's.
+    "GET /api/server-images": "Viewer", "POST /api/server-images/read": "Operator", "POST /api/server-images/{key}/read": "Operator", "POST /api/server-images/menu": "Operator",
+    "GET /api/server-images/settings": "Admin", "PUT /api/server-images/settings": "Admin",
 }
 ROLE_USER = {"Viewer": "viewer", "Operator": "operator", "Admin": "initial-admin"}
 
