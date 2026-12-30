@@ -8,7 +8,7 @@ and Manage pages are gone; what they did is on these pages. Old addresses still 
 | In the bar | What it opens |
 |---|---|
 | The logo, **Lab** | The lab on one screen: every rack, server, PDU and KVM |
-| **Equipment** | Lists of every record (servers, units, PDUs, KVMs, racks, cooling units), then the tools: Consoles, Scan & Track, Ping monitor, Remote install, and Deleted items |
+| **Equipment** | Lists of every record (servers, units, PDUs, KVMs, racks, cooling units), then the tools: Consoles, Scan & Track, Ping monitor, PXE images, Remote install, and Deleted items |
 | **Power** | Every PDU: readings, outlets, loads and maintenance |
 | **Admin** | Users, Engineers, SSH, AI assistant, Help & About, What's new |
 | The search field | On Lab it finds a server, a device, a unit, an owner, a P/N, an S/N or a barcode, on Power an outlet by its number, PDU, server or owner. On the lists it filters the list. Press **/** to go to it |
@@ -35,6 +35,9 @@ A menu shows only what your role can use. On a phone the bar has the search and 
   after the day it was due back. It is not counted as free. The violet mark beside the server's name is the button from
   then on: **Returned** ends it. While any server is assigned, the table has the column **Assigned to** and the line
   above the map has the filter **assigned**.
+- **PXE image** in a server's details says which image of the PXE menu it was installed from, and when. It stands where the
+  recent activity was, which is in the More menu then: **History**. **All PXE images** opens the page with every server and the
+  menu. See [PXE images](pxe-images.md).
 - **Units** and **Connections** above the map switch what stands under each server: its unit, or its console port, PDU
   outlet and switch port.
 - **Click a server, a floor, a PDU, a KVM or a rack** and its details open in the band at the bottom, with everything you
@@ -130,7 +133,7 @@ Every page, and what is open on it, has an address that can be shared.
 | `/?tab=lab&open=floor:Rack-05.2` | A floor of a rack, or a shelf |
 | `/?tab=lab&open=dev:<device id>&port=3` | A PDU or a KVM, with one outlet or port chosen |
 | `/?tab=inventory&type=server` | Equipment. Also `unit`, `pdu`, `kvm`, `rack`, `cooling`; `show=deleted`: the deleted items; `sort=` as on Lab |
-| `/?tab=power`, `consoles`, `scan`, `monitoring`, `pxe` | Power, Consoles, Scan & Track, Ping monitor, Remote install |
+| `/?tab=power`, `consoles`, `scan`, `monitoring`, `images`, `pxe` | Power, Consoles, Scan & Track, Ping monitor, PXE images, Remote install |
 | `/?tab=consoles&q=free` | Consoles, only the free ports. `&q=in%20use`: only the ports in use now |
 | `/?tab=admin&section=users` | Admin. Also `engineers`, `ssh`, `assistant`, `help` |
 | `/?tab=admin&section=ssh&show=use` | Who uses the servers over SSH: the option, the last check and the names of the addresses |
