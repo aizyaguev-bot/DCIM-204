@@ -1,31 +1,27 @@
-"""Which PXE image every server has, and burning one (server_images.py): made-up answers, a small TFTP server on 127.0.0.1,
-the two scripts run by this computer's shell in a made-up root folder, and servers that exist only here."""
+"""Which PXE image every server has and what the PXE menu holds (server_images.py): made-up answers, a small TFTP server on
+127.0.0.1, the reading script run by this computer's shell in a made-up root folder, and servers that exist only here."""
 import asyncio
-import hashlib
+from collections import defaultdict, deque
 import json
 import re
 import shutil
 import subprocess
-import threading
 import time
-from collections import defaultdict, deque
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from app import accounts, assignments, changes, server_images as images, server_use, ssh_store
+from app import accounts, server_images as images, server_use, ssh_store
 from app.models import PingTarget
-from app.routers import removed_servers, server_images as routes, server_use as use_routes, ssh
-from app.server_images import MAC, BurnFailure, Burning, ImageBurn, ImageState, MenuError, ServerImage, identify, parse, parse_menu
+from app.routers import removed_servers, server_images as routes, server_use as use_routes
+from app.server_images import MAC, MenuError, ServerImage, identify, parse, parse_menu
 from app.server_use import CheckFailure, ServerUseState
 from tests.test_ssh import api, browser, library, no_system_ssh_config  # noqa: F401 (fixtures)
 
 MARK = "0123456789abcdef"
 VM, PXE = "10.7.0.5", "192.168.136.101"
-OLD_DISK, NEW_DISK = "6f1c9a8e-0000-4000-8000-000000000001", "6f1c9a8e-0000-4000-8000-000000000002"
+DISK = "6f1c9a8e-0000-4000-8000-000000000001"
 HARDWARE = "4c4c4544-0043-3010-8051-b4c04f4b4d32 CZC0123ABC"
 
 MENU = r"""
@@ -58,7 +54,7 @@ def menu(text=MENU):
     return parse_menu(text, "webrepo", PXE, {"net_default_server": PXE})[0]
 
 
-def answer(mark=MARK, host="opt12.lab.example", disk=OLD_DISK, installed=1_760_000_000, since=1_790_000_000, hardware=HARDWARE, installer=(), ks=(), cmdline=(),
+def answer(mark=MARK, host="opt12.lab.example", disk=DISK, installed=1_760_000_000, since=1_790_000_000, hardware=HARDWARE, installer=(), ks=(), cmdline=(),
            os='PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"', extra=()):
     """What the reading script prints on a server."""
     return "\n".join([
@@ -85,7 +81,7 @@ ROCKY = ("inst.repo=http://192.168.136.101/rocky/9.4/BaseOS/x86_64/os", "inst.ks
 def test_a_server_tells_its_system_its_cards_and_the_switch_they_are_connected_to():
     said = reading(ks=["= original-ks.cfg " + "a" * 64, "url --url=http://me:hunter2@webrepo/rocky/9.4/BaseOS/x86_64/os?token=hunter2", "= anaconda-ks.cfg " + "b" * 64], installer=ROCKY)
     assert "hunter2" not in json.dumps(said)
-    assert said["os"] == "Rocky Linux 9.4 (Blue Onyx)" and said["installed"] == 1_760_000_000 and said["disk"] == OLD_DISK and said["hardware"] == HARDWARE and not said["installing"]
+    assert said["os"] == "Rocky Linux 9.4 (Blue Onyx)" and said["installed"] == 1_760_000_000 and said["disk"] == DISK and said["hardware"] == HARDWARE and not said["installing"]
     assert said["model"] == "HP Z2 Tower G4 Workstation" and said["bios"] == "Q50 Ver. 01.27.00 07/18/2024"
     assert said["boot"] == {"mode": "uefi", "current": "0001", "first": "0001", "network": ["IPv4 Intel(R) Ethernet Connection (7) I219-LM"]}
     main, fast, dark = said["nics"]
@@ -127,18 +123,9 @@ def test_without_them_the_kickstart_or_the_repository_tells_it_and_else_only_the
     assert identify(reading(), entries) == {"image": "Rocky Linux 9.4 (Blue Onyx)", "how": "system", "several": []}
 
 
-def test_a_burn_of_this_site_is_known_until_somebody_installs_the_server_again():
-    burn = SimpleNamespace(state="done", title="RHEL 8.10 bring-up", restart_at=1_770_000_000, after_json=json.dumps({"disk": NEW_DISK, "installed": 1_770_002_000}))
-    assert identify(reading(disk=NEW_DISK), menu(), [burn])["how"] == "burnt"
-    assert identify(reading(installer=ROCKY), menu(), [burn])["how"] == "installer"
-    burn.after_json = "{}"                      # the new system could not be read: its own date tells
-    assert identify(reading(installed=1_770_002_000), menu(), [burn])["how"] == "burnt"
-    assert identify(reading(), menu(), [burn])["how"] == "system"
-
-
 # ── the menu ───────────────────────────────────────────────────────────
 
-def test_the_images_of_a_menu_and_the_ones_that_cannot_be_burnt():
+def test_the_images_of_a_menu():
     found = menu()
     assert [(image["group"], image["title"], image["why"]) for image in found] == [
         ("", "Rocky 9.4 lab image", ""), ("RHEL", "RHEL 8.10 bring-up", ""), ("RHEL", "RHEL 8.10 by hand", "no_kickstart"), ("RHEL", "RHEL 9 by card", ""), ("RHEL", "RHEL 9 for a rack", "variables")]
@@ -155,11 +142,9 @@ def test_the_images_of_a_menu_and_the_ones_that_cannot_be_burnt():
     ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k `reboot`", "unsafe"), ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k \"a'b\"", "unsafe"),
     ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k 'a b'", "unsafe"), ("inst.repo=nfs:webrepo:/a inst.ks=http://webrepo/k", "address"), ("inst.repo=http://webrepo/a inst.ks=nfs:webrepo:/k", "address"),
     ("inst.ks=http://webrepo/k", "address"), ("inst.repo=http://webrepo/a inst.ks=http://webrepo/k x=$secret", "variables"), ("inst.repo=http://webrepo/a inst.ks=http://user:pw@webrepo/k", "address")])
-def test_an_entry_that_is_not_plain_is_shown_and_not_burnt(arguments, why):
+def test_an_entry_that_is_not_plain_is_shown_all_the_same(arguments, why):
     image, = parse_menu(f"menuentry 'x' {{\n linux /v {arguments}\n initrd /i\n}}", "webrepo", PXE)[0]
-    assert image["why"] == why
-    with pytest.raises(ValueError):
-        images.burn_script("copy", MARK, image, server=PXE)
+    assert image["title"] == "x" and image["why"] == why
 
 
 def test_a_menu_that_is_split_over_files_and_one_that_is_nonsense():
@@ -287,12 +272,9 @@ async def test_a_vm_without_a_way_to_the_pxe_server_reads_the_menu_over_a_server
         await images.over_servers(PXE, [{"key": "a"}], {}, [], [])("grub.cfg")
 
 
-# ── the two scripts, run by this computer's shell in a made-up root folder ───────────────────────
+# ── the reading script, run by this computer's shell in a made-up root folder ─────────────────────────────
 
-needs_shell = pytest.mark.skipif(not (shutil.which("sh") and shutil.which("curl")), reason="no shell and curl here")
-KERNEL = b"\0" * 514 + b"HdrS" + b"k" * 1_200_000
-INITRD = b"i" * 1_500_000
-GRUB = 'if [ "${next_entry}" ] ; then\n  set default="${next_entry}"\nfi\nif [ -f  ${config_directory}/custom.cfg ]; then\n  source ${config_directory}/custom.cfg\nfi\n'
+needs_shell = pytest.mark.skipif(not shutil.which("sh"), reason="no shell here")
 EFI = """BootCurrent: 0001
 BootOrder: 0001,0002
 Boot0001* Rocky Linux	HD(1,GPT,6f1c9a8e,0x800,0x12c000)/File(\\EFI\\rocky\\shimx64.efi)
@@ -300,102 +282,47 @@ Boot0002* IPv4 Intel	PciRoot(0x0)/Pci(0x1f,0x6)/MAC(f43909010203,0)/IPv4(0.0.0.0
 """
 
 
-@pytest.fixture(scope="module")
-def repository():
-    """An http server with one installation tree and its kickstart file."""
-    sums = "".join(f"images/pxeboot/{name} = sha256:{hashlib.sha256(body).hexdigest()}\n" for name, body in (("vmlinuz", KERNEL), ("initrd.img", INITRD)))
-    files = {"/rocky/images/pxeboot/vmlinuz": KERNEL, "/rocky/images/pxeboot/initrd.img": INITRD, "/rocky/.treeinfo": b"[checksums]\n" + sums.encode(), "/ks/a.cfg": b"# kickstart\nreboot\nautopart\n",
-             "/tftp/vmlinuz": KERNEL, "/tftp/initrd.img": INITRD}
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self, head=False):
-            body = files.get(self.path)
-            self.send_response(200 if body is not None else 404)
-            self.send_header("Content-Length", str(len(body or b"")))
-            self.end_headers()
-            if not head and body:
-                self.wfile.write(body)
-
-        def do_HEAD(self):
-            self.do_GET(head=True)
-
-        def log_message(self, *args):
-            pass
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield SimpleNamespace(files=files, url=f"http://127.0.0.1:{server.server_port}")
-    server.shutdown()
-    server.server_close()
-
-
 class Machine:
-    """A folder that looks like a server to the scripts, with commands that only pretend."""
+    """A folder that looks like a server to the script, with commands that only pretend."""
 
     COMMANDS = {
-        "id": "echo 0", "uname": 'case "$1" in -m) echo x86_64;; -n) echo opt12;; *) echo 5.14.0;; esac', "sync": ":", "setsid": '"$@"',
-        "grub2-editenv": 'f=$1; case $2 in list) grep -v "^#" "$f" | grep .;; set) grep -v "^${3%%=*}=" "$f" > "$f.new"; echo "$3" >> "$f.new"; cat "$f.new" > "$f"; rm "$f.new";;'
-                         ' unset) grep -v "^$3=" "$f" > "$f.new"; cat "$f.new" > "$f"; rm "$f.new";; esac',
-        "grub2-probe": 'case "$2" in fs) echo ${FS:-xfs};; fs_uuid) echo 1111-2222;; abstraction) echo $ABSTRACTION;; esac', "grub2-mkrelpath": 'echo "/${1##*/}"', "grub2-script-check": "exit ${BAD:-0}",
-        "systemctl": 'echo "systemctl $*" >> "$LOG"', "shutdown": 'echo "shutdown $*" >> "$LOG"', "reboot": 'echo "reboot $*" >> "$LOG"', "flock": "exit ${BUSY:-0}", "findmnt": "echo root-uuid",
-        "df": 'echo head; echo "/dev/sda2 1000000 1 ${FREE:-900000} 1% /boot"',
-        "efibootmgr": 'if [ $# = 0 ] || [ "$1" = -v ]; then cat "$EFI"; else echo "efibootmgr $*" >> "$LOG"; fi',
+        "uname": 'case "$1" in -n) echo opt12;; *) echo 5.14.0;; esac', "findmnt": "echo root-uuid", "efibootmgr": 'cat "$EFI"', "timeout": 'shift 3; exec "$@"',
         "nmcli": "echo GENERAL.DEVICE:eno1; echo 'DHCP4.OPTION[1]:next_server = 192.168.136.101'", "ip": "echo '2: eno1    inet 10.7.10.12/24 scope global eno1'",
-        "lldpctl": "echo lldp.eno1.chassis.name=sw1; echo lldp.eno1.port.ifname=Eth1/1", "timeout": 'shift 3; exec "$@"'}
+        "lldpctl": "echo lldp.eno1.chassis.name=sw1; echo lldp.eno1.port.ifname=Eth1/1"}
 
-    def __init__(self, folder, uefi=True):
-        self.root, self.log = folder, folder / "log"
-        self.log.write_text("")
+    def __init__(self, folder):
+        self.root = folder
         (folder / "bin").mkdir()
         for name, body in self.COMMANDS.items():
             path = folder / "bin" / name
             path.write_text(f"#!/bin/sh\n{body}\n", encoding="ascii", newline="\n")
             path.chmod(0o755)
-        self.grub = "boot/efi/EFI/rocky" if uefi else "boot/grub2"
-        self.write(f"{self.grub}/grub.cfg", GRUB + "\tlinuxefi /vmlinuz-5.14 root=/dev/sda3\n" if uefi else GRUB)
-        self.write(f"{self.grub}/grubenv", "# GRUB Environment Block\nsaved_entry=0\n" + "#" * 900 + "\n")
-        self.write("boot/grub2/keep", "")
         self.write("sys/class/dmi/id/product_uuid", HARDWARE.split()[0] + "\n")
         self.write("sys/class/dmi/id/product_serial", HARDWARE.split()[1] + "  \n")
+        self.write("sys/firmware/efi/keep", "")
         self.write("proc/cmdline", "BOOT_IMAGE=/vmlinuz root=/dev/sda3 ro\n")
         self.write("proc/stat", "cpu 1\nbtime 1790000000\n")
-        self.write("run/keep", "")
         self.write("efi", EFI)
-        if uefi:
-            self.write("sys/firmware/efi/keep", "")
 
     def write(self, path, text):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="ascii", newline="\n")
 
-    def run(self, script, **given):
+    def run(self, script):
         """What the script prints. Every path of it lies in this folder."""
         assert "\r" not in script
         base = subprocess.run([shutil.which("sh"), "-c", 'cd "$1" && pwd', "sh", self.root.as_posix()], capture_output=True, text=True).stdout.strip()
-        script = re.sub(r"(?<![\w:/.}%\\])/(root|boot|sys|proc|run|etc|var|lost\+found)(?=[/\s;\"'$)]|$)", lambda found: f"{base}/{found[1]}", script, flags=re.M)
+        script = re.sub(r"(?<![\w:/.}%\\])/(root|sys|proc|etc|var|lost\+found)(?=[/\s;\"'$)]|$)", lambda found: f"{base}/{found[1]}", script, flags=re.M)
         script = script.replace("PATH=/usr/sbin", f"PATH={base}/bin:$PATH:/usr/sbin")
-        head = "".join(f"{name}='{value}'; export {name}\n" for name, value in {"LOG": f"{base}/log", "EFI": f"{base}/efi", "SSH_CONNECTION": f"{VM} 52144 10.7.10.12 22", **given}.items())
+        head = "".join(f"{name}='{value}'; export {name}\n" for name, value in {"EFI": f"{base}/efi", "SSH_CONNECTION": f"{VM} 52144 10.7.10.12 22"}.items())
         ran = subprocess.run([shutil.which("sh"), "-s"], input=(head + script).encode(), capture_output=True, timeout=120)
         return ran.stdout.decode("utf-8", "replace").replace("\r", "")
-
-    def burn(self, do, image=None, total="", hardware=HARDWARE, **given):
-        return images.burn_answer(self.run(images.burn_script(do, MARK, image, server="127.0.0.1", hardware=hardware, total=total, mac="f4:39:09:01:02:03"), **given), MARK)
-
-    def files(self):
-        return {path.relative_to(self.root).as_posix() for path in (self.root / "boot").rglob("*") if path.is_file()}
-
-    def env(self):
-        return [line for line in (self.root / self.grub / "grubenv").read_text().splitlines() if line and not line.startswith("#")]
 
 
 @pytest.fixture
 def machine(tmp_path):
     return Machine(tmp_path)
-
-
-def image_at(url, more=""):
-    image, = parse_menu(f"menuentry 'Rocky' {{\n linuxefi /tftp/vmlinuz ip=dhcp BOOTIF=01-$net_default_mac inst.repo={url}/rocky inst.ks={url}/ks/a.cfg {more}\n initrdefi /tftp/initrd.img\n}}", "webrepo", PXE)[0]
-    return image
 
 
 @needs_shell
@@ -409,7 +336,7 @@ def test_the_reading_script_tells_what_is_installed_and_no_secret(machine):
     assert "hunter2" not in text
     said = parse(text, MARK)
     assert (said["os"], said["disk"], said["machine"], said["hardware"], said["since"], said["host"]) == ("Rocky Linux 9.4", "root-uuid", "0123abcd", HARDWARE, 1790000000, "opt12")
-    assert abs(said["installed"] - time.time()) < 60 and said["told_by"].endswith("anaconda-ks.cfg") and not said["installing"]
+    assert abs(said["installed"] - time.time()) < 60 and not said["installing"]
     assert said["installer"] == ["BOOT_IMAGE=/images/v", "inst.repo=http://webrepo/rocky", "inst.ks=http://webrepo/a.cfg", "POSTFILE=http://webrepo/p.sh"]
     assert said["kickstarts"][0]["from"] == [{"kind": "url", "url": "http://webrepo/rocky"}] and said["boot"]["mode"] == "uefi" and said["boot"]["first"] == "0001"
     machine.write("proc/cmdline", "BOOT_IMAGE=x inst.ks=http://webrepo/hunter2\n")
@@ -423,104 +350,270 @@ def test_the_reading_script_only_reads():
     assert set(re.findall(r">+\s*(\S+)", code)) <= {"/dev/null;", "/dev/null"} and images.SCRIPT.isascii()
 
 
-@needs_shell
-@pytest.mark.parametrize("uefi", [True, False])
-def test_a_burn_is_prepared_and_the_next_start_is_the_installer_only_when_the_server_restarts(tmp_path, repository, uefi):
-    machine = Machine(tmp_path, uefi)
-    before, image = machine.files(), image_at(repository.url)
-    assert "size" in machine.burn("check", image) and machine.files() == before and machine.env() == ["saved_entry=0"]
-    total = machine.burn("copy", image)["ready"]
-    assert machine.files() - before == {"boot/lab-manager-burn/vmlinuz", "boot/lab-manager-burn/initrd.img", f"{machine.grub}/custom.cfg"}
-    assert machine.env() == ["saved_entry=0"] and machine.log.read_text() == ""       # whoever restarts it now gets the old system
-    entry = (tmp_path / machine.grub / "custom.cfg").read_text()
-    word = "linuxefi" if uefi else "linux"
-    assert f"  {word} /lab-manager-burn/vmlinuz 'ip=dhcp' 'BOOTIF=01-f4:39:09:01:02:03' 'inst.repo={repository.url}/rocky' 'inst.ks={repository.url}/ks/a.cfg'\n" in entry
-    assert "--unrestricted --id lab-manager-burn {" in entry and "--set=root 1111-2222" in entry
-    assert machine.burn("copy", image)["ready"] == total           # once more, as after a restart of the site
-    assert "restarting" in machine.burn("restart", total=total)
-    assert machine.env() == ["saved_entry=0", "next_entry=lab-manager-burn"] and machine.log.read_text() == "systemctl reboot\n"
-    assert "undone" in machine.burn("undo") and machine.files() == before and machine.env() == ["saved_entry=0"]
+# ── through the site ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+async def lab(api, monkeypatch):  # noqa: F811
+    """The site with four servers; what each of them answers stands in lab.answers (what answer() takes, or the reason of a
+    failure). lab.files: the PXE server's own files, None while it does not answer this VM."""
+    monkeypatch.setattr(images, "AsyncSessionLocal", api.factory)
+    for module in (images, server_use, routes):
+        monkeypatch.setattr(module, "get_settings", lambda: SimpleNamespace(pxe_old_repo_host="webrepo", pxe_new_repo_host=PXE, **vars(api.settings)))
+    monkeypatch.setattr(images, "_reads", {})
+    monkeypatch.setattr(images, "_wake", None)
+    monkeypatch.setattr(server_use, "unavailable", lambda: "")
+    monkeypatch.setattr(use_routes, "_asked", defaultdict(deque))
+    recorded, hidden, asked = [], set(), []
+
+    async def record(domains):
+        recorded.append(domains)
+
+    async def hidden_keys(db):
+        return hidden
+    monkeypatch.setattr(images.changes, "record", record)
+    monkeypatch.setattr(removed_servers, "hidden_keys", hidden_keys)
+    answers, files = {"local": dict(installer=ROCKY), "opt12": dict(os='PRETTY_NAME="Ubuntu 24.04 LTS"'), "opt13": "auth_failed", "opt14": "unreachable"}, {"grub/grub.cfg": MENU.encode()}
+
+    async def ask(server, config, known, networks, script, seconds):
+        asked.append(server["key"])
+        await asyncio.sleep(0.01)
+        said, look = answers[server["key"]], re.search(r"@@lm-image (\w+) begin", script)
+        if isinstance(said, str) or not look:           # no way to the PXE server leads over these servers
+            raise CheckFailure(said if isinstance(said, str) else "no_answer")
+        return answer(mark=look[1], **said)
+
+    async def tftp_get(host, path, **options):
+        assert host == PXE
+        if path not in files:
+            raise MenuError("no_file" if files else "no_answer")
+        return files[path]
+
+    async def web_get(url, *args, **options):
+        raise MenuError("no_answer")
+    monkeypatch.setattr(server_use, "ask", ask)
+    monkeypatch.setattr(images, "tftp_get", tftp_get)
+    monkeypatch.setattr(images, "web_get", web_get)
+    async with api.factory() as db:
+        for name in ("OPT12", "OPT13", "OPT14"):
+            db.add(PingTarget(id=name, source_key=f"server:{name.lower()}", name=name, host=name.lower(), source="manual"))
+        await db.commit()
+    api.app.include_router(routes.router)
+    return SimpleNamespace(**vars(api), answers=answers, files=files, asked=asked, recorded=recorded, hidden=hidden)
 
 
-@needs_shell
-def test_a_server_that_starts_from_the_network_first_is_sent_to_its_own_disk_once(machine, repository):
-    machine.write("efi", EFI.replace("0001,0002", "0002,0001"))
-    total = machine.burn("copy", image_at(repository.url))["ready"]
-    machine.burn("restart", total=total)
-    assert machine.log.read_text() == "efibootmgr -q -n 0001\nsystemctl reboot\n"
-    machine.write("efi", EFI.replace("0001,0002", "0002").replace("BootCurrent: 0001", "BootCurrent: 0002"))
-    with pytest.raises(BurnFailure) as error:
-        machine.burn("check", image_at(repository.url))
-    assert error.value.code == "starts_from_network"
+def get(client):
+    response = client.get("/api/server-images")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    return response.json()
 
 
-@needs_shell
-@pytest.mark.parametrize("change,given,code", [
-    (None, {"FREE": 10_000}, "no_space"), (None, {"ABSTRACTION": "lvm"}, "boot_disk"), (None, {"FS": "btrfs"}, "boot_disk"), (None, {"BAD": 1}, "bad_entry"), (None, {"BUSY": 1}, "busy"),
-    (("proc/cmdline", "inst.ks=http://x/y\n"), {}, "installer_runs"), (("boot/efi/EFI/rocky/custom.cfg", "menuentry 'mine' { }\n"), {}, "custom_used"), (("boot/efi/EFI/rocky/grub.cfg", "next_entry\n"), {}, "no_custom"),
-    (("boot/efi/EFI/rocky/grub.cfg", "menu\n"), {}, "no_grub"), (("boot/efi/EFI/redhat/grub.cfg", GRUB), {}, "two_loaders"), (("bin/id", "#!/bin/sh\necho 1000\n"), {}, "not_root"),
-    (("bin/uname", "#!/bin/sh\necho aarch64\n"), {}, "not_x86"), (("sys/class/dmi/id/product_serial", "OTHER\n"), {}, "other_hardware")])
-def test_what_is_not_as_it_must_be_stops_the_burn_and_leaves_the_server_as_it_was(machine, repository, change, given, code):
-    if change:
-        machine.write(*change)
-    before = machine.files()
-    with pytest.raises(BurnFailure) as error:
-        machine.burn("copy", image_at(repository.url), **given)
-    assert error.value.code == code and error.value.came == "undone"
-    assert machine.files() == before and machine.log.read_text() == "" and not any("next_entry" in line for line in (machine.env() if "grubenv" in " ".join(before) else []))
+async def test_every_server_is_read_and_compared_with_the_menu(lab):
+    with browser(lab, "operator") as client:
+        before = get(client)
+        assert before["can_read"] and before["read_at"] is None and {entry["reason"] for entry in before["servers"].values()} == {"waiting"} and before["menu"]["images"] == []
+    await images.read_all()
+    assert sorted(lab.asked) == ["local", "opt12", "opt13", "opt14"]
+    with browser(lab, "operator") as client:
+        said = get(client)
+    local, other = said["servers"]["local"], said["servers"]["opt12"]
+    assert (local["image"], local["how"], local["os"], local["installed_at"], local["reason"]) == ("Rocky 9.4 lab image", "installer", "Rocky Linux 9.4 (Blue Onyx)", "2025-10-09T08:53:20+00:00", "")
+    assert (local["repo"], local["kickstart"], local["serial"], local["model"], local["boot"]) == ("rocky/9.4/baseos/x86_64/os", "ks/rocky94-lab.cfg", "CZC0123ABC", "HP Z2 Tower G4 Workstation", "uefi")
+    assert [(nic["name"], nic["mac"], nic["switch"], nic["port"]) for nic in local["nics"]][0] == ("eno1", "f4:39:09:01:02:03", "sw-mgmt-3", "ge-0/0/14")
+    assert (other["image"], other["how"], other["several"]) == ("Ubuntu 24.04 LTS", "system", [])
+    assert {key: said["servers"][key]["reason"] for key in ("opt13", "opt14")} == {"opt13": "auth_failed", "opt14": "unreachable"}
+    assert [image["title"] for image in said["menu"]["images"]][:2] == ["Rocky 9.4 lab image", "RHEL 8.10 bring-up"] and said["menu"]["from"] == "tftp:grub/grub.cfg" and said["menu"]["error"] == ""
+    assert not {"args", "kernel", "initrd", "ks_sha", "why"} & set(said["menu"]["images"][0])
 
 
-@needs_shell
-def test_files_that_are_missing_or_damaged_are_not_started(machine, repository):
-    before, url = machine.files(), repository.url
-    for path, body, code in (("/ks/a.cfg", None, "no_kickstart"), ("/rocky/images/pxeboot/vmlinuz", b"x" * 1_100_000, "damaged"), ("/rocky/.treeinfo", repository.files["/rocky/.treeinfo"].replace(b"= sha256:", b"= sha256:0"), "")):
-        kept = repository.files[path]
-        try:
-            if body is None:
-                del repository.files[path]
-            else:
-                repository.files[path] = body
-            if code:
-                with pytest.raises(BurnFailure) as error:
-                    machine.burn("copy", image_at(url))
-                assert error.value.code == code and machine.files() == before
-        finally:
-            repository.files[path] = kept
-    other = hashlib.sha256(b"other").hexdigest().encode()
-    kept = repository.files["/rocky/.treeinfo"]
-    repository.files["/rocky/.treeinfo"] = re.sub(rb"[0-9a-f]{64}", other, kept)
+async def test_what_was_known_stays_when_a_server_or_the_menu_does_not_answer_any_more(lab):
+    await images.read_all()
+    lab.answers["local"] = "unreachable"
+    lab.files.clear()
+    await images.read_all()
+    with browser(lab, "operator") as client:
+        said = get(client)
+    local = said["servers"]["local"]
+    assert (local["image"], local["reason"]) == ("Rocky 9.4 lab image", "unreachable") and local["read_at"] < local["tried_at"]
+    assert len(said["menu"]["images"]) == 5 and said["menu"]["error"] == "no_answer" and said["menu"]["read_at"] < said["menu"]["tried_at"]
+
+
+async def test_a_viewer_learns_the_image_and_no_address(lab):
+    await images.read_all()
+    with browser(lab, "viewer") as client:
+        text = client.get("/api/server-images").text
+        for path, method, body in (("/read", "POST", None), ("/local/read", "POST", None), ("/menu", "POST", None), ("/settings", "GET", None), ("/settings", "PUT", {"menu_path": "x"})):
+            assert client.request(method, f"/api/server-images{path}", json=body).status_code == 403, path
+    said = json.loads(text)
+    assert set(said["servers"]["local"]) == {"name", "read_at", "tried_at", "reason", "image", "how", "several", "installed_at", "os"} and said["servers"]["local"]["image"] == "Rocky 9.4 lab image"
+    assert set(said["menu"]["images"][0]) == {"id", "title", "group"}
+    for secret in ("10.7.", "192.168.", "webrepo", "f4:39", "sw-mgmt", "CZC", "lab-post"):
+        assert secret not in text, secret
+
+
+async def test_an_operator_reads_one_server_now_and_an_admin_alone_sees_the_settings(lab):
+    with browser(lab, "operator") as client:
+        said = client.post("/api/server-images/local/read")
+        assert said.status_code == 200 and said.json()["servers"]["local"]["read_at"] and lab.asked == ["local"]
+        assert client.post("/api/server-images/nobody/read").status_code == 404
+        assert client.get("/api/server-images/settings").status_code == 403 and client.put("/api/server-images/settings", json={"menu_path": "x"}).status_code == 403
+
+
+async def test_a_server_that_refused_the_sign_in_is_not_asked_again_at_once(lab, monkeypatch):
+    await images.read_all()
+    lab.asked.clear()
+    await images.read_all()
+    assert sorted(lab.asked) == ["local", "opt12", "opt14"]
+    with browser(lab, "operator") as client:
+        refused = client.post("/api/server-images/opt13/read")
+        assert refused.status_code == 409 and "a moment ago" in refused.json()["detail"] and lab.asked.count("opt13") == 0
+        monkeypatch.setattr(images, "REFUSED_SECONDS", 0)
+        lab.answers["opt13"] = {}
+        assert client.post("/api/server-images/opt13/read").json()["servers"]["opt13"]["reason"] == ""
+
+
+async def test_one_person_reads_only_so_many_servers_a_minute(lab, monkeypatch):
+    monkeypatch.setattr(use_routes, "CHECKS_A_MINUTE", 2)
+    with browser(lab, "operator") as client:
+        assert [client.post("/api/server-images/local/read").status_code for _ in range(3)] == [200, 200, 429]
+
+
+async def test_two_who_ask_at_once_share_one_sign_in(lab):
+    server = {"key": "local", "name": "Local", "host": "127.0.0.1"}
+    await asyncio.gather(*(images.read(server, {}, [], []) for _ in range(3)))
+    assert lab.asked == ["local"]
+
+
+async def test_where_the_menu_is_and_a_menu_that_is_pasted(lab):
+    async with lab.factory() as db:
+        assert (await images.state(db)).pxe_server == ""
+    with browser(lab) as client:
+        settings = client.get("/api/server-images/settings").json()
+        assert settings == {"pxe_server": "", "default_server": PXE, "old_host": "webrepo", "new_host": PXE, "menu_path": "", "menu_text": ""}
+        for body, words in (({"pxe_server": "a b"}, "address or a host name"), ({"pxe_server": 5}, "text"), ({"menu_path": "a b"}, "must be a path"), ({"menu_text": "set timeout=5"}, "No image was found"),
+                            ({"menu_text": "x" * 300_001}, "too long"), ({"burn_servers": []}, "Supply"), ({}, "Supply"), ([], "Supply")):
+            refused = client.put("/api/server-images/settings", json=body)
+            assert refused.status_code == 400 and words in refused.json()["detail"], body
+        lab.files["other/menu.cfg"] = b"menuentry 'Other' { linuxefi /v inst.repo=http://webrepo/o inst.ks=http://webrepo/o.ks\ninitrdefi /i }"
+        saved = client.put("/api/server-images/settings", json={"menu_path": "/other/menu.cfg"}).json()
+        assert saved["menu_path"] == "other/menu.cfg" and saved["menu_error"] == "" and [image["title"] for image in get(client)["menu"]["images"]] == ["Other"]
+        saved = client.put("/api/server-images/settings", json={"menu_path": "/nowhere.cfg"}).json()
+        assert saved["menu_error"] == "no_file" and [image["title"] for image in get(client)["menu"]["images"]] == ["Other"]        # what was known stays
+        saved = client.put("/api/server-images/settings", json={"menu_text": MENU, "menu_path": ""}).json()
+        said = get(client)["menu"]
+        assert saved["menu_error"] == "" and said["pasted"] and said["from"] == "pasted" and len(said["images"]) == 5
+        events = len(lab.recorded)
+        assert client.put("/api/server-images/settings", json={"menu_text": MENU}).status_code == 200 and len(lab.recorded) == events      # nothing is different
+    async with lab.factory() as db:
+        kept = (await db.execute(select(ssh_store.SshSession.event).where(ssh_store.SshSession.event.like("image_%")))).scalars().all()
+    assert kept == ["image_menu_changed"] * 3
+
+
+async def test_the_loop_reads_when_somebody_asks_and_once_a_day_while_the_use_is_checked(lab):
+    async def state(**values):
+        async with lab.factory() as db:
+            row = await images.state(db)
+            for name, value in values.items():
+                setattr(row, name, value)
+            await db.commit()
+            return row
+
+    async def until(ready):
+        for _ in range(300):
+            if ready():
+                return True
+            await asyncio.sleep(0.02)
+        return False
+    loops = [asyncio.create_task(images.images_loop()) for _ in range(2)]
     try:
-        with pytest.raises(BurnFailure) as error:
-            machine.burn("copy", image_at(url))
-        assert error.value.code == "damaged" and machine.files() == before
+        await asyncio.sleep(0.2)
+        assert lab.asked == []                                      # nobody asked, and the use is not checked
+        with browser(lab, "operator") as client:
+            assert client.post("/api/server-images/read").json() == {"started": True} and get(client)["reading"]
+        images.wake()
+        assert await until(lambda: len(lab.recorded) >= 2)          # the servers, then the menu
+        await until(lambda: False if len(lab.asked) < 4 else True)
+        row = await state()
+        assert sorted(lab.asked) == ["local", "opt12", "opt13", "opt14"] and row.round_wanted == 0 and row.lease_owner == "" and row.round_at > time.time() - 60 and row.menu_from == "tftp:grub/grub.cfg"
+        async with lab.factory() as db:
+            assert not await images.claim_round(db, "other")
+            db.add(ServerUseState(id=1, enabled=True, interval_minutes=5, next_run_at=0.0, lease_owner="", lease_until=0.0))
+            await db.commit()
+            assert not await images.claim_round(db, "other")        # read today
+        lab.asked.clear()
+        await state(round_at=time.time() - images.READ_AGAIN - 1)
+        images.wake()
+        assert await until(lambda: len(lab.asked) >= 3)
     finally:
-        repository.files["/rocky/.treeinfo"] = kept
+        for task in loops:
+            task.cancel()
+        await asyncio.gather(*loops, return_exceptions=True)
 
 
-@needs_shell
-def test_a_server_that_changed_since_or_does_not_restart_is_as_it_was(machine, repository):
-    before, image = machine.files(), image_at(repository.url)
-    total = machine.burn("copy", image)["ready"]
-    (machine.root / "boot/lab-manager-burn/initrd.img").write_bytes(b"other")
-    with pytest.raises(BurnFailure) as error:
-        machine.burn("restart", total=total)
-    assert error.value.code == "changed" and machine.files() == before and machine.log.read_text() == "" and machine.env() == ["saved_entry=0"]
-    total = machine.burn("copy", image)["ready"]
-    for name in ("systemctl", "shutdown", "reboot"):
-        machine.write(f"bin/{name}", "#!/bin/sh\nexit 1\n")
-    with pytest.raises(BurnFailure) as error:
-        machine.burn("restart", total=total)
-    assert error.value.code == "not_restarted" and machine.files() == before and machine.env() == ["saved_entry=0"]
+async def test_a_site_that_restarts_reads_again_and_one_that_cannot_sign_in_rests(lab, monkeypatch):
+    began = asyncio.Event()
+
+    async def slow(factory):
+        began.set()
+        await asyncio.sleep(60)
+    monkeypatch.setattr(images, "read_all", slow)
+    async with lab.factory() as db:
+        (await images.state(db)).round_wanted = 1
+        await db.commit()
+    task = asyncio.create_task(images.images_loop())
+    await asyncio.wait_for(began.wait(), 10)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    async with lab.factory() as db:
+        row = await images.state(db)
+        assert (row.round_wanted, row.round_at, row.lease_owner) == (1, 0.0, "")
+    began.clear()
+    monkeypatch.setattr(server_use, "unavailable", lambda: "No ssh here.")
+    task = asyncio.create_task(images.images_loop())
+    await asyncio.sleep(0.2)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert not began.is_set()
+    with browser(lab, "operator") as client:
+        said = get(client)
+        assert (said["can_read"], said["why_not"], said["reading"]) == (False, "No ssh here.", False)
+        for path in ("/read", "/local/read"):
+            refused = client.post(f"/api/server-images{path}")
+            assert refused.status_code == 409 and refused.json()["detail"] == "No ssh here."
 
 
-def test_the_values_of_the_burn_script_cannot_end_their_quotes():
-    image = image_at("http://127.0.0.1")
-    script = images.burn_script("copy", MARK, image, server=PXE, hardware="a'; reboot; '", mac="f4:39:09:01:02:03")
-    head = script[:script.index("exec 2>")]
-    ran = subprocess.run([shutil.which("sh") or "sh", "-c", head + 'printf "%s|" "$DO" "$HARDWARE" "$KS" "$ARGS"'], capture_output=True, text=True) if shutil.which("sh") else None
-    if ran:
-        assert ran.stdout == "copy|a'; reboot; '|http://127.0.0.1/ks/a.cfg|'ip=dhcp' 'BOOTIF=01-f4:39:09:01:02:03' 'inst.repo=http://127.0.0.1/rocky' 'inst.ks=http://127.0.0.1/ks/a.cfg'|"
-    with pytest.raises(ValueError):             # the card is not known, and the image asks for it
-        images.burn_script("copy", MARK, image, server=PXE)
-    with pytest.raises(ValueError):
-        images.burn_script("copy", MARK, {**image, "args": ["x'; reboot"]}, server=PXE, mac="f4:39:09:01:02:03")
+async def test_what_is_known_goes_with_a_new_name_and_a_server_that_is_gone_is_forgotten(lab):
+    await images.read_all()
+    async with lab.factory() as db:
+        await images.renamed(db, "local", "opt12")
+        await images.renamed(db, "nobody", "opt14")
+        await db.commit()
+        assert json.loads((await db.get(ServerImage, "opt12")).reading_json)["installer"] == list(ROCKY)
+        assert await db.get(ServerImage, "local") is None and (await db.get(ServerImage, "opt14")).reason == "unreachable"
+    lab.hidden.add("opt12")
+    await images.read_all()
+    async with lab.factory() as db:
+        assert await db.get(ServerImage, "opt12") is None
+    with browser(lab, "operator") as client:
+        assert "opt12" not in get(client)["servers"] and client.post("/api/server-images/opt12/read").status_code == 404
+
+
+async def test_a_reading_that_cannot_be_shown_hides_no_other_server(lab):
+    await images.read_all()
+    async with lab.factory() as db:
+        (await db.get(ServerImage, "opt12")).reading_json = '{"os": 5}'
+        await db.commit()
+    with browser(lab, "operator") as client:
+        said = get(client)["servers"]
+    assert said["opt12"]["reason"] == "no_answer" and said["opt12"]["image"] == "" and said["local"]["image"] == "Rocky 9.4 lab image"
+
+
+async def test_a_site_without_accounts_reads_nothing(lab):
+    lab.settings.accounts_enabled = False
+    response = await routes.get_images(SimpleNamespace(state=SimpleNamespace()), SimpleNamespace(headers={}), None)
+    assert response["servers"] == {} and response["can_read"] is False and response["menu"]["images"] == []
+
+
+@pytest.mark.parametrize("path,method,role", [("/api/server-images", "GET", "Viewer"), ("/api/server-images/read", "POST", "Operator"), ("/api/server-images/opt12/read", "POST", "Operator"),
+                                              ("/api/server-images/menu", "POST", "Operator"), ("/api/server-images/settings", "GET", "Admin"), ("/api/server-images/settings", "PUT", "Admin")])
+def test_the_roles_of_the_requests(path, method, role):
+    assert accounts.required_role(path, method) == role

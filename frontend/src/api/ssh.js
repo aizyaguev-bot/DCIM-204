@@ -649,8 +649,7 @@ export const EVENT_LABELS = {
   auto_allow_on: "Every server allowed", auto_allow_off: "Allow every server turned off", key_source_changed: "Key source changed",
   connect_failed: "Could not connect", use_check_on: "SSH use turned on", use_check_off: "SSH use turned off", use_check_changed: "SSH use interval changed",
   use_address_named: "Address named", use_address_changed: "Counts as use changed",
-  burn_started: "Image burn started", burn_cancelled: "Image burn cancelled", burn_done: "Image burnt", burn_failed: "Image not burnt", burn_unknown: "Image burn, end not known",
-  burn_servers_changed: "Servers that may be burnt changed", image_menu_changed: "PXE menu settings saved",
+  image_menu_changed: "PXE menu settings saved",
 };
 export const END_REASON_LABELS = {
   remote_closed: "Session ended", browser_disconnected: "Browser closed", idle_timeout: "Idle timeout", session_expired: "Signed out or ended by an Admin",

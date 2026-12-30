@@ -3,7 +3,7 @@
 //
 //   ?tab=lab                          the lab: map or table, with what is selected (map/mapState.js, window/windowUrl.js)
 //   ?tab=inventory[&type=&show=&q=]   Equipment: every record in one list
-//   ?tab=images[&q=]                  PXE images: what every server was installed from, the PXE menu, the burns
+//   ?tab=images[&q=]                  PXE images: what every server was installed from, and the PXE menu
 //   ?tab=power, consoles, scan, monitoring, pxe, changelog, account, ssh, admin&section=<id>, assistant
 //   ?tab=display                      the TV page (App.jsx shows it alone)
 export const PAGES = ["lab", "inventory", "power", "consoles", "images", "pxe", "scan", "monitoring", "twin", "admin", "changelog", "account", "ssh"];
