@@ -94,11 +94,11 @@ for f in /root/anaconda-ks.cfg /root/original-ks.cfg /var/log/anaconda/anaconda.
   [ -e "$f" ] && { echo "@installed $(stat -c %Y "$f") $f"; break; }; done
 echo "@ks"; for f in /root/original-ks.cfg /root/anaconda-ks.cfg; do [ -r "$f" ] || continue
   echo "= ${f##*/} $(sha256sum < "$f" | cut -c1-64)"
-  grep -E '^[[:space:]]*(url|repo|nfs|liveimg)[[:space:]]' "$f" | sed 's|//[^/@ ]*@|//|g; s/--proxy[= ][^ ]*//g; s/--opts[= ][^ ]*//g; s|[?#][^ ]*||g' | head -n 20 | cut -c1-400; done
+  grep -E '^[[:space:]]*(url|repo|nfs|liveimg)[[:space:]]' "$f" | sed 's|//[^/ ]*@|//|g; s/--proxy[= ][^ ]*//g; s/--opts[= ][^ ]*//g; s|[?#][^ ]*||g' | head -n 20 | cut -c1-400; done
 echo "@installer"; for f in /var/log/anaconda/syslog /var/log/anaconda/journal.log; do [ -r "$f" ] || continue
   said=$(grep -m 1 -o 'Command line: .*' "$f" | cut -c15-4000); [ -n "$said" ] || continue
   echo "="; printf '%s\n' "$said" | tr ' ' '\n' | grep -E '^(inst\.(repo|ks|method)|ks|repo|method|[A-Z][A-Z0-9_]*)=' |
-    grep -viE '^[^=]*(pass|pw|secret|token|key|cred|auth|login)' | sed 's|//[^/@ ]*@|//|g' | while IFS= read -r a; do case $a in
+    grep -viE '^[^=]*(pass|pw|secret|token|key|cred|auth|login)' | sed 's|//[^/ ]*@|//|g' | while IFS= read -r a; do case $a in
       *[?#]*) echo "${a%%[?#]*}?$(printf '%s' "${a#*[?#]}" | sha256sum | cut -c1-12)";; *) printf '%s\n' "$a";; esac; done | cut -c1-400; break; done
 echo "@cmdline"; tr ' ' '\n' < /proc/cmdline | grep -oE '^inst\.[a-z0-9.]+' | head -n 20
 echo "@dmi"; for f in sys_vendor product_name bios_version bios_date; do echo "$f=$(line /sys/class/dmi/id/$f)"; done
@@ -127,7 +127,7 @@ def address_only(value):
     found = WHOLE.match(str(value or "").strip().strip("\"'"))
     if not found:
         return ""
-    text = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1", found[0])
+    text = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@", r"\1", found[0])        # up to the last "@": a password may hold one
     return clean(re.split(r"[?#]", text)[0], 400)
 
 
@@ -645,7 +645,7 @@ SEVERAL = 6                             # so many images are named when more tha
 
 def unasked(argument):
     """An argument of the menu as SCRIPT tells it: a checksum in the place of what follows a "?"."""
-    plain, *rest = re.split(r"[?#]", re.sub(r"//[^/@ ]*@", "//", argument), maxsplit=1)
+    plain, *rest = re.split(r"[?#]", re.sub(r"//[^/ ]*@", "//", argument), maxsplit=1)
     return f"{plain}?{hashlib.sha256(rest[0].encode()).hexdigest()[:12]}" if rest else plain
 
 
