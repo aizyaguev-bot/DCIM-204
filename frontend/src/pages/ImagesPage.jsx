@@ -123,7 +123,7 @@ function Burns({ burns, map, act, options, onAll }) {
 // nobody waits for it here.
 function Settings({ map, act, onClose }) {
   const id = useId(), [saved, setSaved] = useState(null), [form, setForm] = useState(null), [state, setState] = useState({ busy: false, error: "" }), busyRef = useRef(false), first = useRef(null);
-  const fill = values => { setSaved(values); setForm({ pxe_server: values.pxe_server, menu_path: values.menu_path, menu_text: values.menu_text, burn_servers: new Set(values.burn_servers) }); };
+  const fill = values => { setSaved(values); setForm({ pxe_server: values.pxe_server, menu_path: values.menu_path, menu_text: values.menu_text, burn_servers: new Set(Object.keys(values.burn_servers)) }); };
   useEffect(() => { let gone = false; serverImagesApi.settings().then(values => { if (!gone) fill(values); }, e => { if (!gone) setState({ busy: false, error: `The settings could not be read: ${e.message}` }); }); return () => { gone = true; }; }, []);
   useEffect(() => { if (saved) first.current?.focus(); }, [!saved]);      // eslint-disable-line react-hooks/exhaustive-deps
   const put = next => { setForm(old => ({ ...old, ...next })); setState({ busy: false, error: "" }); };
@@ -134,13 +134,17 @@ function Settings({ map, act, onClose }) {
     if (!dirty) { onClose(); return; }
     busyRef.current = true; setState({ busy: true, error: "" });
     try {
-      const servers = changed.burn_servers && { burn_servers: mergedServers((await serverImagesApi.settings()).burn_servers, saved.burn_servers, form.burn_servers) };
+      const servers = changed.burn_servers && { burn_servers: mergedServers(await serverImagesApi.settings(), saved, form.burn_servers) };
       await serverImagesApi.saveSettings({ ...changed, ...servers });
       busyRef.current = false;
       act.toast(Object.keys(changed).some(field => field !== "burn_servers") ? "The settings are saved. The PXE menu is being read." : "The settings are saved.");
       onClose();
       act.reload(["use"]);
-    } catch (e) { busyRef.current = false; setState({ busy: false, error: e.message || String(e) }); }
+    } catch (e) {
+      busyRef.current = false; setState({ busy: false, error: e.message || String(e) });
+      // A server has another address by now, and the message says which. Whoever saves again means the new one.
+      if (e.status === 409) serverImagesApi.settings().then(values => setSaved(old => ({ ...old, addresses: values.addresses })), () => {});
+    }
   }
   const tick = key => { const next = new Set(form.burn_servers); if (!next.delete(key)) next.add(key); put({ burn_servers: next }); };
   return <Dialog name="image-settings" wide title="PXE image settings" busyRef={busyRef} onClose={onClose} onSubmit={save} typed={dirty ? "The settings of the PXE images are not saved." : ""}
@@ -148,7 +152,7 @@ function Settings({ map, act, onClose }) {
     {!form ? !state.error && <p role="status">Reading the settings</p> : <>
       <fieldset className="ip-allow"><legend>Servers that may be burnt</legend>
         <p className="k-dim">Burning erases a server. On the servers you tick, every Operator can do it with the server’s name and their own password.</p>
-        <div className="ip-ticks">{servers.map(server => <label key={server.key} className="k-check"><input type="checkbox" checked={form.burn_servers.has(server.key)} disabled={state.busy} onChange={() => tick(server.key)}/><span className="k-cut" dir="auto" title={server.name}>{server.name}</span></label>)}</div>
+        <div className="ip-ticks">{servers.map(server => <label key={server.key} className="k-check"><input type="checkbox" checked={form.burn_servers.has(server.key)} disabled={state.busy} onChange={() => tick(server.key)}/><span className="k-cut" dir="auto" title={[server.name, saved.addresses[server.key]].filter(Boolean).join(", ")}>{server.name}</span></label>)}</div>
         <p><b>{form.burn_servers.size}</b> of {servers.length} <Btn size="xs" disabled={state.busy} onClick={() => put({ burn_servers: new Set(servers.map(s => s.key)) })}>Tick all</Btn> <Btn size="xs" disabled={state.busy} onClick={() => put({ burn_servers: new Set() })}>Tick none</Btn></p>
       </fieldset>
       <div className="ip-two">

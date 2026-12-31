@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedFor, serverImagesApi, showsImage, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
+import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedAsUsed, serverImagesApi, showsImage, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
 import { assignedOf } from "../api/assignments.js";
 import { useOf } from "../api/serverUse.js";
 import { EVENT_LABELS } from "../api/ssh.js";
@@ -264,15 +264,19 @@ test("the menu of the page: how many servers have an image, its search, and what
 });
 
 test("of the settings only what was changed is sent, so that two Admins do not undo each other's work", () => {
-  const saved = { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", default_server: "192.0.2.10", burn_servers: ["opt12", "opt11"] };
+  const saved = { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", default_server: "192.0.2.10", burn_servers: { opt12: "10.0.0.12", opt11: "10.0.0.11" }, addresses: { opt11: "10.0.0.11", opt12: "10.0.0.12", opt13: "10.0.0.13", opt21: "10.0.0.21" } };
   assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: " grub/grub.cfg ", menu_text: "", burn_servers: new Set(["opt11", "opt12"]) }), {});
   assert.deepEqual(changedSettings(saved, { pxe_server: " 192.0.2.20 ", menu_path: "", menu_text: "", burn_servers: new Set(["opt12", "opt11"]) }), { pxe_server: "192.0.2.20", menu_path: "" });
   assert.deepEqual(changedSettings(saved, { pxe_server: "", menu_path: "grub/grub.cfg", menu_text: "", burn_servers: new Set(["opt12"]) }), { burn_servers: ["opt12"] });
-  // Another Admin allowed opt21 and took back opt12 while this form was open: both stay as they made them.
-  assert.deepEqual(mergedServers(["opt11", "opt21"], ["opt11", "opt12"], new Set(["opt11", "opt12", "opt13"])), ["opt11", "opt13", "opt21"]);
-  assert.deepEqual([mergedServers(["opt11", "opt12"], ["opt11", "opt12"], new Set(["opt12"])), mergedServers(null, null, new Set())], [["opt12"], []]);
+  // Another Admin allowed opt21 and took back opt12 while this form was open: both stay as they made them. The one that is new
+  // here counts with the address this form knew of it, also when it has another one by now: the server refuses that.
+  const allowed = (...keys) => Object.fromEntries(keys.map(key => [key, saved.addresses[key]])), moved = { ...saved.addresses, opt13: "10.0.0.99", opt31: "10.0.0.31" };
+  assert.deepEqual(mergedServers({ burn_servers: allowed("opt11", "opt21"), addresses: moved }, saved, new Set(["opt11", "opt12", "opt13"])), allowed("opt11", "opt21", "opt13"));
+  assert.deepEqual([mergedServers(saved, saved, new Set(["opt12"])), mergedServers(saved, { burn_servers: {}, addresses: {} }, new Set())], [allowed("opt12"), saved.burn_servers]);
+  assert.deepEqual(mergedServers({ burn_servers: {}, addresses: moved }, { burn_servers: {}, addresses: saved.addresses }, new Set(["opt31", "gone"])), { opt31: "10.0.0.31", gone: "" }, "one that came to the lab since, and one that left it");
   const page = read("../pages/ImagesPage.jsx");
-  assert.match(page, /burn_servers: mergedServers\(\(await serverImagesApi\.settings\(\)\)\.burn_servers, saved\.burn_servers, form\.burn_servers\)/);
+  assert.match(page, /burn_servers: mergedServers\(await serverImagesApi\.settings\(\), saved, form\.burn_servers\)/);
+  assert.match(read("../server/BurnAction.jsx"), /saveSettings\(\{ burn_servers: \{ \.\.\.now\.burn_servers, \[image\.key\]: now\.addresses\[image\.key\] \?\? "" \} \}\)/);
   assert.match(page, /server\.image && server\.image\.reason !== "no_address"/, "a server without an address could not be saved");
 });
 
@@ -307,6 +311,17 @@ test("how a burn stands, in a sentence of its own", () => {
   assert.equal(burnText(ended({ reason: "new_host_key" }), at), "It is burnt. The new system has a new host key, so Lab Manager does not connect to it yet. What to do about it stands in the SSH settings, under Host keys");
   assert.equal(burnText(ended(), at), "It was burnt at 11:30");
   assert.deepEqual([burnWord(burn()), burnWord(ended()), burnWord({ state: "?" })], ["Installing", "Burnt", "Not known"]);
+});
+
+test("what a burn may have left on a server is said for as long as it may be there", () => {
+  const lost = ended({ state: "unknown", reason: "unreachable", left: 2 }), short = { ...at, short: true };
+  assert.equal(burnText(lost, at), "How it ended is not known: it did not answer. Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu. Lab Manager takes this back as soon as the server answers");
+  assert.equal(burnText(lost, short), "How it ended is not known: it did not answer. Its next start may still be the installer");
+  assert.equal(burnText(ended({ state: "failed", reason: "unreachable", left: 1 }), at), "Not burnt: it did not answer. The installer still stands in its boot menu, but does not start by itself. Lab Manager takes it out as soon as the server answers");
+  assert.equal(burnText(ended({ state: "cancelled", left: 1 }), short), "It was cancelled before the restart. The installer still stands in its boot menu");
+  for (const left of [0, undefined, 7]) assert.equal(burnText(ended({ state: "cancelled", left }), at), "It was cancelled before the restart");
+  const days = { ...lost, ended_at: ago(24 * 9) };
+  assert.deepEqual([one({}, { burns: [days] }).last?.id, one({}, { burns: [{ ...days, left: 0 }] }).last], ["b1", null]);
 });
 
 test("a server whose image is being burnt is no fault and in no doubt, and the pages say what comes", () => {
@@ -360,20 +375,23 @@ test("why nothing can be burnt on a server now, or that it can", () => {
 });
 
 test("the dialog of a burn names everybody who has the server, and what was said to it counts for them alone", () => {
-  const assigned = assignedOf({ opt11: { name: "Dana Levi", since: "2026-12-28", until: "" } }, "opt11", now), using = change => useOf({ enabled: true, can_check: true, servers: { opt11: { state: "free", reason: "", people: [], jobs: [], ...change } } }, "OPT11");
+  const assigned = assignedOf({ opt11: { name: "Dana Levi", since: "2026-12-28", until: "", rev: "r7" } }, "opt11", now), using = change => useOf({ enabled: true, can_check: true, servers: { opt11: { state: "free", reason: "", people: [], jobs: [], ...change } } }, "OPT11");
   const noam = { name: "Noam Bar", kind: "named", address: "10.7.12.40", idle_minutes: 0, running: [] }, busy = using({ state: "in_use", people: [noam] }), idle = using({ state: "idle", people: [{ ...noam, idle_minutes: 300 }] });
-  const held = (given, rest) => heldBy({ image: one(), ...given }, at).map(line => (rest ? line : [line.kind, line.who, line.must]));
+  const held = given => heldBy({ image: one(), ...given }, at).map(line => [line.tell, line.who, line.must]);
   assert.deepEqual([held({}), held({ use: using() }), held({ use: null, assigned: null })], [[], [], []], "nobody has it");
-  assert.deepEqual(held({ assigned, use: busy }), [["assigned", "Dana Levi", true], ["used", "Noam Bar", true]]);
+  assert.deepEqual(held({ assigned, use: busy }), [["assigned:r7", "Dana Levi", true], ["used", "Noam Bar", true]]);
   assert.deepEqual(heldBy({ image: one(), assigned, use: busy }, at).map(line => line.text), ["Assigned to Dana Levi since 28 Dec", "In use over SSH by Noam Bar"]);
   assert.deepEqual(held({ use: idle }), [["", undefined, undefined]], "good to know; the server is not asked to spare it");
+  // The server knows an assignment that this page has under another name of it: whose it is, and which one, comes with the image.
+  const known = one({ assigned: { name: "Dana Levi", rev: "r7" } });
+  assert.deepEqual([held({ image: known }), heldBy({ image: known }, at)[0].text, held({ image: known, assigned: { ...assigned, rev: "r8" } })], [[["assigned:r7", "Dana Levi", true]], "Assigned to Dana Levi", [["assigned:r8", "Dana Levi", true]]]);
   const tried = one({}, { burns: [ended({ state: "failed", reason: "in_use", detail: "Noam Bar, rsync" })] });
-  assert.deepEqual(heldBy({ image: tried }, at), [{ kind: "used", text: "Somebody was on it at the last try: Noam Bar, rsync", who: "Noam Bar, rsync", must: false }], "they may have gone: the server looks again by itself");
-  assert.deepEqual([heldBy({ image: tried, use: busy }, at).length, heldBy({ image: tried, said: ["used"] }, at)[0].must], [1, true]);
+  assert.deepEqual(heldBy({ image: tried }, at), [{ tell: "used", text: "Somebody was on it at the last try: Noam Bar, rsync", who: "Noam Bar, rsync", must: false }], "they may have gone: the server looks again by itself");
+  assert.deepEqual([heldBy({ image: tried, use: busy }, at).length, heldBy({ image: tried, refused: true }, at).map(line => line.must)], [1, [true]]);
   const router = read("../../../backend/app/routers/server_images.py");
-  assert.ok(router.includes('f"it is assigned to {name}"') && router.includes('"somebody uses it"'));
-  assert.deepEqual([refusedFor("Nothing was done: it is assigned to Dana Levi and somebody uses it. Say that it may be erased all the same."), refusedFor("The PXE menu changed meanwhile. Choose the image again.")], [["assigned", "used"], []]);
-  assert.deepEqual(heldBy({ image: one(), said: ["assigned", "used"] }, at).map(line => [line.kind, line.text, line.must]), [["assigned", "It is assigned to somebody", true], ["used", "Somebody uses it", true]], "the server knew it before this page");
+  assert.ok(router.includes('"somebody uses it"') && router.includes('f"assigned:{given[\'rev\']}"'));
+  assert.deepEqual([refusedAsUsed("Nothing was done: it is assigned to Dana Levi and somebody uses it. Say that it may be erased all the same."), refusedAsUsed("The PXE menu changed meanwhile. Choose the image again.")], [true, false]);
+  assert.deepEqual(heldBy({ image: one(), refused: true }, at).map(line => [line.tell, line.text, line.must]), [["used", "Somebody uses it", true]], "the server knew it before this page");
 });
 
 test("the page's list of burns: those under way first, then the newest", () => {
@@ -392,7 +410,8 @@ test("a burn asks for the server's name and the password, and the password never
   assert.match(dialog, /if \(form\.name\.trim\(\)\.toLowerCase\(\) !== name\.toLowerCase\(\)\) return refuse/);
   assert.match(dialog, /if \(!password\) return refuse/);
   assert.match(dialog, /if \(must && !agreed\) return refuse/);
-  assert.match(dialog, /serverImagesApi\.burn\(image\.key, \{ image: chosen\.id, name: form\.name\.trim\(\), seen, although: agreed \? kinds : \[\], password \}\)/);
+  assert.match(dialog, /serverImagesApi\.burn\(image\.key, \{ image: chosen\.id, name: form\.name\.trim\(\), seen, although: agreed \? told\.map\(one => one\.tell\) : \[\], password \}\)/);
+  assert.match(dialog, /image\?\.boot === "bios" && <p className="dlg-note">/);
   assert.match(dialog, /secret\.current\.value = "";/);
   assert.doesNotMatch(dialog, /password: ""|put\(\{ password/);
   assert.match(dialog, /kind="danger" data-action="start-burn"/);

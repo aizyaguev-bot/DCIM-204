@@ -85,17 +85,19 @@ export function imagesSearch(search, q) {
 }
 
 // ── the settings ──
-// The servers that may be burnt, after another Admin may have changed them: saved, what this form began with; wanted, what is
-// ticked in it. Only its own changes are made to the list as it is now.
+// The servers that may be burnt, { key: address }. now: the settings of this moment, which another Admin may have changed;
+// saved: those this form began with; wanted: what is ticked in it. Only its own changes are made. A server that was ticked
+// here counts with the address this form knew: at a new one another computer may answer, and the site refuses that.
 export function mergedServers(now, saved, wanted) {
-  const had = new Set(asArray(saved)), ticked = new Set(wanted);
-  return [...new Set([...asArray(now).filter(key => !had.has(key) || ticked.has(key)), ...[...ticked].filter(key => !had.has(key))])].sort();
+  const had = key => Object.hasOwn(saved.burn_servers, key);
+  const kept = Object.entries(now.burn_servers).filter(([key]) => !had(key) || wanted.has(key)), more = [...wanted].filter(key => !had(key));
+  return Object.fromEntries([...kept, ...more.map(key => [key, saved.addresses[key] ?? now.addresses[key] ?? ""])]);
 }
 // What of the form differs from what is saved: only that is sent, so two Admins do not undo each other's work.
 export function changedSettings(saved, form) {
   const changed = {};
   for (const field of ["pxe_server", "menu_path", "menu_text"]) if (form[field].trim() !== (saved[field] || "")) changed[field] = form[field].trim();
-  const before = [...asArray(saved.burn_servers)].sort().join("\n"), now = [...form.burn_servers].sort();
+  const before = Object.keys(saved.burn_servers || {}).sort().join("\n"), now = [...form.burn_servers].sort();
   if (now.join("\n") !== before) changed.burn_servers = now;
   return changed;
 }

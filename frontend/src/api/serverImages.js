@@ -14,9 +14,9 @@ export const serverImagesApi = {
   readAll: () => req("POST", "/read"),                          // Operator: { started }; the change feed tells when it is done
   read: key => req("POST", `${of(key)}/read`),                  // Operator, up to a minute
   readMenu: () => req("POST", "/menu"),                         // Operator: { started }, as readAll
-  burn: (key, what) => req("POST", `${of(key)}/burn`, what),    // Operator: { image, name, seen, although: ["assigned", "used"], password }
+  burn: (key, what) => req("POST", `${of(key)}/burn`, what),    // Operator: { image, name, seen, although: what heldBy() says to tell, password }
   cancel: key => req("POST", `${of(key)}/burn/cancel`),         // Operator, until the server restarts
-  settings: () => req("GET", "/settings"),                      // Admin: { pxe_server, default_server, menu_path, menu_text, burn_servers, old_host, new_host }
+  settings: () => req("GET", "/settings"),                      // Admin: { pxe_server, default_server, menu_path, menu_text, burn_servers and addresses: { key: address }, old_host, new_host }
   saveSettings: values => req("PUT", "/settings", values),      // Admin: any of them -> the settings; when its place changed, the menu is read after that
 };
 
@@ -65,6 +65,7 @@ const NOT_BURNT = {
   other_name: detail => `the server at its address calls itself ${detail || "something else"}`,
   other_hardware: "another computer has its address now",
   old_system: "it came back with the system it had, so the installer did not run",
+  other_system: "another system answers there, which is older than this burn. It may have started from another disk",
   not_restarted: "it did not restart",
   installer_runs: "an installer is running on it",
   not_root: "Lab Manager does not sign in to it as root",
@@ -88,6 +89,9 @@ const NOT_BURNT = {
   no_card: "its network card is not known, and this image needs it",
   failed: "something went wrong in Lab Manager",
 };
+// What a burn that ended may have left on the server: in a sentence, and where room is short.
+const LEFT = [null, ["The installer still stands in its boot menu, but does not start by itself. Lab Manager takes it out as soon as the server answers", "The installer still stands in its boot menu"],
+  ["Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu. Lab Manager takes this back as soon as the server answers", "Its next start may still be the installer"]];
 const notBurnt = ({ reason, detail }) => { const said = NOT_BURNT[reason]; return typeof said === "function" ? said(text(detail)) : said || inside(reasonText(reason)); };
 
 export const BURN_MINUTES = 45;           // so long an installation takes, by the lab's own guide
@@ -96,6 +100,10 @@ const OVERDUE = 75 * 60000;
 const STATES = { checking: "Checking", copying: "Copying", restarting: "Restarting", installing: "Installing", done: "Burnt", failed: "Not burnt", cancelled: "Cancelled", unknown: "Not known" };
 export const burnWord = burn => STATES[burn.state] || STATES.unknown;
 export function burnText(burn, options) {
+  const left = LEFT[burn.left]?.[options?.short ? 1 : 0], told = stateText(burn, options);
+  return left ? `${told}. ${left}` : told;
+}
+function stateText(burn, options) {
   const since = sinceText(burn.restart_at, options);
   switch (burn.state) {
     case "checking": return "The server is being checked, nothing is changed yet";
@@ -117,7 +125,8 @@ const DOUBT = ["host_key_changed", "auth_failed"];
 //   known   the image itself is known, not only the system on it
 //   note    why what is known of it is from before, and from when. doubt: it may be another system by now
 //   started a burn restarted it into an installer after it was read, and how that ended is not known
-//   burn    the burn that is under way, or null; last: the newest one, for a day, when it left something to say
+//   burn    the burn that is under way, or null; last: the newest one, when there is something to say of it: for a day, and
+//           for as long as something of it may be on the server
 //   why     why this VM can sign in to no server now, or ""
 const DAY = 24 * 3600000;
 export function imageOf(images, name, { hasAddress = true, ...time } = {}) {
@@ -128,7 +137,7 @@ export function imageOf(images, name, { hasAddress = true, ...time } = {}) {
   if (!entry) return null;
   const burns = key ? asArray(images.burns).filter(b => b.server === key) : [], burn = burns.find(b => b.busy) || null, last = burn ? null : burns[0] || null, ended = toMillis(last?.ended_at) || 0;
   if (images.can_read === false && !entry.read_at && !burns.length) return null;
-  const says = !!last && (last.state !== "done" ? (time.now ?? Date.now()) - ended < DAY : last.reason === "new_host_key" && entry.reason === "host_key_changed" && ended > (toMillis(entry.read_at) || 0));
+  const says = !!last && (last.state !== "done" ? last.left > 0 || (time.now ?? Date.now()) - ended < DAY : last.reason === "new_host_key" && entry.reason === "host_key_changed" && ended > (toMillis(entry.read_at) || 0));
   // before_burn: it was not read since a burn restarted it. One that is done tells its image itself, after another one nobody knows.
   const started = !burn && !!entry.before_burn && entry.how !== "burnt", old = !burn && !entry.before_burn && !!entry.read_at && !!entry.reason && entry.reason !== "waiting";
   return { ...entry, key: key || own, image: text(entry.image), os: text(entry.os), known: !!text(entry.image) && entry.how !== "system", several: asArray(entry.several), more: entry.more || 0, nics: asArray(entry.nics), burn, last: says ? last : null, started,
@@ -204,20 +213,22 @@ export function burnBlock(image, images, { admin = false } = {}) {
 // The site was updated since the menu was read, and nothing of it can be burnt until it is read again.
 export const menuIsOlder = menu => asArray(menu?.images).some(entry => entry.why === "older");
 
-// Who loses something when it is burnt: [{ kind, text, who, must }].
-//   kind   what the server is told that the dialog showed: "assigned" or "used"; "" for what is only good to know
+// Who loses something when it is burnt: [{ tell, text, who, must }].
+//   tell   what the server is told that the dialog showed: "assigned:" and just which assignment, or "used"; "" for what is
+//          only good to know
 //   must   it has to be said that it may be erased all the same. Not where somebody was on it at an earlier try: the
 //          server looks again by itself, and they may have gone
-// assigned: assignedOf()'s; use: useOf()'s; said: kinds the server refused a moment ago, whether this page knows of them or not.
-export function heldBy({ image, assigned, use, said = [] }, options) {
+// assigned: assignedOf()'s (else image.assigned: a server whose name was written otherwise since); use: useOf()'s; refused:
+// the server said a moment ago that somebody uses it, whether this page knows of them or not.
+export function heldBy({ image, assigned, use, refused = false }, options) {
   const works = ["in_use", "running"].includes(use?.state), last = image?.last, tried = !works && last?.state === "failed" && last.reason === "in_use";
-  const list = [assigned && { kind: "assigned", text: assigned.text, who: assigned.name, must: true }, works && { kind: "used", text: sentenceOf(use, options), who: usedBy(use), must: true },
-    use?.state === "idle" && { kind: "", text: sentenceOf(use, options) }, tried && { kind: "used", text: `Somebody was on it at the last try${last.detail ? `: ${last.detail}` : ""}`, who: text(last.detail), must: said.includes("used") }].filter(Boolean);
-  const more = kind => said.includes(kind) && !list.some(one => one.kind === kind);
-  return [...list, more("assigned") && { kind: "assigned", text: "It is assigned to somebody", who: "", must: true }, more("used") && { kind: "used", text: "Somebody uses it", who: "", must: true }].filter(Boolean);
+  const given = assigned || (image?.assigned && { ...image.assigned, text: `Assigned to ${image.assigned.name}` });
+  return [given && { tell: `assigned:${given.rev}`, text: given.text, who: given.name, must: true }, works && { tell: "used", text: sentenceOf(use, options), who: usedBy(use), must: true },
+    use?.state === "idle" && { tell: "", text: sentenceOf(use, options) }, tried && { tell: "used", text: `Somebody was on it at the last try${last.detail ? `: ${last.detail}` : ""}`, who: text(last.detail), must: refused },
+    refused && !works && !tried && { tell: "used", text: "Somebody uses it", who: "", must: true }].filter(Boolean);
 }
-// What of that the server names in its refusal (routers/server_images.py in_the_way).
-export const refusedFor = message => [/assigned to/.test(message) && "assigned", /uses it/.test(message) && "used"].filter(Boolean);
+// Whether the server names that in its refusal (routers/server_images.py in_the_way).
+export const refusedAsUsed = message => /uses it/.test(message);
 
 // The menu by its groups, in the menu's own order: [{ group, images }]. What stands in no group comes first, so that it does
 // not look like a part of the one before it.

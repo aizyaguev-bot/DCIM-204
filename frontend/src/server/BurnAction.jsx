@@ -5,7 +5,7 @@
 // burn can be cancelled, and nothing on it was changed.
 import { useEffect, useId, useRef, useState } from "react";
 import { assignedOf } from "../api/assignments.js";
-import { BURN_MINUTES, burnBlock, entryName, factsOf, heldBy, imageOf, menuGroups, refusedFor, serverImagesApi } from "../api/serverImages.js";
+import { BURN_MINUTES, burnBlock, entryName, factsOf, heldBy, imageOf, menuGroups, refusedAsUsed, serverImagesApi } from "../api/serverImages.js";
 import { useOf } from "../api/serverUse.js";
 import { passwordLabel } from "../components/MaintenanceDialog.jsx";
 import { ActBtn } from "../map/dockParts.jsx";
@@ -42,7 +42,7 @@ function Allow({ image, record, act, close }) {
     if (busyRef.current) return;
     busyRef.current = true; setState({ busy: true, error: "" });
     try {
-      await act.during(async () => { const { burn_servers: now } = await serverImagesApi.settings(); await serverImagesApi.saveSettings({ burn_servers: [...new Set([...now, image.key])] }); });
+      await act.during(async () => { const now = await serverImagesApi.settings(); await serverImagesApi.saveSettings({ burn_servers: { ...now.burn_servers, [image.key]: now.addresses[image.key] ?? "" } }); });
       busyRef.current = false;
       await act.reload(["use"]);                      // the same dialog goes on with the image
     } catch (e) { busyRef.current = false; setState({ busy: false, error: e.message || String(e) }); }
@@ -56,7 +56,7 @@ function Allow({ image, record, act, close }) {
 function Burn({ image, record, act, close }) {
   const { data, can } = useLabWindow(), time = { timeZone: data.monitoring?.timezone }, menu = data.images?.menu?.images || [], id = useId(), seen = image?.seen || "";
   const [form, setForm] = useState({ image: "", name: "", agreed: "" }), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [said, setSaid] = useState([]);               // who has it by the server's own refusal, which this page may not know of
+  const [refused, setRefused] = useState(false);      // the server says that somebody uses it, whom this page may not know of
   const busyRef = useRef(false), pick = useRef(null), typed = useRef(null), tick = useRef(null), secret = useRef(null), before = useRef(seen);
   useEffect(() => { const field = secret.current; return () => { if (field) field.value = ""; }; }, []);      // the password is never kept in React's state
   const put = next => { setForm(old => ({ ...old, ...next })); setError(""); };
@@ -69,9 +69,9 @@ function Burn({ image, record, act, close }) {
     if (was && seen) setError("Another computer or another system was read there just now. Look at what is on it, then type its name again.");
   }, [seen]);
   const name = image?.name || record.name, facts = image && factsOf(image, time), chosen = menu.find(entry => entry.id === form.image);
-  const assigned = assignedOf(data.assigned, record.key), held = heldBy({ image, assigned, use: useOf(data.use, record.name, true, !!assigned), said }, time), must = held.some(one => one.must);
+  const assigned = assignedOf(data.assigned, record.key), held = heldBy({ image, assigned, use: useOf(data.use, record.name, true, !!assigned), refused }, time), must = held.some(one => one.must);
   // What was said to these lines counts for no others: when somebody else comes, it is asked again.
-  const kinds = [...new Set(held.map(one => one.kind).filter(Boolean))], lines = held.filter(one => one.kind).map(one => `${one.kind} ${one.who}`).join("\n"), agreed = !!lines && form.agreed === lines;
+  const told = held.filter(one => one.tell), lines = told.map(one => `${one.tell} ${one.who}`).join("\n"), agreed = !!lines && form.agreed === lines;
   const blocked = busy ? "" : burnBlock(image, data.images, can);      // also when that came up while the dialog is open
   const refuse = (why, ref) => { setError(why); ref.current?.focus(); };
   async function submit() {
@@ -84,14 +84,14 @@ function Burn({ image, record, act, close }) {
     secret.current.value = "";
     busyRef.current = true; setBusy(true); setError("");
     try {
-      await act.during(() => serverImagesApi.burn(image.key, { image: chosen.id, name: form.name.trim(), seen, although: agreed ? kinds : [], password }));
+      await act.during(() => serverImagesApi.burn(image.key, { image: chosen.id, name: form.name.trim(), seen, although: agreed ? told.map(one => one.tell) : [], password }));
       await act.reload(["use"]);
       busyRef.current = false;
       act.toast(`${chosen.name} is being burnt on ${name}.`);
       close();
     } catch (e) {
       busyRef.current = false; setBusy(false); setError(e.message || String(e));
-      if (e.status === 409) { setSaid(old => [...new Set([...old, ...refusedFor(e.message)])]); act.reload(["use", "owners"]); }
+      if (e.status === 409) { if (refusedAsUsed(e.message)) setRefused(true); act.reload(["use", "owners"]); }
       requestAnimationFrame(() => secret.current?.focus());
     }
   }
@@ -102,6 +102,7 @@ function Burn({ image, record, act, close }) {
       {record.owner?.value && <><dt>Owner</dt><dd dir="auto">{record.owner.value}</dd></>}</dl>}
     {held.length > 0 && <div className="dlg-note" data-tone={must ? "warn" : undefined}>{held.map(one => <p key={one.text} dir="auto">{one.text}</p>)}
       {lines && <label className="dlg-check im-all"><input ref={tick} type="checkbox" checked={agreed} disabled={busy} onChange={e => put({ agreed: e.target.checked ? lines : "" })}/><span>{must ? "Burn it all the same" : "Burn it also when somebody is on it"}</span></label>}</div>}
+    {image?.boot === "bios" && <p className="dlg-note">Lab Manager cannot see what this computer starts from first (BIOS). If that is the network, somebody must choose its own disk at the screen after the restart.</p>}
     <div className="k-field"><label htmlFor={`${id}i`}>Image</label>
       <select id={`${id}i`} ref={pick} className="k-in" value={form.image} disabled={busy} onChange={e => put({ image: e.target.value })}>
         <option value="" disabled>Choose an image</option>
@@ -109,7 +110,8 @@ function Burn({ image, record, act, close }) {
       </select>
       {chosen && <div className="im-from">{chosen.repo && <p>From <span className="k-mono">{chosen.repo}</span>, with <span className="k-mono">{chosen.kickstart}</span></p>}
         {chosen.left?.length > 0 && <p className="k-warn">The old address stays in <span className="k-mono">{chosen.left.join(", ")}</span>: only the repository and the kickstart file get the new one.</p>}
-        {chosen.args?.length > 0 && <details><summary>Its installer starts with {many(chosen.args.length, "argument")}</summary><ul className="k-mono">{chosen.args.map((word, i) => <li key={i}>{word}</li>)}</ul></details>}</div>}</div>
+        {chosen.args?.length > 0 && <details><summary>Its installer starts with {many(chosen.args.length, "argument")}</summary><ul className="k-mono">{chosen.args.map((word, i) => <li key={i}>{word}</li>)}</ul>
+          {chosen.files?.length > 1 && <p>Its files are <span className="k-mono">{chosen.files.join(", ")}</span> of the PXE server, or those of the repository when the PXE server does not hand them out over HTTP.</p>}</details>}</div>}</div>
     <div className="k-field"><label htmlFor={`${id}n`}>Type {name} to confirm</label><input id={`${id}n`} ref={typed} className="k-in" dir="auto" value={form.name} maxLength={120} autoComplete="off" spellCheck={false} disabled={busy} onChange={e => put({ name: e.target.value })}/></div>
     <div className="k-field"><label htmlFor={`${id}p`}>{passwordLabel("account")}</label><input id={`${id}p`} ref={secret} className="k-in" type="password" autoComplete="current-password" maxLength={256} disabled={busy} onChange={() => { if (error) setError(""); }}/></div>
   </DialogFrame>;
