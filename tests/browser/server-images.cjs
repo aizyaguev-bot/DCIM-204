@@ -17,7 +17,8 @@
 //     the server, and what was said to one name counts for no other; when another computer is read there meanwhile, its name
 //     is asked again; BURN-5 a burn that does not come about says so, on the page, in the band and in the log. (The made-up
 //     servers are silent to a burn: nothing is ever carried out here.) BURN-6 a server that is being burnt is not called
-//     free, and the question that switches it off says so; BURN-7 a Viewer has no button and is refused
+//     free, the question that switches it off says so, and one that may still start the installer is told for as long as it
+//     may; BURN-7 a Viewer has no button and is refused
 //   OFF-1 a VM without SSH says why no server can be read
 //
 //   DCIM_TEST_ACCOUNTS=1 DCIM_TEST_SERVER_IMAGES=1 DCIM_PREVIEW_DIST=<built frontend> python tests/browser/preview-server.py 8770
@@ -214,7 +215,9 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   await button(page, 'Choose servers').click();
   await dialog.getByRole('checkbox', { name: 'OPT11', exact: true }).check();
   // Another Admin allowed OPT13 while this form was open: it stays allowed.
-  assert.equal(await page.evaluate(async () => (await fetch('/api/server-images/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ burn_servers: ['opt13'] }) })).status), 200);
+  const allow = change => page.evaluate(async change => { const url = '/api/server-images/settings', now = await (await fetch(url)).json(), burn_servers = { ...now.burn_servers, opt13: now.addresses.opt13, ...change };
+    return (await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ burn_servers }) })).status; }, change);
+  assert.deepEqual([await allow({ opt13: '192.0.2.77' }), await allow({})], [409, 200], 'not at an address that it does not have');
   await button(dialog, 'Save').click();
   await dialog.waitFor({ state: 'detached' });
   await until(async () => await burn.getAttribute('aria-disabled') == null, 'the Operator can burn on it now', 15000);
@@ -238,6 +241,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   assert.match(await text(ask.locator('.im-from')), /^From http:\/\/192\.168\.136\.101\/rhel\/8\.10\/BaseOS\/x86_64\/os, with http:\/\/192\.168\.136\.101\/ks\/rhel810\.ks Its installer starts with 3 arguments$/);
   await ask.getByText('Its installer starts with 3 arguments').click();
   assert.deepEqual(await ask.locator('.im-from li').allInnerTexts(), ['ip=dhcp', 'inst.repo=http://192.168.136.101/rhel/8.10/BaseOS/x86_64/os', 'inst.ks=http://192.168.136.101/ks/rhel810.ks']);
+  await ask.getByText('Its files are images/rhel810/vmlinuz, images/rhel810/initrd.img of the PXE server, or those of the repository when the PXE server does not hand them out over HTTP.').waitFor();
   await start.click();
   assert.equal(await told401(), 'Type the name of the server: OPT11.');
   await typed.fill('opt12'); await start.click();
@@ -293,15 +297,25 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
 
   // As the server would tell of a burn that is under way: the pages say so wherever the server stands.
   const under = await open('operator', '/?tab=lab&srv=opt12', { routes: page => page.route('**/api/server-images', async route => {
-    const answer = await route.fetch(), said = await answer.json(), began = new Date(Date.now() - 11 * 60000).toISOString();
-    said.burns.unshift({ id: 'made-up', server: 'opt12', name: 'OPT12', image: 'Rocky 9.5 lab', state: 'installing', reason: '', detail: '', by: 'Dana Levi', started_at: began, restart_at: began, ended_at: null, can_cancel: false, busy: true });
+    const answer = await route.fetch(), said = await answer.json(), ago = minutes => new Date(Date.now() - minutes * 60000).toISOString(), began = ago(11);
+    const made = { image: 'Rocky 9.5 lab', detail: '', by: 'Dana Levi', can_cancel: false };
+    said.burns.unshift({ ...made, id: 'made-up', server: 'opt12', name: 'OPT12', state: 'installing', reason: '', started_at: began, restart_at: began, ended_at: null, busy: true, left: 0 },
+      { ...made, id: 'made-up-2', server: 'opt14', name: 'OPT14', state: 'unknown', reason: 'unreachable', started_at: ago(5000), restart_at: ago(4990), ended_at: ago(4810), busy: false, left: 2 });
     await route.fulfill({ response: answer, json: said });
   }) });
   await under.page.locator('.d-image').getByText(/^The installer runs since \d\d:\d\d, about 45 minutes in all, started by Dana Levi$/).waitFor();
   assert.equal(await under.page.locator('.d-image [data-action="burn"], .d-image [data-action="cancel-burn"]').count(), 0, 'it cannot be stopped any more');
   await button(under.page.locator('.dock'), 'Power').click();
-  await under.page.locator('[data-burning]').getByText(/^Rocky 9\.5 lab is being burnt on it\. The installer runs since \d\d:\d\d, about 45 minutes in all\. If that is interrupted now, the server may be left without a system\.$/).waitFor();
+  await under.page.getByRole('menuitem', { name: 'Power off', exact: true }).click();
+  const question = under.page.locator('[data-dialog="power"]');
+  await question.locator('[data-burning]').getByText(/^Rocky 9\.5 lab is being burnt on it\. The installer runs since \d\d:\d\d, about 45 minutes in all\. If that is interrupted now, the server may be left without a system\.$/).waitFor();
   await under.page.keyboard.press('Escape');
+  await question.waitFor({ state: 'detached' });
+  assert.deepEqual(under.page.writes, [], 'nothing was switched');
+  await under.page.goto(`${origin}/?tab=lab&srv=opt14`);
+  await under.page.locator('.d-image').getByText('How it ended is not known: it did not answer. Its next start may still be the installer', { exact: true }).waitFor();
+  await under.page.goto(origin + PAGE);
+  await under.page.locator('.ip-burns li', { hasText: 'OPT14' }).getByText(/^How it ended is not known: it did not answer\. Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu\./).waitFor();
   await close(under);
   pass('BURN-6 the question that switches a server off says that an image is being burnt on it');
 
