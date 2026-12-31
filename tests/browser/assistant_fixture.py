@@ -224,4 +224,5 @@ if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PORT
     if port == 8000:
         raise SystemExit('Port 8000 is reserved for the real site; choose another port.')
-    uvicorn.run(main.app, host='127.0.0.1', port=port, access_log=False)
+    # An idle connection is kept: Node's client does not send a request again when the server closes the connection just then.
+    uvicorn.run(main.app, host='127.0.0.1', port=port, access_log=False, timeout_keep_alive=600)

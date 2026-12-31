@@ -490,4 +490,5 @@ if preview_dist:
 
 if __name__ == '__main__':
     import uvicorn
-    uvicorn.run(main.app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv)>1 else 8766, access_log=False)
+    # An idle connection is kept: Node's client does not send a request again when the server closes the connection just then.
+    uvicorn.run(main.app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv)>1 else 8766, access_log=False, timeout_keep_alive=600)
