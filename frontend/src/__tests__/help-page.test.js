@@ -36,7 +36,7 @@ test("the daily things are there, and a link goes to a page that exists", () => 
   const how = help.slice(help.indexOf("const HOW = ["), help.indexOf("\n];", help.indexOf("const HOW = [")));
   const rows = [...how.matchAll(/^ {2}\["([^"]+)", (null|\{ tab: "(\w+)".*?\}), (?:operate => )?</gm)];
   assert.deepEqual(rows.map(row => row[1]), ["Find a server", "Open its console", "Switch an outlet", "Move a server", "Remember who has a server", "Add a server", "Scan a unit",
-    "Name an outlet", "Print shelf labels", "See what is down", "See which servers are free", "See what a server was installed from", "Burn a PXE image on a server", "Use the keyboard"]);
+    "Name an outlet", "Print shelf labels", "See what is down", "See which servers are free", "See what a server was installed from", "Use the keyboard"]);
   assert.match(how, /\{operate && "its address, "\}/, "a Viewer's search finds no address (map/mapModel.js), so it is not promised");
   for (const [, what, , tab] of rows.filter(row => row[3])) assert.equal(pageOfTab(tab, {}), tab, `${what} opens ${tab}`);
 });

@@ -140,12 +140,14 @@ async def pdu_status(device_id, dev):
     if one_place and device_id == 'pdu8':   # PDU-Rack-08 never answers
         return PduStatus(device_id=device_id, reachable=False, outlets=[], error='Fixture: PDU unavailable')
     online = n != 7
-    saved = json.loads(dev.labels_json or '{}')
     def label(i):
-        # As the real status read, the first one after a switch included: a saved site label wins, else the name stored on the (fake) PDU or its default.
-        if str(i) in saved:
-            return saved[str(i)]
-        return (stored_names(name_device(dev)).get(i) or f'Outlet {i}') if fake_names else f'OPT{n}{i}'
+        if one_place and not fake_names:   # the labels the fixture saved on the PDU (PDU 05's Spare and PSU feeds)
+            return json.loads(dev.labels_json or '{}').get(str(i)) or f'OPT{n}{i}'
+        if not fake_names:
+            return f'OPT{n}{i}'
+        # As the real status read: a saved site label wins, else the name stored on the (fake) PDU or its default.
+        saved = json.loads(dev.labels_json or '{}').get(str(i))
+        return saved if saved is not None else (stored_names(name_device(dev)).get(i) or f'Outlet {i}')
     outlets = [OutletState(number=i, label=label(i), state=power_states.get((dev.ip,i), 'on') if online else 'unknown', watts=(70+n*20+i*10) if online else 0) for i in range(1,5)]
     return PduStatus(device_id=device_id, reachable=online, inlet_voltage=230 if online else 0, total_watts=sum(o.watts for o in outlets), outlets=outlets,
                      inlet_readings=[InletReading(number=1, voltage=230, current=sum(o.watts for o in outlets)/230, watts=sum(o.watts for o in outlets))] if online else [], error=None if online else 'Fixture: PDU unavailable')
@@ -490,5 +492,4 @@ if preview_dist:
 
 if __name__ == '__main__':
     import uvicorn
-    # An idle connection is kept: Node's client does not send a request again when the server closes the connection just then.
-    uvicorn.run(main.app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv)>1 else 8766, access_log=False, timeout_keep_alive=600)
+    uvicorn.run(main.app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv)>1 else 8766, access_log=False)

@@ -2,9 +2,8 @@
 // table, the networks, the commands and the log.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
-  accessOf, afterModeChange, blockersOf, changesOf, cleanEdits, filterLog, filterRows, forgetKeyCommand, hasEdits, headOf, hostKeyRows, installGroups, labNetworks,
+  accessOf, afterModeChange, blockersOf, changesOf, cleanEdits, filterLog, filterRows, hasEdits, headOf, hostKeyRows, installGroups, labNetworks,
   lastResults, leftOut, logRows, nameList, NO_EDITS, onPage, openSessions, partHref, partOf, partParams, PARTS, payloadOf, refusedLines, resultOf,
   revokeGroups, savedSettings, serverRows, skippedText, sourceEffect, troublesOf, viewOf, withEdit,
 } from "../ssh/settingsModel.js";
@@ -260,10 +259,6 @@ test("host keys by what has to be done with them", () => {
   const found = hostKeyRows([row("opt4"), row("opt3", "auto", key("a", "", true)), row("opt2", "auto", key("a", "", false)), row("opt1", "auto", key("a", "b", true)), { key: "old", name: "old", host_key_known: true }]);
   assert.deepEqual(Object.fromEntries(Object.entries(found).map(([state, list]) => [state, list.map(r => r.key).join(" ")])), { changed: "opt1", unconfirmed: "old opt2", confirmed: "opt3", none: "opt4" });
   assert.deepEqual([found.changed[0].pinned, found.changed[0].offered, found.unconfirmed[0].pinned], ["a", "b", ""]);
-  // ssh is started with the address of the server (backend system_argv), and that is what its key is kept under.
-  assert.match(readFileSync(new URL("../../../backend/app/routers/ssh.py", import.meta.url), "utf8"), /pinned = \["-o", f"HostName=\{ipaddress/);
-  assert.deepEqual(["10.0.0.5", "2001:db8::5", "opt12.lab.example"].map(forgetKeyCommand),
-    ["ssh-keygen -R 10.0.0.5", "ssh-keygen -R 2001:db8::5", `ssh-keygen -R "$(getent ahosts opt12.lab.example | awk '{ print $1; exit }')"`]);
 });
 
 test("the log: every column, no invented zero, and a refused start is not a session that ran", () => {

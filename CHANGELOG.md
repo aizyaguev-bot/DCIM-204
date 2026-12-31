@@ -2,36 +2,6 @@
 
 ---
 
-## v4.3.0 — 2026-12-31 — Burn a PXE image on a server from the site
-
-### Added
-- **Burn** (Operator) installs an image of the lab's PXE menu on a server, over the network: nobody has to press F12 at
-  its screen. It stands in the server's row on **PXE images**, beside the image in its details on **Lab** and in its
-  window. What was on the server's disk is lost, so the dialog shows which computer that is, what is on it and who has it,
-  and asks for the server's name and your password.
-- **Nothing can be burnt until an Admin names the servers it is allowed on:** **Settings** on the page, **Servers that may
-  be burnt**.
-- Lab Manager looks at the server again before it erases it. It stops when another computer or another system answers there
-  than the dialog showed, when somebody works on it, and when it was given to somebody else meanwhile.
-- **Cancel** takes everything back until the server restarts. A burn that did not restart its server within an hour is
-  given up.
-- **Burns** on the page says who burnt what, where and when, and how it stands. When a burn may have left something on a
-  server that does not answer any more, it says so until that is taken back.
-- A server that is being burnt says **Burning** on the map and in the table and is not counted as free. It cannot be
-  renamed or removed meanwhile, and the questions before it loses power say so.
-- The PXE menu is read as servers with UEFI get it and as servers with BIOS do. An image that only one of them gets says
-  so, and is burnt only there. One that the menu gives only to some servers is shown and is not burnt from here.
-
-### Changed
-- **SSH, Host keys** names the command that forgets the old key of a reinstalled server with the server's IP address, also
-  when the server is saved by its name: the key is kept under the address. A server whose new key was seen while its PXE
-  image was read is named there too.
-
-### Fixed
-- After the first unit was scanned onto an empty storage shelf, the keyboard stays on the button that opened the scan.
-
----
-
 ## v4.2.0 — 2026-12-30 — Which PXE image every server was installed from
 
 ### Added

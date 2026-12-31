@@ -45,11 +45,10 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import delete as sql_delete, select
 
-from . import inventory_store, ssh_store
+from . import inventory_store
 from .models import (AlertCondition, AssetOwner, Device, DeviceNameSync, DeviceNameSyncLease, MonitorDeviceError,
                      MonitorDeviceSnapshot, PduMaintenance, PingTarget, PxeJob)
 from .routers import devices, removed_servers
-from .server_images import ImageBurn
 
 STORE_NAME = "deleted.json"
 EMPTY = {"batches": []}
@@ -408,7 +407,6 @@ class Lab:
         self.owners = await owner_map(db)
         self.owner_rows = {a.asset_key: a for a in (await db.execute(select(AssetOwner))).scalars().all()}
         self.jobs = (await db.execute(select(PxeJob).where(PxeJob.active_key.is_not(None)))).scalars().all()
-        self.burnt_now = set((await db.execute(select(ImageBurn.active_key).where(ImageBurn.active_key.is_not(None)))).scalars())
         self.maintenance = set((await db.execute(select(PduMaintenance.device_id))).scalars().all())
         self.snapshots = {s.device_id: s for s in (await db.execute(select(MonitorDeviceSnapshot))).scalars().all()}
         self.down_since = {c.key[len("device-api:"):]: c.started_at for c in
@@ -712,8 +710,6 @@ class Delete(Lab):
         for job in self.jobs:
             if job.active_key == key:
                 self.block("server", key, "pxe", f"Remote install is running on {self.server_name(key)}; finish or cancel it first.")
-        if ssh_store.slug(key) in self.burnt_now:
-            self.block("server", key, "burn", f"An image is being burnt on {self.server_name(key)}; delete it when that has ended.")
         server = self.servers.get(key) or {"name": self.server_name(key), "ports": []}
         name = server["name"]
         ports = []

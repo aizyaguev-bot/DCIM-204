@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useLabWindow } from "../window/labWindowContext.js";
 import { isServerLabel } from "../server/serverKey.js";
-import { SshNotices, StartNotices } from "../server/SshNotice.jsx";
+import { SshNotices } from "../server/SshNotice.jsx";
 import { cx, IconBtn } from "../ui/kit.jsx";
 import { rackLabel } from "./racks/floors.js";
 import useDialogFocus from "./racks/useDialogFocus.js";
@@ -192,7 +192,6 @@ export default function MaintenanceDialog({ mode, device, status, state, passwor
                 <ul className="md-list">{named.map(o => <li key={o.number}><i>{o.number}</i><b dir="auto" className="k-cut" title={o.label}>{o.label}</b><span>{shutdown && o.watts != null ? `${Math.round(o.watts)} W` : ""}</span></li>)}</ul>
               </>}
               {!late && !unreachable && cut.length > 0 && <SshNotices lab={lab} names={cut}/>}
-              {!late && !shutdown && <StartNotices lab={lab} names={named.map(o => o.label).filter(isServerLabel)}/>}
               {!late && !unreachable && shutdown && drawing.length > 0 && <p className="racks-dialog-note k-warn">{drawing.length === 1 ? "1 outlet without a name draws power and loses it too" : `${drawing.length} outlets without a name draw power and lose it too`}: {drawing.map(o => `${o.number} (${Math.round(o.watts)} W)`).join(", ")}.</p>}
               {!late && !unreachable && unnamed.length > 0 && <p className="racks-dialog-note k-dim">{count(unnamed.length)} without a name{shutdown ? " and without load" : ""} {unnamed.length === 1 ? "is" : "are"} switched as well.</p>}
             </div>

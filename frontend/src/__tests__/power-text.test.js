@@ -56,7 +56,7 @@ test("the power question knows both from the lab data, only when the server lose
   assert.match(read("../console/ConsolePane.jsx"), /data-console-pane=""/, "the open console is found by this mark");
   assert.match(dialog, /notice = loses && noticeWords\(\{ inUse, owners \}\);/);
   assert.match(hook, /createElement\(PowerConfirmDialog, \{ \.\.\.question, lab,/);
-  assert.match(dialog, /\{loses \? <SshNotice lab=\{lab\} name=\{serverName\}\/> : <StartNotices /, "and who it was given to, and who is connected to it over SSH");
+  assert.match(dialog, /\{loses && <SshNotice lab=\{lab\} name=\{serverName\}\/>\}/, "and who it was given to, and who is connected to it over SSH");
 });
 
 test("one feed of several: what keeps the server running, or that it is the last one with power", () => {
@@ -95,7 +95,7 @@ test("after a switch that failed: what happened to each outlet, and no claim tha
 });
 
 test("PowerConfirmDialog: Cancel has the focus, a double click switches nothing, the plan is what is sent", () => {
-  const source = readFileSync(new URL("../components/racks/PowerConfirmDialog.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const source = readFileSync(new URL("../components/racks/PowerConfirmDialog.jsx", import.meta.url), "utf8");
   assert.match(source, /export const ARM_MS = 400;/);
   assert.match(source, /if \(!touched\.current \|\| e\.detail > 1\) return false;/);
   assert.match(source, /return at - openedAt\.current >= ARM_MS;/);

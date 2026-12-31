@@ -8,7 +8,7 @@ import { useRef, useState } from "react";
 import { api } from "../../api/client.js";
 import DialogFrame from "../../server/DialogFrame.jsx";
 import { plain, refusalWords } from "../../server/serverText.js";
-import SshNotice, { StartNotices } from "../../server/SshNotice.jsx";
+import SshNotice from "../../server/SshNotice.jsx";
 import { Btn, Mark } from "../../ui/kit.jsx";
 import { changedMeanwhile, CONSEQUENCE, feedChange, feedName, feedStays, feedTitle, noticeWords, outletName, outletNote, resultTitle, resultWords, scopeNote } from "./powerText.js";
 import { planServerPower, powerErrorText, serverDisplayName, otherFeeds } from "./serverPower.js";
@@ -117,6 +117,6 @@ export default function PowerConfirmDialog({ serverName, group, action, scope: i
     })}
     {loses && <p className="power-consequence" dir="auto">{CONSEQUENCE[loses](server)}</p>}
     {notice && <p className="power-note" dir="auto" data-power-notice="">{notice}</p>}
-    {loses ? <SshNotice lab={lab} name={serverName}/> : <StartNotices lab={lab} names={[serverName]}/>}
+    {loses && <SshNotice lab={lab} name={serverName}/>}
   </DialogFrame>;
 }

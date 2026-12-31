@@ -467,7 +467,6 @@ const words = text => text.replace(/\s+/g, ' ').trim();
     await menuOf(page).waitFor();
     await page.keyboard.press('Enter');
     await page.waitForFunction(([uid, i]) => [...document.querySelectorAll('tr[data-uid]')].findIndex(e => e.dataset.uid === uid) !== i, [here, was], { timeout: LIVE_MS });
-    await page.waitForFunction(([uid, who]) => document.querySelector(`[data-uid="${uid}"] [data-action="owner"]`)?.innerText.trim() === who, [here, person], { timeout: LIVE_MS });      // "Saving" until the site answered
     assert.deepEqual([await place(here) < was, await hasFocus(ownerOf(here)), await text(ownerOf(here))], [true, true, person], 'it moved up to the others with an owner');
     await page.locator('.lab-toast', { hasText: `Owner of ${nameOf(here)} set to ${person}.` }).getByRole('button', { name: 'Undo' }).click();
     await page.waitForFunction(uid => document.querySelector(`[data-uid="${uid}"] [data-action="owner"]`)?.innerText.trim() === 'No owner', here, { timeout: LIVE_MS });

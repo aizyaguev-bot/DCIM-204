@@ -9,7 +9,7 @@ import { maintenanceStateFor } from "../components/MaintenanceColumn.jsx";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import { api } from "../api/client.js";
 import { outletQuestion } from "../outletConfirm.js";
-import { sshNote, StartNotices } from "../server/SshNotice.jsx";
+import { sshNote } from "../server/SshNotice.jsx";
 import { useCopyLink } from "../map/dockParts.jsx";
 import { useLabWindow } from "../window/labWindowContext.js";
 import DeviceEditDialog from "./DeviceEditDialog.jsx";
@@ -35,7 +35,7 @@ export default function PduWindow({ target, device, status, can, act, onClose })
   if (!pdu) return null;
   return <>
     <PduDetail key={`pdu:${device.id}`} device={device} status={status} saved={saved} pdu={pdu} map={map} port={target?.port} can={can} act={act} onClose={onClose}
-      maintenance={maintenance} maintenances={data.maintenance} devices={data.devices} deleteTarget={{ kind: "device", id: device.id }} deleteRole="admin" starts={names => <StartNotices lab={lab} names={names}/>}
+      maintenance={maintenance} maintenances={data.maintenance} devices={data.devices} deleteTarget={{ kind: "device", id: device.id }} deleteRole="admin"
       onMaintenance={mode => act.app.openMaintenance(mode, device.id)} onOutletAction={outletAction} onTurnOnAll={numbers => act.app.turnOnAll(device, numbers)}
       onServer={server => act.openServer(server.key)} onRack={rack => act.open({ kind: "rack", id: rack })} onMap={n => act.showOnRacks(device.rack, { kind: "dev", id: device.id, ...(n ? { port: n } : {}) })}
       onEdit={() => act.openDialog("edit-device")} onCopyLink={n => copyLink(`open=dev:${encodeURIComponent(device.id)}${n ? `&port=${n}` : ""}`, `${device.name}${n ? ` outlet ${n}` : ""}`)}/>

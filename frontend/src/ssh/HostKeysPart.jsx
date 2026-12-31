@@ -4,11 +4,11 @@
 import { useSearch } from "../shell/searchContext.js";
 import { Btn, Mark } from "../ui/kit.jsx";
 import { Code, CopyBtn } from "./parts.jsx";
-import { forgetKeyCommand, HOST_KEY_CHECK, hostKeyRows, nameList } from "./settingsModel.js";
+import { HOST_KEY_CHECK, hostKeyRows, nameList } from "./settingsModel.js";
 import { ServerName } from "./ServersPart.jsx";
 import { useListSearch, useShown } from "./settingsParts.jsx";
 
-// refused: the servers that could not be read (SSH use, PXE images) because their key changed.
+// refused: the servers that SSH use could not read because their key changed.
 export default function HostKeysPart({ s, refused, admin, focus, act, onAccept }) {
   return <section className="ss-part" aria-labelledby="ss-h-host-keys" data-part="host-keys">
     <header className="ss-h"><h2 id="ss-h-host-keys">Host keys</h2></header>
@@ -17,7 +17,7 @@ export default function HostKeysPart({ s, refused, admin, focus, act, onAccept }
 }
 
 function KnownHosts({ s, refused }) {
-  const changed = s.rows.filter(row => row.last?.word === "Host key changed" || refused.includes(row.key)), lines = changed.length ? changed.map(row => forgetKeyCommand(row.address)) : ["ssh-keygen -R <IP address of the server>"];
+  const changed = s.rows.filter(row => row.last?.word === "Host key changed" || refused.includes(row.key)), lines = changed.length ? changed.map(row => `ssh-keygen -R ${row.address}`) : ["ssh-keygen -R <address of the server>"];
   return <div className="ss-text">
     <p><b>Host keys are checked by the VM account's known_hosts</b></p>
     <p>There is nothing to confirm here. A server whose key changed is refused, and the pins that Lab Manager kept with other sign-in keys are not used.</p>

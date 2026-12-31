@@ -54,9 +54,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const param = (page, name) => new URL(page.url()).searchParams.get(name);
   const words = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
   const titled = (scope, name) => scope.getByRole('heading', { name, exact: true });
-  // The cursor goes to a field a moment after the field is drawn, on a busy computer a longer one: waited for up to 2 seconds.
-  const hasFocus = locator => locator.evaluate(el => new Promise(done => {
-    const until = performance.now() + 2000, look = () => (el === document.activeElement ? done(true) : performance.now() > until ? done(false) : setTimeout(look, 20)); look(); }));
+  const hasFocus = locator => locator.evaluate(el => el === document.activeElement);
   // Buttons and links whose name (aria-label) does not start with the words that are seen on them.
   const misnamed = scope => scope.locator(':is(button, a)[aria-label]').evaluateAll(els => { const say = text => text.replace(/\s+/g, ' ').trim().toLowerCase();
     return els.filter(e => e.getClientRects().length && !say(e.getAttribute('aria-label')).startsWith(say(e.innerText))).map(e => `"${say(e.innerText)}" is called "${e.getAttribute('aria-label')}"`); });
@@ -297,7 +295,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await barcode.fill('TEST-002'); await position.fill('left slot');
     await save.click();
     await row('barcode').getByRole('alert').filter({ hasText: /^Switch 02 in Rack-\d\d, floor \d has this barcode\.$/ }).waitFor();
-    await uw.locator('[data-field="barcode"] input:focus').waitFor();      // the cursor goes there a moment after the words
     assert.deepEqual([await barcode.getAttribute('aria-invalid'), await hasFocus(barcode), await position.inputValue()], ['true', true, 'left slot'], 'the refusal stands at the barcode, and the rest is still typed');
     assert.equal((await saved(created.id)).item.barcode, undefined, 'nothing was saved');
     await barcode.fill('QA-WIN-BC-1');

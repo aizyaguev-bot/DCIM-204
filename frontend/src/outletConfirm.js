@@ -40,15 +40,15 @@ export function outletChange(device, before, now, number) {
   return null;
 }
 
-// One outlet. shown: the reading the window shows (its text); before: App's reading (compared with reread()); ssh: (name,
-// action) => the lines that say who has that server, assigned or over SSH, or what its start does (server/SshNotice.jsx).
+// One outlet. shown: the reading the window shows (its text); before: App's reading (compared with reread()); ssh: name =>
+// the lines that say who has that server, assigned or over SSH (server/SshNotice.jsx), for one that loses its power.
 export function outletQuestion({ device, shown, before = shown, number, action, reread, ssh = null }) {
   const target = outletTarget(device, shown, number), outlet = outletOf(shown, number);
   return {
     title: `Power ${action} ${target}?`,
     action: VERB[action] || `Power ${action}`, tone: action === "on" ? "primary" : "danger",
     targets: [`${target}, ${stateOf(outlet)}`],
-    impact: VERB[action] ? impactOf(outlet, action) : "", note: ssh && isServerLabel(outlet?.label) ? ssh(outlet.label, action) : null,
+    impact: VERB[action] ? impactOf(outlet, action) : "", note: ssh && action !== "on" && isServerLabel(outlet?.label) ? ssh(outlet.label) : null,
     revalidate: reread ? async () => outletChange(device, before, await reread(), number) : undefined,
   };
 }
@@ -70,16 +70,15 @@ export function turnOnAllChange(device, numbers, now, blocked = "") {
     : `Every outlet of ${device.name} is on now. Nothing was switched.`;
 }
 
-// Turn on all outlets: a whole-PDU action, so the PDU's name is typed before it can be confirmed. starts: names => what is
-// to be known before these servers start.
-export function turnOnAllQuestion({ device, status, numbers, reread, blocked, starts = null }) {
+// Turn on all outlets: a whole-PDU action, so the PDU's name is typed before it can be confirmed.
+export function turnOnAllQuestion({ device, status, numbers, reread, blocked }) {
   const which = numbers.length === (status?.outlets || []).length ? "all outlets" : `${numbers.length === 1 ? "outlet" : "outlets"} ${numbers.join(", ")}`;
   return {
     title: `Turn on ${which} of ${device.name}?`,
     action: `Turn on ${plural(numbers.length, "outlet", "outlets")}`, tone: "primary",
     targets: numbers.map(n => `${outletName(status, n)}, ${STATE(outletOf(status, n)?.state)} now`), noun: "outlet",
     impact: "Every outlet listed is switched on at once and the equipment on it powers up. A failed outlet does not stop the others.",
-    phrase: device.name, note: starts ? starts(numbers.map(n => outletOf(status, n)?.label).filter(isServerLabel)) : null,
+    phrase: device.name,
     revalidate: async () => turnOnAllChange(device, numbers, await reread(), blocked?.() || ""),
   };
 }

@@ -12,7 +12,7 @@ import { serverIdentity } from "../api/locations.js";
 import { withoutRemovedStatuses, isRemovedServer } from "../api/removedServers.js";
 import { assignedOf } from "../api/assignments.js";
 import { foundUse, sentenceOf, STATES, useOf, wordsOf } from "../api/serverUse.js";
-import { burnText, foundImage, imageOf, wordsOf as imageWords } from "../api/serverImages.js";
+import { foundImage, imageOf, wordsOf as imageWords } from "../api/serverImages.js";
 import { placeWord, RACK_FLOORS, rackLabel, STORAGE_SHELVES, setStorageRacks, storageRacksFromDevices } from "../components/racks/floors.js";
 import { isFreeOutletLabel, isSpareLabel } from "../components/racks/serverMove.js";
 import { stamp } from "../monitor/time.js";
@@ -70,9 +70,6 @@ export function serverStatus({ power, monitor, read = true, timeZone = undefined
       : { key: "noaddr", word: "No address", tone: "warn", mark: "noaddr", detail: "No address to ping yet" };
   }
 }
-
-// While an image is burnt on it a server is silent for a while, and that is no fault.
-const burningStatus = (burn, options) => ({ key: "burning", word: "Burning", tone: "idle", mark: "none", detail: burnText(burn, options), brief: `Burning ${burn.image}` });
 
 // A server's feeds as one reading: on when any feed is on, "cycling" while one is being power-cycled and none is on, off only
 // when every one is off (a feed without a reading may still be live); watts of the feeds that report (null when none does).
@@ -184,8 +181,8 @@ const EMPTY = { ready: false, known: { devices: false, monitoring: false, owners
   totals: { watts: null, partial: true, servers: 0, on: 0, problems: 0, freeFloors: 0, freeOutlets: 0, freePorts: 0, loadsWatts: null } };
 
 // Who uses a server over SSH (api/serverUse.js) as the map, the table and the filters say it: nothing about one that is
-// switched off, or that an image is being burnt on: its last reading tells of the time before.
-export const seenUse = s => (s.use && s.power.state !== "off" && !s.image?.burn ? s.use : null);
+// switched off, whose last reading tells of the time before.
+export const seenUse = s => (s.use && s.power.state !== "off" ? s.use : null);
 
 // The status line's filters, in their order. main: always shown; some: shown as soon as there is one; the others are in
 // its More menu. needs, also: what must have been read before their number is known (null until then, never 0). one: what a
@@ -238,13 +235,11 @@ export function buildMap(data, { operate = false } = {}) {
     const feeds = record.pdu.map(p => ({ pduId: p.device_id, pduName: p.device_name, n: Number(p.port), label: p.label, state: p.state, watts: p.watts }));
     const ports = record.kvm.map(p => ({ kvmId: p.device_id, kvmName: p.device_name, n: Number(p.port), label: p.label, inUse: p.inUse }));
     const power = powerOf(feeds), monitor = record.monitor, drawn = record.drawn;
-    const image = imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), burn = image?.burn, sw = record.switch?.value, assigned = assignedOf(data.assigned, key);
-    const use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned || !!burn);      // it is being burnt, or not known whether somebody has it: not called free
+    const sw = record.switch?.value, assigned = assignedOf(data.assigned, key), use = useOf(data.use, record.name, !!monitor?.host, !!assigned || !known.assigned);     // not known whether it was given to somebody: not called free
     const server = {
       key, name: record.name, record, owner: text(record.owner?.value), assigned, rack: drawn?.rack || record.rack || null,
       floor: drawn && Number.isInteger(drawn.u) && drawn.u >= 1 ? drawn.u : null, auto: !!drawn?.auto, drawn: !!drawn,
-      feeds, ports, power, monitor, image,
-      status: burn ? burningStatus(burn, { timeZone }) : serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: burn ? [] : attentionReasons(monitor),
+      feeds, ports, power, monitor, image: imageOf(data.images, record.name, { hasAddress: !known.monitoring || !!monitor?.host, timeZone }), status: serverStatus({ power, monitor, read: known.monitoring, timeZone }), reasons: attentionReasons(monitor),
       maintenance: feeds.some(f => !!maintenanceOf(f.pduId)),
       switchPort: sw ? `${sw.switch}${sw.port ? `:${sw.port}` : ""}` : "",
       address: operate ? text(monitor?.host) : "", use: use && { ...use, text: sentenceOf(use, { timeZone }) },
