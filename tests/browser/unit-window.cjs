@@ -54,7 +54,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const param = (page, name) => new URL(page.url()).searchParams.get(name);
   const words = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
   const titled = (scope, name) => scope.getByRole('heading', { name, exact: true });
-  const hasFocus = locator => locator.evaluate(el => el === document.activeElement);
+  // The cursor goes to a field a moment after the field is drawn, on a busy computer a longer one: waited for up to 2 seconds.
+  const hasFocus = locator => locator.evaluate(el => new Promise(done => {
+    const until = performance.now() + 2000, look = () => (el === document.activeElement ? done(true) : performance.now() > until ? done(false) : setTimeout(look, 20)); look(); }));
   // Buttons and links whose name (aria-label) does not start with the words that are seen on them.
   const misnamed = scope => scope.locator(':is(button, a)[aria-label]').evaluateAll(els => { const say = text => text.replace(/\s+/g, ' ').trim().toLowerCase();
     return els.filter(e => e.getClientRects().length && !say(e.getAttribute('aria-label')).startsWith(say(e.innerText))).map(e => `"${say(e.innerText)}" is called "${e.getAttribute('aria-label')}"`); });
