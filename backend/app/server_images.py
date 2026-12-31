@@ -1000,7 +1000,7 @@ def other_image(burn, reading):
     one of them: its installer had stopped, and somebody installed the server otherwise."""
     arguments = (server_use.loads(burn.entry_json) or {}).get("args", [])
     ran, own = setup_of(reading["installer"]), setup_of(map(unasked, arguments))
-    if reading["told"] and len(" ".join(arguments)) < 800 and len(reading["installer"]) < 20:       # what a burn starts with has all of its own, and no more
+    if own and reading["told"] and len(" ".join(arguments)) < 800 and len(reading["installer"]) < 20:       # what a burn starts with has all of its own, and no more
         return any(own.get(name, "") != ran.get(name, "") and not OPEN.search(own.get(name, "")) for name in own.keys() | ran.keys())
     return any(not own[name].startswith(ran[name]) and not OPEN.search(own[name]) for name in own.keys() & ran.keys())     # that log cuts a line of 1000 letters short
 
