@@ -95,7 +95,7 @@ test("after a switch that failed: what happened to each outlet, and no claim tha
 });
 
 test("PowerConfirmDialog: Cancel has the focus, a double click switches nothing, the plan is what is sent", () => {
-  const source = readFileSync(new URL("../components/racks/PowerConfirmDialog.jsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../components/racks/PowerConfirmDialog.jsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(source, /export const ARM_MS = 400;/);
   assert.match(source, /if \(!touched\.current \|\| e\.detail > 1\) return false;/);
   assert.match(source, /return at - openedAt\.current >= ARM_MS;/);

@@ -315,7 +315,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   await under.page.goto(`${origin}/?tab=lab&srv=opt14`);
   await under.page.locator('.d-image').getByText('How the burn ended is not known. Its next start may still be the installer', { exact: true }).waitFor();
   await under.page.goto(origin + PAGE);
-  await under.page.locator('.ip-burns li', { hasText: 'OPT14' }).getByText(/^How the burn ended is not known: it did not answer\. Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu\./).waitFor();
+  await under.page.locator('.ip-burns li', { hasText: 'OPT14' }).getByText(/^How the burn ended is not known: it did not answer\. Its next start may still be the installer, which erases it: to keep the system it had, choose that one in its boot menu\./).waitFor();
   await close(under);
   pass('BURN-6 the question that switches a server off says that an image is being burnt on it');
 
