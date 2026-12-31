@@ -315,9 +315,9 @@ export function LabWindowProvider({ children, devices = [], devicesRead = true, 
   const full = wanted === all;
   const index = useMemo(() => (full ? buildLabIndex(data, role, { twin: TWIN_ENABLED }) : null), [full, data, role]);
   const servers = useMemo(() => serverList(stores.locations, { hidden: removed?.hidden, admin: !!canAdmin }), [stores.locations, removed?.hidden, canAdmin]);
-  // Which servers there are, and their addresses: only then is there another list of PXE images. Not each time an outlet or a
+  // Which servers there are, their names and addresses: only then is there another list of PXE images. Not each time an outlet or a
   // floor changes, which every open page would ask for at once.
-  const labKey = useMemo(() => (stores.locations && stores.monitoring ? JSON.stringify([servers.map(s => s.key), (stores.monitoring.targets || []).map(t => [t.id, t.host])]) : ""), [servers, stores.locations, stores.monitoring]);
+  const labKey = useMemo(() => (stores.locations && stores.monitoring ? JSON.stringify([servers.map(s => s.key), (stores.monitoring.targets || []).map(t => [t.id, t.name, t.host])]) : ""), [servers, stores.locations, stores.monitoring]);
   const labSeen = useRef("");
   useEffect(() => {
     const before = labSeen.current;

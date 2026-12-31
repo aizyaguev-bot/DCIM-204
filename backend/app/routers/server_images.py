@@ -75,6 +75,14 @@ def shown(server, row, entries, burns, operator):
     return entry
 
 
+def elsewhere(burn, row, now):
+    """Whether another computer has the name of the one that a burn left something on, since a day at least. Nothing is said of
+    this one then, and it is said again when the first one is back."""
+    reading, before = server_use.loads(row.reading_json) if row else None, server_use.loads(burn.before_json) or {}
+    return bool(reading and server_images.another_computer(before, reading) and before.get("disk") and reading["disk"] and before["disk"] != reading["disk"]
+                and burn.ended_at and burn.ended_at < now - 24 * 3600)
+
+
 def burn_of(burn, operator):
     entry = {"id": burn.id, "server": burn.server_key, "name": burn.name, "image": burn.title, "state": burn.state, "reason": burn.reason, "by": burn.by_name or burn.by,
              "started_at": iso(burn.started_at), "restart_at": iso(burn.restart_at), "ended_at": iso(burn.ended_at), "can_cancel": burn.state in BEFORE_RESTART,
@@ -97,6 +105,7 @@ async def answer(db, current):
     public = [{"id": image["id"], "name": entry["name"], "title": image["title"], "group": image["group"], "why": image["why"],
                **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"], "files": own(image), "args": [server_images.told_argument(word) for word in image["args"]]}
                   if operator else {})} for image, entry in zip(images, entries)]
+    told_burns = [burn_of(burn, operator) | ({"left": 0} if burn.left and elsewhere(burn, rows.get(burn.server_key), now) else {}) for burn in burns]
     has = lambda server: {name: found[name] for name in ("name", "rev")} if (found := server_images.given_to(given, server)) else None
 
     def of(server):
@@ -107,7 +116,7 @@ async def answer(db, current):
             "menu": {"images": public, "others": server_images.images_of(row, "others"), "reading": row.menu_until > now, "read_at": iso(row.menu_at), "tried_at": iso(row.menu_tried_at),
                      "error": row.menu_error, "pasted": bool(row.menu_text),
                      **({"from": row.menu_from, "server": row.pxe_server or server_images.repo_hosts()[1]} if operator else {})},
-            "burns": [burn_of(burn, operator) for n, burn in enumerate(burns) if n < SHOWN_BURNS or burn.active_key is not None or burn.left]}
+            "burns": [burn for n, burn in enumerate(told_burns) if n < SHOWN_BURNS or burn["busy"] or burn["left"]]}
 
 
 def ready(why_not):

@@ -16,7 +16,7 @@ from app import server_images as images, ssh_store
 from app.assignments import ServerAssignment, assignment_map
 from app.routers import server_images as routes
 from app.server_images import BurnFailure, ImageBurn, ServerImage, compared, parse_menu
-from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, lab, menu, reading       # noqa: F401 (lab: a fixture)
+from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, browser, get, lab, menu, reading                     # noqa: F401 (lab: a fixture)
 from tests.test_ssh import api, library, no_system_ssh_config                                       # noqa: F401 (fixtures)
 
 NEW_DISK = "6f1c9a8e-0000-4000-8000-000000000002"
@@ -242,6 +242,14 @@ def test_a_burn_is_prepared_and_the_next_start_is_the_installer_only_when_the_se
 
 
 @needs_shell
+def test_a_menu_that_blscfg_fills_is_not_opened_a_second_time(machine, repository):
+    """RHEL, Rocky and Fedora: opened inside an entry it would hold no kernel, and the server would end in its firmware's setup."""
+    machine.write(f"{machine.grub}/grub.cfg", GRUB + "insmod blscfg\nblscfg\n")
+    machine.burn("copy", image_at(repository.url))
+    assert (machine.root / machine.grub / "custom.cfg").read_text().endswith("starts again.'\n  sleep 10\n  reboot\n}\n")
+
+
+@needs_shell
 def test_a_server_that_starts_from_the_network_first_is_sent_to_its_own_disk_once(machine, repository):
     machine.write("efi", EFI.replace("0001,0002", "0002,0001"))
     total = machine.burn("copy", image_at(repository.url))["ready"]
@@ -457,18 +465,20 @@ async def test_what_a_burn_left_is_taken_back_at_the_address_the_server_has_now(
     assert asked == [("undo", "opt12")] and await burn_now(lab) == ("failed", "old_system", 0)
 
 
-async def test_what_a_burn_left_does_not_pass_to_another_computer_with_the_name_of_the_server(lab): # noqa: F811
+async def test_what_a_burn_left_is_not_said_of_another_computer_with_the_name_of_the_server(lab):   # noqa: F811
     other = dict(hardware="4c4c4544-0043-3010-8051-b4c04f4b4d33 CZC0123ABD")
+
+    async def said(hours, **answer):
+        async with lab.factory() as db:
+            (await db.get(ImageBurn, "b1")).ended_at = time.time() - hours * 3600
+            await db.commit()
+        await images.keep("opt12", reading(**answer), "", lab.factory)
+        with browser(lab, "operator") as client:
+            return [burn["left"] for burn in get(client)["burns"]]
     await kept(lab)
-    await images.take_back("opt12", reading(**other, disk=NEW_DISK), lab.factory, "opt12")
-    assert await burn_now(lab) == ("unknown", "unreachable", 2)                                     # it may only have its address for a while
-    async with lab.factory() as db:
-        (await db.get(ImageBurn, "b1")).ended_at = time.time() - 25 * 3600
-        await db.commit()
-    await images.take_back("opt12", reading(**other), lab.factory, "opt12")
-    assert (await burn_now(lab))[2] == 2                                                            # another board, with the disk that has it
-    await images.take_back("opt12", reading(**other, disk=NEW_DISK), lab.factory, "opt12")
-    assert await burn_now(lab) == ("unknown", "unreachable", 0)
+    assert await said(23, **other, disk=NEW_DISK) == [2]                                            # it may only have its address for a while
+    assert await said(25, **other, disk=NEW_DISK) == [0] and await said(25, **other) == [2]         # the same disk: another board
+    assert await said(25) == [2] and (await burn_now(lab))[2] == 2                                  # and the first one is back
 
 
 async def test_a_burn_that_was_called_done_without_a_look_is_put_right_by_the_first_one(lab):       # noqa: F811

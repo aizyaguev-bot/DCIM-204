@@ -93,7 +93,7 @@ function Burn({ image, record, act, close }) {
       close();
     } catch (e) {
       busyRef.current = false; setBusy(false); setError(e.message || String(e));
-      if (e.status >= 400 && e.status < 500) { if (refusedAsUsed(e.message)) setRefused(true); act.reload(["use", "owners"]); }      // this page is behind: also its name of the server
+      if (e.status === 400 || e.status === 409) { if (refusedAsUsed(e.message)) setRefused(true); act.reload(["use", "owners"]); }     // this page is behind: also its name of the server
       requestAnimationFrame(() => secret.current?.focus());
     }
   }

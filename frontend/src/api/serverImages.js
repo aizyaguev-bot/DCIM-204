@@ -93,7 +93,7 @@ const NOT_BURNT = {
 // What a burn that ended may have left on the server: in a sentence, where room is short, and what is done about it.
 const LEFT = [null, ["The installer still stands in its boot menu, but does not start by itself", "The installer still stands in its boot menu", "Lab Manager takes it out when the server answers again"],
   ["Its next start may still be the installer, which erases it: to keep the system it had, choose that one in its boot menu", "Its next start may still be the installer", "Lab Manager takes this back when that system answers again"]];
-const FOR_A_DAY = "It asks for a day. After that, press Read again";
+const FOR_A_DAY = "It asks for a day, and after that when an Operator presses Read again";
 // For a question that starts the server. "" when its next start is its own system, as far as anybody knows.
 export const startText = image => (image?.last?.left === 2 ? `${image.last.image} was to be burnt on it. ${LEFT[2][0]}` : "");
 const notBurnt = ({ reason, detail }) => { const said = NOT_BURNT[reason]; return typeof said === "function" ? said(text(detail)) : said || inside(reasonText(reason)); };

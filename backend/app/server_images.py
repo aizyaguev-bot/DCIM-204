@@ -1044,9 +1044,11 @@ copy() {
   P=$("$PLACE" "$DIR"); [ -n "$P" ] || fail no_grub
   { say "$NOTE"; say "menuentry 'Lab Manager: burn an image' --unrestricted --id $ID {"; say "  search --no-floppy --fs-uuid --set=root $UUID"
     [ ! -d /sys/firmware/efi ] || start linuxefi initrdefi; start linux initrd          # some GRUBs know only one of the two pairs
-    say "  echo 'The installer could not be loaded. The server starts its own system again.'"; say "  sleep 10"
-    say '  if [ -z "$lab_manager" ]; then set lab_manager=1; export lab_manager; configfile $prefix/grub.cfg; fi'; say "  reboot"; say "}"
-  } > "$G/custom.cfg" || fail no_write          # else it would wait at its boot menu, or after a restart at the network's
+    say "  echo 'The installer could not be loaded. The server starts again.'"; say "  sleep 10"
+    # Its own menu once more, or it might wait at the network's. One of blscfg (RHEL) is without its kernels the second time.
+    grep -q '^[[:space:]]*blscfg' "$G/grub.cfg" || say '  if [ -z "$lab_manager" ]; then set lab_manager=1; export lab_manager; configfile $prefix/grub.cfg; fi'
+    say "  reboot"; say "}"
+  } > "$G/custom.cfg" || fail no_write
   test=$(either script-check); [ -z "$test" ] || "$test" "$G/custom.cfg" || fail bad_entry
   sync; say "@ready $(sum)"
 }
@@ -1615,14 +1617,11 @@ async def take_back(key, reading, session_factory, host=None):
         db.expunge(burn)
     before = server_use.loads(burn.before_json) or {}
     new, again = new_system(before, reading), bool(reading["disk"]) and before.get("disk") == reading["disk"]
-    earlier = Burning(burn, session_factory)
-    if another_computer(before, reading) and before.get("disk") and reading["disk"] and not again and (burn.ended_at or 0) < time.time() - 24 * 3600:
-        await earlier.clean()                       # another computer has had its name for a day: nothing was left on that one
-        return await changes.record(("use",))
     if reading["installing"] or another_computer(before, reading) or (new and older_system(before, reading)):
         return
     if host and before.get("hardware") and before["hardware"].casefold() == reading["hardware"].casefold():
         burn.host = host                            # this very computer, whatever its address was then
+    earlier = Burning(burn, session_factory)
     if new:                                         # it has nothing of it
         await earlier.clean()
     elif not await earlier.undo((0,), 1):           # never waits: a copy that is under way there is another burn's
