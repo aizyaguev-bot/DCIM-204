@@ -14,7 +14,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import server_images, server_use, ssh_store
+from .. import assignments, server_images, server_use, ssh_store
 from ..config import get_settings
 from ..database import get_db
 from ..ping_monitor import validate_host
@@ -91,14 +91,19 @@ async def answer(db, current):
     for burn in burns:
         of_server.setdefault(burn.server_key, []).append(burn)
     _, servers = await server_use.lab_servers(db)
-    allowed = server_images.burnable(row, servers)
+    allowed, given = server_images.burnable(row, servers), await assignments.assignment_map(db) if operator else {}
     plain, entries = lambda value: server_images.address_only(value) or value, server_images.compared(images)
     own = lambda image: list(filter(None, map(server_images.place, (image["kernel"], *image["initrd"][:1]))))
     public = [{"id": image["id"], "name": entry["name"], "title": image["title"], "group": image["group"], "why": image["why"],
                **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"], "files": own(image), "args": [server_images.told_argument(word) for word in image["args"]]}
                   if operator else {})} for image, entry in zip(images, entries)]
+    has = lambda server: {name: found[name] for name in ("name", "rev")} if (found := server_images.given_to(given, server)) else None
+
+    def of(server):
+        """assigned: as a burn will see it, so that the dialog can say to whom."""
+        return {**shown(server, rows.get(server["key"]), entries, of_server.get(server["key"], []), operator), "burnable": server["key"] in allowed, **({"assigned": has(server)} if operator else {})}
     return {"can_read": not why_not, "why_not": why_not, "reading": bool(not why_not and (row.round_wanted or row.lease_until > now)), "read_at": iso(row.round_at) if row.round_at else None,
-            "servers": {server["key"]: {**shown(server, rows.get(server["key"]), entries, of_server.get(server["key"], []), operator), "burnable": server["key"] in allowed} for server in servers},
+            "servers": {server["key"]: of(server) for server in servers},
             "menu": {"images": public, "others": server_images.images_of(row, "others"), "reading": row.menu_until > now, "read_at": iso(row.menu_at), "tried_at": iso(row.menu_tried_at),
                      "error": row.menu_error, "pasted": bool(row.menu_text),
                      **({"from": row.menu_from, "server": row.pxe_server or server_images.repo_hosts()[1]} if operator else {})},
@@ -226,7 +231,7 @@ async def read_menu(request: Request, db: AsyncSession = Depends(get_db)):
 async def in_the_way(db, server):
     """Who has the server ("assigned:" and which assignment that is) or works on it ("used"), as far as the site knows: the burn
     asks once more on the server itself."""
-    given = await server_images.given_to(db, server)
+    given = server_images.given_to(await assignments.assignment_map(db), server)
     row, option = await db.get(server_use.ServerUse, server["key"]), await db.get(server_use.ServerUseState, 1)
     used = option is not None and option.enabled and row is not None and row.state in ("in_use", "running") and (row.checked_at or 0) >= server_use.oldest_reading(option)
     return {**({f"assigned:{given['rev']}": f"it is assigned to {given['name']}"} if given else {}), **({"used": "somebody uses it"} if used else {})}

@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from app import accounts, server_images as images, server_use, ssh_store
+from app.assignments import ServerAssignment, assignment_map
 from app.models import PingTarget
 from app.routers import removed_servers, server_images as routes, server_use as use_routes
 from app.server_images import MAC, MenuError, ServerImage, compared, parse, parse_menu
@@ -757,7 +758,19 @@ async def test_every_server_is_read_and_compared_with_the_menu(lab):
     assert [image["title"] for image in said["menu"]["images"]][:2] == ["Rocky 9.4 lab image", "RHEL 8.10 bring-up"] and said["menu"]["from"] == "tftp:grub/grub.cfg" and said["menu"]["error"] == ""
     assert not {"kernel", "initrd", "ks_sha"} & set(said["menu"]["images"][0]) and said["menu"]["images"][0]["files"] == ["images/rocky94/vmlinuz", "images/rocky94/initrd.img"]
     assert said["menu"]["images"][0]["args"] == ["ip=dhcp", f"inst.repo=http://{PXE}/rocky/9.4/BaseOS/x86_64/os", f"inst.ks=http://{PXE}/ks/rocky94-lab.cfg", "POSTFILE=http://webrepo/post/lab-post.sh", "quiet"]
-    assert local["seen"] == images.seen_of(reading()) and re.fullmatch(r"[0-9a-f]{12}", local["seen"])
+    assert local["seen"] == images.seen_of(reading()) and re.fullmatch(r"[0-9a-f]{12}", local["seen"]) and local["assigned"] is None
+
+
+async def test_an_operator_is_told_to_whom_a_server_is_assigned_as_a_burn_will_see_it(lab):
+    async with lab.factory() as db:
+        db.add(ServerAssignment(server_key="opt12", name="Dana Levi", since="2026-12-29"))
+        await db.commit()
+        rev = (await assignment_map(db))["opt12"]["rev"]
+    with browser(lab, "operator") as client:
+        said = get(client)["servers"]
+    assert said["opt12"]["assigned"] == {"name": "Dana Levi", "rev": rev} and said["opt13"]["assigned"] is None
+    with browser(lab, "viewer") as client:
+        assert "assigned" not in get(client)["servers"]["opt12"]
 
 
 async def test_what_was_known_stays_when_a_server_or_the_menu_does_not_answer_any_more(lab):

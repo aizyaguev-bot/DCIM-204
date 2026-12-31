@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import server_images as images, ssh_store
-from app.assignments import ServerAssignment
+from app.assignments import ServerAssignment, assignment_map
 from app.routers import server_images as routes
 from app.server_images import BurnFailure, ImageBurn, ServerImage, compared, parse_menu
 from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, lab, menu, reading       # noqa: F401 (lab: a fixture)
@@ -223,6 +223,8 @@ def test_a_burn_is_prepared_and_the_next_start_is_the_installer_only_when_the_se
     assert machine.burn("copy", image)["ready"] == total           # once more, as after a restart of the site
     assert "restarting" in machine.burn("restart", total=total)
     assert machine.env() == ["saved_entry=0", "next_entry=lab-manager-burn"] and machine.log.read_text() == "systemctl reboot\n"
+    machine.burn("copy", image)                                    # it never restarted, and is burnt once more: what the last one left goes first
+    assert machine.env() == ["saved_entry=0"]
     assert "undone" in machine.burn("undo") and machine.files() == before and machine.env() == ["saved_entry=0"]
 
 
@@ -408,6 +410,8 @@ async def test_what_a_burn_left_on_a_server_is_taken_back_when_it_answers_again(
 
     async def undo(burning, pauses, tries):
         calls.append((burning.burn.id, tuple(pauses), tries))
+        if works[0]:
+            await burning.clean()
         return works[0]
     monkeypatch.setattr(images.Burning, "undo", undo)
     await images.take_back("opt12", reading(**said), lab.factory)                                   # nothing was ever burnt there
@@ -461,10 +465,11 @@ async def test_an_assigned_server_is_known_by_its_key_when_its_name_was_written_
     async with lab.factory() as db:
         db.add(ServerAssignment(server_key="gpu box 7", name="Dana Levi", since="2026-12-29"))
         await db.commit()
-        assert (await images.given_to(db, {"key": key, "name": "GPU box 7"}))["name"] == "Dana Levi"
-        given = await images.given_to(db, {"key": key, "name": "GPU box 7 (new card)"})
+        rows = await assignment_map(db)
+        assert images.given_to(rows, {"key": key, "name": "GPU box 7"})["name"] == "Dana Levi"
+        given = images.given_to(rows, {"key": key, "name": "GPU box 7 (new card)"})
         assert given["name"] == "Dana Levi" and routes.ALTHOUGH.fullmatch(f"assigned:{given['rev']}") and given["rev"]
-        assert await images.given_to(db, {"key": "opt13", "name": "OPT13"}) is None
+        assert images.given_to(rows, {"key": "opt13", "name": "OPT13"}) is None
         assert await routes.in_the_way(db, {"key": key, "name": "GPU box 7 (new card)"}) == {f"assigned:{given['rev']}": "it is assigned to Dana Levi"}
 
 

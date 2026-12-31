@@ -1021,7 +1021,7 @@ check() {
 
 copy() {
   MADE=1; check
-  rm -rf "$DIR"; mkdir "$DIR" || fail no_write
+  undo && mkdir "$DIR" || fail no_write         # what an earlier burn left goes first
   web -m 1000 -o "$DIR/vmlinuz" "$KERNEL" && web -m 1000 -o "$DIR/initrd.img" "$INITRD" || fail damaged
   [ "$(wc -c < "$DIR/vmlinuz")" -eq "$A" ] && [ "$(wc -c < "$DIR/initrd.img")" -eq "$B" ] || fail damaged
   [ "$(od -An -tx1 -j514 -N4 "$DIR/vmlinuz" | tr -d ' \n')" = 48647253 ] || fail damaged
@@ -1155,10 +1155,9 @@ async def forbid(db, *keys):
         row.burn_json = json.dumps({key: host for key, host in found.items() if key not in keys})
 
 
-async def given_to(db, server):
-    """The assignment of a server (assignments.assignment_map), or None. It is kept under the name the server had then: an
-    Operator may write that otherwise in the Ping monitor, and its key stays."""
-    rows = await assignments.assignment_map(db)
+def given_to(rows, server):
+    """The assignment of a server among all of them (assignments.assignment_map), or None. It is kept under the name the server
+    had then: an Operator may write that otherwise in the Ping monitor, and its key stays."""
     return rows.get(server["name"].casefold()) or next((row for name, row in rows.items() if ssh_store.slug(name) == server["key"]), None)
 
 
@@ -1436,13 +1435,20 @@ class Burning:
                     raise
         raise BurnFailure("busy")
 
+    async def clean(self):
+        """Nothing lies on the server any more, of this burn or of one before it: there is one place for it."""
+        self.burn.left = 0
+        async with self.factory() as db:
+            await db.execute(update(ImageBurn).where(ImageBurn.server_key == self.burn.server_key).values(left=0))
+            await db.commit()
+
     async def undo(self, pauses=(0, 10, 30), tries=15):
         """Take back what is on the server. False when it could not be reached: burn.left still says what may lie there."""
         for pause in pauses:
             await asyncio.sleep(pause)
             try:
                 await self.run("undo", 60, allowed=False, tries=tries)
-                self.burn.left = 0
+                await self.clean()
                 return True
             except BurnFailure:
                 continue
@@ -1452,7 +1458,7 @@ class Burning:
         """BurnFailure when somebody has the server or works on it, and whoever burns it did not say that they were told so."""
         way, said = await self.way(), self.burn.although.split()
         async with self.factory() as db:
-            book, given = await server_use.address_book(db), await given_to(db, way[0])
+            book, given = await server_use.address_book(db), given_to(await assignments.assignment_map(db), way[0])
         if given and f"assigned:{given['rev']}" not in said:
             raise BurnFailure("assigned", given["name"])
         if "used" in said:
@@ -1523,8 +1529,8 @@ class Burning:
             if burn.state == "cancelled":
                 return await self.cancelled()
         except BurnFailure as failure:
-            if failure.came == "undone":
-                burn.left = 0
+            if burn.left and failure.came == "undone":
+                await self.clean()
             elif burn.left:
                 await self.undo()
             return await end_burn(self.factory, burn, "failed", failure.code, failure.detail)
@@ -1557,13 +1563,13 @@ class Burning:
             if reading is not None and another_computer(self.before, reading):
                 return await end_burn(self.factory, burn, "unknown", "other_hardware")      # another computer has its address now
             if reading is not None and reading["installing"]:
-                burn.left = 0                   # the start it was prepared for is over
+                await self.clean()              # the start it was prepared for is over
             elif reading is not None:
                 if new_system(self.before, reading):
                     await keep(burn.server_key, reading, "", self.factory)
                     if older_system(self.before, reading):          # the installer may still be the next start of the disk it had
                         return await end_burn(self.factory, burn, "unknown", "other_system")
-                    burn.left = 0
+                    await self.clean()
                     return await end_burn(self.factory, burn, "done", after_json=json.dumps({"disk": reading["disk"], "installed": reading["installed"]}))
                 again = (reading["since"] or 0) > (self.before.get("since") or 0) + 60
                 # Only a server that forgot the installer is said to be as it was: else its next start would erase it.
@@ -1575,7 +1581,7 @@ class Burning:
                 await keep(burn.server_key, None, reason, self.factory)
                 if now < burn.restart_at + QUICKEST_SECONDS:
                     return await end_burn(self.factory, burn, "unknown", "other_system")
-                burn.left = 0
+                await self.clean()
                 return await end_burn(self.factory, burn, "done", "new_host_key")
             if burn.state == "restarting" and (reading["installing"] if reading is not None else reason in ("unreachable", "refused", "connect_timeout", "connection_failed", "host_key_changed")):
                 if await change(self.factory, burn.id, ("restarting",), state="installing"):
@@ -1596,13 +1602,13 @@ async def take_back(key, reading, session_factory):
     new, again = new_system(before, reading), bool(reading["disk"]) and before.get("disk") == reading["disk"]
     if reading["installing"] or another_computer(before, reading) or (new and older_system(before, reading)):
         return
-    if not new and not await Burning(burn, session_factory).undo((0,), 1):      # a new system has nothing of it. Never waits: a copy
-        return                                                                  # that is under way there is another burn's
-    async with session_factory() as db:
-        await db.execute(update(ImageBurn).where(ImageBurn.server_key == key, ImageBurn.active_key.is_(None)).values(left=0))
-        if again and burn.state == "unknown":
-            await db.execute(update(ImageBurn).where(ImageBurn.id == burn.id).values(state="failed", reason="old_system", detail=""))
-        await db.commit()
+    earlier = Burning(burn, session_factory)
+    if new:                                         # it has nothing of it
+        await earlier.clean()
+    elif not await earlier.undo((0,), 1):           # never waits: a copy that is under way there is another burn's
+        return
+    if again:
+        await change(session_factory, burn.id, ("unknown",), state="failed", reason="old_system", detail="")
     await changes.record(("use",))
 
 
