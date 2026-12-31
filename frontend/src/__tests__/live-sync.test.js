@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createLiveReload } from "../api/liveReload.js";
-import { answerOrder } from "../window/answerOrder.js";
-import { isFreeOutletLabel, rackPdus, freeOutlets, floorOutlet, labelChangeText } from "../components/racks/serverMove.js";
+import {
+  unitFloor, unitsOnFloor, serversOnFloor, swapMoves, firstFreeFloor,
+  placeText, unitNames, isFreeOutletLabel, rackPdus, freeOutlets, floorOutlet, moveServerBody,
+  labelChangeText, unitsConflict, uncheckedText, takesOverText,
+} from "../components/racks/serverMove.js";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -72,44 +75,77 @@ test("live reload: isBlocked holds a change until flush", async () => {
   assert.deepEqual(runs, [["inventory"]]);
 });
 
+// ── serverMove.js: which units move, swap pairs, the documents written ──
+
+const floor = (rack, u) => Number.isInteger(u) && u >= 1 && u <= (rack === "Storage shelf" ? 16 : 4);
+// Rack-01: OPT11 floor 1 (saved), OPT12 floor 2 (auto), OPT13 floor 3 (auto); Rack-02: OPT21 floor 1, OPT22 floor 4.
+const placements = {
+  opt11: { rack: "Rack-01", u: 1, auto: false },
+  opt12: { rack: "Rack-01", u: 2, auto: true },
+  opt13: { rack: "Rack-01", u: 3, auto: true },
+  opt21: { rack: "Rack-02", u: 1, auto: false },
+  opt22: { rack: "Rack-02", u: 4, auto: false },
+};
+const items = {
+  "Rack-01": [
+    { id: "sw1", name: "Switch 01", u: 2, serial_number: "SN1", barcode: "B1", shelf_position: "left", tracking_history: [{ at: "x" }] },
+    { id: "nic1", name: "NIC 1", u: 2 },
+    { id: "lvl", name: "Rack-level PDU", u: 0 },
+    { id: "f3", name: "Patch 3", u: "3" },
+  ],
+  "Rack-02": [{ id: "sw2", name: "Switch 02", u: 1 }],
+};
+
+test("unitFloor and unitsOnFloor read a unit's floor like the rack card (old string U, rack level never a floor)", () => {
+  assert.equal(unitFloor({ u: 3 }), 3);
+  assert.equal(unitFloor({ u: "3" }), 3);
+  assert.equal(unitFloor({ u: 99 }), 0);
+  assert.equal(unitFloor({ u: "x" }), 0);
+  assert.equal(unitFloor({}), 0);
+  assert.deepEqual(unitsOnFloor(items, "Rack-01", 2).map(i => i.id), ["sw1", "nic1"]);
+  assert.deepEqual(unitsOnFloor(items, "Rack-01", 3).map(i => i.id), ["f3"]);
+  assert.deepEqual(unitsOnFloor(items, "Rack-01", 0), [], "the rack level is no floor");
+  assert.deepEqual(unitsOnFloor(items, "Rack-09", 1), []);
+  assert.deepEqual(serversOnFloor(placements, "Rack-01", 2), ["opt12"]);
+});
+
+test("swapMoves: each server takes the other's place; none without a place", () => {
+  assert.deepEqual(swapMoves("opt12", "opt21", placements), [
+    { id: "opt12", toRack: "Rack-02", toU: 1 }, { id: "opt21", toRack: "Rack-01", toU: 2 },
+  ]);
+  assert.equal(swapMoves("opt12", "opt12", placements), null);
+  assert.equal(swapMoves("opt12", "nope", placements), null);
+  assert.equal(swapMoves("opt12", "opt99", { ...placements, opt99: { rack: "Rack-01", u: null } }), null);
+});
+
+// unitsMovingWith, applyUnitMoves, moveWithUnits and portsAfterMove were removed with Racks' own move dialog (one-place
+// WP-5): the server window's MoveDialog sends units_follow and the server moves the units (backend/tests/test_devices.py).
+
+test("unitsConflict: only the server's 'units changed' 409 is worth sending again", () => {
+  assert.equal(unitsConflict({ status: 409, detail: "The units on these floors were changed in another session. Nothing was moved; check the move and confirm again." }), true);
+  assert.equal(unitsConflict({ status: 409, detail: "Changed since the preview. Preview again." }), false);
+  assert.equal(unitsConflict({ status: 422, detail: "The units on these floors were changed in another session." }), false);
+  assert.equal(unitsConflict(null), false);
+});
+
 // ── the PDU outlet and KVM port belong to the floor (the owner's correction, 2026-11-10) ──
 
 const pdus = [
   { id: "pdu1", kind: "pdu", name: "PDU 01", rack: "Rack-01", port_count: 6, labels: { 1: "OPT11", 2: "OPT12", 3: "KVM Power", 4: "empty", 5: "Outlet 5" } },
   { id: "pdu9", kind: "pdu", name: "PDU 09", rack: "Rack-09", notes: "shared:Rack-01, x", port_count: 2, labels: { 1: "spare", 2: "OPT91" } },
   { id: "pdu2", kind: "pdu", name: "PDU 02", rack: "Rack-02", port_count: 2, labels: { 1: "empty", 2: "empty" } },
-  { id: "pdu10", kind: "pdu", name: "PDU 10", rack: "Rack-10", notes: "shared:Rack-011", port_count: 1, labels: { 1: "empty" } },   // another rack's name that starts like Rack-01
   { id: "rack1", kind: "rack", name: "Rack 01", rack: "Rack-01", labels: {} },
 ];
 
 test("free outlets: blank, default or placeholder labels on the rack's own and shared PDUs; KVM Power is never free", () => {
   assert.deepEqual(rackPdus(pdus, "Rack-01").map(p => p.id), ["pdu1", "pdu9"]);
-  for (const label of ["", "  ", "Outlet 5", "port 2", "empty", "EMPTY", "Spare", "free", "n/a", "-", "--", "---"]) assert.equal(isFreeOutletLabel(label), true, label);
-  for (const label of ["KVM Power", "kvm_power", "PDU", "OPT11", "Optn45 (PSU1)", "Spare 2", "OptXXX"]) assert.equal(isFreeOutletLabel(label), false, label);
+  for (const label of ["", "Outlet 5", "port 2", "empty", "Spare", "free", "n/a", "--"]) assert.equal(isFreeOutletLabel(label), true, label);
+  for (const label of ["KVM Power", "PDU", "OPT11", "Optn45 (PSU1)"]) assert.equal(isFreeOutletLabel(label), false, label);
   assert.deepEqual(freeOutlets(pdus, "Rack-01").map(o => `${o.pduId}:${o.outlet}:${o.label}`), ["pdu1:4:empty", "pdu1:5:Outlet 5", "pdu1:6:", "pdu9:1:spare"]);
   // the server's own list of empty ports wins: an outlet that names a server on the device itself is not free
   const empty = [{ device_id: "pdu1", port: "4" }, { device_id: "pdu1", port: "6" }];
   assert.deepEqual(freeOutlets(pdus, "Rack-01", empty).map(o => `${o.pduId}:${o.outlet}`), ["pdu1:4", "pdu1:6"]);
   assert.deepEqual(freeOutlets(pdus, "Rack-07"), []);
-});
-
-test("free outlets of a PDU whose outlet count is not filled in (0): its labels decide, the empty list says nothing about it", () => {
-  // Every PDU of the lab: port_count 0, 24 saved names, and GET /locations empty_ports.pdu lists none of its outlets.
-  const labels = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [i + 1, `Outlet ${i + 1}`]));
-  const lab = [{ id: "pdu5", kind: "pdu", name: "PDU-Rack-05", rack: "Rack-05", port_count: 0, labels: { ...labels, 1: "OPTN116", 15: "KVM Power", 23: "Optn108" } }];
-  assert.equal(freeOutlets(lab, "Rack-05", []).length, 21, "all but the two servers and KVM Power (QA 2026-12-28: none was offered)");
-  assert.deepEqual(freeOutlets(lab, "Rack-05", []).filter(o => [1, 15, 23].includes(o.outlet)), []);
-  // With a count, the list still wins inside it and the labels decide beyond it.
-  const counted = [{ ...lab[0], port_count: 4 }];
-  assert.deepEqual(freeOutlets(counted, "Rack-05", [{ device_id: "pdu5", port: "3" }]).map(o => o.outlet).slice(0, 4), [3, 5, 6, 7]);
-});
-
-test("free outlets read the PDU's own names and outlets while it answers", () => {
-  const pdu = { id: "p", kind: "pdu", name: "PDU", rack: "Rack-01", port_count: 0, labels: { 1: "OPT11" } };
-  const outlets = [{ number: 1, label: "OPT11" }, { number: 2, label: "Outlet 2" }, { number: 3, label: "OPT13" }, { number: 4, label: "" }];
-  assert.deepEqual(freeOutlets([pdu], "Rack-01", [], { p: { reachable: true, outlets } }).map(o => o.outlet), [2, 4], "a server named only on the PDU is not free");
-  assert.deepEqual(freeOutlets([pdu], "Rack-01", [], { p: { reachable: false, outlets } }), [], "an old reading of a PDU that does not answer offers nothing");
-  assert.deepEqual(freeOutlets([pdu], "Rack-01", [], { p: { requestFailed: true, outlets: [] } }), []);
 });
 
 test("floorOutlet: the outlet labelled free for that floor when the PDU says so, else null (the dialog asks)", () => {
@@ -128,9 +164,37 @@ test("floorOutlet: the outlet labelled free for that floor when the PDU says so,
   assert.deepEqual([1, 2, 3, 4].map(floor => floorOutlet(spare, floor)?.outlet ?? null), [1, null, null, null]);
 });
 
+test("uncheckedText and takesOverText", () => {
+  assert.equal(uncheckedText([{ device_id: "kvm1", device_name: "KVM 01", kind: "kvm", ports: ["2", "3", "4"] }]), "KVM 01 ports 2, 3 and 4");
+  assert.equal(uncheckedText([{ device_id: "pdu5", kind: "pdu", ports: ["7"] }, { device_name: "KVM 02", kind: "kvm", ports: ["1", "2"] }]),
+    "pdu5 outlet 7; KVM 02 ports 1 and 2");
+  assert.equal(uncheckedText(null), "");
+  assert.equal(takesOverText([{ kind: "pdu" }, { kind: "kvm" }]), "PDU outlet and KVM port");
+  assert.equal(takesOverText([{ kind: "pdu" }, { kind: "pdu" }]), "PDU outlet", "no KVM port change: the dialog never claims one");
+  assert.equal(takesOverText([{ kind: "kvm" }]), "KVM port");
+  assert.equal(takesOverText([]), "");
+});
+
+test("moveServerBody: a swap names the other server; a move names the ports, rack and floor", () => {
+  assert.deepEqual(moveServerBody({ name: "OPT13", swapWith: "OPT11" }), { server: "OPT13", target_server: "OPT11", swap: true });
+  const ports = [{ device_id: "pdu1", port: 3 }, { device_id: "kvm1", port: "3" }];
+  assert.deepEqual(moveServerBody({ name: "OPT13", rack: "Storage shelf", floor: 9, ports }), {
+    server: "OPT13", target_ports: [{ device_id: "pdu1", port: "3" }, { device_id: "kvm1", port: "3" }], target_rack: "Storage shelf", target_slot: 9, swap: false });
+});
+
 test("labelChangeText says which outlet or port gets which server", () => {
   assert.equal(labelChangeText({ device_name: "PDU 01", kind: "pdu", port: "1", before: "OPT11", after: "OPT13" }), "PDU 01 outlet 1: OPT11 → OPT13");
   assert.equal(labelChangeText({ device_name: "KVM 01", kind: "kvm", port: "3", before: null, after: "OPT11" }), "KVM 01 port 3: — → OPT11");
+});
+
+test("firstFreeFloor and placeText", () => {
+  assert.equal(firstFreeFloor(placements, "Rack-01", 4), 4);
+  assert.equal(firstFreeFloor(placements, "Rack-01", 4, ["opt12"]), 2);
+  assert.equal(firstFreeFloor(placements, "Rack-01", 3), null);
+  assert.equal(firstFreeFloor(placements, "Rack-09", 4), 1);
+  assert.equal(placeText("Rack-02", 3), "Rack-02 · floor 3");
+  assert.equal(placeText("Rack-02", 0), "Rack-02 · rack level");
+  assert.equal(placeText(null, null), "no rack");
 });
 
 // ── wiring: the feed starts once in App and the lab display; every view listens; the twin gets each change ──
@@ -143,27 +207,14 @@ test("App and the lab display start the change feed; App forwards every change t
   assert.match(app, /postMessage\(\{ type: TWIN_DATA_CHANGED_MESSAGE, domains \}, location\.origin\)/);
 });
 
-test("moves on the map go through the server's move dialog: one move-server step with units_follow", () => {
-  const page = read("../map/LabPage.jsx");
+test("Racks moves go through the server window's move dialog: one move-server step with units_follow", () => {
+  const view = read("../pages/DcimView.jsx");
   const dialog = read("../server/MoveDialog.jsx");
-  // A floor chosen for a server (by a drag, or Move and then the floor) opens the move dialog: a swap with the server
-  // that stands there, else a move to that floor. moveTo runs as it is written.
-  const at = page.indexOf("  function moveTo("), source = page.slice(at, page.indexOf("\n  }\n", at) + 4);
-  assert.ok(at > 0, "LabPage.jsx has moveTo");
-  const chosen = (mover, ...floor) => {
-    const opened = [], env = { mover, target: null, typed: { current: "" }, setMoving() {}, select() {}, setQ() {}, act: { openDialog: (...dialog) => opened.push(dialog) } };
-    new Function(...Object.keys(env), `${source}\nreturn moveTo;`)(...Object.values(env))(...floor);
-    return opened;
-  };
-  const [a, b, c] = ["opt11", "opt12", "opt13"].map(key => ({ key })), two = { rack: "Rack-01", n: 2, server: b, more: [c] };
-  assert.deepEqual(chosen(a, { rack: "Rack-01", n: 3, server: null, more: [] }), [["move", { key: "opt11", mode: "move", moveTo: { rack: "Rack-01", u: 3 }, fixed: true }]]);
-  assert.deepEqual(chosen(a, two), [["move", { key: "opt11", mode: "swap", swapWith: "opt12", fixed: true }]]);
-  assert.deepEqual(chosen(a, two, c), [["move", { key: "opt11", mode: "swap", swapWith: "opt13", fixed: true }]], "of two servers on one floor, the one that was named");
-  assert.deepEqual([chosen(b, two), chosen(c, two), chosen(null, two)], [[], [], []], "its own floor, or nothing to move: no dialog");
-  for (const name of readdirSync(new URL("../map/", import.meta.url)).filter(n => /\.jsx?$/.test(n))) {
-    const source = read(`../map/${name}`);
-    assert.doesNotMatch(source, /moveServer\(|move-server|moveWithUnits|saveRackLayout|rack-layout|rack-slots|rack-overrides|applyServerMoves/, `${name}: the map itself never writes a move`);
-  }
+  // A drag opens the server's window on its move dialog (a swap with the server dropped on, or a move to the rack).
+  assert.match(view, /openServer\(key, other \? \{ sec: "move", swapWith: other\.name \} : \{ sec: "move", moveTo: toRack \? \{ rack: toRack \} : null \}\)/);
+  assert.doesNotMatch(view, /api\.moveServer|moveWithUnits|rack_items|ServerMoveDialog/, "Racks itself never writes a move");
+  assert.doesNotMatch(view, /saveRackLayout|reverseUnitMoves|cleanLayoutKeys/, "no second request that could leave a move half done");
+  assert.doesNotMatch(view, /CrossRackMoveModal|onRackOverrideChange|applyServerMoves/, "no move writes the layout alone any more");
   assert.match(dialog, /api\.moveServer\(sent\)/, "the dialog applies the previewed body with its plan revision");
   assert.match(read("../server/moveModel.js"), /units_follow: !!unitsFollow/, "the units go along unless the box is cleared");
 });
@@ -171,10 +222,11 @@ test("moves on the map go through the server's move dialog: one move-server step
 test("every view that shows servers, racks, units or owners reloads on its domains", () => {
   const listens = {
     "../App.jsx": ["devices", "power", "inventory"],
-    "../window/LabWindowProvider.jsx": ["layout", "inventory", "owners", "devices", "removed", "monitoring", "twin"],
-    "../equipment/DeletedItems.jsx": ["devices", "power", "layout", "inventory", "owners", "removed", "monitoring", "twin"],   // the history it reads itself
+    "../pages/DcimView.jsx": ["layout", "inventory", "owners", "removed"],
     "../pages/MonitoringView.jsx": ["monitoring", "layout"],
     "../pages/ScanView.jsx": ["inventory"],
+    "../pages/LocationsView.jsx": ["layout", "devices"],
+    "../pages/ConnectionsView.jsx": ["devices", "owners", "monitoring"],
     "../pages/LabDisplay.jsx": ["layout", "devices"],
     "../engineers.jsx": ["owners"],
     "../removedServers.jsx": ["removed"],
@@ -184,115 +236,92 @@ test("every view that shows servers, racks, units or owners reloads on its domai
     assert.match(source, /use(DataChanged|LiveReload)\(/, `${file} listens to the change feed`);
     for (const domain of domains) assert.ok(source.includes(`"${domain}"`), `${file} listens to ${domain}`);
   }
-  // The pages below show the lab through the provider: it reads every list again after a change of one of its domains.
-  for (const page of ["map/LabPage", "equipment/EquipmentPage", "pages/PowerPage", "pages/ConsolesPage", "pages/EngineersView"]) {
-    assert.match(read(`../${page}.jsx`), /= useLabData\("all"\)/, `${page}.jsx shows the provider's lists`);
-  }
-  const provider = read("../window/LabWindowProvider.jsx");
-  const heard = JSON.parse(/const LIVE_DOMAINS = (\[[^\]]*\]);/.exec(provider)[1]);
-  const lists = [...provider.slice(provider.indexOf("const STORES = {"), provider.indexOf("\n};", provider.indexOf("const STORES = {"))).matchAll(/^  (\w+): \{ domains: (\[[^\]]*\])/gm)];
-  assert.ok(lists.length >= 7, "the provider's lists are found");
-  for (const [, name, domains] of lists) for (const domain of JSON.parse(domains)) assert.ok(heard.includes(domain), `the provider listens to ${domain}, for ${name}`);
-  assert.match(provider, /useLiveReload\(LIVE_DOMAINS, domains => reload\(domains\)\)/);
   assert.doesNotMatch(read("../pages/LabDisplay.jsx"), /OVERRIDES_EVERY/, "rack overrides are read every cycle");
 });
 
-test("the list of engineers that could not be read is asked for again while the page is in sight, until it is there", () => {
-  // The provider's effect, run as it is written with stubs for the timer and the page.
-  const source = read("../engineers.jsx"), head = "  useEffect(() => {\n    if (!error)", start = source.indexOf(head), end = source.indexOf("\n  }, [error]);", start);
-  assert.ok(start > 0 && end > start, "the effect is found in engineers.jsx");
-  const effect = (error, page) => {
-    const seen = { asked: 0, every: null, stopped: 0 };
-    const env = { error, document: page, AGAIN_MS: Number(/const AGAIN_MS = (\d+);/.exec(source)[1]), refresh: async () => { seen.asked++; throw new Error("still down"); },
-      setInterval: (run, ms) => { Object.assign(seen, { run, every: ms }); return 7; }, clearInterval: id => { assert.equal(id, 7); seen.stopped++; } };
-    const stop = new Function(...Object.keys(env), `return (${source.slice(start + "  useEffect(".length, end)}\n  })();`)(...Object.values(env));
-    return { ...seen, seen, stop };
-  };
-  assert.equal(effect("", { hidden: false }).every, null, "nothing failed: nothing is asked for");
-  const page = { hidden: false }, h = effect("Failed to fetch", page);
-  assert.equal(h.every, 15000);
-  h.run(); page.hidden = true; h.run();
-  assert.equal(h.seen.asked, 1, "not while nobody looks at the page");
-  h.stop();
-  assert.equal(h.seen.stopped, 1);
-  assert.match(source, /value=\{\{ engineers, error, refresh, revision \}\}/, "the error and a way to try again are handed out");
-});
-
-// ── the lab's lists (window/LabWindowProvider.jsx loadStore): answers in any order ──
-// loadStore is run as written, with the requests and the setters stubbed, so answers can arrive in any order.
-function labStores() {
-  const source = read("../window/LabWindowProvider.jsx");
-  const head = "const loadStore = useCallback(";
-  const start = source.indexOf(head), end = source.indexOf("}, []);", start);
-  assert.ok(start > 0 && end > start, "loadStore is found in LabWindowProvider.jsx");
-  const state = { stores: {}, errors: {} }, refused = { current: {} };
+// ── the Racks page's reloads: an older, slower layout answer never replaces a newer one (layoutSeq / layoutShown) ──
+// reloadLayouts (DcimView.jsx) is run as written, with its refs, setters and fetch stubbed, so answers can arrive in
+// any order.
+function racksReloads() {
+  const view = read("../pages/DcimView.jsx");
+  const head = "const reloadLayouts = useCallback(";
+  const start = view.indexOf(head), end = view.indexOf("},[]);", start);
+  assert.ok(start > 0 && end > start, "reloadLayouts is found in DcimView.jsx");
+  const source = view.slice(start + head.length, end + 1);
+  const state = { rackOrder: {}, rackSlots: {}, switchAssignments: {}, rackOverrides: {}, optOwners: {}, loadErrors: {}, customItems: {}, chillers: null };
   const setter = name => value => { state[name] = typeof value === "function" ? value(state[name]) : value; };
+  const ref = current => ({ current });
   const calls = [];
-  const ask = () => { const d = {}; d.promise = new Promise((resolve, reject) => { d.answer = resolve; d.fail = reject; }); calls.push(d); return d.promise; };
-  const env = { order: answerOrder(), STORES: { locations: { load: ask }, shelves: { load: ask }, owners: { load: ask } }, storesRef: { get current() { return state.stores; } },
-    setStores: setter("stores"), setErrors: setter("errors"), errorMessage: e => e.message, refused };
-  const load = new Function(...Object.keys(env), `return ${source.slice(start + head.length, end + 1)};`)(...Object.values(env));
-  // Starts a request and returns how it ends: answer(value) or fail(text). held: the list of a reload that shows all at once.
-  return { state, refused, load, calls, start(name = "locations", held = null) {
-    const done = load(name, held), call = calls[calls.length - 1];
-    return { answer: async value => { call.answer(value); await done; }, fail: async (text, status) => { call.fail(Object.assign(new Error(text), { status })); await done; } };
-  } };
+  const env = {
+    editingRef: ref(false), holdItemsRef: ref(false), itemsSeq: ref(0), holdCoolingRef: ref(false), coolingMissed: ref(false),
+    coolingSeq: ref(0), ownersSeq: ref(0), layoutSeq: ref(0), layoutShown: ref(0),
+    selectedCustomIdRef: ref(null), customItemsRef: ref({}), customDraftRef: ref(null),
+    document: { hidden: false },
+    fetch: path => { const d = deferred(); calls.push({ path, d }); return d.promise; },
+    loadRackItems: () => Promise.resolve({}),
+    setCustomPanel: setter("customPanel"), setCustomItems: setter("customItems"), setLoadErrors: setter("loadErrors"),
+    setChillers: setter("chillers"), setChillersLoaded: () => {}, setOptOwners: setter("optOwners"), setOwnersLoaded: () => {},
+    setRackOrder: setter("rackOrder"), setRackSlots: setter("rackSlots"), setSwitchAssignments: setter("switchAssignments"),
+    setRackOverrides: setter("rackOverrides"),
+  };
+  const reload = new Function(...Object.keys(env), `return ${source};`)(...Object.values(env));
+  // Starts a reload and returns its answer(data): data maps a path to its JSON (a path left out fails with HTTP 503).
+  function start_(...args) {
+    const from = calls.length;
+    const done = reload(...args);
+    const mine = calls.slice(from);
+    return {
+      paths: mine.map(c => c.path),
+      async answer(data) {
+        for (const c of mine) c.d.resolve(c.path in data ? { ok: true, json: async () => data[c.path] } : { ok: false, status: 503 });
+        await done;
+      },
+    };
+  }
+  return { state, env, start: start_ };
 }
+const LIVE_LAYOUT = new Set(["layout"]);
+const layoutAt = slot => ({ "/api/rack-positions": {}, "/api/rack-slots": { "Rack-01": { opt11: slot } },
+  "/api/switch-assignments": {}, "/api/rack-overrides": {} });
 
-test("the lab's lists: a slower, older answer never replaces a newer one", async () => {
-  const { state, start } = labStores();
-  const old = start(), fresh = start();                    // the first read, still on its way, and one after a move
-  await fresh.answer("floor 4");
-  assert.equal(state.stores.locations, "floor 4");
-  await old.answer("floor 1");
-  assert.equal(state.stores.locations, "floor 4", "the older answer is dropped");
-  const third = start(), fourth = start();
-  await third.answer("floor 2");
-  assert.equal(state.stores.locations, "floor 2", "in order, each newer answer is shown");
-  await fourth.answer("floor 3");
-  assert.equal(state.stores.locations, "floor 3");
-  assert.deepEqual(state.errors, {});
+test("Racks reloads: a slower periodic reload never puts back an older place over a newer live reload", async () => {
+  const { state, start } = racksReloads();
+  const periodic = start();                                  // the interval's reload, still on its way
+  const live = start(false, false, LIVE_LAYOUT);             // a move saved elsewhere: the change feed's reload
+  await live.answer(layoutAt(7));
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 7 } });
+  await periodic.answer({ ...layoutAt(3), "/api/opt-owners": {}, "/api/chillers": { units: [], connections: [] } });
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 7 } }, "the older answer is dropped");
+  // In order, the newer answer wins as before.
+  const first = start(false, false, LIVE_LAYOUT), second = start(false, false, LIVE_LAYOUT);
+  await first.answer(layoutAt(4));
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 4 } });
+  await second.answer(layoutAt(5));
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 5 } });
+  assert.deepEqual(state.loadErrors, {});
 });
 
-test("the lab's lists: a reload that shows all of them at once keeps the first answer until the last has come", async () => {
-  const source = read("../window/LabWindowProvider.jsx"), head = "const reload = useCallback(", start = source.indexOf(head), end = source.indexOf("}, [loadStore]);", start);
-  assert.ok(start > 0 && end > start, "reload is found in LabWindowProvider.jsx");
-  const { state, load, calls, start: begin } = labStores(), wantedRef = { current: ["locations", "owners"] };
-  const env = { loadStore: load, wantedRef, storesRef: { current: {} }, STORES: { locations: { domains: ["devices"] }, owners: { domains: ["use"] }, shelves: { domains: ["layout"] } } };
-  const reload = new Function(...Object.keys(env), `return ${source.slice(start + head.length, end + 1)};`)(...Object.values(env));
-  const done = reload(["devices", "use"], { together: true });
-  assert.equal(calls.length, 2, "the lists of these domains, and no other");
-  calls[0].answer("floor 1");
-  await new Promise(resolve => setTimeout(resolve));
-  assert.deepEqual(state.stores, {}, "a window that is about to move to another name does not see half of it");
-  const newer = begin("locations");                        // the live reload, at the same time
-  await newer.answer("floor 2");
-  calls[1].answer("Dana");
-  await done;
-  assert.deepEqual(state.stores, { locations: "floor 2", owners: "Dana" }, "and a newer answer that came meanwhile stays");
-  const plain = reload(["devices"]);
-  calls.at(-1).answer("floor 3");
-  await plain;
-  assert.equal(state.stores.locations, "floor 3");
-  assert.match(read("../server/RenameAction.jsx"), /await lab\.reload\(\["devices", "use"\], \{ together: true \}\);/);
-});
-
-test("the lab's lists: a newer request that failed says so and does not throw away an older answer that still arrives", async () => {
-  const { state, refused, start } = labStores();
-  const old = start(), failed = start();
-  await failed.fail("HTTP 503");
-  assert.deepEqual(state.errors, { locations: "HTTP 503" });
-  await old.answer("floor 1");
-  assert.deepEqual([state.stores.locations, state.errors], ["floor 1", {}], "what was read is shown, and it is no longer said to be unread");
-  const slow = start(), last = start();
-  await slow.fail("Timed out");
-  assert.deepEqual(state.errors, {}, "only the last request's failure is told: it may still answer");
-  await last.fail("HTTP 500");
-  assert.deepEqual([state.stores.locations, state.errors], ["floor 1", { locations: "HTTP 500" }], "the last good list stays on the screen");
-  assert.equal(refused.current.locations, false, "it is asked for again by itself");
-  await start("owners").fail("Needs the Operator role", 403);
-  assert.deepEqual([state.errors.owners, refused.current.owners], ["Needs the Operator role", true], "a refusal is not");
-  const shelves = start("shelves");
-  await shelves.answer(undefined);
-  assert.equal("shelves" in state.stores, false, "asked too early: read again later, nothing is shown as empty");
+test("Racks reloads: an answer that is not used does not stop an older one; Edit mode keeps live layout and owners", async () => {
+  const { state, env, start } = racksReloads();
+  // A later reload whose every layout store failed shows nothing, so the earlier answer still counts.
+  const live = start(false, false, LIVE_LAYOUT), failed = start(false, false, LIVE_LAYOUT);
+  await failed.answer({});
+  assert.equal(state.loadErrors.layout, "HTTP 503");
+  await live.answer(layoutAt(6));
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 6 } });
+  // A periodic reload overtaken by Edit mode is not used, and does not stop the live reload started before it.
+  const liveBefore = start(false, false, LIVE_LAYOUT), periodic = start();
+  env.editingRef.current = true;
+  await periodic.answer({ ...layoutAt(1), "/api/opt-owners": {} });
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 6 } });
+  await liveBefore.answer(layoutAt(8));
+  assert.deepEqual(state.rackSlots, { "Rack-01": { opt11: 8 } }, "live reloads apply the layout in Edit mode");
+  // In Edit mode the interval's reload leaves the layout alone but still reads the owners (ownersSeq).
+  const editing = start();
+  assert.ok(!editing.paths.includes("/api/rack-slots") && editing.paths.includes("/api/opt-owners"));
+  await editing.answer({ "/api/opt-owners": { opt11: "eng-1" }, "/api/chillers": { units: [], connections: [] } });
+  assert.deepEqual(state.optOwners, { opt11: "eng-1" });
+  const view = read("../pages/DcimView.jsx");
+  assert.match(view, /function _reloadPositions\(\) \{\n\s+return reloadLayouts\(false, true, new Set\(\["layout"\]\)\);/,
+    "a label change or rename reads the layout through the same guarded reload");
 });

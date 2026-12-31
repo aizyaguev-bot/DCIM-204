@@ -2,7 +2,7 @@
 // row shape, the problems behind the filter chips, who may select a row, and the ids-mismatch banner.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN_ONLY, OPERATOR_ONLY, PROBLEMS, TWIN_DEVICE_BLOCK, buildLabIndex, deviceReach, liveForTwin, mismatchShown,
+import { ADMIN_ONLY, OPERATOR_ONLY, PROBLEMS, TWIN_DEVICE_BLOCK, buildLabIndex, deviceReach, filterRows, liveForTwin, mismatchShown,
   mismatchText, rackNames } from "../lab/labIndex.js";
 
 const NOW = Date.parse("2026-11-24T12:00:00Z");
@@ -138,31 +138,13 @@ test("problems behind the chips and the More filters", () => {
   assert.ok(has("server:opt74", "deleted"), "a removed server is a deleted row");
 });
 
-test("a server that nothing has checked yet is not said to be gone", () => {
-  const on2 = { device_id: "pdu1", device_name: "PDU 01", port: "2", label: "OPT777" };
-  const gone = (server, monitor) => {
-    const row = { key: "opt777", name: "OPT777", rack: "Rack-01", slot: 2, kept_position: null, pdu: [on2], kvm: [], drawn: { rack: "Rack-01", u: 2, auto: false }, ...server };
-    const targets = monitor ? [{ id: "t777", server_key: "opt777", host: "opt777.lab", enabled: true, last_up_at: null, ...monitor }] : [];
-    const { rows } = buildLabIndex({ ...data, locations: { ...data.locations, servers: [row] }, monitoring: { targets } }, "admin", { now: NOW });
-    return byUid(rows).get("server:opt777").problems.has("maybe-gone");
-  };
-  const bare = { rack: null, slot: null, pdu: [], drawn: null };
-  assert.equal(gone({}, null), false, "added a minute ago: its monitor comes with the next round");
-  assert.equal(gone({}, { status: "pending" }), false, "its monitor has not asked yet");
-  assert.equal(gone(bare, { status: "pending" }), false, "nor has one that somebody made by hand");
-  assert.equal(gone({}, { status: "down" }), true, "asked, and it never answered");
-  assert.equal(gone({}, { status: "down", last_up_at: daysAgo(8) }), true);
-  assert.equal(gone({}, { status: "down", last_up_at: daysAgo(6) }), false);
-  assert.equal(gone(bare, { status: "up", last_up_at: daysAgo(0) }), true, "only a ping monitor knows it");
-  assert.equal(gone({ ...bare, rack: "Rack-01", slot: 2 }, null), true, "a place without an outlet, a port or a monitor is what a server leaves behind");
-});
-
-test("counts: every problem and every type has the number of its rows; deleted rows count only under Deleted", () => {
-  const { rows, counts } = index(), shown = rows.filter(r => !r.problems.has("deleted"));
-  assert.deepEqual([counts.total, counts.problems.deleted], [shown.length, 1]);
-  assert.deepEqual(rows.filter(r => r.problems.has("deleted")).map(r => r.uid), ["server:opt74"]);
-  for (const p of PROBLEMS.filter(id => id !== "deleted")) assert.equal(counts.problems[p], shown.filter(r => r.problems.has(p)).length, p);
-  for (const type of ["server", "pdu", "kvm", "unit", "cooling", "rack", "other"]) assert.equal(counts.types[type], shown.filter(r => r.type === type).length, type);
+test("counts: every chip and filter count is the length of its filtered list; deleted rows only under Deleted", () => {
+  const { rows, counts } = index();
+  assert.equal(counts.total, filterRows(rows).length);
+  for (const p of PROBLEMS) assert.equal(counts.problems[p], filterRows(rows, { problem: p }).length, p);
+  assert.deepEqual(filterRows(rows, { problem: "deleted" }).map(r => r.uid), ["server:opt74"]);
+  assert.ok(!filterRows(rows).some(r => r.uid === "server:opt74"));
+  for (const type of ["server", "pdu", "kvm", "unit", "cooling", "rack", "other"]) assert.equal(counts.types[type], filterRows(rows, { types: [type] }).length, type);
 });
 
 test("connection texts and states", () => {
@@ -194,12 +176,13 @@ test("who may select a row (bulk) and what the others are told", () => {
   assert.equal(viewer.get("dev:pdu1").address, "192.0.2.1", "device addresses are shown to everyone (as Dashboard)");
 });
 
-test("a row's type and rack; its search text has the serial number and the ids of its 3D records", () => {
-  const { rows } = index(), uids = of => rows.filter(of).map(r => r.uid);
-  assert.deepEqual(uids(r => r.type === "pdu" || r.type === "kvm").sort(), ["dev:kvm1", "dev:pdu1", "dev:pdu8"]);
-  assert.deepEqual(uids(r => r.type === "pdu" && r.rack === "Rack-08"), ["dev:pdu8"]);
-  assert.deepEqual(uids(r => r.searchText.includes("sn-sw-01")), ["unit:ci-1"]);
-  assert.ok(uids(r => r.searchText.includes("item-0040")).includes("dev:pdu8"), "a linked 3D id finds its Lab Manager row");
+test("filters: types, rack, search over SN and 3D ids", () => {
+  const { rows } = index();
+  assert.deepEqual(filterRows(rows, { types: ["pdu", "kvm"] }).map(r => r.uid).sort(), ["dev:kvm1", "dev:pdu1", "dev:pdu8"]);
+  assert.deepEqual(filterRows(rows, { q: "sn-sw-01" }).map(r => r.uid), ["unit:ci-1"]);
+  assert.ok(filterRows(rows, { q: "item-0040" }).some(r => r.uid === "dev:pdu8"), "a linked 3D id finds its Lab Manager row");
+  assert.ok(filterRows(rows, { rack: "Rack-08" }).every(r => r.rack === "Rack-08"));
+  assert.deepEqual(filterRows(rows, { rack: "Rack-08", types: ["pdu"] }).map(r => r.uid), ["dev:pdu8"]);
 });
 
 test("the ids-mismatch banner: more than half of the 3D PDUs / KVMs are not linked", () => {

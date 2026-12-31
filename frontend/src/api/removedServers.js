@@ -40,8 +40,8 @@ export function withoutRemovedTargets(targets, hidden) {
   return withoutRemoved(targets, hidden, t => (typeof t?.server_key === "string" && t.server_key ? t.server_key : t?.inventory_name || t?.name));
 }
 
-// What is shown of a PDU or a KVM (the map, Power, Consoles, their windows): the name of a removed server that is still
-// written on an outlet or port reads as that port's default name, so a removed server shows nowhere.
+// Device screens (Dashboard and Power PDU cards, Consoles KVM cards, the PDU / KVM pages): the name of a removed server
+// that is still written on an outlet or port reads as that port's default name, so a removed server shows nowhere.
 // Saved labels become "" (the default); status readings become "Outlet N" / "Port N". Same object back when nothing
 // changes, so memoised pages do not re-render.
 export function maskRemovedLabels(labels, hidden) {
@@ -89,6 +89,30 @@ export function withoutRemovedMonitoring(monitoring, hidden) {
   return targets === monitoring.targets ? monitoring : { ...monitoring, targets };
 }
 
+// The confirm dialog's list of what a removal does, from the preview (POST /api/removed-servers with dry_run).
+// Returns { cleaned: [text], kept: [text] }.
+export function describeRemoval(plan) {
+  const cleaned = [], kept = [];
+  const files = { "rack_overrides.json": "rack assignment", "rack_slots.json": "rack shelf (U) position",
+    "rack_positions.json": "rack order entry", "switch_assignments.json": "switch port" };
+  const layout = Array.isArray(plan?.layout) ? plan.layout : [];
+  for (const [file, what] of Object.entries(files)) {
+    const entries = layout.filter(e => e?.file === file);
+    if (!entries.length) continue;
+    const where = [...new Set(entries.map(e => (file === "rack_slots.json" && e.slot != null ? `${e.rack} U${e.slot}` : e.rack)).filter(Boolean))];
+    cleaned.push(`Its ${what}${entries.length > 1 ? "s" : ""}${where.length ? ` (${where.join(", ")})` : ""}`);
+  }
+  if (plan?.owner?.name) cleaned.push(`Its owner (${plan.owner.name})`);
+  if (plan?.monitor) cleaned.push(plan.monitor.enabled ? `Its ping monitor is paused${plan.monitor.host ? ` (${plan.monitor.host})` : ""}; its history is kept` : "Its ping monitor stays paused; its history is kept");
+  const pins = Array.isArray(plan?.pins) ? plan.pins : [];
+  if (pins.length) kept.push(`${pins.length} other ${pins.length === 1 ? "server keeps its" : "servers keep their"} shelf position`);
+  const ports = Array.isArray(plan?.ports) ? plan.ports : [];
+  if (ports.length) kept.push(`The PDU/KVM labels stay as they are: ${ports.map(p => `${p.device_name || p.device_id} ${p.kind === "kvm" ? "port" : "outlet"} ${p.port}`).join(", ")}`);
+  const units = Array.isArray(plan?.units_kept) ? plan.units_kept : [];
+  if (units.length) kept.push(`Equipment on its shelf stays in the rack: ${units.map(u => u.name).join(", ")}`);
+  return { cleaned, kept };
+}
+
 async function call(method, path, body, headers = {}) {
   const response = await fetch(path, {
     method, cache: "no-store",
@@ -109,9 +133,20 @@ export async function loadRemoved() {
   return call("GET", REMOVED_PATH);
 }
 
+export async function previewRemoval(name) {
+  return (await call("POST", REMOVED_PATH, { name, dry_run: true })).data;
+}
+
+// Applies the previewed plan. etag: the ETag of the removed servers list the page shows (never a fresh read, so a
+// change made in another session meanwhile is refused with 409 instead of being overwritten unseen); a 409 means the
+// list or the layout changed since (reload the list, preview again); without an etag the server answers 428.
+export async function removeServer(name, { reason = "", planRevision, etag } = {}) {
+  return (await call("POST", REMOVED_PATH, { name, reason, ...(planRevision ? { plan_revision: planRevision } : {}) },
+    etag ? { "If-Match": etag } : {})).data;
+}
+
 // key: exactly as the list gives it, sent in the body (a key can hold "/", which a URL path segment cannot carry).
-// etag: the ETag of the list the page shows, never a fresh read, so a change made in another session meanwhile is refused
-// (409) instead of being overwritten unseen; without one the server answers 428.
+// etag: the ETag of the list the page shows (or the revision a removal just returned, for Undo).
 export async function restoreServer(key, etag) {
   return (await call("POST", `${REMOVED_PATH}/restore`, { key }, etag ? { "If-Match": etag } : {})).data;
 }

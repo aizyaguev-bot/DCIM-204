@@ -2,11 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  KEY_PATH, FORMAT_ERROR, MASTER_KEY_ERROR, HELP_SITE, getKey, saveKey, removeKey, looksLikeKey, safeHint, redactKey,
-  normalizeKeyStatus, reasonText, testText, saveResultText, removedText, keyErrorText, SOURCE_LABELS, MODE_LABELS,
+  KEY_PATH, FORMAT_ERROR, MASTER_KEY_ERROR, HELP_TEXT, getKey, saveKey, removeKey, looksLikeKey, safeHint, redactKey,
+  normalizeKeyStatus, reasonText, testText, saveResultText, removedText, keyErrorText, formatWhen, SOURCE_LABELS, MODE_LABELS,
 } from "../api/assistantKey.js";
-import { adminPages, pageOfTab } from "../shell/nav.js";
-import { PAGE_DROP_PARAMS, WINDOW_DROP_PARAMS, windowSearch } from "../window/windowUrl.js";
 
 // Fake keys only: never a real key, and fetch is always stubbed (nothing leaves the process).
 const FAKE_KEY = `sk-ant-${"fake0TEST_key-".repeat(3)}`;
@@ -167,8 +165,8 @@ test("demo reasons: known codes in English, other text shown as sent (key-like t
 test("save and remove results describe what changed", () => {
   assert.equal(saveResultText({ ok: true, source: "site", hint: "…AbC9", test: { ok: true, reason: "Key works" } }, true),
     "Saved. The assistant now uses the site key …AbC9. Test: Key works.");
-  assert.equal(saveResultText({ ok: true, hint: "…AbC9", test: "Anthropic API rate limit; the key itself works" }, true),
-    "Saved. The assistant now uses the site key …AbC9. Test: Anthropic API rate limit; the key itself works.");
+  assert.equal(saveResultText({ ok: true, hint: "…AbC9", test: "Anthropic API rate limit — the key itself works" }, true),
+    "Saved. The assistant now uses the site key …AbC9. Test: Anthropic API rate limit — the key itself works.");
   assert.equal(saveResultText({ ok: true, hint: "…AbC9", test: null }, false), "Saved. The assistant now uses the site key …AbC9. The key was not tested.");
   assert.equal(saveResultText({ ok: true }, true), "Saved. The assistant now uses the site key.");
   assert.equal(testText(true), "Key works");
@@ -177,17 +175,18 @@ test("save and remove results describe what changed", () => {
   assert.match(removedText({ source: "env" }), /key from the VM \.env file/);
   assert.match(removedText({ source: "none" }), /Demo mode/);
   assert.equal(removedText(null), "The site key was removed.");
+  assert.equal(formatWhen("not a date"), "");
+  assert.equal(formatWhen(""), "");
+  assert.notEqual(formatWhen("2026-10-21T08:00:00+00:00"), "");
 });
 
-test("the page names where to create a key", () => {
-  const page = readFileSync(new URL("../pages/AssistantKeyView.jsx", import.meta.url), "utf8");
-  assert.equal(HELP_SITE, "console.anthropic.com");
-  assert.match(page, /Create a key at <a [^>]*href=\{`https:\/\/\$\{HELP_SITE\}\/settings\/keys`\}[^>]*>\{HELP_SITE\}<\/a>, under Settings, API Keys, Create Key\. It starts with sk-ant- and is shown only once\./);
+test("help text names where to create a key", () => {
+  assert.equal(HELP_TEXT, "Create a key at console.anthropic.com → Settings → API Keys → Create Key. It starts with sk-ant- and is shown only once.");
 });
 
 // ---- App.jsx: the Admin "AI assistant" section and its shareable ?tab=assistant link ----
 const appSource = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
-const navigationSource = appSource.slice(appSource.indexOf("  function navigate("), appSource.indexOf("  // PDU and KVM details are"));
+const navigationSource = appSource.slice(appSource.indexOf("  function navigate("), appSource.indexOf("  function openDetail("));
 const popSource = appSource.slice(appSource.indexOf("    const onPop ="), appSource.indexOf('    window.addEventListener("popstate"'));
 
 function navigationHarness(adminSection = "devices") {
@@ -198,11 +197,10 @@ function navigationHarness(adminSection = "devices") {
     pushState(value, title, url) { this.state = value; window.location.href = String(url); window.location.search = new URL(url).search; },
     replaceState(value) { this.state = value; },
   };
-  const setters = ["view", "mainTab", "adminSection"].map(key => value => { state[key] = value; });
-  const actions = () => new Function("window", "history", "setView", "setMainTab", "setAdminSection", "adminSection", "leavePage", "WINDOW_DROP_PARAMS", "PAGE_DROP_PARAMS", "windowSearch", "setVisit", "closeInlineConsole",
-    `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection, () => {}, WINDOW_DROP_PARAMS, PAGE_DROP_PARAMS, windowSearch, () => {}, () => {});
-  const pop = new Function("location", "setView", "setMainTab", "setAdminSection", "leaveRetiredPage", "pageOfTab", "TWIN_ENABLED", "linkedAdminSection", "twinRefToReplay", "twinRefRef", "showInTwin",
-    `${popSource}; return onPop;`)(window.location, ...setters, () => {}, pageOfTab, false, () => "", () => null, { current: null }, () => {});
+  const setters = ["view", "mainTab", "editMode", "adminSection"].map(key => value => { state[key] = value; });
+  const mainTabRef = { get current() { return state.mainTab; } };
+  const actions = () => new Function("window", "history", "setView", "setMainTab", "setEditMode", "setAdminSection", "adminSection", `${navigationSource}; return { navigate, navigateAdmin };`)(window, history, ...setters, state.adminSection);
+  const pop = new Function("location", "setView", "setMainTab", "setEditMode", "setAdminSection", "mainTabRef", `${popSource}; return onPop;`)(window.location, ...setters, mainTabRef);
   return { state, window, history, actions, pop };
 }
 
@@ -220,7 +218,7 @@ test("AI assistant has its own shareable ?tab=assistant link and Back restores i
   app.pop({ state: entry });
   assert.equal(app.state.adminSection, "assistant");
   assert.equal(app.state.mainTab, "admin");
-  app.actions().navigate("lab");
+  app.actions().navigate("dashboard");
   app.actions().navigate("assistant");
   assert.equal(app.state.mainTab, "admin");
   assert.equal(app.state.adminSection, "assistant");
@@ -230,25 +228,20 @@ test("AI assistant has its own shareable ?tab=assistant link and Back restores i
   assert.equal(app.state.mainTab, "admin");
 });
 
-test("a shared ?tab=assistant link opens Admin -> AI assistant on load, whatever the account's start page is", () => {
-  const initTab = appSource.match(/const \[mainTab, setMainTab\] = useState\(\(\) => ([\s\S]+?)\);\n/)?.[1];
-  assert.ok(initTab, "App reads the first page from the address");
-  const first = (search, start) => new Function("pageOfTab", "window", "TWIN_ENABLED", "preferences", `return ${initTab};`)(pageOfTab, { location: { search } }, false, { start_page: start });
-  assert.equal(first("?tab=assistant", "dashboard"), "admin");
-  assert.equal(first("", "power"), "power");
-  assert.equal(first("", "racks"), "lab", "a start page saved before the redesign");
-  assert.equal(first("?tab=bogus", undefined), "lab");
+test("a shared ?tab=assistant link opens Admin -> AI assistant on load", () => {
+  const initTab = appSource.match(/const \[mainTab, setMainTab\] = useState\(\(\) => \{\s*const tab = [^;]+;\s*return ([^;]+);/)?.[1];
+  assert.ok(initTab, "App reads the start tab from the URL");
+  assert.equal(new Function("tab", "preferences", `return ${initTab};`)("assistant", { start_page: "dashboard" }), "admin");
   const initSection = appSource.match(/const \[adminSection, setAdminSection\] = useState\(\(\) => (\(\{[^}]+\}\))\[/)?.[1];
   assert.ok(initSection, "App reads the Admin section from the URL");
   assert.equal(new Function(`return ${initSection};`)().assistant, "assistant");
 });
 
-test("the AI assistant section is listed for Admins only and renders the key page", () => {
-  assert.match(appSource, /const AssistantKeyView = lazyPart\(\(\) => import\("\.\/pages\/AssistantKeyView"\), \{ label: "the AI assistant settings" \}\);/);
-  const listed = who => adminPages(who).some(page => page.id === "assistant" && page.label === "AI assistant");
-  assert.deepEqual([listed({ canAdmin: true, canOperate: true, accounts: true }), listed({ canOperate: true, accounts: true }), listed({ accounts: true })], [true, false, false]);
+test("the AI assistant sub-tab is listed for Admins only and renders the key page", () => {
+  assert.match(appSource, /import AssistantKeyView from "\.\/pages\/AssistantKeyView";/);
+  assert.match(appSource, /\.\.\.\(canAdmin\s*\?\s*\[\["assistant",\s*"AI assistant"\]\]\s*:\s*\[\]\)/);
   // adminPage: the section shown, from the role's menu (one place, R1).
-  assert.match(appSource, /adminPage === "assistant" && canAdmin && <AssistantKeyView \/>/);
+  assert.match(appSource, /adminPage === "assistant" && <AssistantKeyView \/>/);
 });
 
 // ---- AssistantKeyView.jsx (JSX is not importable here, so its key handling is checked in the source) ----

@@ -167,13 +167,7 @@ def required_role(path, method):
         if path == "/api/ssh/status" and method == "GET": return "Viewer"
         if path == "/api/ssh/key" and method == "GET": return "Operator"
         if method == "GET" and re.fullmatch(r"/api/ssh/[a-z0-9][a-z0-9_-]{0,127}/terminal", path): return "Operator"
-        if path == "/api/ssh/use" and method == "GET": return "Viewer"
-        if path == "/api/ssh/use/addresses" and method in ("GET", "PUT"): return "Operator"
-        if method == "POST" and re.fullmatch(r"/api/ssh/use(/[a-z0-9][a-z0-9_-]{0,127})?/check", path): return "Operator"
         return "Admin"
-    # Which PXE image a server has is for everybody; reading and burning are Operator writes (the default below), where the
-    # menu is and which servers may be burnt is the Admin's.
-    if path == "/api/server-images/settings": return "Admin"
     if path == "/api/pxe" or path.startswith("/api/pxe/"):
         return "Admin" if re.fullmatch(r"/api/pxe/jobs/[^/]+/acknowledge", path) else "Operator"
     if (path == "/api/engineers" or path.startswith("/api/engineers/")) and method not in ("GET", "HEAD", "OPTIONS"): return "Admin"
@@ -232,20 +226,11 @@ def twin_private(path):
     return bool(rel) and posixpath.splitext(rel)[1].lower() not in TWIN_ASSETS
 
 
-def is_health_read(scope):
-    """Match the literal probe, not a trailing slash, encoded alias or WebSocket."""
-    return (scope["type"] == "http" and scope.get("method") == "GET"
-            and scope.get("path") == "/api/health" and scope.get("raw_path") == b"/api/health")
-
-
 class AccountAccess:
     def __init__(self, app): self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket") or not get_settings().accounts_enabled:
-            return await self.app(scope, receive, send)
-        # Unlike other public reads, liveness must not look up or renew even a valid session.
-        if is_health_read(scope):
             return await self.app(scope, receive, send)
         path = scope.get("path", "").rstrip("/")
         # Static assets stay public so the sign-in screen can load.
@@ -378,7 +363,7 @@ class PasswordChange(Input):
 
 
 class Preferences(Input):
-    start_page: Literal["dashboard", "racks", "inventory", "power", "consoles", "scan", "monitoring"] = "dashboard"
+    start_page: Literal["dashboard", "racks", "inventory", "power", "consoles", "monitoring"] = "dashboard"
     refresh_seconds: Literal[5, 15, 30, 60] = 15
     confirm_power: bool = True
     compact_racks: bool = False

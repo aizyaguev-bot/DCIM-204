@@ -1,7 +1,7 @@
-// Remove / Delete and Restore (one-place spec v1 WP-2, v2 §W.1 and §D): Delete itself is placed by WindowShell from
+// Remove / Delete and Restore (one-place spec v1 WP-2, v2 §W.1 and §D): Delete… itself is placed by WindowShell from
 // ServerWindow's deleteTarget ({ kind: "server", id: key }, Admin) and calls act.openDelete, the one DeleteDialog
-// (lab/DeleteDialog.jsx). This package shows the notice of a removed or deleted server ("Deleted … by …", read only) and
-// its Restore (Admin):
+// (lab/DeleteDialog.jsx). This package shows the banner of a removed or deleted server ("Removed from the lab …" /
+// "Deleted … by …", read only) and its Restore (Admin):
 //   - an entry of the Deleted list (GET /api/lab/deleted): POST /api/lab/restore, a dry run first, then the apply with
 //     its plan_revision (If-Match: the list's ETag);
 //   - a server removed before the Deleted list existed: POST /api/removed-servers/restore (If-Match: the ETag of the
@@ -10,12 +10,11 @@
 import { useEffect, useRef, useState } from "react";
 import { restoreServer } from "../api/removedServers.js";
 import { restoredText } from "../lab/deletePlan.js";
+import useDialogFocus from "../components/racks/useDialogFocus.js";
 import { useRemovedServers } from "../removedServers.jsx";
-import { Btn } from "../ui/kit.jsx";
 import { callJson, useDeletedEntry as useDeletedItem } from "../units/deletedList.js";
 import { useLabWindow } from "../window/labWindowContext.js";
-import DialogFrame from "./DialogFrame.jsx";
-import { momentWords, plain } from "./serverText.js";
+import { formatTime } from "../window/format.js";
 
 // The server's Deleted-list entry, read while the window shows a removed server (again when it is removed again):
 // [{ batch, entry, etag } | null, refresh].
@@ -31,16 +30,20 @@ function Banner({ record, can, act }) {
   if (!record?.removed) return null;
   const { record: removed, active } = record.removed;
   // The time and who are unknown until the removal list has loaded (the /locations flag came first).
-  const when = momentWords(deleted?.batch?.at ?? removed?.removed_at);
+  const when = formatTime(deleted?.batch?.at ?? removed?.removed_at);
   const at = when ? ` ${when}` : "";
   const by = deleted?.batch?.by || removed?.removed_by;
-  const restore = can.admin && <Btn icon="restore" size="sm" data-action="restore-server" onClick={() => act.openDialog("restore", { key: record.key })}>Restore</Btn>;
-  const note = (state, tone, text) => <div className="lab-window-banner sv-note" data-tone={tone} role="status" data-removed-banner={state}><span dir="auto">{text}</span>{restore}</div>;
-  if (!active) return note("shown-again", "warn", `Removed${at}, but its name is on new ports now, so it shows again.`);
+  const restore = can.admin && <button type="button" className="lab-window-btn ml-2" data-action="restore-server"
+    onClick={() => act.openDialog("restore", { key: record.key })}>Restore…</button>;
+  if (!active) return <div className="lab-window-banner" data-tone="warn" role="status" data-removed-banner="shown-again">
+    Removed{at}, but its name is on new ports now, so it shows again.{restore}
+  </div>;
   // Deleted (in the Deleted list) or removed before that list existed is known once the list was read: until then the
-  // notice says neither, so it never names one and then the other.
-  if (!deleted && !listRead) return note("checking", "warn", "Read only.");
-  return note(deleted ? "deleted" : "removed", "warn", `${deleted ? "Deleted" : "Removed from the lab"}${at}${by ? ` by ${by}` : ""}. Read only.`);
+  // banner says neither, so it never names one and then the other.
+  if (!deleted && !listRead) return <div className="lab-window-banner" role="status" data-removed-banner="checking">Read only.{restore}</div>;
+  return <div className="lab-window-banner" role="status" data-removed-banner={deleted ? "deleted" : "removed"}>
+    {deleted ? "Deleted" : "Removed from the lab"}{at}{by ? ` by ${by}` : ""}. Read only.{restore}
+  </div>;
 }
 
 function RestoreDialog({ record, act, close }) {
@@ -52,7 +55,9 @@ function RestoreDialog({ record, act, close }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const panelRef = useRef(null);
   const cancelRef = useRef(null);
+  useDialogFocus(panelRef, { initialRef: cancelRef, busyRef, onEscape: close });
   const name = record.name;
   const restoreBody = deleted ? { batch: deleted.batch.id, entries: [{ kind: "server", id: record.key }] } : null;
 
@@ -67,7 +72,7 @@ function RestoreDialog({ record, act, close }) {
   }, [deleted?.batch?.id, deleted?.etag, turn]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const blockers = Array.isArray(plan?.blockers) ? plan.blockers : [];
-  // What does not come back (the restore plan: a port that says something else now, notes).
+  // What does not come back (WP-D's restore plan: a port that says something else now, notes).
   const notes = ["ports_not_restored", "notes"].flatMap(k => (Array.isArray(plan?.consequences?.[k]) ? plan.consequences[k] : []))
     .map(x => (typeof x === "string" ? x : x?.text)).filter(Boolean);
 
@@ -87,7 +92,7 @@ function RestoreDialog({ record, act, close }) {
       window.dispatchEvent(new Event("dcim-removed-servers"));
       await Promise.all([removedList.refresh?.().catch(() => {}), lab.reload()]);
       // A server that was removed from the lab before it was deleted comes back still removed, and the toast says so
-      // (restoredText), so nobody looks for it on the map. The old removal list's restore brings it back to the lab.
+      // (restoredText), so nobody looks for it on the racks. The old removal list's restore brings it back to the lab.
       act.toast(deleted ? restoredText(Array.isArray(restored?.items) && restored.items.length ? restored
         : { items: [{ kind: "server", id: record.key, name }], consequences: restored?.consequences }) : `${name} is back in the lab.`);
       close();
@@ -103,18 +108,27 @@ function RestoreDialog({ record, act, close }) {
     }
   }
 
+  const titleId = "restore-server-title";
   // Restore waits until the Deleted list was read: a server in it comes back through its batch, never the old route.
   const ready = !listRead ? false : deleted ? !!plan && !blockers.length : true;
-  return <DialogFrame data-dialog="restore-server" title={<>Restore <bdi>{name}</bdi>?</>} initialRef={cancelRef} busyRef={busyRef} onClose={close}
-    sub={deleted ? "Its outlet and console port get its name back where they are still free, and its ping monitor starts again if it was running."
-      : "It shows again from its outlet and console port names, and its ping monitor starts again if it was running."}
-    error={error || null}
-    actions={<><Btn ref={cancelRef} disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="confirm-restore" disabled={busy || !ready} onClick={confirm}>{busy ? "Restoring" : "Restore"}</Btn></>}>
-    <p>Its place on the map, its switch port, its owner and its assignment do not come back.</p>
-    {deleted && !plan && !error && <p className="k-dim" role="status">Checking what comes back</p>}
-    {blockers.length > 0 && <div className="dlg-note" data-tone="bad" data-list="blockers">{blockers.map((b, i) => <p key={i} dir="auto">{plain(b?.text || b)}</p>)}</div>}
-    {notes.length > 0 && <><h3 className="dlg-h">Does not come back</h3><ul data-list="not-restored">{notes.map((t, i) => <li key={i} dir="auto">{plain(t)}</li>)}</ul></>}
-  </DialogFrame>;
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={e => { if (e.target === e.currentTarget && !busyRef.current) close(); }}>
+    <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="racks-dialog" data-dialog="restore-server">
+      <h2 id={titleId} dir="auto" className="racks-dialog-title">Restore <bdi>{name}</bdi>?</h2>
+      {deleted ? <>
+        <p className="racks-dialog-note">It comes back from the Deleted list: its outlet and KVM port names are written back where those ports are still free, and its monitor resumes if it was running.</p>
+        {!plan && !error && <p className="racks-muted" role="status">Checking what comes back…</p>}
+        {blockers.length > 0 && <ul className="remove-server-list mt-2" data-list="blockers">{blockers.map((b, i) => <li key={i} dir="auto" className="text-rose-300">{b?.text || String(b)}</li>)}</ul>}
+        {notes.length > 0 && <ul className="remove-server-list mt-2" data-list="not-restored">{notes.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul>}
+      </> : <p className="racks-dialog-note">It shows again from its PDU and KVM port names, and its monitor resumes if it was running.</p>}
+      <p className="power-consequence">Its rack place, switch port and owner do not come back.</p>
+      {error && <p role="alert" dir="auto" className="racks-dialog-error">{error}</p>}
+      <div className="racks-dialog-actions">
+        <button ref={cancelRef} type="button" className="racks-btn" disabled={busy} onClick={close}>Cancel</button>
+        <button type="button" className="racks-btn racks-btn-primary" data-action="confirm-restore" disabled={busy || !ready} onClick={confirm}>
+          {busy ? "Restoring…" : "Restore"}</button>
+      </div>
+    </section>
+  </div>;
 }
 
 function Dialogs({ dialog, record, can, act, close }) {

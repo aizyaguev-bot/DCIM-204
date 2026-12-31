@@ -1,13 +1,6 @@
-// The names a PDU or a KVM keeps itself, end to end: "Names on the device" at the end of its window
-// (components/DeviceNamesPanel.jsx) and the mark in an outlet's row (NameSyncBadge.jsx), with the real backend and
-// in-memory fake devices. Fixture: DCIM_TEST_ACCOUNTS=1 DCIM_FAKE_NAME_DEVICES=1 python tests/browser/preview-server.py 8840
+// Device name sync end to end: site port names -> PDU/KVM, with the real backend and in-memory fake devices.
+// Fixture: DCIM_TEST_ACCOUNTS=1 DCIM_FAKE_NAME_DEVICES=1 python tests/browser/preview-server.py 8840
 // No real device is ever contacted; the fake devices are switched through the fixture-only /__fixture/name-devices.
-// NS-1 a saved name is written by itself (on its way, then no mark and "1 written"); NS-2 a name changed on the device:
-// compare, choose, the question lists old and new, written; NS-3 a cleared name; NS-4 names the PDU cannot store are never
-// sent and say why, in the row, the message and the panel; NS-5 other settings changed during the write: the batch stops;
-// NS-6 unreachable, then Retry; NS-7 a name saved elsewhere meanwhile: seen in time (compare again), or refused by the
-// server (409), and the new comparison stays; NS-8 two quick saves; NS-9 a KVM that cannot store names; NS-10 a Viewer;
-// NS-11 a phone; NS-12 nothing but names ever reached the fake devices.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const os = require('node:os');
@@ -16,17 +9,11 @@ const http = require('node:http');
 const origin = process.env.DCIM_PREVIEW_URL || 'http://127.0.0.1:8840';
 const MARKER = 'LOCAL PREVIEW - TEST DATA';
 const PASSWORD = 'test-password-123';
-// The server's own texts (as the page shows them: without a long dash).
-const UNREACHABLE = 'The device did not answer. Try again later';
+const UNREACHABLE = 'Device unreachable — retry later';
 const BAD_CHARS = 'Name has characters the device cannot store';
 const TOO_LONG = 'Name is too long for this device (max 64)';
-const OTHER_SETTINGS = 'Other outlet settings changed during the write: check the PDU';
+const OTHER_SETTINGS = 'Other outlet settings changed during the write — check the PDU';
 const KVM_UNSUPPORTED = 'Port names cannot be written to this KVM yet';
-const CHANGED_HERE = 'The names here changed after this comparison. Compare again before writing.';
-const PENDING = 'Its name is being written to the device';
-// The words of the column State.
-const SAME = 'The same', DIFFERS = 'Differs', NEVER = 'Never written';
-const failed = why => `Its name was not written to the device: ${why}`;
 
 (async () => {
   const url = new URL(origin);
@@ -54,112 +41,85 @@ const failed = why => `Its name was not written to the device: ${why}`;
     throw new Error(`Timed out: ${message} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
   }
 
-  // While this is true no page hears of a change. (A route of its own that is taken away again would meet a request that is
-  // on its way: Playwright then ends the suite with "Route is already handled".)
-  let feedHeld = false;
   async function login(username, viewport = { width: 1440, height: 1000 }) {
     const context = await browser.newContext({ viewport });
     await context.addInitScript(() => { try { localStorage.setItem('dcim.seenVersion', 'LOCAL PREVIEW - TEST DATA'); } catch {} });
-    await context.route('**/*', route => {
-      const address = new URL(route.request().url());
-      return address.origin === origin && !(feedHeld && address.pathname === '/api/changes') ? route.continue() : route.abort();
-    });
-    const signedIn = await context.request.post(origin + '/api/auth/login', { data: { username, password: PASSWORD } });
-    assert.equal(signedIn.status(), 200, username + ' signs in');
-    assert.equal((await (await context.request.get(origin + '/api/version')).json()).version, MARKER, 'Refuse any real lab environment');
+    await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(`${username}: ${e.message}`));
-    page.on('dialog', d => { errors.push(`${username} native dialog: ${d.message()}`); d.dismiss().catch(() => {}); });
     context.on('request', r => { if (!['GET', 'HEAD', 'OPTIONS'].includes(r.method())) unsafe.push(`${username} ${r.method()} ${new URL(r.url()).pathname}`); });
+    await page.goto(origin + '/?tab=power');
+    await page.getByLabel('Username', { exact: true }).fill(username);
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('region', { name: 'PDU 01' }).waitFor();
+    assert.equal((await (await context.request.get(origin + '/api/version')).json()).version, MARKER, 'Refuse any real lab environment');
     return { context, page };
   }
-
-  // ── the window and its panel ──
-  const panel = page => page.locator('[data-window] [data-section="device-names"]');
-  const outlet = (page, n) => page.locator(`[data-window] li[data-n="${n}"]`);
-  async function openWindow(page, id = 'pdu1', tab = 'scan') {
-    await page.goto(`${origin}/?tab=${tab}&open=dev:${id}`);
-    await outlet(page, 1).waitFor();
-    await panel(page).waitFor();
+  async function openPdu(page, name = 'PDU 01') {
+    await page.goto(origin + '/?tab=power');
+    await page.getByRole('region', { name }).getByRole('button', { name: 'Details →' }).click();
+    await page.getByText('Device names', { exact: true }).first().waitFor();
+    await page.locator('main div.rounded-lg.border').first().waitFor();
   }
-  // The mark in an outlet's row: "" when there is nothing to look at.
-  const mark = async (page, n) => (await outlet(page, n).locator('.dv-sync .k-sr').allTextContents())[0] || '';
-  const statusRows = (page, id) => page.evaluate(async id => (await (await fetch('/api/devices/name-sync/status?device_id=' + id)).json()).devices[id] || {}, id);
-  const written = (page, n, timeout) => until(async () => (await statusRows(page, 'pdu1'))[n]?.status === 'synced' && (await mark(page, n)) === '', `outlet ${n} written, and no mark in its row`, timeout);
-  const says = (page, text) => until(async () => (await panel(page).locator('.dv-line').first().innerText()).includes(text), `the panel says "${text}"`);
-  const idle = page => panel(page).locator('.dv-line[aria-busy="false"]').first().waitFor();
-
+  const panel = page => page.locator('div[aria-busy]').filter({ hasText: 'Device names' });
+  const outletCard = (page, n) => page.locator('main div.rounded-lg.border').filter({ has: page.locator('div.w-8', { hasText: new RegExp(`^${n}$`) }) });
+  const outletBadge = async (page, n) => {
+    const badge = outletCard(page, n).locator('span.sr-only', { hasText: 'Name on device' });
+    return (await badge.count()) ? (await badge.first().textContent()) : '';
+  };
+  const row = (page, port) => panel(page).locator('tbody tr').nth(port - 1);
+  const rowCells = async (page, port) => {
+    const cells = (await row(page, port).locator('td').allInnerTexts()).map(t => t.trim());
+    return { site: cells[2], device: cells[3], state: cells[4] };
+  };
   async function compare(page) {
+    const button = panel(page).getByRole('button', { name: /^(Compare with device|Compare again)$/ });
     const response = page.waitForResponse(r => /\/api\/devices\/[^/]+\/device-names$/.test(new URL(r.url()).pathname));
-    await panel(page).locator('[data-action="compare-names"]').click();
+    await button.click();
     const answer = await response;
-    await idle(page);
+    await until(async () => !(await panel(page).getByText(/^Reading names from /).count()), 'compare finished');
     return answer;
   }
-  // The comparison as a table: { port: [Here, On the device, State] }. Only what differs is listed, or every name: that
-  // choice stays for the next comparison.
-  async function table(page) {
-    const rows = await panel(page).locator('.dv-diff tbody tr').evaluateAll(all => all.map(tr => [...tr.cells].map(td => td.innerText.trim())));
-    return Object.fromEntries(rows.map(cells => [parseInt(cells[1], 10), cells.slice(2)]));
+  async function saveLabels(page, changes) {
+    await page.getByRole('button', { name: 'Edit Labels' }).click();
+    for (const [n, value] of Object.entries(changes)) await page.getByLabel(`Label for outlet ${n}`, { exact: true }).fill(value);
+    const saved = page.waitForResponse(r => /\/api\/devices\/[^/]+\/labels$/.test(new URL(r.url()).pathname) && r.request().method() === 'PATCH');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    // A new name on a server's outlet asks "Rename … everywhere?" first; these checks change the outlet label only.
+    const only = page.getByRole('button', { name: 'Only this outlet', exact: true });
+    let answered = false;
+    const answering = (async () => { while (!answered) { try { await only.waitFor({ timeout: 500 }); await only.click(); } catch {} } })();
+    const response = await saved;
+    answered = true; await answering;
+    assert.equal(response.status(), 200, 'label save');
+    return response.json();
   }
-  async function showAll(page, on = true) {
-    const button = panel(page).locator('[data-differ] button');
-    if ((await button.count()) && ((await button.getAttribute('aria-expanded')) === 'true') !== on) await button.click();
-  }
-  const box = (page, n) => panel(page).getByRole('checkbox', { name: new RegExp(`^Write outlet ${n}:`) });
-  const writeButton = page => panel(page).locator('[data-action="write-names"]');
-  const sentence = async page => (await panel(page).locator('[data-differ]').innerText()).replace(/ Show (all \d+|only what differs)$/, '');
-  const results = async page => (await panel(page).locator('div[aria-live="polite"] li').allInnerTexts()).map(t => t.trim());
-
-  // Edit names, type, Save. A new name on a server's outlet asks "Rename ... everywhere?" first; these checks change
-  // this one name only.
-  async function saveNames(page, changes, noun = 'outlet', on = 'PDU 01') {
-    await page.locator('[data-window]').getByRole('button', { name: 'Edit names', exact: true }).click();
-    for (const [n, value] of Object.entries(changes)) await page.getByLabel(`Name of ${noun} ${n} on ${on}`, { exact: true }).fill(value);
-    let done = null;
-    page.waitForResponse(r => /\/api\/devices\/[^/]+\/labels$/.test(new URL(r.url()).pathname) && r.request().method() === 'PATCH').then(r => { done = r; }, e => { done = e; });
-    await page.getByRole('group', { name: 'Names', exact: true }).getByRole('button', { name: 'Save', exact: true }).click();
-    const only = page.locator('[data-dialog="rename-everywhere"] [data-choice="only"]');
-    while (!done) { if (await only.count()) await only.click().catch(() => {}); else await page.waitForTimeout(100); }
-    if (done instanceof Error) throw done;
-    assert.equal(done.status(), 200, 'the names are saved');
-    await page.getByRole('group', { name: 'Names', exact: true }).waitFor({ state: 'detached' });
-    return done.json();
-  }
-  // The note about the last save, in the panel, and the message on the page.
-  const syncNote = (page, text) => until(async () => (await panel(page).locator('[data-sync-note]').innerText()).trim() === text, `the note "${text}"`);
-  const toast = (page, text) => page.locator('.lab-toasts .lab-toast').filter({ hasText: text }).first().waitFor();
-  // Write, the question with every change, yes: the answer of the push.
-  async function answerWrite(page, lines) {
-    const dialog = page.locator('[data-dialog="confirm"]');
-    await dialog.waitFor();
-    const names = lines.length === 1 ? '1 name' : `${lines.length} names`;
-    assert.equal((await dialog.locator('h2').innerText()).trim(), `Write ${names} to PDU 01?`);
-    assert.deepEqual((await dialog.locator('[data-list="targets"] li').allInnerTexts()).map(t => t.trim()), lines, 'the question lists old and new');
-    await dialog.getByText('Only the names on the device change. Power and every other setting of it stay as they are.').waitFor();
-    await page.waitForTimeout(450);
+  async function confirmAndWrite(page, lines) {
+    const p = panel(page);
+    await p.getByRole('button', { name: /^Write \d+ names? to device$/ }).click();
+    const group = page.getByRole('group', { name: /^Write \d+ names? to PDU 01\?$/ });
+    await group.waitFor();
+    assert.deepEqual((await group.locator('li').allInnerTexts()).map(t => t.trim()), lines, 'confirm lists old -> new');
+    await group.getByText('Only the names change. Power and every other device setting stay as they are.').waitFor();
     const pushed = page.waitForResponse(r => /\/device-names\/push$/.test(new URL(r.url()).pathname));
-    await dialog.getByRole('button', { name: `Write ${names}`, exact: true }).click();
-    const answer = await pushed;
-    await idle(page);
-    return answer;
+    await group.getByRole('button', { name: /^Write \d+ names? to device$/ }).click();
+    return pushed;
   }
-  async function write(page, lines) {
-    await writeButton(page).click();
-    return answerWrite(page, lines);
-  }
-  async function choose(page, ports) {
-    for (const one of await panel(page).locator('.dv-diff tbody input[type="checkbox"]').all()) {
-      const port = Number((await one.getAttribute('aria-label')).match(/^Write outlet (\d+):/)[1]);
-      if ((await one.isChecked()) !== ports.includes(port)) await one.click();
+  const retrySummary = page => panel(page).getByRole('button', { name: /^Compare with the device, then retry \d+ failed names?$/ });
+  async function selectOnly(page, ports) {
+    for (const box of await panel(page).locator('tbody input[type="checkbox"]').all()) {
+      const port = (await box.getAttribute('aria-label')).match(/^Write outlet (\d+):/)[1];
+      if ((await box.isChecked()) !== ports.includes(Number(port))) await box.click();
     }
   }
-  // Another session saves names of PDU 01.
-  const saveElsewhere = (page, change) => page.evaluate(async change => {
-    const dev = (await (await fetch('/api/devices/')).json()).find(d => d.id === 'pdu1');
-    const res = await fetch('/api/devices/pdu1/labels', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dev.labels, ...change }) });
-    return { status: res.status, body: await res.json() };
-  }, change);
+  const saveNoticeText = page => until(async () => {
+    const notice = page.getByText(/^(Sent to device|Not sent to device(: .+)?|Not sent: .+)$/);
+    return (await notice.count()) && (await notice.first().innerText()).trim();
+  }, 'save notice');
+  const statusRows = async (page, id) => page.evaluate(async id => (await (await fetch('/api/devices/name-sync/status?device_id=' + id)).json()).devices[id], id);
+  const cards = page => panel(page).locator('ul[aria-label^="Site names compared"] > li');
+  const results = async page => (await panel(page).locator('div[aria-live="polite"] li').allInnerTexts()).map(t => t.trim());
 
   try {
     // Preconditions: the fake devices exist (DCIM_FAKE_NAME_DEVICES=1) and auto mode is on.
@@ -167,181 +127,160 @@ const failed = why => `Its name was not written to the device: ${why}`;
     assert.deepEqual(start.pdu1.names, { 1: 'OPT11', 2: 'OPT12', 3: 'OPT13', 4: 'OPT14' }, 'Restart the fixture before this check');
     assert.equal(start.kvm1.kind, 'kvm');
 
-    // ── NS-1 Operator: a saved name is written by itself ──
+    // ── Operator: label save -> automatic write, pending -> synced ───────────────────────────────────────────
     const op = await login('operator');
     const page = op.page;
-    await openWindow(page);
-    await says(page, 'Saved names are written to the device automatically.');
-    await setDevice('pdu1', { delay: 3, clear_log: true });   // slow enough to see the name on its way
-    const save1 = await saveNames(page, { 2: 'optn-qa-2' });
+    await openPdu(page);
+    await panel(page).getByText('Saved names are written to the device automatically.').waitFor();
+    await setDevice('pdu1', { delay: 3, clear_log: true });   // slow enough to see "pending" in the page
+    const save1 = await saveLabels(page, { 2: 'optn-qa-2' });
     assert.equal(save1.device_names, 'queued');
-    await syncNote(page, 'Sent to device.');
-    await until(async () => (await mark(page, 2)) === PENDING, 'outlet 2 is on its way');
-    await says(page, '1 on the way.');
-    await written(page, 2, 20000);
-    await says(page, '1 written.');
-    assert.equal(await outlet(page, 2).getByText('optn-qa-2', { exact: true }).count(), 1);
+    await page.getByText('Sent to device', { exact: true }).waitFor();
+    await until(async () => (await outletBadge(page, 2)) === 'Name on device: writing…', 'outlet 2 badge pending');
+    await until(async () => (await outletBadge(page, 2)) === 'Name on device: synced', 'outlet 2 badge synced', 20000);
+    assert.equal(await outletCard(page, 2).getByText('optn-qa-2', { exact: true }).count(), 1);
     let pdu1 = await device('pdu1');
     assert.deepEqual(pdu1.writes, [[2, 'optn-qa-2']], 'exactly the changed outlet was written');
     assert.equal(pdu1.names[2], 'optn-qa-2');
+    checks.push('Operator label save: "Sent to device", badge pending -> synced, only that outlet written');
     await setDevice('pdu1', { delay: 0.2 });
-    await compare(page);
-    assert.equal(await sentence(page), 'Every name on the device is the same as here.');
-    assert.equal(await panel(page).locator('.dv-diff').count(), 0, 'nothing differs, so nothing is listed');
-    assert.equal(await panel(page).locator('[data-action="compare-names"]').evaluate(el => el === document.activeElement), true, 'the keyboard stays on Compare');
-    await showAll(page);
-    assert.deepEqual((await table(page))[2], ['optn-qa-2', 'optn-qa-2', SAME]);
-    assert.equal(await writeButton(page).count(), 0, 'nothing to write');
-    await showAll(page, false);
-    checks.push('NS-1 a saved name: "Sent to device", its row says it is on its way, then no mark and "1 written"; only that outlet was written, and a comparison finds every name the same');
 
-    // ── NS-2 A name changed on the device behind Lab Manager's back: compare, choose, ask, write ──
+    await compare(page);
+    assert.deepEqual(await rowCells(page, 2), { site: 'optn-qa-2', device: 'optn-qa-2', state: 'In sync' });
+    await panel(page).getByText('Nothing differs: every name on the device matches the site.').waitFor();
+    assert.equal(await panel(page).getByRole('button', { name: /^Write \d+ names? to device$/ }).count(), 0, 'nothing to write');
+    checks.push('Compare: saved name in_sync on the device, no write button');
+
+    // ── Name changed on the device behind the site's back -> differs -> select -> confirm -> write ──────────
     await setDevice('pdu1', { names: { 3: 'renamed-on-device' }, clear_log: true });
     await compare(page);
-    assert.equal(await sentence(page), '1 name differs, 3 the same.');
-    assert.deepEqual(await table(page), { 3: ['OPT13', 'renamed-on-device', DIFFERS] }, 'only what differs is listed');
-    assert.equal(await box(page, 3).isChecked(), true, 'a name that differs is chosen');
-    await box(page, 3).uncheck();
-    assert.equal(await writeButton(page).isDisabled(), true, 'nothing chosen, nothing to write');
-    await box(page, 3).check();
-    await showAll(page);
-    assert.equal(await panel(page).locator('.dv-diff tbody input[type="checkbox"]').count(), 1, 'a name that is the same cannot be chosen');
-    // Cancel has the focus and writes nothing.
-    await writeButton(page).click();
-    await page.locator('[data-dialog="confirm"]').waitFor();
-    await page.keyboard.press('Escape');
-    await page.locator('[data-dialog="confirm"]').waitFor({ state: 'detached' });
-    assert.deepEqual((await device('pdu1')).writes, []);
-    const push1 = await write(page, ['Outlet 3: "renamed-on-device" becomes "OPT13"']);
-    assert.deepEqual(push1.request().postDataJSON(), { ports: ['3'], expected: { 3: 'OPT13' } }, 'the chosen ports with the names that were shown');
+    assert.deepEqual(await rowCells(page, 3), { site: 'OPT13', device: 'renamed-on-device', state: 'Differs' });
+    const box3 = row(page, 3).getByRole('checkbox');
+    assert.equal(await box3.isChecked(), true, 'a differing port is pre-selected');
+    await box3.uncheck();
+    assert.equal(await panel(page).getByRole('button', { name: 'Write 0 names to device' }).isDisabled(), true);
+    await box3.check();
+    assert.equal(await row(page, 1).getByRole('checkbox').count(), 0, 'no checkbox for an in-sync port');
+    const push1 = await confirmAndWrite(page, ['Outlet 3: renamed-on-device → OPT13']);
+    assert.deepEqual(push1.request().postDataJSON(), { ports: ['3'], expected: { 3: 'OPT13' } }, 'explicit ports + expected');
     assert.equal(push1.status(), 200);
     await panel(page).getByText('1 written.', { exact: true }).waitFor();
-    assert.deepEqual(await results(page), [], 'only what was not written is listed');
-    assert.deepEqual((await table(page))[3], ['OPT13', 'OPT13', SAME]);
+    assert.deepEqual(await results(page), ['Outlet 3: written (OPT13)']);
+    assert.equal((await rowCells(page, 3)).state, 'In sync');
     pdu1 = await device('pdu1');
     assert.deepEqual(pdu1.writes, [[3, 'OPT13']]);
-    await written(page, 3);
-    await showAll(page, false);
-    checks.push('NS-2 a name changed on the device: it is listed and chosen, the question says "renamed-on-device" becomes "OPT13", Escape writes nothing, yes writes only that name');
+    await until(async () => (await outletBadge(page, 3)) === 'Name on device: synced', 'outlet 3 badge synced');
+    checks.push('Device-side rename: compare differs -> select -> confirm "renamed-on-device → OPT13" -> written and synced');
 
-    // ── NS-3 A cleared name: the PDU's own default name ("") ──
+    // ── Clear a label -> the PDU's own default name ("") ───────────────────────────────────────────────────
     await setDevice('pdu1', { clear_log: true });
-    const save2 = await saveNames(page, { 4: '' });
+    const save2 = await saveLabels(page, { 4: '' });
     assert.equal(save2.device_names, 'queued');
-    await written(page, 4);
+    await until(async () => (await outletBadge(page, 4)) === 'Name on device: synced', 'outlet 4 badge synced');
     pdu1 = await device('pdu1');
-    assert.deepEqual(pdu1.writes, [[4, '']], 'a cleared name writes "" (the device\'s default)');
-    await outlet(page, 4).getByText('No name', { exact: true }).waitFor();
+    assert.deepEqual(pdu1.writes, [[4, '']], 'a cleared label writes "" (device default)');
+    assert.equal(await outletCard(page, 4).getByText('Outlet 4', { exact: true }).count(), 1);
     await compare(page);
-    await showAll(page);
-    assert.deepEqual((await table(page))[4], ['Outlet 4 (default name)', 'Default name', SAME]);
-    await showAll(page, false);
-    checks.push('NS-3 a cleared name: "" is written, and the comparison shows the default name on both sides');
+    assert.deepEqual(await rowCells(page, 4), { site: 'Outlet 4 (device default)', device: 'device default', state: 'In sync' });
+    checks.push('Cleared label: "" written, compare shows device default in sync');
 
-    // ── NS-4 Names the PDU cannot store: refused before any write ──
+    // ── Names the PDU cannot store: refused before any write ─────────────────────────────────────────────────
     await setDevice('pdu1', { clear_log: true });
-    const save3 = await saveNames(page, { 1: "O'Brien-01", 2: 'x'.repeat(65) });
+    const save3 = await saveLabels(page, { 1: "O'Brien-01", 2: 'x'.repeat(65) });
     assert.deepEqual([save3.device_names, save3.device_names_reason], ['not_sent', BAD_CHARS], 'nothing is queued');
-    await syncNote(page, `Not sent to device: ${BAD_CHARS}.`);
-    await toast(page, `Saved 2 names on PDU 01. Not sent to device: ${BAD_CHARS}.`);
-    await until(async () => (await mark(page, 1)) === failed(BAD_CHARS), 'outlet 1 failed (apostrophe)');
-    await until(async () => (await mark(page, 2)) === failed(TOO_LONG), 'outlet 2 failed (65 characters)');
+    assert.equal(await saveNoticeText(page), `Not sent to device: ${BAD_CHARS}`);
+    await until(async () => (await outletBadge(page, 1)) === `Name on device: failed — ${BAD_CHARS}`, 'outlet 1 failed (apostrophe)');
+    await until(async () => (await outletBadge(page, 2)) === `Name on device: failed — ${TOO_LONG}`, 'outlet 2 failed (65 chars)');
     pdu1 = await device('pdu1');
     assert.deepEqual([pdu1.writes, pdu1.refused], [[], []], 'nothing reached the device');
     assert.deepEqual([pdu1.names[1], pdu1.names[2]], ['OPT11', 'optn-qa-2']);
-    await says(page, '2 written, 2 failed.');
-    assert.equal((await panel(page).locator('[data-action="retry-names"]').innerText()).trim(), 'Retry 2 failed names');
+    await panel(page).getByText('Names on device: 2 synced, 2 failed', { exact: true }).waitFor();
+    assert.equal(await retrySummary(page).isVisible(), true, 'summary Retry');
     await compare(page);
-    assert.equal(await sentence(page), '2 names are the same, 2 never written.');
-    assert.equal((await table(page))[1][2], NEVER);
-    assert.equal(await panel(page).locator('.dv-diff input[type="checkbox"]').count(), 0, 'a refused name can never be chosen');
-    for (const why of [`Outlet 1: ${BAD_CHARS}`, `Outlet 2: ${TOO_LONG}`]) assert.equal(await panel(page).getByText(why, { exact: true }).count(), 1, why);
-    // The old names again: the device has them already, so nothing is written.
-    const save4 = await saveNames(page, { 1: 'OPT11', 2: 'optn-qa-2' });
+    assert.equal((await rowCells(page, 1)).state, 'Not writable');
+    assert.equal(await row(page, 1).getByRole('checkbox').count(), 0, 'a refused name is never selectable');
+    // The same names again: the device already stores them, so the ports sync without a write.
+    const save4 = await saveLabels(page, { 1: 'OPT11', 2: 'optn-qa-2' });
     assert.equal(save4.device_names, 'queued');
-    await written(page, 1);
-    await written(page, 2);
-    assert.deepEqual((await device('pdu1')).writes, [], 'a name the device already has is not written again');
-    checks.push('NS-4 an apostrophe and 65 characters: the message, the rows and the comparison say why, nothing is written and nothing can be chosen; the old names need no write');
+    await until(async () => (await outletBadge(page, 1)) === 'Name on device: synced' && (await outletBadge(page, 2)) === 'Name on device: synced', 'outlets 1-2 synced again');
+    assert.deepEqual((await device('pdu1')).writes, [], 'a name the device already has is not rewritten');
+    checks.push('Apostrophe / 65 characters: "Not sent to device: <reason>", failed with the fixed reason, nothing written; unchanged names sync without a write');
 
-    // ── NS-5 Other outlet settings changed during the write: the batch stops ──
+    // ── Other outlet settings changed during the write: the batch stops ─────────────────────────────────────
     await setDevice('pdu1', { names: { 1: 'dev-a', 4: 'dev-b' }, mode: 'settings_changed', clear_log: true });
     await compare(page);
-    assert.deepEqual(Object.entries(await table(page)).map(([n, cells]) => [n, cells[2]]), [['1', DIFFERS], ['4', DIFFERS]]);
-    const push2 = await write(page, ['Outlet 1: "dev-a" becomes "OPT11"', 'Outlet 4: "dev-b" becomes the default name']);
+    assert.deepEqual([(await rowCells(page, 1)).state, (await rowCells(page, 4)).state], ['Differs', 'Differs']);
+    const push2 = await confirmAndWrite(page, ['Outlet 1: dev-a → OPT11', 'Outlet 4: dev-b → device default']);
     assert.equal(push2.status(), 200);
     await panel(page).getByText('2 failed.', { exact: true }).waitFor();
-    assert.deepEqual(await results(page), [`Outlet 1: failed: ${OTHER_SETTINGS}`, `Outlet 4: failed: ${OTHER_SETTINGS}`]);
+    assert.deepEqual(await results(page), [`Outlet 1: failed — ${OTHER_SETTINGS}`, `Outlet 4: failed — ${OTHER_SETTINGS}`]);
     assert.deepEqual((await device('pdu1')).writes, [[1, 'OPT11']], 'the batch stopped after the first outlet');
-    assert.equal((await panel(page).locator('[data-action="retry-written"]').innerText()).trim(), 'Retry 2 failed names');
-    checks.push('NS-5 settings changed during a write: the reason is said, the other outlets are not written');
+    await panel(page).getByRole('button', { name: 'Retry failed (2)' }).waitFor();
+    checks.push('Settings changed during a write: fixed reason, remaining outlets not written');
 
-    // ── NS-6 An unreachable PDU: failed with the reason, no crash; Retry once it is back ──
+    // ── Unreachable device: failed with the fixed reason, no crash; then Retry once it is back ─────────────
     await setDevice('pdu1', { mode: 'ok', names: { 3: 'off-site-name' }, clear_log: true });
     await compare(page);
-    assert.equal((await table(page))[3][2], DIFFERS);
-    await choose(page, [3]);
+    assert.equal((await rowCells(page, 3)).state, 'Differs');
+    await selectOnly(page, [3]);
     await setDevice('pdu1', { mode: 'unreachable' });
-    const push3 = await write(page, ['Outlet 3: "off-site-name" becomes "OPT13"']);
+    const push3 = await confirmAndWrite(page, ['Outlet 3: off-site-name → OPT13']);
     assert.equal(push3.status(), 200);
-    await panel(page).getByText('1 failed.', { exact: true }).waitFor();
-    assert.deepEqual(await results(page), [`Outlet 3: failed: ${UNREACHABLE}`]);
-    assert.equal((await panel(page).locator('[data-action="retry-written"]').innerText()).trim(), 'Retry 1 failed name');
+    assert.deepEqual(await results(page), [`Outlet 3: failed — ${UNREACHABLE}`]);
+    await panel(page).getByRole('button', { name: 'Retry failed (1)' }).waitFor();
     await compare(page);
-    assert.equal(await panel(page).getByRole('alert').innerText(), `The names on PDU 01 could not be read: ${UNREACHABLE}`);
-    const save5 = await saveNames(page, { 2: 'optn-qa-2u' });
+    await panel(page).getByText(`Cannot reach device: ${UNREACHABLE}`, { exact: true }).waitFor();
+    const save5 = await saveLabels(page, { 2: 'optn-qa-2u' });
     assert.equal(save5.device_names, 'queued');
-    await until(async () => (await mark(page, 2)) === failed(UNREACHABLE), 'the write by itself to an unreachable PDU failed');
+    await until(async () => (await outletBadge(page, 2)) === `Name on device: failed — ${UNREACHABLE}`, 'auto write to unreachable PDU failed');
     pdu1 = await device('pdu1');
     assert.deepEqual([pdu1.writes, pdu1.names[3], pdu1.names[2]], [[], 'off-site-name', 'optn-qa-2']);
     await setDevice('pdu1', { mode: 'ok' });
-    await panel(page).locator('[data-action="retry-names"]').click();   // compares, chooses the failed names that still differ, asks
-    // Outlet 1 failed earlier but the device has OPT11 already, so it is not offered again.
-    const push4 = await answerWrite(page, ['Outlet 2: "optn-qa-2" becomes "optn-qa-2u"', 'Outlet 3: "off-site-name" becomes "OPT13"', 'Outlet 4: "dev-b" becomes the default name']);
-    assert.equal(push4.status(), 200);
+    await retrySummary(page).click();   // compare, select the failed ports that still differ, confirm step
+    const group = page.getByRole('group', { name: /^Write \d+ names? to PDU 01\?$/ });
+    await group.waitFor();
+    // Outlet 1 failed earlier but the device already stores OPT11 (in sync), so it is not offered again.
+    assert.deepEqual((await group.locator('li').allInnerTexts()).map(t => t.trim()),
+      ['Outlet 2: optn-qa-2 → optn-qa-2u', 'Outlet 3: off-site-name → OPT13', 'Outlet 4: dev-b → device default']);
+    const push4 = page.waitForResponse(r => /\/device-names\/push$/.test(new URL(r.url()).pathname));
+    await group.getByRole('button', { name: /^Write \d+ names? to device$/ }).click();
+    assert.equal((await push4).status(), 200);
     await panel(page).getByText('3 written.', { exact: true }).waitFor();
     assert.deepEqual((await device('pdu1')).names, { 1: 'OPT11', 2: 'optn-qa-2u', 3: 'OPT13', 4: '' });
-    await until(async () => Object.values(await statusRows(page, 'pdu1')).every(r => r.status === 'synced'), 'every name of PDU 01 is written after Retry');
-    await says(page, '4 written.');
-    for (const n of [1, 2, 3, 4]) assert.equal(await mark(page, n), '', `outlet ${n} has no mark`);
-    assert.equal(await panel(page).locator('[data-action="retry-names"]').count(), 0, 'nothing is left to retry');
-    checks.push('NS-6 unreachable: the write from the panel, the write by itself and the comparison say so; Retry compares, asks and writes once it answers');
+    const rowsAfterRetry = await until(async () => {
+      const rows = await statusRows(page, 'pdu1');
+      return Object.values(rows).every(r => r.status === 'synced') && rows;
+    }, 'every pdu1 status row synced after Retry');
+    observed.summaryAfterRetry = await until(async () => {
+      const text = (await panel(page).getByText(/^Names on device:/).first().innerText()).trim();
+      return text === `Names on device: ${Object.keys(rowsAfterRetry).length} synced` && text;
+    }, 'summary matches the status rows');
+    checks.push('Unreachable: panel write and automatic write fail with the fixed reason, compare shows it; summary Retry writes after recovery');
 
-    // ── NS-7 A name saved elsewhere after the comparison ──
-    await setDevice('pdu1', { names: { 2: 'stale-device-name' }, clear_log: true });
-    const other = await op.context.newPage();   // another tab of the same Operator
-    await other.goto(origin + '/?tab=scan');
-    await compare(page);
-    assert.deepEqual((await table(page))[2], ['optn-qa-2u', 'stale-device-name', DIFFERS]);
-    // The page hears of it: the comparison is put away with the reason, so nothing old can be written.
-    assert.deepEqual([(await saveElsewhere(other, { 2: 'optn-qa-2-live' })).body.device_names], ['queued']);
-    await panel(page).getByText(CHANGED_HERE, { exact: true }).waitFor({ timeout: 6000 });
-    assert.deepEqual([await panel(page).locator('.dv-diff').count(), await writeButton(page).count()], [0, 0]);
-    await until(async () => (await device('pdu1')).names[2] === 'optn-qa-2-live', "the other tab's name was written");
-    await written(page, 2);
-    // It has not heard yet: the server refuses the old name (409), and the panel compares again by itself.
+    // ── Stale expected: the site name changed after the compare -> 409 -> "Names changed — review again." ──
     await setDevice('pdu1', { names: { 2: 'stale-device-name' }, clear_log: true });
     await compare(page);
-    feedHeld = true;
-    assert.equal((await saveElsewhere(other, { 2: 'optn-qa-2-new' })).status, 200);
-    const push5 = await write(page, ['Outlet 2: "stale-device-name" becomes "optn-qa-2-live"']);
-    assert.equal(push5.status(), 409, 'an old name is refused');
-    await panel(page).getByText('A name changed meanwhile, so nothing was written. This is how they are now.', { exact: true }).waitFor();
-    await until(async () => (await panel(page).locator('[data-differ]').count()) === 1, 'compared again');
-    await showAll(page);
-    assert.equal((await table(page))[2][0], 'optn-qa-2-new', 'with the new name');
-    // The page hears of the same change now: this comparison shows it already, so it stays.
-    feedHeld = false;
-    await outlet(page, 2).getByText('optn-qa-2-new', { exact: true }).waitFor({ timeout: 6000 });
-    await page.waitForTimeout(300);
-    assert.equal((await table(page))[2]?.[0], 'optn-qa-2-new', 'the comparison that was just made stays');
-    assert.equal(await panel(page).getByText(CHANGED_HERE, { exact: true }).count(), 0);
-    await until(async () => (await device('pdu1')).names[2] === 'optn-qa-2-new', "the other tab's name was written");
-    assert.ok(!(await device('pdu1')).writes.some(([, name]) => name === 'optn-qa-2-live'), 'the old name was never written');
+    assert.deepEqual(await rowCells(page, 2), { site: 'optn-qa-2u', device: 'stale-device-name', state: 'Differs' });
+    const other = await op.context.newPage();   // another tab of the same Operator saves a new label meanwhile
+    await other.goto(origin + '/?tab=power');
+    await other.getByRole('region', { name: 'PDU 01' }).waitFor();
+    const patched = await other.evaluate(async () => {
+      const dev = (await (await fetch('/api/devices/')).json()).find(d => d.id === 'pdu1');
+      const res = await fetch('/api/devices/pdu1/labels', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dev.labels, 2: 'optn-qa-2-new' }) });
+      return { status: res.status, body: await res.json() };
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.device_names, 'queued');
     await other.close();
-    checks.push('NS-7 a name saved elsewhere after the comparison: the comparison is put away and says so; a write before the page heard of it is refused (409) and compared again, and that comparison stays');
+    const push5 = await confirmAndWrite(page, ['Outlet 2: stale-device-name → optn-qa-2u']);
+    assert.equal(push5.status(), 409, 'stale expected is refused');
+    await panel(page).getByText('Names changed — review again.', { exact: true }).waitFor();
+    await until(async () => (await rowCells(page, 2)).site === 'optn-qa-2-new', 'compare re-run with the new site name');
+    await until(async () => (await device('pdu1')).names[2] === 'optn-qa-2-new', 'the other tab\'s save was written');
+    assert.ok(!(await device('pdu1')).writes.some(([, n]) => n === 'optn-qa-2u'), 'the stale name was never written');
+    checks.push('Stale expected: 409 -> "Names changed — review again." and a fresh compare; the stale name is never written');
 
-    // ── NS-8 Two quick saves of one outlet while the first write is still running: the later name wins ──
+    // ── Two quick saves of one outlet while the first write is still running: the later name wins ──────────
     await setDevice('pdu1', { delay: 1.5, clear_log: true });
     const race = await page.evaluate(async () => {
       const labels = (await (await fetch('/api/devices/')).json()).find(d => d.id === 'pdu1').labels;
@@ -352,40 +291,53 @@ const failed = why => `Its name was not written to the device: ${why}`;
       return [first.device_names, second.device_names];
     });
     assert.deepEqual(race, ['queued', 'queued']);
-    const settled = await until(async () => { const row = (await statusRows(page, 'pdu1'))['3']; return row.status !== 'pending' && row; }, 'outlet 3 settled after two quick saves', 20000);
+    const settled = await until(async () => {
+      const rows = await page.evaluate(async () => (await (await fetch('/api/devices/name-sync/status?device_id=pdu1')).json()).devices.pdu1);
+      return rows['3'].status !== 'pending' && rows['3'];
+    }, 'outlet 3 settled after two quick saves', 20000);
     assert.deepEqual([settled.status, settled.desired, (await device('pdu1')).names[3]], ['synced', 'race-b', 'race-b']);
     observed.raceWrites = (await device('pdu1')).writes;
     assert.deepEqual(observed.raceWrites.at(-1), [3, 'race-b'], 'the later save is the last write');
     await setDevice('pdu1', { delay: 0.2 });
-    await outlet(page, 3).getByText('race-b', { exact: true }).waitFor({ timeout: 6000 });
-    checks.push('NS-8 two quick saves during a running write: the later name is written last and is the one recorded');
+    checks.push('Two quick saves during a running write: the later name is written last and recorded as synced');
 
-    // ── NS-9 A KVM that has no way to store names ──
-    await openWindow(page, 'kvm1', 'consoles');
+    // ── KVM: no recognised rename method -> not supported, no write button ─────────────────────────────────
+    await page.goto(origin + '/?tab=consoles');
+    await page.getByRole('button', { name: 'Details →' }).click();
+    await page.getByText('Device names', { exact: true }).first().waitFor();
     await compare(page);
-    await panel(page).getByText(KVM_UNSUPPORTED, { exact: true }).first().waitFor();
-    const kvm = Object.values(await table(page));
-    assert.ok(kvm.length >= 4 && kvm.every(cells => cells[2] === NEVER), 'no port of the KVM can be written: ' + JSON.stringify(kvm));
+    await panel(page).getByText(KVM_UNSUPPORTED, { exact: true }).waitFor();
+    const kvmStates = await panel(page).locator('tbody tr td:nth-child(5)').allInnerTexts();
+    assert.ok(kvmStates.length >= 4 && kvmStates.every(s => s.trim() === 'Not writable'), 'every KVM port is not writable');
     assert.equal(await panel(page).getByRole('checkbox').count(), 0);
-    assert.equal(await writeButton(page).count(), 0);
-    // A name saved for a port is kept here and never sent.
-    const kvmSave = await saveNames(page, { 2: 'kvm-qa-2' }, 'port', 'KVM 01');
-    assert.deepEqual([kvmSave.device_names, kvmSave.device_names_reason], ['not_sent', KVM_UNSUPPORTED]);
-    await syncNote(page, `Not sent to device: ${KVM_UNSUPPORTED}.`);
-    await toast(page, `KVM 01 port 2 is named kvm-qa-2. Not sent to device: ${KVM_UNSUPPORTED}.`);
-    await says(page, '1 not written.');
-    await compare(page);
-    assert.equal(await panel(page).locator('.dv-diff tbody tr').nth(1).locator('.dv-sync .k-sr').textContent(), `Its name is not written to the device: ${KVM_UNSUPPORTED}`);
+    assert.equal(await panel(page).getByRole('button', { name: /^Write \d+ names? to device$/ }).count(), 0);
     assert.deepEqual((await device('kvm1')).refused, [], 'no write was attempted on the KVM');
-    checks.push('NS-9 a KVM: "Port names cannot be written to this KVM yet", nothing to choose or write; a saved name says that it was not sent, and nothing is attempted');
+    checks.push('KVM: "Port names cannot be written to this KVM yet", every port not writable, no write button');
+    // A KVM label save: the port is recorded as not written (no rename method), nothing is attempted on the KVM.
+    await page.getByRole('button', { name: 'Edit Labels' }).click();
+    await page.getByLabel('Label for port 2', { exact: true }).fill('kvm-qa-2');
+    const kvmSaved = page.waitForResponse(r => new URL(r.url()).pathname === '/api/devices/kvm1/labels');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Only this port', exact: true }).click();   // a server's port: "Rename … everywhere?"
+    assert.equal((await kvmSaved).status(), 200);
+    const kvmBody = await (await kvmSaved).json();
+    assert.deepEqual([kvmBody.device_names, kvmBody.device_names_reason], ['not_sent', KVM_UNSUPPORTED]);
+    assert.equal(await saveNoticeText(page), `Not sent to device: ${KVM_UNSUPPORTED}`);
+    const kvmCard = page.getByRole('button', { name: /kvm-qa-2/ });
+    await until(async () => (await kvmCard.locator('span.sr-only', { hasText: 'Name on device' }).first().textContent().catch(() => '')) ===
+      `Name on device: not written — ${KVM_UNSUPPORTED}`, 'KVM port 2 badge: not written');
+    assert.deepEqual((await device('kvm1')).refused, [], 'still no write attempted on the KVM');
+    checks.push('KVM label save: "Not sent to device: Port names cannot be written to this KVM yet", badge not written, no write attempted');
     await op.context.close();
 
-    // ── NS-10 Viewer: what became of the names, and nothing to press ──
+    // ── Viewer: badges and summary only; the panel actions and the API are refused ────────────────────────
     const viewer = await login('viewer');
-    await openWindow(viewer.page);
-    await until(async () => (await panel(viewer.page).innerText()).includes('4 written'), 'the Viewer reads what was written');
-    assert.equal(await panel(viewer.page).getByRole('button').count(), 0, 'no button in the panel');
-    assert.equal(await viewer.page.locator('[data-window]').getByRole('button', { name: /Edit names|Compare|Retry|Write|Rename|^Name / }).count(), 0, 'and no way to a name');
+    await openPdu(viewer.page);
+    await viewer.page.getByText(/^Names on device: \d+ synced/).waitFor();
+    assert.equal(await viewer.page.locator('div[aria-busy]').filter({ hasText: 'Device names' }).count(), 0, 'no Operator panel');
+    assert.equal(await outletBadge(viewer.page, 3), 'Name on device: synced');
+    assert.equal(await viewer.page.getByRole('button', { name: /Compare with device|Compare again|Retry|Write/ }).count(), 0, 'no panel buttons');
+    assert.equal(await viewer.page.getByRole('button', { name: 'Edit Labels' }).isDisabled(), true);
     const viewerApi = await viewer.page.evaluate(async () => {
       const push = await fetch('/api/devices/pdu1/device-names/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ports: ['3'], expected: { 3: 'OPT13' } }) });
       const live = await fetch('/api/devices/pdu1/device-names');
@@ -393,47 +345,53 @@ const failed = why => `Its name was not written to the device: ${why}`;
       return { push: push.status, pushDetail: (await push.json()).detail, live: live.status, status: status.status };
     });
     assert.deepEqual(viewerApi, { push: 403, pushDetail: 'Your role does not allow this action', live: 403, status: 200 });
-    checks.push('NS-10 a Viewer reads "4 written" and has no button; push 403, live comparison 403, status 200');
+    checks.push('Viewer: summary + badges only, no panel buttons; push 403, live compare 403, status 200');
     await viewer.context.close();
 
-    // ── NS-11 Phone width 375: the comparison, the question and every button stay inside the screen ──
+    // ── Phone width 375: the panel, its table, the confirm step stay inside the screen ─────────────────────
     await setDevice('pdu1', { names: { 1: 'phone-check' }, clear_log: true });
     const phone = await login('operator', { width: 375, height: 812 });
-    await openWindow(phone.page);
+    await openPdu(phone.page);
     await compare(phone.page);
-    await showAll(phone.page);
-    assert.deepEqual((await table(phone.page))[1], ['OPT11', 'phone-check', DIFFERS]);
-    assert.equal(await box(phone.page, 1).isChecked(), true);
+    const card1 = cards(phone.page).nth(0);
+    assert.equal((await card1.locator('span.ml-auto').innerText()).trim(), 'Differs');
+    assert.match((await card1.innerText()).replace(/\s+/g, ' '), /Outlet 1.*OPT11.*phone-check/);
+    assert.equal(await card1.getByRole('checkbox').isChecked(), true);
+    await panel(phone.page).getByRole('button', { name: /^Write \d+ names? to device$/ }).click();
+    const phoneGroup = phone.page.getByRole('group', { name: /^Write \d+ names? to PDU 01\?$/ });
+    await phoneGroup.waitFor();
     const layout = await phone.page.evaluate(() => {
       const box = el => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; };
-      const root = document.querySelector('[data-window] [data-section="device-names"]'), table = root.querySelector('.dv-diff');
-      const scrolls = [...document.querySelectorAll('[data-window], [data-window] *')].filter(el => el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)).map(el => el.className);
-      return { page: document.documentElement.scrollWidth, scrolls, all: [root, table, ...table.querySelectorAll('td'), ...root.querySelectorAll('button')].map(box), rows: table.tBodies[0].rows.length };
+      const root = [...document.querySelectorAll('div[aria-busy]')].find(d => d.textContent.includes('Device names'));
+      return { page: document.documentElement.scrollWidth, panel: box(root), group: box(root.querySelector('[role="group"]')),
+               buttons: [...root.querySelectorAll('button')].map(box),
+               tableShown: root.querySelector('table').getClientRects().length > 0,
+               list: (() => { const list = root.querySelector('ul[aria-label^="Site names compared"]');
+                 return { box: box(list), scrollWidth: list.scrollWidth, clientWidth: list.clientWidth, cards: [...list.children].map(box),
+                          states: [...list.children].map(li => box(li.querySelector('span.ml-auto'))) }; })() };
     });
-    assert.ok(layout.page <= 375, `no sideways scrolling of the page (${layout.page})`);
-    assert.deepEqual(layout.scrolls, [], 'nor of anything in the window');
-    assert.equal(layout.rows, 4);
-    for (const [left, right] of layout.all) assert.ok(left >= 0 && right <= 375, `inside 375 px: ${left}-${right}`);
-    await writeButton(phone.page).click();
-    const question = phone.page.locator('[data-dialog="confirm"]');
-    await question.getByText('Outlet 1: "phone-check" becomes "OPT11"', { exact: true }).waitFor();
-    for (const at of [question, ...await question.getByRole('button').all()]) { const b = await at.boundingBox(); assert.ok(b.x >= 0 && b.x + b.width <= 375, `the question fits: ${JSON.stringify(b)}`); }
-    await phone.page.screenshot({ path: process.env.DCIM_QA_SCREENSHOT || path.join(os.tmpdir(), 'dcim-name-sync-375.png') });
-    await question.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await question.waitFor({ state: 'detached' });
+    assert.ok(layout.page <= 375, `no horizontal page scroll (${layout.page})`);
+    assert.equal(layout.tableShown, false, 'the table is replaced by cards on a phone');
+    assert.ok(layout.list.scrollWidth <= layout.list.clientWidth, `no sideways scrolling in the card list (${layout.list.scrollWidth}/${layout.list.clientWidth})`);
+    assert.equal(layout.list.cards.length, 4);
+    for (const [left, right] of [layout.panel, layout.group, layout.list.box, ...layout.list.cards, ...layout.list.states, ...layout.buttons]) {
+      assert.ok(left >= 0 && right <= 375, `inside 375 px: ${left}-${right}`);
+    }
+    observed.phoneList = { scrollWidth: layout.list.scrollWidth, clientWidth: layout.list.clientWidth, cards: layout.list.cards.length };
+    await phone.page.screenshot({ path: process.env.DCIM_QA_SCREENSHOT || path.join(os.tmpdir(), 'dcim-name-sync-375.png'), fullPage: true });
+    await phoneGroup.getByRole('button', { name: 'Cancel' }).click();
     assert.equal((await device('pdu1')).names[1], 'phone-check', 'Cancel writes nothing');
-    checks.push('NS-11 on a phone (375 px) the comparison, its buttons and the question fit and nothing scrolls sideways; Cancel writes nothing');
+    checks.push('Phone 375 px: compare as cards (state visible, no sideways scroll), confirm step and buttons fit; Cancel writes nothing');
     await phone.context.close();
 
-    // ── NS-12 what reached the fake devices ──
     const fakes = await fixture('GET', '/__fixture/name-devices');
     for (const [id, state] of Object.entries(fakes)) {
       assert.deepEqual([state.forbidden, state.clobbered], [[], []], `${id}: only name RPCs, no other outlet setting overwritten`);
     }
     observed.xerusSettingsPdu1 = fakes.pdu1.outlets['1'];
+    checks.push('Fake Xerus PDUs: only getOutlets/getSettings/setSettings reached them; no setSettings changed another setting');
     const forbidden = unsafe.filter(u => /\/api\/pdus\/|\/power|maintenance|\/api\/kvms\//.test(u));
     assert.deepEqual(forbidden, [], 'no power, maintenance or KVM action was requested');
-    checks.push('NS-12 fake Xerus PDUs: only getOutlets/getSettings/setSettings reached them, and no other setting changed');
     assert.deepEqual(errors, [], 'no page errors');
     console.log(JSON.stringify({ passed: checks, observed, unsafe, errors }, null, 1));
   } finally {

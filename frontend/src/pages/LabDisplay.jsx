@@ -283,7 +283,7 @@ function NarrowNotice() {
   }, []);
   return (
     <main className="lab-display-narrow" data-testid="display-narrow">
-      <p role="status">The lab display is made for a landscape TV. <a href="/?tab=lab">Open the Lab page</a> on this device.</p>
+      <p role="status">The lab display is made for a landscape TV. <a href="/?tab=dashboard">Open the Dashboard</a> on this device.</p>
     </main>
   );
 }

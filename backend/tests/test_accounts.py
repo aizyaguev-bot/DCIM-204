@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from starlette.websockets import WebSocketDisconnect
 
 from app import accounts
 from app.database import Base
@@ -329,7 +328,7 @@ async def test_websocket_role_and_origin_are_checked(setup):
             assert socket.receive_json()=={"ok":True}
 
 
-async def test_version_is_public_for_get_only_in_accounts_mode(setup, tmp_path, monkeypatch):
+async def test_version_is_the_only_public_read_in_accounts_mode(setup, tmp_path, monkeypatch):
     import app.main as main
     version_file = tmp_path / "version.txt"
     version_file.write_text("abc1234\n")
@@ -351,39 +350,6 @@ async def test_version_is_public_for_get_only_in_accounts_mode(setup, tmp_path, 
         assert (await c.get("/api/versions")).status_code == 401
         assert (await c.delete("/api/version")).status_code == 401
         assert setup.app.state.actions == ["version", "version/"]
-
-
-async def test_health_is_public_without_renewing_a_remembered_session(setup, monkeypatch):
-    import app.main as main
-    monkeypatch.setattr(main, "get_settings", lambda: setup.settings)
-    now = time.time()
-    monkeypatch.setattr(accounts, "time", SimpleNamespace(time=lambda: now))
-    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as c:
-        r = await c.get("/api/health")
-        assert r.status_code == 200 and r.content == b'{"status":"ok"}'
-        assert r.headers["content-type"] == "application/json"
-        assert r.headers["cache-control"] == "no-store" and "set-cookie" not in r.headers
-        assert (await c.head("/api/health")).status_code == 401
-        assert (await c.post("/api/health")).status_code == 401
-        assert (await c.get("/api/health/")).status_code == 401
-        assert (await c.get("/api/me")).status_code == 401
-
-        login = await c.post("/api/auth/login", json={"username": "admin", "password": PASSWORD, "remember": True})
-        assert login.status_code == 200 and accounts.COOKIE in c.cookies
-        issued = now
-        now += accounts.RENEW_SECONDS + 1
-        r = await c.get("/api/health")
-        assert r.status_code == 200 and "set-cookie" not in r.headers
-        async with setup.sessions() as db:
-            assert await db.scalar(select(UserSession.renewed_at)) == issued
-        # Control: the same cookie is valid and due for renewal on a normal request.
-        r = await c.get("/api/me")
-        assert r.status_code == 200 and "set-cookie" in r.headers
-
-    with TestClient(setup.app) as browser, pytest.raises(WebSocketDisconnect) as denied:
-        with browser.websocket_connect("/api/health"):
-            pytest.fail("health must not allow a WebSocket")
-    assert denied.value.code == 4401
 
 
 async def test_kvm_proxy_writes_need_same_origin_not_csrf_header(setup):

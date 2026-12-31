@@ -1,89 +1,93 @@
 import { useEffect, useRef, useState } from "react";
+import { useAccounts } from "../accounts";
 import { getDeviceNames, pushDeviceNames } from "../api/deviceNames";
 import {
-  applyResults, COMPARE_TEXT, failedResultPorts, MODE_TEXT, nameSyncErrorText, nameText,
-  normalizeCompare, normalizeResults, portNoun, pushBody, resultHeadline, syncSummary, writablePorts, writeBlock,
+  applyResults, COMPARE_TEXT, confirmList, failedResultPorts, MODE_TEXT, NAMES_CHANGED, nameSyncErrorText, nameText,
+  normalizeCompare, normalizeResults, portNoun, pushBody, resultHeadline, resultText, syncSummary, writablePorts, writeBlock,
+  writeButtonText,
 } from "../deviceNames";
-import { comparedWords, neverWritten, showsNames, syncText, writeLine, writtenLine } from "../devices/deviceModel.js";
-import { many } from "../map/mapModel.js";
-import { Btn, cx } from "../ui/kit.jsx";
-import { WindowSection } from "../window/WindowShell.jsx";
-import { useConfirm } from "./ConfirmDialog.jsx";
-import NameSyncBadge, { NameSyncNotice } from "./NameSyncBadge";
+import NameSyncBadge from "./NameSyncBadge";
 
-const CHANGED_HERE = "The names here changed after this comparison. Compare again before writing.";
+const STATE_TONE = { in_sync: "text-emerald-400", differs: "text-amber-300", unknown: "text-zinc-500", not_writable: "text-zinc-500" };
+const button = "text-xs px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition disabled:opacity-50 disabled:hover:bg-transparent";
+const primary = "text-xs px-3 py-1 rounded bg-nv-400 hover:bg-nv-300 text-zinc-950 font-semibold transition disabled:opacity-50";
+const NOTHING_TO_RETRY = "Nothing to retry: those names now match the device or cannot be written.";
 
-// The end of a PDU's or a KVM's window: the names that the device keeps itself, beside the names here. Quiet until they
-// differ. An Operator compares (that reads the device), chooses and writes; a question lists every change first. A write
-// sends the chosen ports with the names this comparison showed: when a name changed meanwhile, nothing is written and it
-// compares again. A Viewer sees what became of the names that were sent. Names from a device are only ever shown as text.
-// sync: useNameSync(...) of the same device (read again after a write).
-export default function DeviceNamesPanel({ device, kind, sync, can = { operate: false, admin: false } }) {
-  const confirm = useConfirm();
-  const noun = portNoun(kind), word = noun.toLowerCase();
+// "Device names" on a PDU/KVM detail page: compares the site names with the names stored on the device itself and writes
+// the selected ones (Operator, after a confirm step that lists every change). Every write sends the explicit ports plus
+// the values this compare showed; a 409 (names changed since) re-runs the compare. A Viewer sees the status summary only.
+// Device names are rendered as plain text only. sync: useNameSync(...) of the same device (re-read after a write).
+export default function DeviceNamesPanel({ device, kind, sync }) {
+  const { canOperate } = useAccounts();
+  const noun = portNoun(kind);
   const [compare, setCompare] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [selected, setSelected] = useState(() => new Set());
-  const [everything, setEverything] = useState(false);    // the names that are the same, too
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState(null);           // { ok, results } or { error, body }
+  const [outcome, setOutcome] = useState(null);   // { ok, results } or { error, body }
   const seq = useRef(0);
   const controller = useRef(null);
   const alive = useRef(true);
   const busyRef = useRef(false);
   const compareRef = useRef(null);
-  const saved = useRef(device);
-  saved.current = device;
+  const writeRef = useRef(null);
+  const confirmTitleRef = useRef(null);
 
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; seq.current++; controller.current?.abort(); };
   }, []);
 
-  // Names saved here since the comparison: it no longer shows what would be written. One that was read after them (a
-  // refused write compares again before the page hears of the change) stays.
+  // Saved site names changed: the compare (and a pending confirm list) no longer shows what would be written.
   const seenRevision = useRef(device.labels_revision);
-  const compared = useRef(null);
-  compared.current = compare;
+  const hasCompare = useRef(false);
+  hasCompare.current = !!compare;
   useEffect(() => {
     if (seenRevision.current === device.labels_revision) return;
     seenRevision.current = device.labels_revision;
-    if (!compared.current || showsNames(compared.current, device.labels)) return;
-    setNote(CHANGED_HERE);
+    if (hasCompare.current) setNote("Site names changed since the last compare. Compare again before writing.");
     setCompare(null);
-  }, [device.labels_revision]);   // eslint-disable-line react-hooks/exhaustive-deps
+    setConfirming(false);
+  }, [device.labels_revision]);
 
-  const summary = syncSummary(sync.ports), sent = syncText(summary);
+  useEffect(() => { if (confirming) confirmTitleRef.current?.focus(); }, [confirming]);
+
+  const summary = syncSummary(sync.ports);
   const mode = compare?.mode ?? sync.mode;
   const options = { enabled: device.enabled };
   const blocked = writeBlock(compare, options);
   const writable = writablePorts(compare, options);
   const writableSet = new Set(writable.map(p => p.port));
   const chosen = [...selected].filter(p => writableSet.has(p));
-  const working = busy || loading;
-  // Its buttons are switched off while it works and lose the focus; then Compare has it.
-  const worked = useRef(false);
-  useEffect(() => {
-    if (worked.current && !working && document.activeElement === document.body) compareRef.current?.focus({ preventScroll: true });
-    worked.current = working;
-  }, [working]);
-  // Names go only to the outlets or ports of the saved number (backend/app/name_sync.py): without one, to none.
-  const counted = Number(device.port_count) > 0;
-  const canRetrySummary = can.operate && mode !== "off" && device.enabled !== false && summary.failedPorts.length > 0;
+  const changes = confirming ? confirmList(compare?.ports, chosen, kind) : [];
+  const canRetrySummary = canOperate && mode !== "off" && device.enabled !== false && summary.failedPorts.length > 0;
 
-  if (!can.operate) return sent ? <WindowSection title="Names on the device" id="device-names"><p>{sent}</p></WindowSection> : null;
+  if (!canOperate) {
+    // Viewer: status only (the compare contacts the device and is Operator-only).
+    if (!summary.text) return null;
+    return (
+      <div className="px-4 py-3 border-t border-zinc-800 text-xs text-zinc-400">
+        <span className="uppercase tracking-wider text-zinc-500 mr-2">Device names</span>
+        <span>{summary.text}</span>
+      </div>
+    );
+  }
 
-  // select: only these are chosen at the start, and the question opens at once; notice: said after the comparison.
-  async function runCompare({ select, ask = false, notice = "" } = {}) {
+  // select: only these ports are pre-selected (and confirm opens the confirm step); notice: shown after the compare.
+  async function runCompare({ select, confirm = false, notice = "" } = {}) {
     if (busyRef.current) return;
     controller.current?.abort();
     const ctrl = new AbortController();
     controller.current = ctrl;
     const id = ++seq.current;
     setLoading(true);
-    setError(""); setNote(""); setOutcome(null);
+    setError("");
+    setNote("");
+    setConfirming(false);
+    setOutcome(null);
     try {
       const next = normalizeCompare(await getDeviceNames(device.id, { signal: ctrl.signal }));
       if (id !== seq.current) return;
@@ -91,10 +95,9 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
       const pick = select ? writableNow.filter(p => select.includes(p)) : writableNow;
       setCompare(next);
       setSelected(new Set(pick));
-      requestAnimationFrame(() => compareRef.current?.closest("section")?.scrollIntoView({ block: "nearest" }));   // the end of a long window
-      if (select && !pick.length) setNote("Nothing to retry: those names are the same on the device now, or cannot be written.");
+      if (select && !pick.length) setNote(NOTHING_TO_RETRY);
       else if (notice && !writeBlock(next, options)) setNote(notice);
-      if (ask && pick.length) write(next, pick);
+      if (confirm && pick.length) setConfirming(true);
     } catch (e) {
       if (id !== seq.current || ctrl.signal.aborted) return;
       setError(nameSyncErrorText(e));
@@ -104,24 +107,19 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
     }
   }
 
-  // Asks with every change in the list, then writes. from: the comparison that the question shows.
-  async function write(from, ports) {
-    const body = pushBody(from, ports), rows = from.ports.filter(p => body?.ports.includes(p.port)), read = saved.current.labels_revision;
-    if (!body) return;
-    const accepted = await confirm({ title: `Write ${many(rows.length, "name")} to ${device.name}?`, action: `Write ${many(rows.length, "name")}`, tone: "primary", targets: rows.map(p => writeLine({ ...p, device: p.device == null ? null : p.device && nameText(p.device), write: p.write && nameText(p.write) }, noun)),
-      impact: "Only the names on the device change. Power and every other setting of it stay as they are.", revalidate: () => (saved.current.labels_revision === read || showsNames(from, saved.current.labels) ? null : CHANGED_HERE) });
-    if (accepted) push(body);
-  }
-
-  // The write itself is never stopped from here: a request that reached the server finishes there, and a late answer is
-  // only dropped when the window is gone.
+  // body: pushBody(compare, ports). The write itself is never aborted from here: a request that reached the server
+  // finishes there, and a late answer is only dropped when the panel is gone.
   async function push(body) {
     if (busyRef.current || !body) return;
     controller.current?.abort();
     seq.current++;
     busyRef.current = true;
-    setLoading(false); setBusy(true);
-    setOutcome(null); setError(""); setNote("");
+    setLoading(false);
+    setBusy(true);
+    setConfirming(false);
+    setOutcome(null);
+    setError("");
+    setNote("");
     let conflict = false;
     try {
       const result = normalizeResults(await pushDeviceNames(device.id, body));
@@ -139,59 +137,197 @@ export default function DeviceNamesPanel({ device, kind, sync, can = { operate: 
       if (alive.current) {
         setBusy(false);
         sync.watch();
-        if (conflict) runCompare({ notice: "A name changed meanwhile, so nothing was written. This is how they are now." });
+        if (conflict) runCompare({ notice: NAMES_CHANGED });
+        requestAnimationFrame(() => compareRef.current?.focus());
       }
     }
   }
 
-  const toggle = port => setSelected(s => { const next = new Set(s); if (!next.delete(port)) next.add(port); return next; });
+  function toggle(port) {
+    setSelected(s => { const next = new Set(s); next.has(port) ? next.delete(port) : next.add(port); return next; });
+  }
+
+  function toggleAll() {
+    setSelected(allChosen ? new Set() : new Set(writable.map(p => p.port)));
+  }
+
+  // The per-port checkbox (table row and phone card): only for a differing port with a value to write.
+  function rowBox(p, size = "") {
+    return (
+      <input type="checkbox" checked={selected.has(p.port)} disabled={working || confirming} onChange={() => toggle(p.port)}
+        aria-label={`Write ${noun.toLowerCase()} ${p.port}: ${nameText(p.device)} to ${nameText(p.write)}`}
+        className={`accent-nv-400 shrink-0 ${size}`} />
+    );
+  }
+
+  function cancelConfirm() {
+    setConfirming(false);
+    requestAnimationFrame(() => writeRef.current?.focus());
+  }
+
   const allChosen = writable.length > 0 && chosen.length === writable.length;
-  const rows = compare?.ports || [], differ = rows.filter(p => p.state !== "in_sync"), same = rows.length - differ.length;
-  const shown = everything ? rows : differ;
-  const failedNow = outcome?.results ? failedResultPorts(outcome.results) : [], retryBody = failedNow.length ? pushBody(compare, failedNow) : null;
-  const notWritten = (outcome?.results || []).filter(r => r.status !== "synced");
+  const allInSync = !!compare && compare.ports.length > 0 && compare.ports.every(p => p.state === "in_sync");
+  const failedNow = outcome?.results ? failedResultPorts(outcome.results) : [];
+  const retryBody = failedNow.length ? pushBody(compare, failedNow) : null;
+  const working = busy || loading;
 
-  return <WindowSection title="Names on the device" id="device-names">
-    <div className="dv-line" aria-busy={working}>
-      <p>{loading ? <span role="status">Reading the names from {device.name}</span> : busy ? <span role="status">Writing the names to {device.name}</span>
-        : <>{!counted && mode !== "off" ? `Its number of ${word}s is not set, so no name is written to it.` : mode ? MODE_TEXT[mode] : "The device keeps names of its own."}{sent && ` ${sent}.`} <NameSyncNotice notice={mode && sync.notice?.tone === "muted" ? null : sync.notice}/></>}</p>
-      {canRetrySummary && <Btn size="sm" data-action="retry-names" disabled={working} aria-label={`Compare with the device, then write ${many(summary.failedPorts.length, "failed name")} again`} onClick={() => runCompare({ select: summary.failedPorts, ask: true })}>Retry {many(summary.failedPorts.length, "failed name")}</Btn>}
-      <Btn ref={compareRef} size="sm" data-action="compare-names" disabled={working} title="Reads the names from the device and changes nothing" onClick={() => runCompare()}>{loading ? "Comparing" : compare ? "Compare again" : "Compare"}</Btn>
+  return (
+    <div className="px-4 py-3 border-t border-zinc-800 space-y-2.5 text-sm" aria-busy={working}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="text-xs uppercase tracking-wider text-zinc-500">Device names</div>
+        {summary.text && <div className="text-xs text-zinc-400">{summary.text}</div>}
+        {canRetrySummary && (
+          <button type="button" onClick={() => runCompare({ select: summary.failedPorts, confirm: true })} disabled={working} className={button}
+            aria-label={`Compare with the device, then retry ${summary.failedPorts.length} failed name${summary.failedPorts.length === 1 ? "" : "s"}`}>
+            Retry
+          </button>
+        )}
+        <button ref={compareRef} type="button" onClick={() => runCompare()} disabled={working} className={`${button} ml-auto`}
+          title="Read the names stored on the device and compare them with the site">
+          {loading ? "Comparing…" : compare ? "Compare again" : "Compare with device"}
+        </button>
+      </div>
+
+      {mode && <p className="text-[11px] text-zinc-500">{MODE_TEXT[mode]}</p>}
+      {note && <p role="status" className="text-xs text-amber-300">{note}</p>}
+      {error && <p role="alert" className="text-xs text-rose-300">Could not compare names: {error}</p>}
+      {loading && <p role="status" className="text-xs text-zinc-500">Reading names from {device.name}…</p>}
+
+      {compare && !loading && (
+        !compare.reachable ? (
+          <p role="alert" className="text-xs text-rose-300">Cannot reach device: {compare.error || "no answer"}</p>
+        ) : compare.ports.length === 0 ? (
+          <p className="text-xs text-zinc-500">The device reported no {noun.toLowerCase()}s.</p>
+        ) : (
+          <>
+            {blocked && compare.mode !== "off" && <p className="text-xs text-amber-300">{blocked}</p>}
+            {allInSync && <p className="text-xs text-emerald-400">Nothing differs: every name on the device matches the site.</p>}
+            <div className="hidden sm:block max-h-80 overflow-auto rounded border border-zinc-800">
+              <table className="w-full table-fixed text-xs">
+                <caption className="sr-only">Site names compared with the names stored on {device.name}</caption>
+                <thead className="sticky top-0 bg-zinc-900 text-zinc-500 text-left">
+                  <tr>
+                    <th scope="col" className="w-8 px-2 py-1.5">
+                      {writable.length > 0 && (
+                        <input type="checkbox" checked={allChosen} disabled={working || confirming} onChange={toggleAll}
+                          aria-label={allChosen ? "Clear the selection" : `Select all ${writable.length} differing ${noun.toLowerCase()}s`}
+                          className="accent-nv-400" />
+                      )}
+                    </th>
+                    <th scope="col" className="w-16 px-2 py-1.5 font-medium">{noun}</th>
+                    <th scope="col" className="px-2 py-1.5 font-medium">Site name</th>
+                    <th scope="col" className="px-2 py-1.5 font-medium">On device</th>
+                    <th scope="col" className="w-24 px-2 py-1.5 font-medium">State</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {compare.ports.map(p => (
+                    <tr key={p.port} className="border-t border-zinc-800/70">
+                      <td className="px-2 py-1">{writableSet.has(p.port) && rowBox(p)}</td>
+                      <td className="px-2 py-1 font-mono text-zinc-400 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">{p.port}<NameSyncBadge row={sync.ports[p.port] ?? p.sync} /></span>
+                      </td>
+                      <td className="px-2 py-1 text-zinc-200 truncate" title={nameText(p.site)}>
+                        {p.site ? nameText(p.site) : "—"}
+                        {p.write === "" && <span className="text-zinc-500"> (device default)</span>}
+                      </td>
+                      <td className={`px-2 py-1 truncate ${p.device ? "text-zinc-200" : "text-zinc-500 italic"}`} title={nameText(p.device)}>
+                        {nameText(p.device)}
+                      </td>
+                      <td className={`px-2 py-1 whitespace-nowrap ${STATE_TONE[p.state]}`}>{COMPARE_TEXT[p.state]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {/* Below 640 px: one card per port (port + state, then site -> device), no sideways scrolling. */}
+            <div className="sm:hidden space-y-1.5">
+              {writable.length > 0 && (
+                <label className="flex items-center gap-2 py-1 text-xs text-zinc-400">
+                  <input type="checkbox" checked={allChosen} disabled={working || confirming} onChange={toggleAll} className="accent-nv-400 w-4 h-4" />
+                  Select all differing ({writable.length})
+                </label>
+              )}
+              <ul aria-label={`Site names compared with the names stored on ${device.name}`}
+                className="max-h-96 overflow-y-auto rounded border border-zinc-800 divide-y divide-zinc-800/70">
+                {compare.ports.map(p => (
+                  <li key={p.port} className="px-2.5 py-2 space-y-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {writableSet.has(p.port) && rowBox(p, "w-4 h-4")}
+                      <span className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400">{noun} {p.port}<NameSyncBadge row={sync.ports[p.port] ?? p.sync} /></span>
+                      <span className={`ml-auto shrink-0 text-xs ${STATE_TONE[p.state]}`}>{COMPARE_TEXT[p.state]}</span>
+                    </div>
+                    <div className="text-xs break-words [overflow-wrap:anywhere]">
+                      <span className="sr-only">Site name: </span>
+                      <span className="text-zinc-200">{p.site ? nameText(p.site) : "—"}</span>
+                      {p.write === "" && <span className="text-zinc-500"> (device default)</span>}
+                      <span aria-hidden="true" className="text-zinc-600"> → </span>
+                      <span className="sr-only">, on device: </span>
+                      <span className={p.device ? "text-zinc-200" : "text-zinc-500 italic"}>{nameText(p.device)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {writable.length > 0 && !confirming && (
+              <div className="flex justify-end">
+                <button ref={writeRef} type="button" onClick={() => setConfirming(true)} disabled={working || chosen.length === 0}
+                  title={chosen.length === 0 ? `Select the ${noun.toLowerCase()}s to write` : undefined} className={primary}>
+                  {busy ? "Writing…" : writeButtonText(chosen.length)}
+                </button>
+              </div>
+            )}
+          </>
+        )
+      )}
+
+      {confirming && changes.length > 0 && (
+        <div role="group" aria-labelledby="device-names-confirm" className="rounded border border-nv-400/40 bg-nv-400/5 p-3 space-y-2"
+          onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelConfirm(); } }}>
+          <p id="device-names-confirm" ref={confirmTitleRef} tabIndex={-1} className="text-xs font-medium text-nv-300 focus:outline-none">
+            Write {changes.length} name{changes.length === 1 ? "" : "s"} to {device.name}?
+          </p>
+          <ul className="text-xs text-zinc-200 font-mono space-y-0.5 max-h-48 overflow-auto break-words [overflow-wrap:anywhere]">
+            {changes.map(c => <li key={c.port}>{c.text}</li>)}
+          </ul>
+          <p className="text-[11px] text-zinc-500">Only the names change. Power and every other device setting stay as they are.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={cancelConfirm} className={button}>Cancel</button>
+            <button type="button" onClick={() => push(pushBody(compare, changes.map(c => c.port)))} className={primary}>
+              {writeButtonText(changes.length)}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div aria-live="polite" className="space-y-1.5">
+        {busy && <p className="text-xs text-zinc-400">Writing names to {device.name}…</p>}
+        {outcome?.error && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-rose-300">Names were not written: {outcome.error}</p>
+            <button type="button" onClick={() => push(outcome.body)} disabled={working} className={button}>Try again</button>
+          </div>
+        )}
+        {outcome?.results && (
+          <>
+            <p className={`text-xs ${failedNow.length ? "text-amber-300" : "text-emerald-400"}`}>{resultHeadline(outcome.results)}</p>
+            {outcome.results.length > 0 && (
+              <ul className="text-xs space-y-0.5 break-words [overflow-wrap:anywhere]">
+                {outcome.results.map(r => (
+                  <li key={r.port} className={r.status === "synced" ? "text-zinc-300" : r.status === "failed" ? "text-rose-300" : "text-zinc-400"}>
+                    {resultText(r, kind)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {retryBody && (
+              <button type="button" onClick={() => push(retryBody)} disabled={working} className={button}>
+                Retry failed ({retryBody.ports.length})
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
-    {note && <p role="status" className="k-warn dv-gap">{note}</p>}
-    {error && <p role="alert" className="k-bad dv-gap">The names were not compared: {error}</p>}
-
-    {compare && !loading && (!compare.reachable ? <p role="alert" className="k-bad dv-gap" dir="auto">The names on {device.name} could not be read: {compare.error || "it did not answer"}</p>
-      : !rows.length ? <p className="dv-gap">{device.name} reported no {word}s.</p>
-      : <>
-        {blocked && compare.mode !== "off" && <p className="k-warn dv-gap">{blocked}</p>}
-        <p className={cx("dv-gap", rows.some(p => p.state === "differs") && "k-warn")} data-differ={differ.length}>{comparedWords(rows)} {same > 0 && <button type="button" className="k-lk" aria-expanded={everything} onClick={() => setEverything(v => !v)}>{everything ? "Show only what differs" : `Show all ${rows.length}`}</button>}</p>
-        {counted && neverWritten(rows, noun).map(line => <p key={line} className="k-dim">{line}</p>)}
-        {shown.length > 0 && <table className="dv-diff">
-          <caption className="k-sr">The names here beside the names stored on {device.name}</caption>
-          <thead><tr>
-            <th scope="col">{writable.length > 0 && <input type="checkbox" checked={allChosen} disabled={working} onChange={() => setSelected(allChosen ? new Set() : new Set(writable.map(p => p.port)))} aria-label={allChosen ? "Choose none" : `Choose all ${writable.length} that differ`}/>}</th>
-            <th scope="col">{noun}</th><th scope="col">Here</th><th scope="col">On the device</th><th scope="col">State</th>
-          </tr></thead>
-          <tbody>{shown.map(p => <tr key={p.port}>
-            <td>{writableSet.has(p.port) && <input type="checkbox" checked={selected.has(p.port)} disabled={working} onChange={() => toggle(p.port)} aria-label={`Write ${word} ${p.port}: ${nameText(p.write)}`}/>}</td>
-            <td className="k-num">{p.port} <NameSyncBadge row={sync.ports[p.port] ?? p.sync} all/></td>
-            <td dir="auto">{p.site ? nameText(p.site) : "–"}{p.write === "" && <span className="k-dim"> (default name)</span>}</td>
-            <td dir="auto" className={p.device ? undefined : "k-dim"}>{p.device === "" ? "Default name" : p.device == null ? "Not read" : nameText(p.device)}</td>
-            <td className={p.state === "differs" ? "k-warn" : "k-dim"}>{COMPARE_TEXT[p.state]}</td>
-          </tr>)}</tbody>
-        </table>}
-        {writable.length > 0 && <div className="dv-line dv-gap"><p className="k-dim">{chosen.length} of {writable.length} chosen</p>
-          <Btn kind="go" size="sm" data-action="write-names" disabled={working || !chosen.length} title={chosen.length ? undefined : `Choose the ${word}s to write`} onClick={() => write(compare, chosen)}>{busy ? "Writing" : `Write ${many(chosen.length, "name")} to the device`}</Btn></div>}
-      </>)}
-
-    <div aria-live="polite">
-      {outcome?.error && <div className="dv-line dv-gap"><p className="k-bad">The names were not written: {outcome.error}</p><Btn size="sm" disabled={working} onClick={() => push(outcome.body)}>Try again</Btn></div>}
-      {outcome?.results && <>
-        <div className="dv-line dv-gap"><p className={failedNow.length ? "k-bad" : undefined}>{resultHeadline(outcome.results)}</p>
-          {retryBody && <Btn size="sm" data-action="retry-written" disabled={working} onClick={() => push(retryBody)}>Retry {many(retryBody.ports.length, "failed name")}</Btn>}</div>
-        {notWritten.length > 0 && <ul className="dv-list">{notWritten.map(r => <li key={r.port} dir="auto" className={r.status === "failed" ? "k-bad" : undefined}>{writtenLine({ ...r, device: r.device && nameText(r.device) }, noun)}</li>)}</ul>}
-      </>}
-    </div>
-  </WindowSection>;
+  );
 }

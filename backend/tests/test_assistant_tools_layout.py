@@ -83,12 +83,6 @@ async def lab(db_session, tmp_path, monkeypatch):
     return SimpleNamespace(ctx=ctx, db=db_session, files=files, save=save, root=tmp_path)
 
 
-@pytest.fixture
-def twin_on(monkeypatch):
-    """For a site that runs the 3D twin. It is switched off by default, and then no answer uses its data."""
-    monkeypatch.setenv("TWIN_ENABLED", "1")
-
-
 def device(device_id, labels=None, *, kind="pdu", rack="Rack-01", **kwargs):
     return Device(
         id=device_id, name=kwargs.pop("name", device_id), kind=kind,
@@ -336,7 +330,6 @@ async def test_resolve_matches_inventory_identifiers_ping_hosts_and_racks(lab, q
                for row in result.data["candidates"])
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_layout_uses_twin_shelves_top_index_and_owner_names(lab):
     lab.db.add(device("pdu-a", {"1": "OPT11"}))
     lab.db.add(Engineer(id="engineer-a", name="Test Owner", name_key="test owner"))
@@ -386,7 +379,6 @@ def twin_server():
     }
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_twin_only_server_uses_bottom_shelf_as_u2_instead_of_auto_placement(lab):
     lab.save("twin", twin_server())
 
@@ -400,7 +392,6 @@ async def test_twin_only_server_uses_bottom_shelf_as_u2_instead_of_auto_placemen
     assert result.data["free_shelves"] == [1]
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_twin_provenance_and_conflicting_pdu_rack_survive_resolve_and_dependencies(lab):
     lab.save("twin", twin_server())
     lab.db.add(device("pdu-a", {"1": "OPT99"}, rack="Rack-02"))
@@ -419,7 +410,6 @@ async def test_twin_provenance_and_conflicting_pdu_rack_survive_resolve_and_depe
     assert server["rack_conflict"] is True
 
 
-@pytest.mark.usefixtures("twin_on")
 @pytest.mark.parametrize("recorded_u,expected_u,unplaced", [(3, 3, False), (None, 0, True)])
 async def test_inventory_server_uses_recorded_shelf_or_stays_unplaced(lab, recorded_u, expected_u, unplaced):
     lab.save("items", {"Rack-01": [{
@@ -440,7 +430,6 @@ async def test_inventory_server_uses_recorded_shelf_or_stays_unplaced(lab, recor
     assert result.data["free_shelves"] == ([1, 2, 3] if unplaced else [1, 2])
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_missing_inventory_makes_free_shelves_unknown(lab):
     lab.save("twin", twin_server())
     lab.files["items"].unlink()
@@ -451,48 +440,6 @@ async def test_missing_inventory_makes_free_shelves_unknown(lab):
     assert result.data["free_shelves"] is None
     assert result.data["placement_sources_complete"] is False
     assert any(source.id == "rack_items" and source.status == "missing" for source in result.sources)
-
-
-def placed(result):
-    return [(row["server_key"], row["u"]) for row in result.data["servers"]]
-
-
-async def test_a_rack_is_read_as_the_site_draws_it_while_the_twin_is_off(lab):
-    lab.db.add(device("pdu-a", {"1": "OPT11", "2": "OPT12"}))
-    await lab.db.commit()
-    lab.save("slots", {"Rack-01": {"opt11": 1, "opt12": 2}})
-    lab.save("twin", twin_server())          # its two shelves and its opt99 are not on the site's map
-
-    result = await tools_layout.get_rack_layout(lab.ctx, rack="Rack-01")
-
-    assert_result(result)
-    assert placed(result) == [("opt11", 1), ("opt12", 2)]
-    assert (result.data["shelf_count"], result.data["mapping_confidence"], result.data["twin_mappings"]) == (4, "high", [])
-    assert result.data["free_shelves"] == [3, 4] and result.data["free_shelves_confidence"] == "medium"
-    assert result.data["placement_sources_complete"] is True
-    assert "twin" not in {source.id for source in result.sources}
-
-
-async def test_a_server_on_the_second_rack_of_a_shared_pdu_is_counted_there_only(lab):
-    lab.db.add(device("pdu-a", {"1": "OPT11", "2": "OPT12"}, rack="Rack-06", notes="shared:Rack-07"))
-    await lab.db.commit()
-    lab.save("overrides", {"opt12": "Rack-07"})
-
-    six = await tools_layout.get_rack_layout(lab.ctx, rack="Rack-06")
-    seven = await tools_layout.get_rack_layout(lab.ctx, rack="Rack-07")
-
-    assert placed(six) == [("opt11", 1)] and placed(seven) == [("opt12", 1)]
-    assert seven.data["servers"][0]["rack_conflict"] is True      # that its PDU stands in the other rack is still said
-    assert six.data["free_shelves"] == [2, 3, 4] and six.data["free_shelves_confidence"] == "low"   # an automatic floor
-
-
-async def test_a_storage_rack_has_sixteen_shelves(lab):
-    lab.db.add(device("storage", kind="rack", rack="Shelf unit", model="Storage"))
-    await lab.db.commit()
-
-    result = await tools_layout.get_rack_layout(lab.ctx, rack="Shelf unit")
-
-    assert result.data["shelf_count"] == 16 and len(result.data["free_shelves"]) == 16
 
 
 async def test_cleared_owner_does_not_restore_legacy_or_inventory_owner(lab):
@@ -728,7 +675,7 @@ SECRET_SETTINGS = (
 ALLOWED_DOCS = (
     "CHANGELOG.md", "docs/ping-monitoring.md", "docs/email-alerts.md",
     "docs/device-api-diagnostics.md", "docs/vm-runbook.md", "docs/user-accounts.md",
-    "docs/barcode-scanning.md", "docs/navigation-and-owners.md", "docs/layout.md", "docs/ssh-terminal.md",
+    "docs/barcode-scanning.md", "docs/navigation-and-owners.md",
 )
 
 
@@ -806,7 +753,7 @@ async def test_runtime_string_caps_apply_before_lookup_in_every_tool(lab):
 
 
 @pytest.mark.parametrize("limit,expected", [
-    (-99, 1), (0, 1), (1, 1), (3.8, 3), (999, len(ALLOWED_DOCS)),   # one match per document, fewer than the maximum of 10
+    (-99, 1), (0, 1), (1, 1), (3.8, 3), (999, 8),
     (True, 5), (False, 5), ("9", 5), (None, 5),
     (float("nan"), 5), (float("inf"), 5), (float("-inf"), 5),
 ])
@@ -898,7 +845,6 @@ async def test_nested_aliases_connections_outlets_inlets_and_caveats_are_capped(
     assert power.data["totals"]["total_watts"] is None
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_saturated_inventory_never_claims_the_last_shelf_is_free(lab):
     lab.save("items", {"Rack-01": [
         {"id": f"item-{number}", "name": f"Item {number}", "type": "switch", "u": number + 1}
@@ -1021,7 +967,6 @@ async def test_optional_record_fields_cannot_drop_required_inventory_or_snapshot
     assert power.data["pdus"][0]["outlets"][0]["number"] == 7
 
 
-@pytest.mark.usefixtures("twin_on")
 async def test_deep_optional_json_is_stopped_and_marks_placement_incomplete(lab):
     nested = "too-deep-marker"
     for _ in range(30):

@@ -33,11 +33,6 @@ if account_test:
 # (the real backend decides everything else; DEVICE_NAME_SYNC=auto). Without the flag it stays off, as before.
 fake_names = os.environ.get('DCIM_FAKE_NAME_DEVICES') == '1'
 os.environ['DEVICE_NAME_SYNC'] = 'auto' if fake_names else 'off'
-# Who uses the servers over SSH: DCIM_TEST_SERVER_USE=1 answers the check with made-up servers (server_use_fixture.py). The
-# option itself is off until a test (or a person) turns it on. Without the flag the check has no ssh to run, as before.
-server_use_test = os.environ.get('DCIM_TEST_SERVER_USE') == '1'
-# The PXE image of every server and the PXE menu: DCIM_TEST_SERVER_IMAGES=1 reads made-up ones (server_images_fixture.py).
-server_images_test = os.environ.get('DCIM_TEST_SERVER_IMAGES') == '1'
 sys.path.insert(0, str(root / 'backend'))
 from app import main, inventory_store, name_sync
 from app.database import init_db, AsyncSessionLocal
@@ -140,12 +135,14 @@ async def pdu_status(device_id, dev):
     if one_place and device_id == 'pdu8':   # PDU-Rack-08 never answers
         return PduStatus(device_id=device_id, reachable=False, outlets=[], error='Fixture: PDU unavailable')
     online = n != 7
-    saved = json.loads(dev.labels_json or '{}')
     def label(i):
-        # As the real status read, the first one after a switch included: a saved site label wins, else the name stored on the (fake) PDU or its default.
-        if str(i) in saved:
-            return saved[str(i)]
-        return (stored_names(name_device(dev)).get(i) or f'Outlet {i}') if fake_names else f'OPT{n}{i}'
+        if one_place and not fake_names:   # the labels the fixture saved on the PDU (PDU 05's Spare and PSU feeds)
+            return json.loads(dev.labels_json or '{}').get(str(i)) or f'OPT{n}{i}'
+        if not fake_names:
+            return f'OPT{n}{i}'
+        # As the real status read: a saved site label wins, else the name stored on the (fake) PDU or its default.
+        saved = json.loads(dev.labels_json or '{}').get(str(i))
+        return saved if saved is not None else (stored_names(name_device(dev)).get(i) or f'Outlet {i}')
     outlets = [OutletState(number=i, label=label(i), state=power_states.get((dev.ip,i), 'on') if online else 'unknown', watts=(70+n*20+i*10) if online else 0) for i in range(1,5)]
     return PduStatus(device_id=device_id, reachable=online, inlet_voltage=230 if online else 0, total_watts=sum(o.watts for o in outlets), outlets=outlets,
                      inlet_readings=[InletReading(number=1, voltage=230, current=sum(o.watts for o in outlets)/230, watts=sum(o.watts for o in outlets))] if online else [], error=None if online else 'Fixture: PDU unavailable')
@@ -332,16 +329,6 @@ async def no_session(*args, **kwargs):
     pass
 kvms.ensure_session = no_session
 pxe.set_runner(PxeRunner(AsyncSessionLocal, get_settings, screens_dir=data / 'pxe_screens'))
-if server_use_test:
-    from app import server_use
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import server_use_fixture
-    server_use_fixture.install(server_use)
-if server_images_test:
-    from app import server_images, server_use
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import server_images_fixture
-    server_images_fixture.install(server_use, server_images)
 
 # Maintenance switches outlets only through FakePdu / pdu_status above.
 PDU_MAINTENANCE = re.compile(r'/api/pdus/maintenance|/api/pdus/[^/]+/maintenance/(shutdown|restore)')
@@ -462,7 +449,6 @@ async def lifespan(app):
             for dev in (await db.execute(select(Device).where(Device.kind.in_(('pdu', 'kvm'))))).scalars():
                 name_device(dev)
     await name_sync.start()
-    loops = [asyncio.create_task(loop()) for loop in ([server_use.use_loop] if server_use_test else []) + ([server_images.images_loop] if server_images_test else [])]
     print(f'ISOLATED_PREVIEW_DATA={data}', flush=True)
     if fake_names:
         print(f'FAKE_NAME_DEVICES=1 DEVICE_NAME_SYNC={name_sync.mode()}', flush=True)
@@ -470,9 +456,6 @@ async def lifespan(app):
         yield
     finally:
         await name_sync.stop()
-        for loop in loops:
-            loop.cancel()
-        await asyncio.gather(*loops, return_exceptions=True)
 
 main.app.router.lifespan_context = lifespan
 
@@ -490,5 +473,4 @@ if preview_dist:
 
 if __name__ == '__main__':
     import uvicorn
-    # An idle connection is kept: Node's client does not send a request again when the server closes the connection just then.
-    uvicorn.run(main.app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv)>1 else 8766, access_log=False, timeout_keep_alive=600)
+    uvicorn.run(main.app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv)>1 else 8766, access_log=False)

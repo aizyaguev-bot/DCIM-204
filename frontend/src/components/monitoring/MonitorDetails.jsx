@@ -1,23 +1,18 @@
-// One ping monitor in detail: how it is now, its last checks as a strip (the list on a click), its failures (where the
-// caller gives them), its PDU and KVM links with each device's check time, and last its settings. The checks refresh on their
-// own. Used by the server window (MonitorBlock) and by the Ping monitor's panel, so the two can never say two things.
+// One ping monitor in detail: its status, the PDU / KVM links with each device's check time, the settings form (passed
+// in), the strip of the last 60 checks and the recent checks, which refresh on their own. Used by the server window's
+// Activity block and by Ping Monitor's side panel (monitors that are no server). Extracted from pages/MonitoringView.jsx
+// (its ServerHistory body); the page and the window share it, so nothing is lost either way.
 import { useCallback, useEffect, useState } from "react";
 import { useAccounts } from "../../accounts";
 import { useLiveReload } from "../../api/useLiveReload";
-import { pollWhileVisible } from "../../api/visiblePolling";
-import { serverStatus } from "../../map/mapModel.js";
-import { linkName, linkState, rttText } from "../../monitor/monitorModel.js";
-import { fullStamp, stamp } from "../../monitor/time.js";
 import { checkStrip } from "../../server/serverHistory.js";
-import { Btn, Mark } from "../../ui/kit.jsx";
-import "./monitorDetails.css";
 
-// GET / PUT / POST under /api/monitoring. Errors carry the server's detail and the HTTP status; no connection has no status.
+// GET / PUT / POST under /api/monitoring. Errors carry the server's detail and the HTTP status.
 export async function monitorRequest(path = "", method = "GET", body, signal) {
   const response = await fetch(`/api/monitoring${path}`, {
     method, signal, headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
-  }).catch(e => { throw e instanceof TypeError ? new Error("Could not reach the server. Check the connection and try again.") : e; });
+  });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const detail = typeof data.detail === "string" ? data.detail : data.detail?.map(e => e.msg).join("; ");
@@ -28,12 +23,66 @@ export async function monitorRequest(path = "", method = "GET", body, signal) {
   return response.json();
 }
 
-const STRIP = 60;
-const TONES = { bad: "k-bad", warn: "k-warn", ok: "k-ok" };
-const KINDS = [["pdu", "PDU outlet", "No PDU outlet carries this server's name."], ["kvm", "KVM port", "No KVM port carries this server's name."]];
-// The result of one check: its word and its mark.
-const RESULTS = { up: ["Answered", "up"], down: ["No reply", "down"], error: ["Check failed", "error"] };
-const resultOf = check => RESULTS[check.status] || ["Not checked", "none"];
+export const MONITOR_STATES = {
+  up: ["Reachable", "text-emerald-300 bg-emerald-400/10", "bg-emerald-400"],
+  down: ["No reply", "text-rose-300 bg-rose-400/10", "bg-rose-400"],
+  error: ["Probe error", "text-amber-300 bg-amber-400/10", "bg-amber-400"],
+  stale: ["Overdue", "text-amber-300 bg-amber-400/10", "bg-amber-400"],
+  pending: ["Awaiting check", "text-zinc-400 bg-zinc-800", "bg-zinc-600"],
+  unconfigured: ["Needs address", "text-amber-300 bg-amber-400/10", "bg-amber-400"],
+  paused: ["Paused", "text-zinc-400 bg-zinc-800", "bg-zinc-600"],
+};
+
+// An overdue check hides the last ping result from the status; keep a failed reply visible.
+export function lastKnown(target) {
+  return target.status === "stale" && target.last_result === "down" ? `Last known: ${MONITOR_STATES.down[0]}` : "";
+}
+
+export function StatusBadge({ status }) {
+  const [label, color, dot] = MONITOR_STATES[status] || MONITOR_STATES.pending;
+  return <span className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs whitespace-nowrap ${color}`}>
+    <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />{label}
+  </span>;
+}
+
+export function when(value, timezone) {
+  return value ? new Date(value).toLocaleString(undefined, { timeZone: timezone, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—";
+}
+
+export function elapsed(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+
+const connectionStates = {
+  on: ["Power on", "text-emerald-300 bg-emerald-400/10"],
+  off: ["Power off", "text-rose-300 bg-rose-400/10"],
+  cycling: ["Cycling", "text-amber-300 bg-amber-400/10"],
+  active: ["Port active", "text-emerald-300 bg-emerald-400/10"],
+  idle: ["Port idle", "text-emerald-300 bg-emerald-400/10"],
+  configured: ["Configured · unverified", "text-amber-300 bg-amber-400/10"],
+  empty: ["No target", "text-rose-300 bg-rose-400/10"],
+  error: ["Check failed", "text-rose-300 bg-rose-400/10"],
+  stale: ["Overdue", "text-amber-300 bg-amber-400/10"],
+  unknown: ["Port unverified", "text-amber-300 bg-amber-400/10"],
+  pending: ["Awaiting check", "text-zinc-400 bg-zinc-800"],
+  disabled: ["Disabled", "text-zinc-400 bg-zinc-800"],
+};
+
+// The PDU outlets or KVM ports a monitor is linked to by name; expanded adds each device's address and check time.
+export function Connections({ links = [], kind, timezone, expanded = false }) {
+  if (!links.length) return <span className="text-xs text-amber-300" title={`No ${kind.toUpperCase()} port label matches this server name.`}>Not linked</span>;
+  return <div className="space-y-3 min-w-40">{links.map(link => {
+    const [label, color] = connectionStates[link.status] || connectionStates.unknown;
+    return <div key={`${link.device_id}-${link.port}`} title={`${link.detail} Checked: ${when(link.checked_at, timezone)}`}>
+      <span className={`inline-block rounded-full px-2.5 py-1 text-xs whitespace-nowrap ${color}`}>{label}</span>
+      <p className="mt-1 text-xs text-zinc-400 break-words">{link.device_name} · {kind === "pdu" ? "Outlet" : "Port"} {link.port}</p>
+      {expanded && <p className="text-xs text-zinc-500 mt-1">{link.device_ip} · Checked {when(link.checked_at, timezone)}</p>}
+      {(expanded || link.status === "error") && <p className="text-xs text-zinc-400 mt-1 max-w-64">{link.detail}</p>}
+    </div>;
+  })}</div>;
+}
 
 // The recent checks of one monitor: read now, every refresh_seconds, and when the change feed reports a monitoring
 // change (a finished round, an address change). Returns { history, error }.
@@ -44,77 +93,49 @@ function useCheckHistory(targetId) {
   const [tick, setTick] = useState(0);
   const again = useCallback(() => setTick(n => n + 1), []);
   useLiveReload(["monitoring"], again);
-  useEffect(() => pollWhileVisible(async signal => {
-    try {
-      const rows = await monitorRequest(`/targets/${encodeURIComponent(targetId)}/history`, "GET", undefined, signal);
-      if (!signal.aborted) { setHistory(rows); setError(""); }
-    } catch (e) {
-      if (!signal.aborted) setError(e.message);
+  useEffect(() => {
+    const controller = new AbortController();
+    let pending = false;
+    async function load() {
+      if (pending) return;
+      pending = true;
+      try { const rows = await monitorRequest(`/targets/${encodeURIComponent(targetId)}/history`, "GET", undefined, controller.signal); if (!controller.signal.aborted) { setHistory(rows); setError(""); } }
+      catch (e) { if (!controller.signal.aborted) setError(e.message); }
+      finally { pending = false; }
     }
-  }, (preferences.refresh_seconds || 15) * 1000), [targetId, preferences.refresh_seconds, tick]);
+    load(); const timer = setInterval(load, (preferences.refresh_seconds || 15) * 1000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [targetId, preferences.refresh_seconds, tick]);
   return { history, error };
 }
 
-// target: a GET /api/monitoring target. settings: the form (TargetSettings, for roles that may edit); failures: its
-// failures, where the caller does not list them elsewhere. compact: inside a window. headingLevel: 3 (a page's panel) or
-// 4 (inside a window's section).
-export default function MonitorDetails({ target, timezone, settings = null, compact = false, headingLevel = 3, failures = null }) {
+// target: a GET /api/monitoring target. settings: the form shown between the links and the checks (TargetSettings,
+// for roles that may edit). compact: shorter lists for a window. headingLevel: 3 (page panel) or 4 (inside a window
+// section).
+export default function MonitorDetails({ target, timezone, settings = null, compact = false, headingLevel = 3 }) {
   const { history, error } = useCheckHistory(target.id);
-  const time = { timeZone: timezone }, status = serverStatus({ power: null, monitor: target });
+  const known = lastKnown(target);
   const H = headingLevel >= 4 ? "h4" : "h3";
-  // An overdue check hides the last ping result from the status; a failed reply stays visible.
-  const known = target.status === "stale" && target.last_result === "down";
-  const said = String(target.detail || "").trim(), detail = said.toLowerCase().replace(/\.$/, "") === status.word.toLowerCase() ? "" : said;
-  return <div className="mon" data-monitor-details={target.id} data-compact={compact ? "" : undefined}>
-    <div className="mon-now">
-      <p className="mon-status"><Mark kind={status.mark} size={14}/><b className={TONES[status.tone === "ok" ? "" : status.tone]}>{status.word}</b>{known && <span className="k-bad">Last known: no reply</span>}</p>
-      {detail && <p>{detail}</p>}
-      <dl className="mon-facts">
-        <div><dt>Address</dt><dd className={target.host ? "k-mono" : "k-warn"}>{target.host || "Not set"}</dd></div>
-        <div><dt>Last check</dt><dd title={fullStamp(target.checked_at, time) || undefined}>{stamp(target.checked_at, time) || "Not checked yet"}</dd></div>
-        <div><dt>Answer time</dt><dd>{rttText(target.rtt_ms) || "–"}</dd></div>
-        <div><dt>Last answered</dt><dd title={fullStamp(target.last_up_at, time) || undefined}>{stamp(target.last_up_at, time) || "Never at this address"}</dd></div>
-      </dl>
+  return <div className="min-w-0" data-monitor-details={target.id}>
+    <div className="mb-4"><StatusBadge status={target.status} />{known && <p className="text-xs text-rose-300 mt-2">{known}</p>}{target.detail && <p className="text-xs text-zinc-400 mt-2 break-words">{target.detail}</p>}
+      <p className="text-xs text-zinc-500 mt-2">Last check: {when(target.checked_at, timezone)}{target.rtt_ms != null ? ` · RTT ${target.rtt_ms} ms` : ""} · <span className="font-mono">{target.host || "Address needed"}</span></p>
     </div>
-    <section aria-label={`Recent checks of ${target.name}`}>
-      <H className="k-h3">Recent checks</H>
-      {error && <p role="alert" className="k-warn">The checks could not be read: {error}</p>}
-      {history === null && !error && <p role="status" className="k-dim">Reading the checks</p>}
-      {history?.length === 0 && <p className="k-dim">No checks yet. Save an address, then use Check all now on the Ping monitor, or wait for the next scheduled check.</p>}
-      {history?.length > 0 && <Checks history={history} target={target} time={time}/>}
-    </section>
-    {failures && <section aria-label={`Failures of ${target.name}`}><H className="k-h3">Failures</H>{failures}</section>}
-    <div className="mon-links">{KINDS.map(([kind, title, none]) => <section key={kind} aria-label={`${kind.toUpperCase()} connections for ${target.name}`}>
-      <H className="k-h3">{title}</H>
-      {target[kind]?.length ? target[kind].map(link => <Connection key={`${link.device_id}-${link.port}`} kind={kind} link={link} time={time}/>) : <p className="k-dim">{none}</p>}
-    </section>)}</div>
-    {settings && <section aria-label={`Ping settings of ${target.name}`}><H className="k-h3">Settings</H>{settings}</section>}
-  </div>;
-}
-
-// The strip of the last 60 checks, oldest first; its bars differ in height too, so it reads without colour. Every check
-// with its time, its answer time and its explanation is in the list under it.
-function Checks({ history, target, time }) {
-  const [all, setAll] = useState(false);
-  const strip = checkStrip(history, STRIP), answered = strip.filter(c => c.status === "up").length;
-  return <>
-    <div className="mon-strip" role="img" aria-label={`Last ${strip.length} check results, oldest to newest: ${answered} answered`} data-check-strip="">
-      {strip.map(c => <i key={c.id} data-s={c.status} title={[`${stamp(c.checked_at, time)}, ${resultOf(c)[0].toLowerCase()}`, rttText(c.rtt_ms)].filter(Boolean).join(", ")}/>)}</div>
-    <p className="mon-scale"><span>{stamp(strip[0].checked_at, time)}</span><span>{answered} of {strip.length} answered</span><span>{stamp(strip.at(-1).checked_at, time)}</span></p>
-    <Btn kind="quiet" size="sm" aria-expanded={all} onClick={() => setAll(a => !a)}>{all ? "Hide the checks" : `List the last ${history.length} checks`}</Btn>
-    {all && <><ol className="mon-checks">{history.map(c => { const [word, mark] = resultOf(c); return <li key={c.id}>
-      <time dateTime={c.checked_at} title={fullStamp(c.checked_at, time)}>{stamp(c.checked_at, time)}</time><Mark kind={mark}/><span>{word}</span><em>{rttText(c.rtt_ms)}</em>
-      {(c.detail || (c.host && c.host !== target.host)) && <small>{[c.host !== target.host && c.host, c.detail].filter(Boolean).join(": ")}</small>}</li>; })}</ol>
-      <p className="k-dim">The latest 200 checks are listed. Checks are kept for 30 days.</p></>}
-  </>;
-}
-
-// One PDU outlet or KVM port that carries the server's name, with its explanation and its device's address and check time.
-function Connection({ kind, link, time }) {
-  const { word, tone } = linkState(kind, link.status), at = stamp(link.checked_at, time);
-  return <div className="mon-link">
-    <p><b dir="auto">{linkName(kind, link)}</b><span className={TONES[tone] || "k-dim"}>{word}</span></p>
-    {link.detail && <small>{link.detail}</small>}
-    <small title={fullStamp(link.checked_at, time) || undefined}>{at ? `Checked ${at}` : "Not checked yet"}{link.device_ip && <>, <span className="k-mono">{link.device_ip}</span></>}</small>
+    <div className={`space-y-4 mb-5 border-b border-zinc-800 pb-5 ${compact ? "sm:grid sm:grid-cols-2 sm:gap-4 sm:space-y-0" : ""}`}>{["pdu", "kvm"].map(kind => <section key={kind} aria-label={`${kind.toUpperCase()} connections for ${target.name}`}><H className="text-sm font-semibold mb-2">{kind.toUpperCase()}</H><Connections links={target[kind] || []} kind={kind} timezone={timezone} expanded /></section>)}</div>
+    {settings}
+    <H className="text-sm font-semibold">Recent checks</H>
+    <p className="text-xs text-zinc-500 mt-1">Latest 200 checks · stored for 30 days</p>
+    {error && <p role="alert" className="text-sm text-rose-300 mt-3">History could not refresh: {error}</p>}
+    {history?.length > 0 && <div className="flex gap-1 h-7 mt-4" aria-label="Last 60 check results, oldest to newest" data-check-strip="">
+      {checkStrip(history, 60).map(row => <div key={row.id} className={`flex-1 rounded-sm min-w-0 ${MONITOR_STATES[row.status]?.[2] || "bg-zinc-700"}`} title={`${when(row.checked_at, timezone)} · ${MONITOR_STATES[row.status]?.[0]}`} />)}
+    </div>}
+    <div className={`${compact ? "max-h-[300px]" : "max-h-[420px]"} overflow-y-auto mt-4 space-y-3`}>
+      {history === null && !error && <p className="text-sm text-zinc-500">Loading checks…</p>}
+      {history?.length === 0 && <p className="text-sm text-zinc-500">No checks yet. Save an address, then use “Check all now” on Ping Monitor or wait for the next scheduled check.</p>}
+      {history?.map(row => <div key={row.id} className="border-b border-zinc-800/60 pb-3">
+        <div className="flex items-center justify-between gap-2 text-xs"><time className="text-zinc-400">{when(row.checked_at, timezone)}</time><StatusBadge status={row.status} /></div>
+        <p className="mt-1 text-xs text-zinc-500 font-mono">{row.host}{row.rtt_ms != null ? ` · ${row.rtt_ms} ms` : ""}</p>
+        {row.detail && <p className="text-xs text-zinc-500 mt-1 break-words">{row.detail}</p>}
+      </div>)}
+    </div>
   </div>;
 }

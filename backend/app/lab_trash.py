@@ -45,11 +45,10 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import delete as sql_delete, select
 
-from . import inventory_store, ssh_store
+from . import inventory_store
 from .models import (AlertCondition, AssetOwner, Device, DeviceNameSync, DeviceNameSyncLease, MonitorDeviceError,
                      MonitorDeviceSnapshot, PduMaintenance, PingTarget, PxeJob)
 from .routers import devices, removed_servers
-from .server_images import ImageBurn
 
 STORE_NAME = "deleted.json"
 EMPTY = {"batches": []}
@@ -92,14 +91,14 @@ RESTORE_CONSEQUENCES = ("devices_restored", "servers_restored", "ports_restored"
                         "units_restored", "units_to_storage", "cooling_restored", "monitors_resumed", "twin_restored",
                         "layout", "owners", "notes")
 SCREENS = {
-    "server": ("Lab", "Equipment", "Power", "Lab display (TV)", "3D twin", "Ping monitor"),
-    "device": ("Power", "Lab", "Equipment", "Lab display (TV)", "3D twin"),
-    "rack": ("Lab", "Equipment", "Power", "Lab display (TV)", "3D twin"),
-    "unit": ("Lab", "Equipment", "3D twin"),
-    "cooling": ("Lab", "Equipment", "3D twin"),
-    "twin": ("3D twin", "Equipment"),
+    "server": ("Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin", "Ping Monitor"),
+    "device": ("Dashboard / Power", "Racks", "Manage", "Lab display (TV)", "3D twin"),
+    "rack": ("Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin"),
+    "unit": ("Racks", "Manage", "3D twin"),
+    "cooling": ("Racks", "Manage", "3D twin"),
+    "twin": ("3D twin", "Manage"),
 }
-SCREEN_ORDER = ("Lab", "Equipment", "Power", "Lab display (TV)", "3D twin", "Ping monitor")
+SCREEN_ORDER = ("Racks", "Manage", "Dashboard / Power", "Lab display (TV)", "3D twin", "Ping Monitor")
 
 
 # ── the Deleted list (deleted.json) ─────────────────────────────────────────────────────────────────────────────────
@@ -408,7 +407,6 @@ class Lab:
         self.owners = await owner_map(db)
         self.owner_rows = {a.asset_key: a for a in (await db.execute(select(AssetOwner))).scalars().all()}
         self.jobs = (await db.execute(select(PxeJob).where(PxeJob.active_key.is_not(None)))).scalars().all()
-        self.burnt_now = set((await db.execute(select(ImageBurn.active_key).where(ImageBurn.active_key.is_not(None)))).scalars())
         self.maintenance = set((await db.execute(select(PduMaintenance.device_id))).scalars().all())
         self.snapshots = {s.device_id: s for s in (await db.execute(select(MonitorDeviceSnapshot))).scalars().all()}
         self.down_since = {c.key[len("device-api:"):]: c.started_at for c in
@@ -499,7 +497,7 @@ class Lab:
                 if state == "on" and isinstance(watts, (int, float)) and watts > EVIDENCE_WATTS:
                     out.append(f"{dev.name} · outlet {port} is on, drawing {round(watts)} W")
             elif dev.kind == "kvm" and self.in_use(dev.id, port):
-                out.append(f"{dev.name} · port {port} is in use")
+                out.append(f"{dev.name} · port {port} is IN USE")
         return out
 
     def device_evidence(self, dev):
@@ -522,7 +520,7 @@ class Lab:
             from .routers import kvms
             busy = sorted(p for p in kvms._in_use.get(dev.id, {}) if self.in_use(dev.id, p))
             if busy:
-                evidence.append(f"{len(busy)} port{'s' if len(busy) != 1 else ''} in use")
+                evidence.append(f"{len(busy)} port{'s' if len(busy) != 1 else ''} IN USE")
         if dev.kind in devices._PORT_KINDS and not self.answers(dev):
             since = self.down_since.get(dev.id)
             info.append(f"Unreachable since {removed_local(since)}" if since else "Not answering now")
@@ -712,8 +710,6 @@ class Delete(Lab):
         for job in self.jobs:
             if job.active_key == key:
                 self.block("server", key, "pxe", f"Remote install is running on {self.server_name(key)}; finish or cancel it first.")
-        if ssh_store.slug(key) in self.burnt_now:
-            self.block("server", key, "burn", f"An image is being burnt on {self.server_name(key)}; delete it when that has ended.")
         server = self.servers.get(key) or {"name": self.server_name(key), "ports": []}
         name = server["name"]
         ports = []
@@ -742,7 +738,7 @@ class Delete(Lab):
         target = self.monitors.get(key)
         if target is not None and target.enabled:
             self.note("monitors_paused", key, key=key, name=name, text=f"{name}: ping monitor paused (history kept)")
-            self.screens.add("Ping monitor")
+            self.screens.add("Ping Monitor")
         if target is not None:
             self.alert_keys.add("network:" + target.id)
         existing = self.removed0["servers"].get(key)
@@ -807,7 +803,7 @@ class Delete(Lab):
                 self.pausing[key] = target
                 self.snap("paused", {"id": target.id, "key": key})
                 self.note("monitors_paused", key, key=key, name=name, text=f"{name}: ping monitor paused (history kept)")
-                self.screens.add("Ping monitor")
+                self.screens.add("Ping Monitor")
                 busy = True
         if not busy:   # titles() decides once it knows whether an open alert closes
             held = any(devices._key_of(label) == key for dev in self.port_devs if dev.id not in self.gone
@@ -1062,7 +1058,7 @@ class Delete(Lab):
                     self.remove_server(key, free=False, why=f"it is only pinged; unit {name}")
                 else:
                     self.note("notes", f"unit-server:{key}",
-                              text=f"{self.server_name(key)} stays in the Ping monitor; an Admin can delete it")
+                              text=f"{self.server_name(key)} stays in Ping Monitor; an Admin can delete it")
 
     # ── cooling ──
     async def _cooling(self, db, entry):

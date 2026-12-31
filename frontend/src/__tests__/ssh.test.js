@@ -4,11 +4,11 @@ import {
   sshApi, serverKey, findServer, terminalPageUrl, terminalUrl, currentCsrf, authMessage, inputMessages, INPUT_CHUNK,
   resizeMessage, parseServerMessage, pinnedFingerprint, stripControls, safeLinkUrl, classifyReason, describeClose,
   connectionReducer, INITIAL_CONNECTION, httpErrorText, hostKeyState, transportBlocked, sshAvailability, isPosixUser,
-  hasOptIn, overridesFromStatus, formFromStatus, buildConfigPayload, normalizeSessions, toMillis, USER_RULE,
+  hasOptIn, overridesFromStatus, formFromStatus, buildConfigPayload, normalizeSessions, toMillis, formatDuration,
   formatBytes, createStatusStore, STATUS_MAX_AGE, NOT_INSTALLED_TEXT, DISABLED_TEXT, NO_ACCOUNTS_TEXT, INSECURE_TEXT,
   sameHost, eventLabel, endReasonLabel, createOutputFlow, OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER,
-  BUSY_PHASES, shouldAutoConnect, installRowFor, copyText, FAILURE_REASONS, KEY_SOURCE_TEXT, normalizeKeySource,
-  APPROVAL_LABELS, notAllowedText, supportsAutoAllow, allowChange, sessionKeyLabel, vmKeyRows,
+  BUSY_PHASES, PHASE_LABEL, shouldAutoConnect, installRowFor, copyText, FAILURE_REASONS, KEY_SOURCE_TEXT, normalizeKeySource,
+  APPROVAL_LABELS, notAllowedText, supportsAutoAllow, skippedServers, allowChange, sessionKeyLabel, vmKeyRows,
   keySourceOf, VM_NO_KEY_TEXT, NO_KEY_TEXT, KEY_SOURCES, DEFAULT_KEY_SOURCE, KEY_SOURCE_LABELS, KEY_SOURCE_HELP,
   SYSTEM_SSH_UNAVAILABLE_TEXT, systemSshUnavailable, systemSshReason, ADDRESS_SKIP_STATES, outsideNetworksText,
 } from "../api/ssh.js";
@@ -255,11 +255,6 @@ test("backend reasons are classified", () => {
     "Maximum session length reached": "lifetime",
     "SSH action denied": "denied",
     "Browser disconnected": "ended",
-    "Server address changed - an Admin must approve it again": "not-allowed",
-    'This server is new or its address changed since an Admin last checked the addresses - an Admin must press "Check addresses again" in Admin -> SSH': "not-allowed",
-    'This server is new or its address changed since an Admin last checked the addresses - an Admin must press "Check add': "not-allowed",
-    "SSH storage is busy; retry shortly": "busy",
-    "SSH session reservation is unavailable": "busy",
     "": "",
   };
   for (const [reason, kind] of Object.entries(cases)) assert.equal(classifyReason(reason), kind, reason);
@@ -282,10 +277,7 @@ test("close messages come from a fixed vocabulary, never the raw reason", () => 
   assert.ok(!shown.text.includes("pwned") && !shown.text.includes("<img") && !shown.text.includes("\x1b"));
   const other = describeClose({ code: 1011, reason: "Traceback: secret detail", opened: true });
   assert.equal(other.text, "The terminal connection was refused or closed by Lab Manager.");
-  // 4503 alone says "not now": only its reason can say that something is missing.
-  for (const reason of ["", "SSH storage is busy; retry shortly", "SSH session reservation is unavailable"])
-    assert.equal(describeClose({ code: 4503, reason, opened: true }).text, "Lab Manager could not open the terminal right now. Wait a few seconds, then reconnect.", reason);
-  assert.equal(describeClose({ code: 4503, reason: "SSH support is not installed on the server", opened: true }).text, NOT_INSTALLED_TEXT);
+  assert.equal(describeClose({ code: 4503, reason: "", opened: true }).text, NOT_INSTALLED_TEXT);
   assert.equal(describeClose({ code: 4403, reason: "SSH terminal is disabled", opened: true }).text, DISABLED_TEXT);
   assert.equal(describeClose({ code: 4403, reason: "requires HTTPS (insecure transport)", opened: true }).text, INSECURE_TEXT);
   assert.equal(describeClose({ code: 4429, reason: "SSH session limit reached", opened: true }).kind, "limit");
@@ -315,15 +307,6 @@ test("REST errors become plain English", () => {
   assert.equal(httpErrorText({ status: 429 }), "Too many attempts. Wait a few minutes and try again.");
   assert.match(httpErrorText({ network: true }), /did not answer/);
   assert.equal(httpErrorText(null), "");
-});
-
-test("a 503 says that something is not installed only when the server said so", () => {
-  const later = "Lab Manager cannot do this right now. Wait a few seconds and try again.";
-  assert.equal(httpErrorText({ status: 503, detail: "SSH storage is busy; retry shortly" }), later);
-  assert.equal(httpErrorText({ status: 503, detail: "The saved SSH settings cannot be read" }), "The saved SSH settings cannot be read", "another reason keeps its own words");
-  assert.equal(httpErrorText({ status: 503, detail: "The VM's ssh command is not available. An Admin can choose another key source in the SSH settings" }), SYSTEM_SSH_UNAVAILABLE_TEXT);
-  // A proxy in front of Lab Manager answers with a page of its own: never shown.
-  for (const status of [502, 503, 504]) assert.equal(httpErrorText({ status, message: `${status}: <html>Bad Gateway</html>` }), later, String(status));
 });
 
 // ─── connection state ───────────────────────────────────────────────────────────────────────────
@@ -395,14 +378,14 @@ test("the SSH button is enabled only when everything is ready", () => {
 
 test("the SSH button explains why it is disabled", () => {
   assert.equal(sshAvailability({ name: "opt12", accountMode: "legacy" }).reason, NO_ACCOUNTS_TEXT);
-  assert.equal(sshAvailability({ name: "opt12", accountMode: "accounts", loading: true }).reason, "Checking whether SSH is available.");
+  assert.equal(sshAvailability({ name: "opt12", accountMode: "accounts", loading: true }).reason, "Checking SSH availability…");
   assert.match(sshAvailability({ name: "opt12", accountMode: "accounts", error: { status: 500, detail: "boom" } }).reason, /could not load: boom/);
   assert.equal(avail({ enabled: false }).reason, DISABLED_TEXT);
   assert.equal(avail({ installed: false }).reason, NOT_INSTALLED_TEXT);
   assert.equal(avail({ insecure_transport_allowed: false }).reason, INSECURE_TEXT);
   assert.equal(avail({ insecure_transport_allowed: false }, "opt12", { protocol: "https:" }).enabled, true);
   assert.match(avail({ key_exists: false, key_source: "site" }).reason, /no SSH key/);
-  assert.match(avail({}, "opt99").reason, /does not know an address for opt99/);
+  assert.match(avail({}, "opt99").reason, /does not know a host for opt99/);
   assert.match(avail({}, "opt13").reason, /not allowed for opt13/);
   assert.match(avail({ key_source: "vm" }, "opt14").reason, /host key of opt14 changed/);
   assert.match(avail({ key_source: "site" }, "opt14").reason, /host key of opt14 changed/);
@@ -465,7 +448,7 @@ test("the config payload validates users and approves only discovered hosts", ()
   assert.deepEqual(Object.keys(legacy.payload).sort(), ["default_user", "per_server_user"]);
   const bad = buildConfigPayload({ default_user: "Root", servers: { opt12: { user: "a b" } } }, READY.servers);
   assert.equal(bad.ok, false);
-  assert.deepEqual(bad.errors, { default_user: USER_RULE, opt12: USER_RULE });
+  assert.ok(bad.errors.default_user && bad.errors.opt12);
   const hostless = buildConfigPayload({ default_user: "lab", servers: { x: { allowed: true } } }, [{ key: "x", name: "x", host: "" }], { optIn: true });
   assert.equal(hostless.ok, false);
   assert.ok(hostless.errors["x:host"]);
@@ -483,7 +466,7 @@ test("a server whose host moved must be re-approved before saving", () => {
   const servers = [{ key: "opt12", name: "opt12", host: "opt12-new.lab" }];
   const stale = buildConfigPayload({ default_user: "lab", servers: { opt12: { allowed: true, approved_host: "opt12.lab" } } }, servers, { optIn: true });
   assert.equal(stale.ok, false);
-  assert.match(stale.errors["opt12:host"], /address of this server changed\. Approve the new address, or turn SSH off/);
+  assert.match(stale.errors["opt12:host"], /host changed/);
   const fixed = buildConfigPayload({ default_user: "lab", servers: { opt12: { allowed: true, approved_host: "OPT12-NEW.lab" } } }, servers, { optIn: true });
   assert.equal(fixed.ok, true);
   assert.equal(sameHost("A.lab ", "a.LAB"), true);
@@ -494,12 +477,8 @@ test("audit rows get readable labels", () => {
   assert.equal(eventLabel("key_rotated"), "Key replaced");
   assert.equal(eventLabel(undefined), "Terminal");
   assert.equal(eventLabel("something_new"), "something_new");
-  assert.equal(eventLabel("connect_failed"), "Could not connect");
-  assert.deepEqual(["use_check_on", "use_check_off", "use_check_changed", "use_address_named", "use_address_changed"].map(eventLabel),
-    ["SSH use turned on", "SSH use turned off", "SSH use interval changed", "Address named", "Counts as use changed"]);
   assert.equal(endReasonLabel("idle_timeout"), "Idle timeout");
-  assert.equal(endReasonLabel(null), "");
-  assert.equal(endReasonLabel("admin_action"), "", "an Admin's change did not end anything");
+  assert.equal(endReasonLabel(null), "—");
   assert.equal(endReasonLabel("custom"), "custom");
 });
 
@@ -512,10 +491,15 @@ test("session rows and times", () => {
   assert.equal(toMillis(1_760_000_000_000), 1_760_000_000_000);
   assert.equal(toMillis(null), null);
   assert.equal(toMillis("nonsense"), null);
+  assert.equal(formatDuration(0, 59_000), "59s");
+  assert.equal(formatDuration(0, 61_000), "1m 1s");
+  assert.equal(formatDuration(0, 3_720_000), "1h 2m");
+  assert.equal(formatDuration(null, 1), "—");
+  assert.equal(formatDuration(5, 1), "—");
   assert.equal(formatBytes(512), "512 B");
   assert.equal(formatBytes(2048), "2.0 KB");
   assert.equal(formatBytes(3 * 1024 * 1024), "3.0 MB");
-  for (const unknown of [undefined, null, -1, NaN]) assert.equal(formatBytes(unknown), "", String(unknown));
+  assert.equal(formatBytes(undefined), "—");
 });
 
 // ─── shared status store ────────────────────────────────────────────────────────────────────────
@@ -663,9 +647,7 @@ test("the close event carries the key source into the sentence", () => {
 test("the terminal protocol has no password step any more", () => {
   assert.equal(parseServerMessage('{"type":"auth_needed","methods":["password"]}'), null);
   assert.deepEqual(BUSY_PHASES, ["opening", "authorizing", "connecting"]);
-  const steps = [{ type: "start" }, { type: "open" }, { type: "status", state: "connecting" }, { type: "status", state: "connected" }, { type: "close", code: 1000 }];
-  const states = steps.reduce((seen, step) => [...seen, connectionReducer(seen.at(-1), { attempt: 1, ...step })], [INITIAL_CONNECTION]);
-  assert.deepEqual(states.map(state => state.phase), ["idle", "opening", "authorizing", "connecting", "connected", "closed"]);
+  assert.deepEqual(Object.keys(PHASE_LABEL).sort(), ["authorizing", "closed", "connected", "connecting", "idle", "opening"]);
   assert.ok(!("passwordSent" in INITIAL_CONNECTION));
   const s = connectionReducer(connectionReducer(INITIAL_CONNECTION, { type: "start", attempt: 1 }), { type: "open", attempt: 1 });
   assert.equal(connectionReducer(s, { type: "auth_needed", attempt: 1, methods: ["password"] }), s);
@@ -727,19 +709,19 @@ test("key source system: the VM's ssh command, its availability and its host key
   assert.equal(systemSshReason(null), "");
 
   // The 4503 close when the VM's ssh command cannot be used is told apart from "SSH support not installed".
-  const unavailable = "The VM's ssh command is not available. An Admin can choose another key source in the SSH settings";
+  const unavailable = "The VM's ssh command is not available - an Admin can choose another key source in Admin -> SSH";
   assert.equal(classifyReason(unavailable), "system-unavailable");
   const closed = describeClose({ code: 4503, reason: unavailable, opened: true, server: "Opt106", user: "root", keySource: "system" });
   assert.deepEqual(closed, { tone: "error", kind: "system-unavailable", text: SYSTEM_SSH_UNAVAILABLE_TEXT });
   assert.ok(!closed.text.includes("->"), "the raw reason is never shown");
-  assert.equal(describeClose({ code: 4503, reason: "", opened: true }).kind, "busy", "a bare 4503 does not claim that something is missing");
+  assert.equal(describeClose({ code: 4503, reason: "", opened: true }).text, NOT_INSTALLED_TEXT, "a bare 4503 is still 'not installed'");
   assert.equal(describeClose({ code: 4503, reason: "asyncssh is not installed", opened: true }).text, NOT_INSTALLED_TEXT);
 
   // Failure sentences of the VM's ssh command never mention the Lab Manager key or ask for a password.
   const base = { opened: true, server: "Opt106", user: "root", keySource: "system" };
   const auth = describeClose({ ...base, code: 1011, reason: "auth_failed" });
   assert.equal(auth.kind, "auth-failed");
-  assert.equal(auth.text, "Opt106 did not accept the sign-in of this VM's ssh command for root. On the VM, check that ssh to Opt106 as root signs in without any prompt when run by the account that runs Lab Manager, or choose another key source in the SSH settings.");
+  assert.equal(auth.text, "Opt106 did not accept the sign-in of this VM's ssh command for root. On the VM, check that ssh to Opt106 as root signs in without any prompt when run by the account that runs Lab Manager, or choose another key source in Admin → SSH.");
   const hostKey = describeClose({ ...base, code: 4409, reason: "host_key_changed" });
   assert.equal(hostKey.kind, "host-key-changed");
   assert.match(hostKey.text, /^The host key of Opt106 changed\. It no longer matches the key saved for it in ~\/\.ssh\/known_hosts of the VM account that runs Lab Manager\./);
@@ -775,10 +757,12 @@ test("auto-allow: approval states, skipped servers and plain-text reasons", () =
   assert.equal(APPROVAL_LABELS.skipped, "No usable address");
   const status = { ...READY, auto_allow: true, servers: [
     { key: "opt12", name: "opt12", host: "opt12.lab", allowed: true, approval: "auto" },
-    { key: "opt13", name: "opt13", host: "opt13", allowed: false, approval: "skipped", not_allowed_reason: "The VM cannot find an IP address for opt13. Give this server its IP address in the Ping monitor (or fix its name in DNS), then approve it again." },
+    { key: "opt13", name: "opt13", host: "opt13", allowed: false, approval: "skipped", not_allowed_reason: "The VM cannot find an IP address for opt13. Give this server its IP address in Ping Monitor (or fix its name in DNS), then approve it again." },
     { key: "opt14", name: "opt14", host: "opt14.lab", allowed: false, approval: "denied", not_allowed_reason: "SSH is not allowed for this server: an Admin turned it off" },
     { key: "opt15", name: "opt15", host: "opt15.lab", allowed: true, approval: "explicit" },
   ] };
+  assert.deepEqual(skippedServers(status), [{ key: "opt13", name: "opt13", reason: status.servers[1].not_allowed_reason }]);
+  assert.deepEqual(skippedServers({ ...status, auto_allow: false }), [], "the list belongs to auto-allow only");
   assert.equal(supportsAutoAllow(status, null), true);
   assert.equal(supportsAutoAllow(READY, null), false, "an older backend has no switch");
   assert.equal(supportsAutoAllow(READY, { auto_allow: false }), true);
@@ -798,7 +782,7 @@ test("key source system: every lab server automatically, with the lab-network gu
   assert.equal(APPROVAL_LABELS.unresolved, "Address not found");
   assert.deepEqual(ADDRESS_SKIP_STATES, ["skipped", "outside", "unresolved"]);
   const OUTSIDE = "Outside the lab networks (add it to SSH_ALLOWED_NETWORKS)";
-  const UNRESOLVED = "The VM cannot find an IP address for opt13. Give this server its IP address in the Ping monitor (or fix its name in DNS), then approve it again.";
+  const UNRESOLVED = "The VM cannot find an IP address for opt13. Give this server its IP address in Ping Monitor (or fix its name in DNS), then approve it again.";
   const status = { ...READY, key_source: "system", auto_allow: true, servers: [
     { key: "opt12", name: "opt12", host: "opt12.lab", user: "root", allowed: true, approval: "auto" },
     { key: "opt13", name: "opt13", host: "opt13", user: "root", allowed: false, approval: "unresolved", not_allowed_reason: UNRESOLVED },
@@ -810,9 +794,14 @@ test("key source system: every lab server automatically, with the lab-network gu
   // Fixed sentences for the guard's states (never the backend's own text for them).
   assert.equal(at("opt14").reason, "opt14 is outside the lab networks, so Lab Manager does not open SSH to it. The owner can add its network to SSH_ALLOWED_NETWORKS on the VM.");
   assert.equal(at("opt14").reason, outsideNetworksText("opt14"));
-  assert.equal(at("opt13").reason, "Lab Manager cannot find an IP address for opt13. Give opt13 its IP address in the Ping monitor (or fix its DNS name).");
+  assert.equal(at("opt13").reason, "Lab Manager cannot find an IP address for opt13. Give opt13 its IP address in Ping Monitor (or fix its DNS name).");
   assert.equal(notAllowedText({ approval: "outside", not_allowed_reason: "<b>raw</b>" }, "opt9"), outsideNetworksText("opt9"));
   assert.equal(at("opt15").reason, status.servers[3].not_allowed_reason, "a turned-off server keeps its own sentence");
+  // Admin → SSH lists the servers left out because of their address, also when the saved auto_allow is off.
+  assert.deepEqual(skippedServers(status).map(s => [s.key, s.reason]), [["opt13", UNRESOLVED], ["opt14", OUTSIDE]]);
+  assert.deepEqual(skippedServers({ ...status, auto_allow: false }), []);
+  assert.deepEqual(skippedServers({ ...status, auto_allow: false }, { system: true }).map(s => s.key), ["opt13", "opt14"]);
+  assert.deepEqual(skippedServers(null, { system: true }), []);
   // The form edits in the automatic mode: unticking turns a server off (denied); the targets/denied flow is unchanged.
   const form = formFromStatus(status, { default_user: "root", per_server_user: {}, targets: {}, denied: ["opt15"], auto_allow: true, key_source: "system" });
   assert.equal(form.auto_allow, true);
@@ -880,13 +869,13 @@ test("one-setting saves send only that field with If-Match, and the key-install 
 });
 
 test("audit rows show which key signed in, by type and file name only", () => {
-  assert.equal(sessionKeyLabel({ key_type: "ssh-ed25519", key_name: "id_ed25519" }), "id_ed25519, ssh-ed25519");
+  assert.equal(sessionKeyLabel({ key_type: "ssh-ed25519", key_name: "id_ed25519" }), "id_ed25519 · ssh-ed25519");
   assert.equal(sessionKeyLabel({ key_type: "ssh-rsa" }), "ssh-rsa");
   assert.equal(sessionKeyLabel({ key_source: "vm" }), "VM account keys");
   assert.equal(sessionKeyLabel({ key_source: "site" }), "Lab Manager key");
   assert.equal(sessionKeyLabel({ key_source: "system", key_name: "", key_type: "" }), "VM ssh command");
-  assert.equal(sessionKeyLabel({}), "", "an audit row without key_source predates key sources: unknown, not the default");
-  assert.equal(sessionKeyLabel({ key_name: "/home/lab/.ssh/id_rsa", key_type: "<b>x</b>" }), "", "paths and markup are dropped");
+  assert.equal(sessionKeyLabel({}), "—", "an audit row without key_source predates key sources: unknown, not the default");
+  assert.equal(sessionKeyLabel({ key_name: "/home/lab/.ssh/id_rsa", key_type: "<b>x</b>" }), "—", "paths and markup are dropped");
   assert.deepEqual(vmKeyRows({ vm_keys: [
     { name: "id_ed25519", type: "ssh-ed25519", usable: true, reason: "" },
     { name: "id_rsa", type: "ssh-rsa", usable: false, reason: "The key is encrypted with a passphrase" },
@@ -948,33 +937,22 @@ test("copy uses navigator.clipboard on secure pages and a selection on plain HTT
 
 test("the SSH page sources keep their safety rules", async () => {
   const { readFileSync } = await import("node:fs");
-  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-  // The terminal and the settings are each made of several files: what must never be there is looked for in every one.
-  const terminalFiles = ["pages/SshTerminal.jsx", "ssh/KeyInstallPanel.jsx", "ssh/terminalModel.js", "ssh/parts.jsx"];
-  const adminFiles = ["pages/SshAdmin.jsx", "ssh/ServersPart.jsx", "ssh/KeysPart.jsx", "ssh/NetworksPart.jsx", "ssh/HostKeysPart.jsx", "ssh/LogPart.jsx", "ssh/PasswordDialog.jsx", "ssh/settingsParts.jsx", "ssh/settingsModel.js", "ssh/useSshSettings.js", "ssh/UsePart.jsx", "ssh/serverUseModel.js", "ssh/useServerUse.js"];
-  const page = read("pages/SshTerminal.jsx"), terminal = terminalFiles.map(read).join("\n"), admin = adminFiles.map(read).join("\n");
-  for (const name of [...terminalFiles, ...adminFiles]) {
-    const source = read(name);
+  const page = readFileSync(new URL("../pages/SshTerminal.jsx", import.meta.url), "utf8");
+  const admin = readFileSync(new URL("../pages/SshAdmin.jsx", import.meta.url), "utf8");
+  for (const [name, source] of [["SshTerminal", page], ["SshAdmin", admin]]) {
     assert.ok(!/innerHTML|dangerouslySetInnerHTML/.test(source), `${name}: no HTML injection`);
     assert.ok(!/console\.(log|info|debug|warn|error)/.test(source), `${name}: nothing is logged`);
     assert.ok(!/localStorage|sessionStorage|indexedDB/.test(source), `${name}: nothing is stored`);
   }
-  assert.ok(!/addon-(clipboard|image|web-links)/.test(terminal), "no clipboard/image/web-links xterm addons");
+  assert.ok(!/addon-(clipboard|image|web-links)/.test(page), "no clipboard/image/web-links xterm addons");
   // No password prompt: the terminal never asks for or sends a server password.
-  assert.ok(!/type="password"|passwordMessage|auth_needed|PasswordPrompt/.test(terminal), "no password step in the terminal");
+  assert.ok(!/type="password"|passwordMessage|auth_needed|PasswordPrompt/.test(page), "no password step in the terminal");
   // Keystrokes and size changes are sent only while the SSH session is open.
   assert.match(page, /phaseRef\.current === "connected"\) ws\.send\(text\)/);
   // The CSRF message is still the first frame.
   assert.match(page, /ws\.onopen = \(\) => \{[\s\S]*?ws\.send\(authMessage\(currentCsrf\(\)\)\);\s*\};/);
   // Links from the Admin page open without opener.
-  const links = admin.match(/<a [^>]*target="_blank"[^>]*>/g) || [];
-  assert.ok(links.length > 0, "the settings still open a terminal in a new tab");
-  for (const link of links) assert.match(link, /rel="noopener noreferrer"/);
-  // A password of the settings lives only in its uncontrolled field, which is emptied before the request goes out.
-  const dialog = read("ssh/PasswordDialog.jsx");
-  assert.ok(!/setPassword|useState\([^)]*\)[^;]*password/i.test(dialog), "the password never becomes page state");
-  assert.match(dialog, /const password = passwordRef\.current\?\.value \|\| "";[\s\S]*?clearPassword\(\);[\s\S]*?await send\(password/);
-  for (const name of adminFiles.filter(file => file !== "ssh/PasswordDialog.jsx")) assert.ok(!/type="password"/.test(read(name)), `${name}: no other password field`);
+  for (const link of admin.match(/<a [^>]*target="_blank"[^>]*>/g) || []) assert.match(link, /rel="noopener noreferrer"/);
   // The switches save on press only, as real switches.
   assert.match(admin, /role="switch" aria-checked=\{checked\}/);
   assert.match(admin, /label="Allow every server with an address"/);
@@ -1014,14 +992,14 @@ test("no usable key at all, the Admin's key source and a fresh start for another
   assert.deepEqual(fresh, { ...INITIAL_CONNECTION, attempt: 4 }, "idle again, so the next server connects by itself");
 });
 
-// ─── where SSH is on the site ─────────────────────────────────────────────────────────────────
-test("App: ?tab=ssh is a page, the SSH settings are Operator+ and ?tab=admin&section=ssh opens it", async () => {
+// ─── App.jsx integration (v2.40.0 Admin sub-pages + SSH, merged) ──────────────────────────────
+test("App: ?tab=ssh is a page, Admin -> SSH is Operator+ and ?tab=admin&section=ssh opens it", async () => {
   const { readFileSync } = await import("node:fs");
   const app = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
-  const { ADMIN_SECTIONS, adminPages, pageOfTab } = await import("../shell/nav.js");
+  const sections = app.match(/const ADMIN_SECTIONS = (\[[^\]]+\]);/)?.[1];
   const helper = app.match(/function linkedAdminSection\(search\) \{[\s\S]*?\r?\n\}/)?.[0];
-  assert.ok(helper, "App has the Admin section deep link");
-  const linked = new Function("ADMIN_SECTIONS", `${helper}; return linkedAdminSection;`)(ADMIN_SECTIONS);
+  assert.ok(sections && helper, "App has the Admin section deep link");
+  const linked = new Function(`const ADMIN_SECTIONS = ${sections}; ${helper}; return linkedAdminSection;`)();
   assert.equal(linked("?tab=admin&section=ssh"), "ssh");
   assert.equal(linked("?tab=admin&section=assistant"), "assistant");
   // No section or an unknown one: "" (the first section the account can see; one place, R1).
@@ -1029,26 +1007,37 @@ test("App: ?tab=ssh is a page, the SSH settings are Operator+ and ?tab=admin&sec
   assert.equal(linked("?tab=admin"), "");
   assert.match(app, /useState\(\(\) => \(\{[^}]+\}\)\[new URLSearchParams\(location\.search\)\.get\("tab"\)\] \|\| linkedAdminSection\(location\.search\)\)/);
   assert.match(app, /setAdminSection\(event\.state\?\.adminSection \|\| section \|\| linkedAdminSection\(location\.search\)\)/);
-  assert.equal(pageOfTab("ssh"), "ssh");
-  const listed = who => adminPages(who).some(page => page.id === "ssh" && page.label === "SSH");
-  assert.deepEqual([listed({ canOperate: true, canAdmin: true }), listed({ canOperate: true }), listed({})], [true, true, false], "Operator and up");
+  assert.match(app, /"changelog", "account", "ssh"\]\.includes\(tab\)/);
+  assert.match(app, /\.\.\.\(canOperate\?\[\["ssh","SSH"\]\]:\[\]\)/);
   assert.match(app, /adminPage === "ssh" && <SshAdmin \/>/);
   // navigate() never carries the terminal's server id or a section into another page.
   const navigate = app.slice(app.indexOf("  function navigate("), app.indexOf("  function navigateAdmin("));
   assert.match(navigate, /if \(tab !== "ssh"\) url\.searchParams\.delete\("server"\);/);
-  assert.match(navigate, /for \(const name of \["rack", "select", "section", [^\n]*url\.searchParams\.delete\(name\);/);
-  // The terminal page has no assistant over it, and its text never reaches the assistant.
+  assert.match(navigate, /url\.searchParams\.delete\("section"\);/);
+  // The terminal page has no assistant panel or footer over it.
   assert.match(app, /\{!sshPage && (?:assistantShown && )?<AssistantPanel /);
-  assert.match(app, /assistant=\{assistantShown && !sshPage \? /);
-  assert.doesNotMatch(app, /<footer /);
+  assert.match(app, /\{!sshPage && <footer /);
 });
 
-test("the SSH button stands where a server is shown: the panel and the table of the Lab page, its window, Equipment and an open console", async () => {
+test("Racks: an SSH button sits next to KVM in the rack diagram, the rack table and the phone list, through the Racks v4 SSH slot", async () => {
   const { readFileSync } = await import("node:fs");
-  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-  const button = read("components/SshButton.jsx");
-  assert.match(button, /if \(!canOperate \|\| !serverKey\(name\)\) return null;/, "nothing for Viewers or for a name that is no server");
-  assert.match(button, /<a href=\{terminalPageUrl\(server\.key\)\} target="_blank" rel="noopener noreferrer"[^>]*[\s\S]*?onClick=\{e => e\.stopPropagation\(\)\}/, "a new tab, and the row under it does not open");
-  for (const file of ["map/DockServer.jsx", "map/TableView.jsx", "server/HeaderTools.jsx", "equipment/EquipmentTable.jsx", "console/ConsolePane.jsx"])
-    assert.match(read(file), /<SshButton name=\{[\w.]+\}/, file);
+  const dcim = readFileSync(new URL("../pages/DcimView.jsx", import.meta.url), "utf8");
+  const component = dcim.slice(dcim.indexOf("function RackSshButton("), dcim.indexOf("function Portal("));
+  assert.match(component, /useContext\(ServerActionsContext\)/);
+  assert.match(component, /if \(!name \|\| !canOperate\) return null;/, "nothing for Viewers or non-server labels");
+  assert.match(component, /<SshButton name=\{name\}/, "the shared SshButton (same server identity as the other SSH buttons)");
+  assert.match(component, /onClick=\{e => e\.stopPropagation\(\)\} onKeyDown=\{e => e\.stopPropagation\(\)\}/, "never opens the server row");
+  assert.match(dcim, /createContext\(\{ kvmFor: \(\) => null, openConsole: null, sshFor: \(\) => null, canOperate: false,/);
+  assert.match(dcim, /sshFor: name => serverIdentity\(name\) \? name : null,/);
+  // Racks v4 draws SSH through its slot (data-ssh-slot); the DcimView root fills every slot with RackSshButton.
+  assert.match(dcim, /renderSsh: \(server, size\) => <RackSshButton server=\{server\} compact=\{size === "sm"\}\/>,/);
+  const slot = dcim.slice(dcim.indexOf("function SshSlot("), dcim.indexOf("\n}", dcim.indexOf("function SshSlot(")));
+  assert.match(slot, /renderSsh \? <span data-ssh-slot className="contents">\{renderSsh\(server, size\)\}<\/span> : null/);
+  const cell = dcim.slice(dcim.indexOf("function ServerCell("), dcim.indexOf("\n}", dcim.indexOf("function ServerCell(")));
+  assert.match(cell, /<KvmButton server=\{server\} compact\/>\s*<SshSlot server=\{server\} size="sm"\/>/);
+  assert.match(dcim, /<KvmButton server=\{s\} compact\/><SshSlot server=\{s\} size="sm"\/>/, "rack detail table");
+  assert.match(dcim, /<KvmButton server=\{s\}\/><SshSlot server=\{s\} size="sm"\/>/, "phone list");
+  assert.match(dcim, /\["U","Name","P\/N","S\/N","Type","State","W","Owner","Outlet","Switch","Notes","Actions"\]/, "KVM and SSH share the Actions column");
+  // The server's own SSH button is in its window's header tools (server/HeaderTools.jsx); Racks opens that window.
+  assert.match(readFileSync(new URL("../server/HeaderTools.jsx", import.meta.url), "utf8"), /<SshButton name=\{record\.name\} size="md"\/>/, "server window");
 });

@@ -600,10 +600,10 @@ def agent_socket(environ=None) -> str:
 def passphrase_reason(name: str) -> str:
     base = name.split(":", 1)[-1]
     if agent_socket():
-        return (f"protected by a passphrase; the ssh-agent may hold {base}. Choose \"This VM's ssh command\" in "
-                "the SSH settings to use it")
+        return (f"protected by a passphrase; the ssh-agent may hold {base} - choose \"This VM's ssh command\" in "
+                "Admin \u2192 SSH to use it")
     return (f"The VM's key {base} needs its passphrase (ssh-agent); install the Lab Manager key once "
-            "(SSH settings) or start Lab Manager with access to the agent")
+            "(Admin \u2192 SSH) or start Lab Manager with access to the agent")
 
 
 def _load_vm_key(asyncssh, path: Path, name: str):
@@ -871,8 +871,7 @@ def _server_key(value: str) -> str:
     return value
 
 
-def slug(value: str) -> str:
-    """A server's key as the SSH addresses and tables write it."""
+def _slug(value: str) -> str:
     return value if _SERVER_KEY.fullmatch(value) else "s-" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
 
@@ -1167,13 +1166,13 @@ async def known_servers(db) -> list[dict]:
         found[key] = {"key": key, "name": name, "host": host}
     slugs, collisions = {}, set()
     for raw_key, item in found.items():
-        short = slug(raw_key)
-        if short in slugs:
-            collisions.add(short)
+        slug = _slug(raw_key)
+        if slug in slugs:
+            collisions.add(slug)
         else:
-            slugs[short] = {**item, "key": short}
+            slugs[slug] = {**item, "key": slug}
     # Never let a deliberately colliding label inherit an approved identity.
-    return sorted((item for short, item in slugs.items() if short not in collisions),
+    return sorted((item for slug, item in slugs.items() if slug not in collisions),
                   key=lambda item: (item["name"].casefold(), item["key"]))
 
 
@@ -1357,16 +1356,10 @@ def _iso(value):
 
 
 async def list_sessions(db, *, denials: bool = False) -> list[dict]:
-    async def newest(limit, *wanted):
-        return (await db.execute(select(SshSession).where(*wanted).order_by(
-            SshSession.started_at.desc(), SshSession.id.desc()).limit(limit))).scalars().all()
-    if denials:
-        rows = await newest(200, SshSession.event == "denied")
-    else:
-        # An Operator names addresses (server_use.py), as many as they like: that must not push the rest out of the list.
-        names = SshSession.event.like("use\\_address\\_%", escape="\\")
-        rows = sorted([*await newest(200, SshSession.event != "denied", ~names), *await newest(50, names)],
-                      key=lambda row: (row.started_at, row.id), reverse=True)
+    event_filter = SshSession.event == "denied" if denials else SshSession.event != "denied"
+    rows = (await db.execute(select(SshSession).where(event_filter).order_by(
+        SshSession.started_at.desc(), SshSession.id.desc(),
+    ).limit(200))).scalars().all()
     return [{"id": row.id, "user": row.user, "user_id": row.user_id, "user_name": row.user_name,
              "remote_user": row.remote_user,
              "client_ip": row.client_ip, "connected_ip": row.connected_ip,

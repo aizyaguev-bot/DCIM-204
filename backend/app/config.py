@@ -2,17 +2,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 from typing import Literal
 from pydantic import Field, SecretStr, model_validator
-import os
 import pathlib
 
 # .env lives in the project root (one level above backend/)
 _ENV_FILE = pathlib.Path(__file__).parent.parent.parent / ".env"
-
-
-def twin_enabled() -> bool:
-    """The 3D twin is switched off (2026-11-25) unless the service runs with TWIN_ENABLED=1."""
-    return os.environ.get("TWIN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
-
 
 class Settings(BaseSettings):
     pdu_username: str = "ftlab"
@@ -44,7 +37,7 @@ class Settings(BaseSettings):
     # The OpenSSH client the "system" key source runs (argv only, never a shell); empty = `ssh` found on PATH.
     ssh_client_path: str = ""
     # Extra networks (comma-separated CIDRs) the "system" key source may reach besides the lab networks it derives
-    # from the saved PDU/KVM addresses (their /24, or /64 for IPv6). Ping monitor addresses never count.
+    # from the saved PDU/KVM addresses and Ping Monitor server IPs (their /24, or /64 for IPv6).
     ssh_allowed_networks: str = ""
     ping_monitor_enabled: bool = True
     ping_monitor_timezone: str = "Asia/Jerusalem"

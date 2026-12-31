@@ -1,19 +1,16 @@
-// More › Choose ports (v1 §1.7): the server's outlets (add a second feed, drop one), its console port, and optionally a
-// rack and a U (above the floors too, 1-999). A port is taken off with its x and a free one is added by its number.
-// What the choice changes is read at once from the server (one POST /api/devices/move-server dry run, units_follow:
-// true) and saved with its plan_revision. Another server's place is Swap with a server or Take over a place; a port or a
-// slot that another server holds is refused (409) and offered as a swap with that server instead.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client.js";
-import { applyBody, buildMoveRequest, groupByDevice, moveResultIsEmpty, normalizeLocations, normalizeMoveResult, parsePortInUse, portKey } from "../api/locations.js";
-import { floorsFor, rackLabel } from "../components/racks/floors.js";
-import { Btn, Field, IconBtn } from "../ui/kit.jsx";
+import {
+  applyBody, buildMoveRequest, formatLocation, groupByDevice, kindNoun, moveResultIsEmpty, normalizeLocations,
+  normalizeMoveResult, parsePortInUse, portKey, portOptions, portText, takenPorts,
+} from "../api/locations.js";
+import useDialogFocus from "../components/racks/useDialogFocus.js";
+import { uncheckedText } from "../components/racks/serverMove.js";
 import { useLabWindow } from "../window/labWindowContext.js";
-import DialogFrame from "./DialogFrame.jsx";
-import { undoMove } from "./MoveDialog.jsx";
-import { devicesUnread, moveDataKey, moveError, moveServers, moveSummary, resultLines, undoBody } from "./moveModel.js";
-import { outletLoad, portChoices, portHolders, portWords, rebasePorts, spotWords, takenWords, unitMoves } from "./moveText.js";
-import { ChangeTable, PortChips, ReadAgain, Unchecked, useLastPlan } from "./placeParts.jsx";
+import { moveError, moveServers, moveSummary, resultLines, switchChanges, switchLine } from "./moveModel.js";
+import "./place.css";
+
+const input = "bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-nv-400/60 disabled:opacity-50";
 
 // The server's 409 when a move to ports names a slot another server holds: "U3 in Rack-01 is used by OPTN44. Choose
 // OPTN44 as the target to swap the two servers (their outlets and KVM ports swap too), or choose an empty slot."
@@ -22,161 +19,261 @@ function parseSlotInUse(detail) {
   const match = SLOT_IN_USE.exec(String(detail || ""));
   return match ? { slot: Number(match[1]), rack: match[2], owner: match[3] } : null;
 }
-const sameKey = (a, b) => a.map(portKey).sort().join() === b.map(portKey).sort().join();
 
+// More › Choose ports… (v1 §1.7): the server's PDU outlets (add a second feed, drop one), its KVM port, and optionally
+// a rack and a U (above the floors too, 1-999). Copied from the Locations page's Move dialog ("Empty ports") with the
+// window's dialog focus and layer; "Another server's location" is the window's Swap with… and Take over a place….
+// One POST /api/devices/move-server dry run (units_follow: true), then Apply with its plan_revision. A slot another
+// server holds is refused (409) and offered as a swap with that server instead.
 export default function PortsMoveDialog({ record, act, close }) {
   const { data } = useLabWindow();
   // Every server stays in this list, removed ones too: their ports still count as taken.
   const locations = useMemo(() => normalizeLocations(data.locations), [data.locations]);
-  const servers = useMemo(() => moveServers(data.locations, data.hidden), [data.locations, data.hidden]);
+  const choosable = useMemo(() => moveServers(data.locations, data.hidden).filter(s => !s.removed), [data.locations, data.hidden]);
   const server = useMemo(() => locations.servers.find(s => s.key === record.key) || {
-    key: record.key, name: record.name, rack: record.rack, slot: record.slot,
+    key: record.key, name: record.name, rack: record.rack, slot: record.slot, kept: null, keptKnown: false,
     pdu: record.pdu.map(p => ({ device_id: p.device_id, device_name: p.device_name, port: p.port, label: p.label })),
     kvm: record.kvm.map(p => ({ device_id: p.device_id, device_name: p.device_name, port: p.port, label: p.label })),
   }, [locations, record]);
   const [draft, setDraft] = useState(() => ({ mode: "ports", slotSwap: false, swap: false, rack: "", slot: "",
     pdu: server.pdu.map(p => ({ ...p, current: true })), kvm: server.kvm.map(p => ({ ...p, current: true })) }));
-  const base = useRef(server);                                        // the server as the choice started from it
-  const [changedElsewhere, setChangedElsewhere] = useState(false);
-  const [answer, setAnswer] = useState({ key: "", preview: null });   // the dry run of `key`: normalized, with its body
-  const [refusal, setRefusal] = useState(null);                       // { error, inUse, slotTaken, saving }: the last refused try; saving: of a save
-  const [again, setAgain] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null);   // normalized dry-run result + the body it was made for
+  const [busy, setBusy] = useState(null);         // "preview" | "apply"
+  const [error, setError] = useState("");
+  const [inUse, setInUse] = useState(null);
+  const [slotTaken, setSlotTaken] = useState(null);
+  const panelRef = useRef(null);
   const busyRef = useRef(false);
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  // The server got other ports elsewhere while this is open: the choice goes on from those.
-  useEffect(() => {
-    const was = base.current;
-    if (busyRef.current || (sameKey(was.pdu, server.pdu) && sameKey(was.kvm, server.kvm))) return;
-    base.current = server;
-    setDraft(d => ({ ...d, pdu: rebasePorts(d.pdu, was.pdu, server.pdu), kvm: rebasePorts(d.kvm, was.kvm, server.kvm) }));
-    setRefusal(null);
-    setChangedElsewhere(true);
-  }, [server, busy]);
+  const previewSeq = useRef(0);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; previewSeq.current++; }; }, []);
+  useDialogFocus(panelRef, { busyRef, onEscape: close });
 
-  const pduOptions = useMemo(() => portChoices("pdu", { locations: data.locations, devices: data.devices, server, statuses: data.pduStatuses }), [data.locations, data.devices, server, data.pduStatuses]);
-  const kvmOptions = useMemo(() => portChoices("kvm", { locations: data.locations, devices: data.devices, server }), [data.locations, data.devices, server]);
+  const pduOptions = useMemo(() => portOptions(locations, server, "pdu"), [locations, server]);
+  const kvmOptions = useMemo(() => portOptions(locations, server, "kvm"), [locations, server]);
   const racks = useMemo(() => [...new Set([...locations.racks, server.rack].filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [locations, server.rack]);
-  const held = kind => portHolders(draft[kind], { locations: data.locations, key: server.key, kind, inUse: refusal?.inUse });
-  const taken = { ...held("pdu"), ...held("kvm") };
-  // The server that holds a port or the slot of this choice, offered as a swap (never a removed server).
-  const holderName = refusal?.slotTaken?.owner || Object.values(taken)[0] || "";
-  const slotOwner = holderName ? servers.find(s => !s.removed && s.key !== server.key && s.name.toLowerCase() === holderName.toLowerCase()) || null : null;
-  const rack = draft.rack || server.rack || "", keepsSlot = server.slot != null && (!draft.rack || draft.rack === server.rack);
+  const takenPdu = takenPorts(draft.pdu, locations, server, "pdu", inUse);
+  const takenKvm = takenPorts(draft.kvm, locations, server, "kvm", inUse);
+  const anyTaken = Object.keys(takenPdu).length + Object.keys(takenKvm).length > 0;
+  // The server holding the slot a move was refused for, offered as a swap (never a removed server).
+  const slotOwner = slotTaken ? choosable.find(s => s.key !== server.key && s.name.toLowerCase() === slotTaken.owner.toLowerCase()) || null : null;
+  const keepsSlot = server.slot != null && (!draft.rack || draft.rack === server.rack);
 
-  // ── the dry run of the choice: read again after every change of it, of the lab data and after a refused save ──
-  const changed = !sameKey(draft.pdu, server.pdu) || !sameKey(draft.kvm, server.kvm) || !!draft.rack || String(draft.slot).trim() !== "";
-  const built = buildMoveRequest(server, draft, true, { maxSlot: 999 });
-  const planKey = changed && !built.error ? `${JSON.stringify(built.body)}|${moveDataKey(data.locations, data.etags?.rackItems, data.devices, data.etags?.switches)}|${again}` : "";
-  useEffect(() => {
-    if (!planKey) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      api.moveServer(built.body)
-        .then(raw => {
-          if (!alive) return;
-          setAnswer({ key: planKey, preview: { ...normalizeMoveResult(raw), raw, body: built.body } });
-          setRefusal(r => (r?.saving && !r.inUse && !r.slotTaken ? r : null));      // only why a save was refused stays, beside the new preview
-        })
-        .catch(e => { if (alive) refused(e); });
-    }, 250);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [planKey]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const preview = planKey && answer.key === planKey ? answer.preview : null, shown = useLastPlan(preview);
-  const nothing = !!preview && moveResultIsEmpty(preview);
-  const canApply = !!preview && !nothing && !busy;
-  const undoOf = plan => undoBody("ports", record, null, plan);
-
+  // Any edit invalidates the preview: Apply always sends exactly what was previewed.
   function update(patch) {
+    previewSeq.current++;
     setDraft(d => ({ ...d, ...patch }));
-    setRefusal(null);
+    setPreview(null);
+    setError("");
+    setInUse(null);
+    setSlotTaken(null);
   }
-  function refused(err, saving = false) {
-    const inUse = err.status === 409 ? parsePortInUse(err.detail) : null, slotTaken = err.status === 409 ? parseSlotInUse(err.detail) : null;
-    setRefusal({ error: takenWords({ slotTaken, inUse }) || moveError(err), inUse, slotTaken, saving });
+
+  function refused(err) {
+    setPreview(null);
+    setError(moveError(err));
+    setInUse(err.status === 409 ? parsePortInUse(err.detail) : null);
+    setSlotTaken(err.status === 409 ? parseSlotInUse(err.detail) : null);
+  }
+
+  async function runPreview(e) {
+    e?.preventDefault();
+    if (busyRef.current) return;
+    const built = buildMoveRequest(server, draft, true, { maxSlot: 999 });
+    if (built.error) { setError(built.error); setPreview(null); return; }
+    const mine = ++previewSeq.current;
+    busyRef.current = true;
+    setBusy("preview");
+    setError("");
+    try {
+      const raw = await api.moveServer(built.body);
+      if (!mounted.current || mine !== previewSeq.current) return;
+      setPreview({ ...normalizeMoveResult(raw), switch: switchChanges(raw), body: built.body });
+    } catch (err) {
+      if (!mounted.current || mine !== previewSeq.current) return;
+      refused(err);
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(null);
+    }
   }
 
   async function apply() {
-    if (busyRef.current || !canApply) return;
+    if (busyRef.current || !preview || moveResultIsEmpty(preview)) return;
     busyRef.current = true;
-    setBusy(true);
-    setRefusal(null);
+    setBusy("apply");
+    setError("");
     try {
       const raw = await act.during(() => api.moveServer(applyBody(preview)));
       busyRef.current = false;
-      const title = moveSummary("ports", record), undo = undoOf(raw);
+      const title = moveSummary("ports", record);
       act.showResult({ title, lines: resultLines(raw) });
-      act.toast(title, undo ? { undo: () => undoMove(act, undo, record.name, raw) } : {});
+      act.toast(title);
       act.reload?.();
       close();
     } catch (err) {
       busyRef.current = false;
       if (!mounted.current) return;
-      refused(err, true);
-      setBusy(false);
-      setAgain(n => n + 1);   // read the latest and preview again, every choice kept
+      refused(err);
+      setBusy(null);
     }
   }
 
-  const typed = String(draft.slot).trim() !== "", unread = devicesUnread(data.devices, data.locations);
-  const error = !refusal?.error ? (changed && built.error ? built.error : null)
-    : slotOwner ? <><p>{refusal.error}</p><p data-slot-taken=""><Btn size="sm" icon="swap" disabled={busy} onClick={() => act.openMove({ mode: "swap", swapWith: slotOwner.name })}>Swap with {slotOwner.name} instead</Btn></p></>
-    : refusal.saving ? refusal.error : <ReadAgain onAgain={() => { setRefusal(null); setAgain(n => n + 1); }}>{refusal.error}</ReadAgain>;
-  return <DialogFrame data-dialog="ports-move" title={<>Choose ports for <bdi>{server.name}</bdi></>} wide busyRef={busyRef} onClose={close} error={error}
-    sub={server.rack ? <>It is on {spotWords({ rack: server.rack, slot: server.slot })}. A port you take off gets its default name back.</> : "It has no place yet. A port you take off gets its default name back."}
-    note={!changed || nothing ? "Nothing changes yet." : canApply && undoOf(preview.raw) ? "You can undo it right after." : null}
-    actions={<><Btn disabled={busy} onClick={close}>Cancel</Btn><Btn kind="go" data-action="apply-ports" disabled={!canApply} onClick={apply}>{busy ? "Saving" : "Save ports"}</Btn></>}>
-    <div className="pl-grid">
-      <PortPicker kind="pdu" title="Outlets" options={pduOptions} chosen={draft.pdu} taken={taken} statuses={data.pduStatuses} devices={data.devices} unread={unread} rack={rack} disabled={busy} onChange={pdu => update({ pdu })}/>
-      <PortPicker kind="kvm" title="Console port" options={kvmOptions} chosen={draft.kvm} taken={taken} devices={data.devices} unread={unread} rack={rack} disabled={busy} onChange={kvm => update({ kvm })}/>
-      <Field label="Rack">
-        <select className="k-in" value={draft.rack} disabled={busy} onChange={e => update({ rack: e.target.value })}>
-          <option value="">{server.rack ? `Keep ${rackLabel(server.rack)}` : "None"}</option>
-          {racks.filter(r => r !== server.rack).map(r => <option key={r} value={r}>{rackLabel(r)}</option>)}
-        </select>
-      </Field>
-      <Field label="Floor or U" hint={typed ? <span data-slot-hint="">{`1 to ${floorsFor(rack || null)} are the ${rack && floorsFor(rack) > 4 ? "shelves" : "floors"}, a higher U is above them. It must be free: to take the place of another server, swap with it.`}</span> : null}>
-        <input className="k-in" type="number" inputMode="numeric" min="1" max="999" value={draft.slot} disabled={busy}
-          onChange={e => update({ slot: e.target.value })} placeholder={keepsSlot ? `Keep ${server.slot}` : "None"}/>
-      </Field>
-    </div>
-    {changedElsewhere && <p className="k-warn pl-line" role="status" dir="auto" data-ports-changed="">{server.name} got other ports elsewhere meanwhile. This list goes on from the ones it has now.</p>}
-    <div data-move-preview="" aria-live="polite">
-      {changed && !built.error && (preview || !refusal || refusal.saving) && (shown ? <>
-        <ChangeTable plan={shown.raw} servers={servers} only={server.key} busy={!preview}/>
-        {unitMoves(shown.raw).map(m => <p key={m.server} className="pl-line" dir="auto" data-list="units">{m.text}</p>)}
-      </> : <p className="k-dim pl-line" role="status">Checking what changes</p>)}
-      {preview && <Unchecked list={preview.unchecked}/>}
-    </div>
-  </DialogFrame>;
+  const disabled = !!busy;
+  const canApply = preview && !moveResultIsEmpty(preview) && !busy;
+  return <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-4" onMouseDown={e => { if (e.target === e.currentTarget && !busyRef.current) close(); }}>
+    <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="ports-dialog-title" aria-describedby="ports-dialog-desc" tabIndex={-1}
+      data-dialog="ports-move"
+      className="place-dialog bg-zinc-950 border border-zinc-800 rounded-xl w-full max-w-xl max-h-[calc(100dvh-16px)] sm:max-h-[calc(100dvh-32px)] overflow-y-auto">
+      <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-3">
+        <h2 id="ports-dialog-title" dir="auto" className="font-medium text-nv-300 truncate">Choose ports for {server.name}</h2>
+        <button type="button" onClick={() => { if (!busyRef.current) close(); }} disabled={disabled} aria-label="Close" className="text-zinc-400 hover:text-zinc-100 w-8 h-8 shrink-0 rounded hover:bg-zinc-800 disabled:opacity-40">✕</button>
+      </div>
+      <div id="ports-dialog-desc" className="px-4 sm:px-5 pt-4 text-xs text-zinc-400 space-y-0.5">
+        <div>Now: <span className="text-zinc-200">{formatLocation(server)}</span></div>
+        <div>PDU: <span className="text-zinc-200">{server.pdu.map(p => `${p.device_name} #${p.port}`).join(", ") || "none"}</span></div>
+        <div>KVM: <span className="text-zinc-200">{server.kvm.map(p => `${p.device_name} #${p.port}`).join(", ") || "none"}</span></div>
+      </div>
+      <form onSubmit={runPreview} noValidate>
+        <div className="p-4 sm:p-5 space-y-4 text-sm">
+          <p className="text-xs text-zinc-500">The selected ports replace {server.name}'s current ports. Current ports you remove are cleared. To take another server's place, use Swap with… or Take over a place….</p>
+          <PortPicker kind="pdu" title="PDU outlets" options={pduOptions} chosen={draft.pdu} taken={takenPdu} disabled={disabled} onChange={pdu => update({ pdu })}/>
+          <PortPicker kind="kvm" title="KVM port" options={kvmOptions} chosen={draft.kvm} taken={takenKvm} disabled={disabled} onChange={kvm => update({ kvm })}/>
+          {anyTaken && <p className="text-xs text-rose-300">Ports marked "in use" belong to another server. Remove them, or swap with that server (Swap with…).</p>}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="ports-rack" className="block text-xs text-zinc-400 mb-1">Rack (optional)</label>
+              <select id="ports-rack" value={draft.rack} disabled={disabled} onChange={e => update({ rack: e.target.value })} className={`${input} w-full`}>
+                <option value="">Keep current</option>
+                {racks.map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ports-slot" className="block text-xs text-zinc-400 mb-1">Slot U (optional)</label>
+              <input id="ports-slot" type="number" inputMode="numeric" min="1" max="999" value={draft.slot} disabled={disabled}
+                onChange={e => update({ slot: e.target.value })} placeholder={keepsSlot ? String(server.slot) : "—"} className={`${input} w-full`}/>
+            </div>
+          </div>
+          {String(draft.slot).trim() !== "" && <p className="text-xs text-zinc-500" data-slot-hint="">
+            Choose an empty slot (1-4 are the floors; a higher U is above them). To take another server's slot, swap with that server: its outlets and KVM port swap too.
+          </p>}
+          {error && <p role="alert" dir="auto" className="text-xs text-rose-300" data-move-error="">{error}</p>}
+          {error && slotOwner && <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400" data-slot-taken="">
+            <button type="button" disabled={disabled} onClick={() => act.openMove({ mode: "swap", swapWith: slotOwner.name })}
+              className="px-3 py-1.5 rounded border border-nv-400/40 bg-nv-400/10 hover:bg-nv-400/20 text-nv-300 disabled:opacity-50">
+              Swap with {slotOwner.name} instead
+            </button>
+            <span>{server.name} takes {formatLocation(slotTaken)} with its outlets and KVM port; {slotOwner.name} takes {server.name}'s place and ports.</span>
+          </div>}
+          {preview && <section tabIndex={-1} aria-label="Preview of changes" data-move-preview="" className="rounded border border-zinc-800 bg-zinc-900/40 p-3">
+            <div className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Preview — nothing saved yet</div>
+            {moveResultIsEmpty(preview) ? <p className="text-xs text-zinc-400">Nothing would change.</p> : <ChangeList result={preview}/>}
+          </section>}
+        </div>
+        <div className="px-4 sm:px-5 py-3 border-t border-zinc-800 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => { if (!busyRef.current) close(); }} disabled={disabled} className="text-sm px-3 py-1.5 rounded hover:bg-zinc-800 text-zinc-300 disabled:opacity-40">Cancel</button>
+          <button type="submit" disabled={disabled} data-action="preview-ports"
+            className="text-sm px-3.5 py-1.5 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 disabled:opacity-50">
+            {busy === "preview" ? "Checking…" : preview ? "Preview again" : "Preview changes"}
+          </button>
+          <button type="button" onClick={apply} disabled={!canApply} data-action="apply-ports" title={!preview ? "Preview the changes first" : undefined}
+            className="text-sm px-3.5 py-1.5 rounded bg-nv-400 hover:bg-nv-300 text-zinc-950 font-medium disabled:opacity-50">
+            {busy === "apply" ? "Applying…" : "Apply"}
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>;
 }
 
-// The ports of one kind the server has, each with its x, and the free ones of one PDU or KVM as numbers: a click adds one.
-// It starts at a device of the server's own rack.
-function PortPicker({ kind, title, options, chosen, taken, statuses = null, devices, unread, rack, disabled, onChange }) {
-  const groups = useMemo(() => groupByDevice(options), [options]);
-  const [picked, setPicked] = useState("");
-  const near = groups.find(g => chosen.some(p => p.device_id === g.device_id)) || groups.find(g => (devices || []).find(d => d.id === g.device_id)?.rack === rack);
-  const group = groups.find(g => g.device_id === picked) || near || groups[0] || null;
-  const keys = new Set(chosen.map(portKey)), noun = kind === "kvm" ? "console port" : "outlet";
-  const none = words => <p className="k-dim">{unread ? `Reading the free ${noun}s` : words}</p>;
-  const chips = (group?.ports || []).map(p => ({ ...p, value: portKey(p), words: `${group.device_name} ${kind === "kvm" ? "port" : "outlet"} ${p.port}`,
-    watts: kind === "kvm" || keys.has(portKey(p)) || p.current ? 0 : outletLoad(p.device_id, p.port, statuses) }));
-  return <fieldset className="pl-side" disabled={disabled} data-port-picker={kind}>
-    <legend>{title}</legend>
-    {chosen.length ? <ul className="pl-ports">{chosen.map(p => {
-      const owner = taken[portKey(p)], words = portWords(p, kind);
-      return <li key={portKey(p)} data-taken={owner ? "" : undefined}><span dir="auto">{words}{owner ? <small>In use by {owner}</small> : !p.current && <small>Added</small>}</span>
-        <IconBtn icon="close" size="sm" kind="quiet" label={`Take off ${words}`} onClick={() => onChange(chosen.filter(c => portKey(c) !== portKey(p)))}/></li>;
-    })}</ul> : <p className="k-dim">None</p>}
-    {group ? <>
-      <label className="pl-add"><span>Free on</span><select className="k-in" value={group.device_id} onChange={e => setPicked(e.target.value)}>
-        {groups.map(g => <option key={g.device_id} value={g.device_id}>{g.device_name}</option>)}</select></label>
-      {chips.every(p => p.current && keys.has(p.value)) ? none(`No other ${noun} of it is free.`)
-        : <PortChips label={`Free ${noun}s of ${group.device_name}`} ports={chips} disabled={disabled} isOn={p => keys.has(p.value)}
-          onPick={p => onChange(keys.has(p.value) ? chosen.filter(c => portKey(c) !== p.value) : [...chosen, group.ports.find(x => portKey(x) === p.value)])}/>}
-    </> : none(`No free ${noun}.`)}
+function ChangeList({ result }) {
+  return <div className="space-y-3 text-sm">
+    <div>
+      <div className="text-xs text-zinc-500 mb-1">Port labels ({result.changes.length})</div>
+      {result.changes.length === 0 ? <p className="text-xs text-zinc-500">No port label changes.</p> : (
+        <ul className="max-h-48 overflow-y-auto rounded border border-zinc-800 divide-y divide-zinc-800/60" data-list="labels">
+          {result.changes.map((c, i) => <li key={`${c.device_id}:${c.port}:${i}`} className="px-2 py-1.5 text-xs flex flex-wrap gap-x-2">
+            <span className="text-zinc-400">{c.where}</span>
+            <span><span className="font-mono text-zinc-400">{c.before}</span> <span aria-hidden="true">→</span><span className="sr-only">to</span> <span className="font-mono text-zinc-100">{c.after}</span></span>
+          </li>)}
+        </ul>
+      )}
+    </div>
+    {result.positions.length > 0 && <div>
+      <div className="text-xs text-zinc-500 mb-1">Rack positions</div>
+      <ul className="rounded border border-zinc-800 divide-y divide-zinc-800/60" data-list="places">
+        {result.positions.map((p, i) => <li key={`${p.server}:${i}`} className="px-2 py-1.5 text-xs flex flex-wrap gap-x-2">
+          <span className="font-mono text-zinc-200">{p.server}</span>
+          <span className="text-zinc-400">{p.before} <span aria-hidden="true">→</span><span className="sr-only">to</span> <span className="text-zinc-100">{p.after}</span></span>
+        </li>)}
+      </ul>
+    </div>}
+    {result.units?.length > 0 && <div data-list="units">
+      <div className="text-xs text-zinc-500 mb-1">Units that move with their servers</div>
+      <ul className="rounded border border-zinc-800 divide-y divide-zinc-800/60">
+        {result.units.map((m, i) => <li key={`${m.server}:${i}`} className="px-2 py-1.5 text-xs flex flex-wrap gap-x-2" dir="auto">
+          <span className="font-mono text-zinc-200">{m.server}</span>
+          <span className="text-zinc-100"><bdi>{m.names.join(", ")}</bdi></span>
+          <span className="text-zinc-400">{m.from} <span aria-hidden="true">→</span><span className="sr-only">to</span> <span className="text-zinc-100">{m.to}</span></span>
+        </li>)}
+      </ul>
+    </div>}
+    {result.switch?.length > 0 && <div data-list="switch">
+      <div className="text-xs text-zinc-500 mb-1">Switch ports</div>
+      <ul className="rounded border border-zinc-800 divide-y divide-zinc-800/60">
+        {result.switch.map(s => <li key={s.server} className="px-2 py-1.5 text-xs" dir="auto">{switchLine(s)}</li>)}
+      </ul>
+    </div>}
+    {result.unplaced.length > 0 && <p className="text-xs text-amber-300" data-list="unplaced">Becomes unplaced (no ports, no rack position): {result.unplaced.join(", ")}</p>}
+    {result.unchecked?.length > 0 && <p className="text-xs text-amber-300" role="note" dir="auto" data-unchecked="">
+      Not checked: {uncheckedText(result.unchecked)}. Their own port names are unknown right now (the device does not answer, or it was not read since the server started), so those ports keep their names: check them under Consoles or Power and fix the label there.
+    </p>}
+  </div>;
+}
+
+function PortPicker({ kind, title, options, chosen, taken = {}, disabled, onChange }) {
+  const [pick, setPick] = useState("");
+  const noun = kindNoun(kind);
+  const chosenKeys = new Set(chosen.map(portKey));
+  const available = options.filter(o => !chosenKeys.has(portKey(o)));
+  const selectId = `ports-add-${kind}`;
+
+  function add() {
+    const port = available.find(o => portKey(o) === pick);
+    if (!port) return;
+    onChange([...chosen, port]);
+    setPick("");
+  }
+
+  return <fieldset disabled={disabled} className="rounded border border-zinc-800 p-2.5" data-port-picker={kind}>
+    <legend className="px-1 text-xs text-zinc-400">{title}</legend>
+    {chosen.length === 0 ? <p className="text-xs text-zinc-500 mb-2">None selected.</p> : (
+      <ul className="flex flex-wrap gap-1.5 mb-2">
+        {chosen.map(p => {
+          const owner = taken[portKey(p)];
+          return <li key={portKey(p)} className={`flex items-center gap-1 rounded border pl-2 text-xs text-zinc-200 ${owner ? "border-rose-500/60 bg-rose-500/10" : "border-nv-400/30 bg-nv-400/5"}`}>
+            {portText(p, kind)}
+            {owner ? <span className="text-rose-300">(in use by {owner})</span> : p.current && <span className="text-zinc-500">(current)</span>}
+            <button type="button" onClick={() => onChange(chosen.filter(c => portKey(c) !== portKey(p)))}
+              aria-label={`Remove ${portText(p, kind)}${owner ? `, in use by ${owner}` : ""}`}
+              className="w-7 h-7 text-zinc-400 hover:text-zinc-100">✕</button>
+          </li>;
+        })}
+      </ul>
+    )}
+    {available.length === 0 ? <p className="text-xs text-zinc-600">No other empty {noun}s.</p> : (
+      <div className="flex gap-2">
+        <label htmlFor={selectId} className="sr-only">Add {kind === "pdu" ? "PDU outlet" : "KVM port"}</label>
+        <select id={selectId} value={pick} onChange={e => setPick(e.target.value)} className={`${input} flex-1 min-w-0`}>
+          <option value="">Choose an empty {noun}…</option>
+          {groupByDevice(available).map(g => <optgroup key={g.device_id} label={g.device_name}>
+            {g.ports.map(p => <option key={portKey(p)} value={portKey(p)}>{g.device_name} · {noun} {p.port}{p.current ? " (current)" : ""}</option>)}
+          </optgroup>)}
+        </select>
+        <button type="button" onClick={add} disabled={!pick}
+          className="px-3 text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded disabled:opacity-50">Add</button>
+      </div>
+    )}
   </fieldset>;
 }
