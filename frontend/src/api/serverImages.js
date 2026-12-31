@@ -89,9 +89,12 @@ const NOT_BURNT = {
   no_card: "its network card is not known, and this image needs it",
   failed: "something went wrong in Lab Manager",
 };
-// What a burn that ended may have left on the server: in a sentence, and where room is short.
-const LEFT = [null, ["The installer still stands in its boot menu, but does not start by itself. Lab Manager takes it out as soon as the server answers", "The installer still stands in its boot menu"],
-  ["Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu. Lab Manager takes this back as soon as the server answers", "Its next start may still be the installer"]];
+// What a burn that ended may have left on the server: in a sentence, where room is short, and what is done about it.
+const LEFT = [null, ["The installer still stands in its boot menu, but does not start by itself", "The installer still stands in its boot menu", "Lab Manager takes it out when the server answers again"],
+  ["Its next start may still be the installer, which erases it: to keep the system it had, choose that one in its boot menu", "Its next start may still be the installer", "Lab Manager takes this back when that system answers again"]];
+const FOR_A_DAY = "It asks for a day. After that, press Read again";
+// For a question that starts the server. "" when its next start is its own system, as far as anybody knows.
+export const startText = image => (image?.last?.left === 2 ? `${image.last.image} was to be burnt on it. ${LEFT[2][0]}` : "");
 const notBurnt = ({ reason, detail }) => { const said = NOT_BURNT[reason]; return typeof said === "function" ? said(text(detail)) : said || inside(reasonText(reason)); };
 
 export const BURN_MINUTES = 45;           // so long an installation takes, by the lab's own guide
@@ -100,8 +103,8 @@ const OVERDUE = 75 * 60000;
 const STATES = { checking: "Checking", copying: "Copying", restarting: "Restarting", installing: "Installing", done: "Burnt", failed: "Not burnt", cancelled: "Cancelled", unknown: "Not known" };
 export const burnWord = burn => STATES[burn.state] || STATES.unknown;
 export function burnText(burn, options) {
-  const short = !!options?.short, left = LEFT[burn.left]?.[short ? 1 : 0], told = short && left && burn.state === "unknown" ? "How the burn ended is not known" : stateText(burn, options);
-  return left ? `${told}. ${left}` : told;
+  const left = LEFT[burn.left], told = options?.short && left && burn.state === "unknown" ? "How the burn ended is not known" : stateText(burn, options);
+  return (!left ? [told] : options?.short ? [told, left[1]] : [told, left[0], left[2], FOR_A_DAY]).join(". ");
 }
 function stateText(burn, options) {
   const since = sinceText(burn.restart_at, options);
@@ -126,7 +129,7 @@ const DOUBT = ["host_key_changed", "auth_failed"];
 //   note    why what is known of it is from before, and from when. doubt: it may be another system by now
 //   started a burn restarted it into an installer after it was read, and how that ended is not known
 //   burn    the burn that is under way, or null; last: the newest one, when there is something to say of it: for a day, and
-//           for as long as something of it may be on the server
+//           for as long as something may be on the server, also when an earlier one left it (left)
 //   why     why this VM can sign in to no server now, or ""
 const DAY = 24 * 3600000;
 export function imageOf(images, name, { hasAddress = true, ...time } = {}) {
@@ -135,7 +138,7 @@ export function imageOf(images, name, { hasAddress = true, ...time } = {}) {
   const key = Object.hasOwn(list, own) ? own : Object.keys(list).find(k => serverKey(list[k]?.name) === own);
   const entry = key ? list[key] : hasAddress ? null : { name, read_at: null, tried_at: null, reason: "no_address" };
   if (!entry) return null;
-  const burns = key ? asArray(images.burns).filter(b => b.server === key) : [], burn = burns.find(b => b.busy) || null, last = burn ? null : burns[0] || null, ended = toMillis(last?.ended_at) || 0;
+  const burns = key ? asArray(images.burns).filter(b => b.server === key) : [], burn = burns.find(b => b.busy) || null, last = burn || !burns.length ? null : { ...burns[0], left: Math.max(0, ...burns.map(b => b.left || 0)) }, ended = toMillis(last?.ended_at) || 0;
   if (images.can_read === false && !entry.read_at && !burns.length) return null;
   const says = !!last && (last.state !== "done" ? last.left > 0 || (time.now ?? Date.now()) - ended < DAY : last.reason === "new_host_key" && entry.reason === "host_key_changed" && ended > (toMillis(entry.read_at) || 0));
   // before_burn: it was not read since a burn restarted it. One that is done tells its image itself, after another one nobody knows.
@@ -217,7 +220,8 @@ export const menuIsOlder = menu => asArray(menu?.images).some(entry => entry.why
 //   tell   what the server is told that the dialog showed: "assigned:" and just which assignment, or "used"; "" for what is
 //          only good to know
 //   must   it has to be said that it may be erased all the same. Not where somebody was on it at an earlier try: the
-//          server looks again by itself, and they may have gone
+//          server looks again by itself, and they may have gone. That has a tick of its own: whoever says yes to an
+//          assignment has not said that nobody needs to look who is on the server
 // assigned: assignedOf()'s (else image.assigned: a server whose name was written otherwise since); use: useOf()'s; refused:
 // the server said a moment ago that somebody uses it, whether this page knows of them or not.
 export function heldBy({ image, assigned, use, refused = false }, options) {

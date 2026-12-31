@@ -55,7 +55,7 @@ function Allow({ image, record, act, close }) {
 
 function Burn({ image, record, act, close }) {
   const { data, can } = useLabWindow(), time = { timeZone: data.monitoring?.timezone }, menu = data.images?.menu?.images || [], id = useId(), seen = image?.seen || "";
-  const [form, setForm] = useState({ image: "", name: "", agreed: "" }), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [form, setForm] = useState({ image: "", name: "", agreed: "", also: "" }), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [refused, setRefused] = useState(false);      // the server says that somebody uses it, whom this page may not know of
   const busyRef = useRef(false), pick = useRef(null), typed = useRef(null), tick = useRef(null), secret = useRef(null), before = useRef(seen);
   useEffect(() => { const field = secret.current; return () => { if (field) field.value = ""; }; }, []);      // the password is never kept in React's state
@@ -69,9 +69,11 @@ function Burn({ image, record, act, close }) {
     if (was && seen) setError("Another computer or another system was read there just now. Look at what is on it, then type its name again.");
   }, [seen]);
   const name = image?.name || record.name, facts = image && factsOf(image, time), chosen = menu.find(entry => entry.id === form.image);
-  const assigned = assignedOf(data.assigned, record.key), held = heldBy({ image, assigned, use: useOf(data.use, record.name, true, !!assigned), refused }, time), must = held.some(one => one.must);
-  // What was said to these lines counts for no others: when somebody else comes, it is asked again.
-  const told = held.filter(one => one.tell), lines = told.map(one => `${one.tell} ${one.who}`).join("\n"), agreed = !!lines && form.agreed === lines;
+  const assigned = assignedOf(data.assigned, record.key), held = heldBy({ image, assigned, use: useOf(data.use, record.name, true, !!assigned), refused }, time);
+  // Two ticks: that what must be said is said, and that nobody needs to look who is on it. What was said to these lines counts
+  // for no others: when somebody else comes, it is asked again.
+  const must = held.filter(one => one.must), rest = held.filter(one => !one.must), offered = rest.filter(one => one.tell);
+  const linesOf = list => list.map(one => `${one.tell} ${one.who}`).join("\n"), agreed = must.length > 0 && form.agreed === linesOf(must), also = offered.length > 0 && form.also === linesOf(offered);
   const blocked = busy ? "" : burnBlock(image, data.images, can);      // also when that came up while the dialog is open
   const refuse = (why, ref) => { setError(why); ref.current?.focus(); };
   async function submit() {
@@ -79,19 +81,19 @@ function Burn({ image, record, act, close }) {
     const password = secret.current?.value || "";
     if (!chosen) return refuse("Choose an image.", pick);
     if (form.name.trim().toLowerCase() !== name.toLowerCase()) return refuse(`Type the name of the server: ${name}.`, typed);
-    if (must && !agreed) return refuse("Somebody has this server. Say that it may be erased all the same.", tick);
+    if (must.length && !agreed) return refuse("Somebody has this server. Say that it may be erased all the same.", tick);
     if (!password) return refuse("Type your password.", secret);
     secret.current.value = "";
     busyRef.current = true; setBusy(true); setError("");
     try {
-      await act.during(() => serverImagesApi.burn(image.key, { image: chosen.id, name: form.name.trim(), seen, although: agreed ? told.map(one => one.tell) : [], password }));
+      await act.during(() => serverImagesApi.burn(image.key, { image: chosen.id, name: form.name.trim(), seen, although: [...(agreed ? must : []), ...(also ? offered : [])].map(one => one.tell), password }));
       await act.reload(["use"]);
       busyRef.current = false;
       act.toast(`${chosen.name} is being burnt on ${name}.`);
       close();
     } catch (e) {
       busyRef.current = false; setBusy(false); setError(e.message || String(e));
-      if (e.status === 409) { if (refusedAsUsed(e.message)) setRefused(true); act.reload(["use", "owners"]); }
+      if (e.status >= 400 && e.status < 500) { if (refusedAsUsed(e.message)) setRefused(true); act.reload(["use", "owners"]); }      // this page is behind: also its name of the server
       requestAnimationFrame(() => secret.current?.focus());
     }
   }
@@ -100,8 +102,10 @@ function Burn({ image, record, act, close }) {
     {facts && <dl className="k-dl im-now"><dt>On it now</dt><dd dir="auto">{[facts.title, ...facts.lines].join(". ")}{facts.trouble && <p className="k-warn">{facts.trouble}</p>}</dd>
       {(image.host || image.model) && <><dt>Computer</dt><dd dir="auto">{[image.host, image.model, image.serial && `S/N ${image.serial}`].filter(Boolean).join(", ")}</dd></>}
       {record.owner?.value && <><dt>Owner</dt><dd dir="auto">{record.owner.value}</dd></>}</dl>}
-    {held.length > 0 && <div className="dlg-note" data-tone={must ? "warn" : undefined}>{held.map(one => <p key={one.text} dir="auto">{one.text}</p>)}
-      {lines && <label className="dlg-check im-all"><input ref={tick} type="checkbox" checked={agreed} disabled={busy} onChange={e => put({ agreed: e.target.checked ? lines : "" })}/><span>{must ? "Burn it all the same" : "Burn it also when somebody is on it"}</span></label>}</div>}
+    {must.length > 0 && <div className="dlg-note" data-tone="warn">{must.map(one => <p key={one.text} dir="auto">{one.text}</p>)}
+      <label className="dlg-check im-all"><input ref={tick} type="checkbox" checked={agreed} disabled={busy} onChange={e => put({ agreed: e.target.checked ? linesOf(must) : "" })}/><span>Burn it all the same</span></label></div>}
+    {rest.length > 0 && <div className="dlg-note">{rest.map(one => <p key={one.text} dir="auto">{one.text}</p>)}
+      {offered.length > 0 && <label className="dlg-check im-all"><input type="checkbox" checked={also} disabled={busy} onChange={e => put({ also: e.target.checked ? linesOf(offered) : "" })}/><span>Burn it also when somebody is on it</span></label>}</div>}
     {image?.boot === "bios" && <p className="dlg-note">Lab Manager cannot see what this computer starts from first (BIOS). If that is the network, somebody must choose its own disk at the screen after the restart.</p>}
     <div className="k-field"><label htmlFor={`${id}i`}>Image</label>
       <select id={`${id}i`} ref={pick} className="k-in" value={form.image} disabled={busy} onChange={e => put({ image: e.target.value })}>

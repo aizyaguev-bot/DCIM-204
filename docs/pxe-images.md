@@ -153,7 +153,10 @@ image's entry in the PXE menu. Nobody presses F12 at the screen, and nothing is 
 - **Only what the dialog showed is erased.** When another computer or another system answers there meanwhile, nothing is burnt,
   and the page says so.
 - When the server is assigned or somebody uses it, nothing starts before **Burn it all the same** is ticked. That counts for the
-  assignment that stood there: when the server was given to somebody else meanwhile, it is not burnt.
+  assignment that stood there: when the server was given to somebody else meanwhile, it is not burnt. Yes to an assignment is
+  not yes to somebody who works on the server: the site still looks for that.
+- When an earlier burn stopped because somebody was on the server, the dialog says who. They may have gone, so the site looks
+  again. **Burn it also when somebody is on it** burns it without that look.
 - At most four servers at the same time, and one burn on each. While a server is being burnt it cannot be renamed or removed, and
   the questions before it loses power say that an image is being burnt on it.
 
@@ -224,9 +227,9 @@ is true:
 | The page says | What it means |
 |---|---|
 | **The installer still stands in its boot menu** | It does not start by itself. Nobody has to do anything |
-| **Its next start may still be the installer** | When the server starts the next time, it may be erased. Whoever switches it on and wants to keep the system it has chooses that one in its boot menu |
+| **Its next start may still be the installer** | When the server starts the next time, it may be erased. Whoever switches it on and wants to keep the system it had chooses that one in its boot menu. The questions before its power is switched on or cycled say so too |
 
-The site takes it back as soon as the server answers with the system it had. It asks every 10 minutes for a day, and after that at
+The site takes it back when the server answers with the system it had. It asks every 10 minutes for a day, and after that at
 every reading (section 3).
 
 ### Which images cannot be burnt from here

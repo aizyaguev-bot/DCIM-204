@@ -107,7 +107,7 @@ async def answer(db, current):
             "menu": {"images": public, "others": server_images.images_of(row, "others"), "reading": row.menu_until > now, "read_at": iso(row.menu_at), "tried_at": iso(row.menu_tried_at),
                      "error": row.menu_error, "pasted": bool(row.menu_text),
                      **({"from": row.menu_from, "server": row.pxe_server or server_images.repo_hosts()[1]} if operator else {})},
-            "burns": [burn_of(burn, operator) for n, burn in enumerate(burns) if n < SHOWN_BURNS or burn.active_key is not None]}
+            "burns": [burn_of(burn, operator) for n, burn in enumerate(burns) if n < SHOWN_BURNS or burn.active_key is not None or burn.left]}
 
 
 def ready(why_not):

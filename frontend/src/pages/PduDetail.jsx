@@ -25,7 +25,7 @@ const POWER = [["on", "Power on", "power"], ["off", "Power off", "power"], ["cyc
 // device, status: as shown (a removed server's name reads as the outlet's default name); saved: the device with its names
 // as they are saved; pdu, map: map/mapModel.js.
 export default function PduDetail({ device, status, saved, pdu, map, port, maintenance, maintenances, devices, can, act, deleteTarget, deleteRole,
-  onMaintenance, onOutletAction, onTurnOnAll, onServer, onRack, onMap, onEdit, onCopyLink, onClose }) {
+  starts, onMaintenance, onOutletAction, onTurnOnAll, onServer, onRack, onMap, onEdit, onCopyLink, onClose }) {
   const rootRef = useRef(null);
   const confirm = useConfirm();
   const nameSync = useNameSync(device.id, device.labels_revision);
@@ -56,7 +56,7 @@ export default function PduDetail({ device, status, saved, pdu, map, port, maint
   async function turnOnAll() {
     if (turnOnBlocked) return;
     setTurnOnResult(null);
-    const accepted = await confirm(turnOnAllQuestion({ device, status, numbers: toTurnOn, reread: () => api.getPduStatus(device.id),
+    const accepted = await confirm(turnOnAllQuestion({ device, status, numbers: toTurnOn, reread: () => api.getPduStatus(device.id), starts,
       blocked: () => (guards.current.can.operate && !guards.current.pdu.maintenance ? "" : turnOnAllWhy({ ...guards.current, status })) }));
     if (!accepted) return;
     setBusy(-1);

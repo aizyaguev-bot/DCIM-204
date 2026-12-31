@@ -6,7 +6,7 @@
 import { serverDisplayName } from "../components/racks/serverPower.js";
 import { assignedOf } from "../api/assignments.js";
 import { cellOf, factsOf, sentenceOf, useOf } from "../api/serverUse.js";
-import { burnText, imageOf } from "../api/serverImages.js";
+import { burnText, imageOf, startText } from "../api/serverImages.js";
 import { toMillis } from "../api/ssh.js";
 import { windowKey } from "./serverKey.js";
 
@@ -64,17 +64,20 @@ export function givenLines(assigned, names, now) {
   });
 }
 
-// The burn that is under way on one server, or "". data: the lab's.
+// The burn that is under way on one server, else what an ended one may do when the server starts, or "". data: the lab's.
 export function burnLine(data, name, options = labTime(data?.use)) {
-  const burn = name ? imageOf(data?.images, name)?.burn : null;
-  return burn ? `${burn.image} is being burnt on it. ${burnText(burn, options)}.${burn.restart_at ? " If that is interrupted now, the server may be left without a system." : ""}` : "";
+  const image = name ? imageOf(data?.images, name) : null, burn = image?.burn, start = startText(image);
+  return burn ? `${burn.image} is being burnt on it. ${burnText(burn, options)}.${burn.restart_at ? " If that is interrupted now, the server may be left without a system." : ""}` : start && `${start}.`;
 }
 
 // … and several, each server once: ["OPT11: RHEL 9.4 dev. The installer runs since 14:05, about 45 minutes in all"].
 export function burnLines(data, names, options = labTime(data?.use)) {
-  const burning = new Map(names.map(name => [name && imageOf(data?.images, name), name]).filter(([image]) => image?.burn).map(([image, name]) => [image.key, [name, image.burn]]));
-  return [...burning.values()].map(([name, burn]) => `${serverDisplayName(name)}: ${burn.image}. ${burnText(burn, options)}`);
+  return imagesOf(data, names, image => image.burn).map(([name, { burn }]) => `${serverDisplayName(name)}: ${burn.image}. ${burnText(burn, options)}`);
 }
+
+// … and those that may start into an installer although nothing is burnt on them now: ["OPT12: RHEL 9.4 dev"].
+export const startLines = (data, names) => imagesOf(data, names, startText).map(([name, { last }]) => `${serverDisplayName(name)}: ${last.image}`);
+const imagesOf = (data, names, test) => [...new Map(names.map(name => [name, name && imageOf(data?.images, name)]).filter(([, image]) => image && test(image)).map(pair => [pair[1].key, pair])).values()];
 
 // What is not known because the list itself was not read (null in the lab's data): with no word about it the question would
 // say that nobody is there. lab: { data, errors } of useLabWindow().

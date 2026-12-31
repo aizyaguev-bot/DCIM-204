@@ -1387,7 +1387,7 @@ async def end_burn(session_factory, burn, outcome, reason="", detail="", **value
     if await change(session_factory, burn.id, UNDER_WAY, state=outcome, reason=reason, detail=detail, ended_at=time.time(), active_key=None, left=burn.left, **values):
         async with session_factory() as db:
             await ssh_store.audit_event(db, {"username": burn.by, "name": burn.by_name}, f"burn_{outcome}", burn.server_key, burn.host)
-            old = select(ImageBurn.id).where(ImageBurn.active_key.is_(None)).order_by(ImageBurn.started_at.desc()).offset(KEEP_BURNS)
+            old = select(ImageBurn.id).where(ImageBurn.active_key.is_(None), ImageBurn.left == 0).order_by(ImageBurn.started_at.desc()).offset(KEEP_BURNS)
             await db.execute(delete(ImageBurn).where(ImageBurn.id.in_(old)))
             await db.commit()
 

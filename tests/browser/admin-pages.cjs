@@ -539,7 +539,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123';
     await page.getByRole('dialog', { name: 'Console of OPT12' }).waitFor();
     pass('HELP-10 the keyboard: the arrows walk over the floors, Enter opens the console, Esc goes back');
 
-    const links = { 'Switch an outlet': 'Power', 'Add a server': null, 'Scan a unit': 'Scan & Track', 'See what is down': null, 'See what a server was installed from': 'PXE images', Lab: null, Equipment: /^All equipment/, 'What’s new': 'What’s new' };
+    const links = { 'Switch an outlet': 'Power', 'Add a server': null, 'Scan a unit': 'Scan & Track', 'See what is down': null, 'See what a server was installed from': 'PXE images', 'Burn a PXE image on a server': 'PXE images', Lab: null, Equipment: /^All equipment/, 'What’s new': 'What’s new' };
     await helpPage();
     assert.deepEqual(await page.locator('main').getByRole('link').allInnerTexts(), Object.keys(links));
     await page.evaluate(() => { window.__same = true; });

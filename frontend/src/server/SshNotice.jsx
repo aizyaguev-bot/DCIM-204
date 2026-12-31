@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { serverUseApi, useOf } from "../api/serverUse.js";
 import { cx } from "../ui/kit.jsx";
-import { burnLine, burnLines, givenLine, givenLines, notAsked, notAskedOf, notRead, sshLine, sshLines, sshUnread, withReading } from "./sshWords.js";
+import { burnLine, burnLines, givenLine, givenLines, notAsked, notAskedOf, notRead, sshLine, sshLines, sshUnread, startLines, withReading } from "./sshWords.js";
 
 const AT_ONCE = 4;                                  // each is a sign-in on a server and takes seconds; the browser needs a free line
 
@@ -44,8 +44,16 @@ export default function SshNotice({ lab, name }) {
   </>;
 }
 
-// The same for a question that is asked through useConfirm (outletConfirm.js): name => the lines.
-export const sshNote = lab => name => <SshNotice lab={lab} name={name}/>;
+const list = (title, lines, rest) => <div className="dlg-note" data-tone="warn" {...rest}><p>{title}</p><ul>{lines.map(line => <li key={line} dir="auto">{line}</li>)}</ul></div>;
+
+// Servers that get power: nobody loses anything, but for one that a burn left with the installer as its next start.
+export function StartNotices({ lab, names }) {
+  const lines = startLines(lab?.data, names);
+  return lines.length > 0 && list("When these start, an installer may erase them. To keep the system a server had, choose that one in its boot menu:", lines, { "data-burning": "" });
+}
+
+// The same for a question that is asked through useConfirm (outletConfirm.js): (name, action) => the lines.
+export const sshNote = lab => (name, action) => (action === "on" ? <StartNotices lab={lab} names={[name]}/> : <SshNotice lab={lab} name={name}/>);
 
 // Several: the servers of a whole PDU.
 export function SshNotices({ lab, names }) {
@@ -53,9 +61,9 @@ export function SshNotices({ lab, names }) {
   const now = useAskAgain(use, names), used = sshLines(now.use, names), unread = sshUnread(now.use, names);
   const said = [now.waiting.length > 0 && (used.length ? "Checking again now." : "Checking now who uses these servers over SSH."),
     unread, notAskedOf(now.failed, use, names), !used.length && !unread && !now.waiting.length && !now.failed.length && "Nobody is connected to them over SSH."].filter(Boolean);
-  const list = (title, lines, rest) => <div className="dlg-note" data-tone="warn" {...rest}><p>{title}</p><ul>{lines.map(line => <li key={line} dir="auto">{line}</li>)}</ul></div>;
   return <>
     {burning.length > 0 && list("An image is being burnt now:", burning, { "data-burning": "" })}
+    <StartNotices lab={lab} names={names}/>
     {given.length > 0 && list("Assigned now:", given, { "data-assigned": "" })}
     {now.keys.length > 0 && <div role="status" data-ssh-use={used.length ? "used" : ""}>
       {used.length > 0 && list("Used over SSH now:", used)}

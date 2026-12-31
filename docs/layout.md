@@ -36,8 +36,8 @@ A menu shows only what your role can use. On a phone the bar has the search and 
   then on: **Returned** ends it. While any server is assigned, the table has the column **Assigned to** and the line
   above the map has the filter **assigned**.
 - **PXE image** in a server's details says which image of the PXE menu it was installed from, and when. It stands where the
-  recent activity was, which is in the More menu then: **History**. **All PXE images** opens the page with every server and the
-  menu. See [PXE images](pxe-images.md).
+  recent activity was, which is in the More menu then: **History**. **Burn** installs another image of the menu on it, where an
+  Admin allowed that. **All PXE images** opens the page with every server and the menu. See [PXE images](pxe-images.md).
 - **Units** and **Connections** above the map switch what stands under each server: its unit, or its console port, PDU
   outlet and switch port.
 - **Click a server, a floor, a PDU, a KVM or a rack** and its details open in the band at the bottom, with everything you

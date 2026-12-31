@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedAsUsed, serverImagesApi, showsImage, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
+import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedAsUsed, serverImagesApi, showsImage, startText, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
 import { assignedOf } from "../api/assignments.js";
 import { useOf } from "../api/serverUse.js";
 import { EVENT_LABELS } from "../api/ssh.js";
@@ -315,13 +315,19 @@ test("how a burn stands, in a sentence of its own", () => {
 
 test("what a burn may have left on a server is said for as long as it may be there", () => {
   const lost = ended({ state: "unknown", reason: "unreachable", left: 2 }), short = { ...at, short: true };
-  assert.equal(burnText(lost, at), "How the burn ended is not known: it did not answer. Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu. Lab Manager takes this back as soon as the server answers");
+  assert.equal(burnText(lost, at), "How the burn ended is not known: it did not answer. Its next start may still be the installer, which erases it: to keep the system it had, choose that one in its boot menu. Lab Manager takes this back when that system answers again. It asks for a day. After that, press Read again");
   assert.equal(burnText(lost, short), "How the burn ended is not known. Its next start may still be the installer");
-  assert.equal(burnText(ended({ state: "failed", reason: "unreachable", left: 1 }), at), "Not burnt: it did not answer. The installer still stands in its boot menu, but does not start by itself. Lab Manager takes it out as soon as the server answers");
+  assert.equal(burnText(ended({ state: "failed", reason: "unreachable", left: 1 }), at), "Not burnt: it did not answer. The installer still stands in its boot menu, but does not start by itself. Lab Manager takes it out when the server answers again. It asks for a day. After that, press Read again");
   assert.equal(burnText(ended({ state: "cancelled", left: 1 }), short), "The burn was cancelled before the restart. The installer still stands in its boot menu");
   for (const left of [0, undefined, 7]) assert.equal(burnText(ended({ state: "cancelled", left }), at), "The burn was cancelled before the restart");
   const days = { ...lost, ended_at: ago(24 * 9) };
   assert.deepEqual([one({}, { burns: [days] }).last?.id, one({}, { burns: [{ ...days, left: 0 }] }).last], ["b1", null]);
+  const later = ended({ id: "b2", state: "failed", reason: "unreachable", ended_at: ago(24 * 8) }), again = one({}, { burns: [later, days] }).last;
+  assert.deepEqual([again.id, again.left], ["b2", 2], "a second try that failed takes nothing back");
+  assert.deepEqual([startText(one({}, { burns: [later, days] })), startText(one({}, { burns: [{ ...days, left: 1 }] })), startText(one({}, { burns: [burn(), days] })), startText(one()), startText(null)],
+    ["Rocky 9 was to be burnt on it. Its next start may still be the installer, which erases it: to keep the system it had, choose that one in its boot menu", "", "", "", ""], "only what a start would do");
+  const router = read("../../../backend/app/routers/server_images.py");
+  assert.match(router, /if n < SHOWN_BURNS or burn\.active_key is not None or burn\.left\]/, "also when many newer ones were burnt");
 });
 
 test("a server whose image is being burnt is no fault and in no doubt, and the pages say what comes", () => {
@@ -409,8 +415,11 @@ test("a burn asks for the server's name and the password, and the password never
   const dialog = read("../server/BurnAction.jsx");
   assert.match(dialog, /if \(form\.name\.trim\(\)\.toLowerCase\(\) !== name\.toLowerCase\(\)\) return refuse/);
   assert.match(dialog, /if \(!password\) return refuse/);
-  assert.match(dialog, /if \(must && !agreed\) return refuse/);
-  assert.match(dialog, /serverImagesApi\.burn\(image\.key, \{ image: chosen\.id, name: form\.name\.trim\(\), seen, although: agreed \? told\.map\(one => one\.tell\) : \[\], password \}\)/);
+  assert.match(dialog, /if \(must\.length && !agreed\) return refuse/);
+  // Whoever says that an assigned server may be erased has not said that nobody needs to look who is on it.
+  assert.match(dialog, /serverImagesApi\.burn\(image\.key, \{ image: chosen\.id, name: form\.name\.trim\(\), seen, although: \[\.\.\.\(agreed \? must : \[\]\), \.\.\.\(also \? offered : \[\]\)\]\.map\(one => one\.tell\), password \}\)/);
+  assert.match(dialog, /agreed = must\.length > 0 && form\.agreed === linesOf\(must\), also = offered\.length > 0 && form\.also === linesOf\(offered\);/);
+  assert.match(dialog, /if \(e\.status >= 400 && e\.status < 500\) \{ if \(refusedAsUsed\(e\.message\)\) setRefused\(true\); act\.reload\(\["use", "owners"\]\); \}/, "a page that is behind learns what is so now");
   assert.match(dialog, /image\?\.boot === "bios" && <p className="dlg-note">/);
   assert.match(dialog, /secret\.current\.value = "";/);
   assert.doesNotMatch(dialog, /password: ""|put\(\{ password/);

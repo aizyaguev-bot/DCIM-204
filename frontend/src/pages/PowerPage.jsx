@@ -8,7 +8,7 @@ import { useMediaQuery } from "../components/racks/hooks.js";
 import { deviceMap } from "../devices/deviceModel.js";
 import { buildMap } from "../map/mapModel.js";
 import { outletQuestion, turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
-import { sshNote } from "../server/SshNotice.jsx";
+import { sshNote, StartNotices } from "../server/SshNotice.jsx";
 import { NEEDS_OPERATOR, outletsToTurnOn } from "../outletRules.js";
 import { leavesFor } from "../shell/nav.js";
 import { usePageSearch, useSearch } from "../shell/searchContext.js";
@@ -196,7 +196,7 @@ export default function PowerPage({ lastUpdated = null, maintenanceError = "", v
   guards.current = id => (!can.operate ? NEEDS_OPERATOR : data.maintenance?.pdus?.[id] ? "The PDU is in maintenance now" : "");
   async function turnOnAll(pdu) {
     const numbers = outletsToTurnOn(pdu.status);
-    const accepted = await confirm(turnOnAllQuestion({ device: pdu.device, status: pdu.status, numbers, reread: () => api.getPduStatus(pdu.id), blocked: () => guards.current(pdu.id) }));
+    const accepted = await confirm(turnOnAllQuestion({ device: pdu.device, status: pdu.status, numbers, reread: () => api.getPduStatus(pdu.id), blocked: () => guards.current(pdu.id), starts: names => <StartNotices lab={lab} names={names}/> }));
     if (!accepted) return;
     setBusyAll(pdu.id);
     try {
