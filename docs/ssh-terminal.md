@@ -34,8 +34,8 @@ All commands below run on the VM as the account that owns `~/DCIM-204`, unless a
 | Role | Can |
 |---|---|
 | Viewer | No SSH button and no SSH settings. While SSH use is on, see which servers are in use and which are free (section 8a). See which [PXE image](pxe-images.md) every server has |
-| Operator | Open terminals, read the SSH settings, and copy the command that installs the key on a server that refused the sign-in. Check the SSH use now, and name the addresses people connect from. Have the PXE images read |
-| Admin | Everything an Operator can, plus change the SSH settings, turn SSH use on or off, get the commands that install the key on servers or remove it, end all sessions and read the audit log |
+| Operator | Open terminals, read the SSH settings, and copy the command that installs the key on a server that refused the sign-in. Check the SSH use now, and name the addresses people connect from. Have the PXE images read, and burn one on a server that an Admin named for it |
+| Admin | Everything an Operator can, plus change the SSH settings, turn SSH use on or off, get the commands that install the key on servers or remove it, name the servers that may be burnt, end all sessions and read the audit log |
 
 Making or replacing the key, accepting or confirming a host key and ending all sessions each ask for the Admin's password
 again.
@@ -72,10 +72,13 @@ connect; **Check again** asks once more, and an Admin gets **Open the SSH settin
 **Reconnect** opens a new one. **Close** ends the session and closes the tab.
 
 A terminal starts only the remote account's login shell. Lab Manager types nothing into it and writes nothing on the server.
-The site runs commands of its own on the servers, and they only read: the check of SSH use, which is off until an Admin turns
-it on (section 8a), and the reading of the [PXE images](pxe-images.md), which runs when an Operator asks for it and once a day
-while the check of SSH use is on. Only when the VM has no way of its own to the PXE server, one of the servers also fetches the
-PXE menu for it.
+
+The site also runs commands of its own on the servers. Two of them only read: the check of SSH use, which is off until an Admin
+turns it on (section 8a), and the reading of the [PXE images](pxe-images.md), which runs when an Operator asks for it and once a
+day while the check of SSH use is on. Only when the VM has no way of its own to the PXE server, one of the servers also fetches
+the PXE menu for it. The third one changes a server: **Burn** installs an image of the PXE menu on it and erases what it had
+([PXE images](pxe-images.md), section 7). It runs only on the servers that an Admin named for it, and only when an Operator asks
+for it with the server's name and their own password.
 
 ## 3. The Lab Manager key
 
@@ -374,7 +377,9 @@ host key accepted, sessions ended, denied attempts, and connections that failed 
 (`connect_failed`, for example an unresolvable name). So is what is done under **SSH use**: turned on or off, or another
 interval (`use_check_on`, `use_check_off`, `use_check_changed`), and an address that was named or whose **Counts as use**
 changed (`use_address_named`, `use_address_changed`, with the address). A change of the settings of the PXE images is in it too
-(`image_menu_changed`). The checks and the readings themselves are no sessions and are not in this log. **Keystrokes and
+(`image_menu_changed`, and `burn_servers_changed` for the servers that may be burnt), and so is every burn: `burn_started` and
+`burn_cancelled` with who did it, and how it ended (`burn_done`, `burn_failed`, `burn_unknown`). The checks and the readings
+themselves are no sessions and are not in this log. **Keystrokes and
 terminal output are never stored.** The part **Audit log** shows the newest 200 entries without the denied attempts;
 `GET /api/ssh/sessions?denials=true` gives those.
 
