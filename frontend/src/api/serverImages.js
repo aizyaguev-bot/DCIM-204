@@ -100,7 +100,7 @@ const OVERDUE = 75 * 60000;
 const STATES = { checking: "Checking", copying: "Copying", restarting: "Restarting", installing: "Installing", done: "Burnt", failed: "Not burnt", cancelled: "Cancelled", unknown: "Not known" };
 export const burnWord = burn => STATES[burn.state] || STATES.unknown;
 export function burnText(burn, options) {
-  const left = LEFT[burn.left]?.[options?.short ? 1 : 0], told = stateText(burn, options);
+  const short = !!options?.short, left = LEFT[burn.left]?.[short ? 1 : 0], told = short && left && burn.state === "unknown" ? "How the burn ended is not known" : stateText(burn, options);
   return left ? `${told}. ${left}` : told;
 }
 function stateText(burn, options) {
@@ -112,9 +112,9 @@ function stateText(burn, options) {
     case "installing": return since && (options?.now ?? Date.now()) - toMillis(burn.restart_at) > OVERDUE ? `No new system has answered ${since}, longer than an installation takes: look at its screen`
       : `The installer runs${since && ` ${since}`}, about ${BURN_MINUTES} minutes in all`;
     case "done": return burn.reason === "new_host_key" ? "It is burnt. The new system has a new host key, so Lab Manager does not connect to it yet. What to do about it stands in the SSH settings, under Host keys" : `It was burnt ${atText(burn.ended_at, options)}`.trim();
-    case "cancelled": return burn.busy ? "It is being cancelled" : "It was cancelled before the restart";
+    case "cancelled": return burn.busy ? "It is being cancelled" : "The burn was cancelled before the restart";
     case "failed": return `Not burnt: ${notBurnt(burn)}`;
-    default: return `How it ended is not known: ${notBurnt(burn)}`;
+    default: return `How the burn ended is not known: ${notBurnt(burn)}`;
   }
 }
 

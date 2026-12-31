@@ -305,7 +305,7 @@ test("how a burn stands, in a sentence of its own", () => {
   const said = change => burnText(burn(change), at);
   assert.deepEqual([said({ state: "checking", restart_at: null }), said({ state: "copying", restart_at: null }), said({ state: "restarting" }), said({})],
     ["The server is being checked, nothing is changed yet", "The installer is being copied to it", "It restarts into the installer", "The installer runs since 11:36, about 45 minutes in all"]);
-  assert.deepEqual([said({ state: "cancelled" }), said({ state: "cancelled", busy: false })], ["It is being cancelled", "It was cancelled before the restart"]);
+  assert.deepEqual([said({ state: "cancelled" }), said({ state: "cancelled", busy: false })], ["It is being cancelled", "The burn was cancelled before the restart"]);
   assert.deepEqual([said({ restart_at: ago(1.5) }), said({ restart_at: ago(26) }), said({ restart_at: null })], ["No new system has answered since 10:30, longer than an installation takes: look at its screen",
     "No new system has answered since 29 Dec 10:00, longer than an installation takes: look at its screen", "The installer runs, about 45 minutes in all"]);
   assert.equal(burnText(ended({ reason: "new_host_key" }), at), "It is burnt. The new system has a new host key, so Lab Manager does not connect to it yet. What to do about it stands in the SSH settings, under Host keys");
@@ -315,11 +315,11 @@ test("how a burn stands, in a sentence of its own", () => {
 
 test("what a burn may have left on a server is said for as long as it may be there", () => {
   const lost = ended({ state: "unknown", reason: "unreachable", left: 2 }), short = { ...at, short: true };
-  assert.equal(burnText(lost, at), "How it ended is not known: it did not answer. Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu. Lab Manager takes this back as soon as the server answers");
-  assert.equal(burnText(lost, short), "How it ended is not known: it did not answer. Its next start may still be the installer");
+  assert.equal(burnText(lost, at), "How the burn ended is not known: it did not answer. Its next start may still be the installer, which erases it: to keep the system it has, choose that one in its boot menu. Lab Manager takes this back as soon as the server answers");
+  assert.equal(burnText(lost, short), "How the burn ended is not known. Its next start may still be the installer");
   assert.equal(burnText(ended({ state: "failed", reason: "unreachable", left: 1 }), at), "Not burnt: it did not answer. The installer still stands in its boot menu, but does not start by itself. Lab Manager takes it out as soon as the server answers");
-  assert.equal(burnText(ended({ state: "cancelled", left: 1 }), short), "It was cancelled before the restart. The installer still stands in its boot menu");
-  for (const left of [0, undefined, 7]) assert.equal(burnText(ended({ state: "cancelled", left }), at), "It was cancelled before the restart");
+  assert.equal(burnText(ended({ state: "cancelled", left: 1 }), short), "The burn was cancelled before the restart. The installer still stands in its boot menu");
+  for (const left of [0, undefined, 7]) assert.equal(burnText(ended({ state: "cancelled", left }), at), "The burn was cancelled before the restart");
   const days = { ...lost, ended_at: ago(24 * 9) };
   assert.deepEqual([one({}, { burns: [days] }).last?.id, one({}, { burns: [{ ...days, left: 0 }] }).last], ["b1", null]);
 });
