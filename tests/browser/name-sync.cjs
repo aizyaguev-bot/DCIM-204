@@ -83,7 +83,7 @@ const failed = why => `Its name was not written to the device: ${why}`;
     await panel(page).waitFor();
   }
   // The mark in an outlet's row: "" when there is nothing to look at.
-  const mark = async (page, n) => { const at = outlet(page, n).locator('.dv-sync .k-sr'); return (await at.count()) ? at.first().textContent() : ''; };
+  const mark = async (page, n) => { return (await outlet(page, n).locator('.dv-sync .k-sr').allTextContents())[0] || ''; };
   const statusRows = (page, id) => page.evaluate(async id => (await (await fetch('/api/devices/name-sync/status?device_id=' + id)).json()).devices[id] || {}, id);
   const written = (page, n, timeout) => until(async () => (await statusRows(page, 'pdu1'))[n]?.status === 'synced' && (await mark(page, n)) === '', `outlet ${n} written, and no mark in its row`, timeout);
   const says = (page, text) => until(async () => (await panel(page).locator('.dv-line').first().innerText()).includes(text), `the panel says "${text}"`);
