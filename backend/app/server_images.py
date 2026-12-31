@@ -887,13 +887,24 @@ def compared(images):
     return [{"name": name, "sum": image["ks_sha"], "own": setup_of(map(unasked, image["args"]))} for image, name in zip(images, names_of(images))]
 
 
+def while_it_ran(burn, reading):
+    """Whether the system that was read was installed while this burn ran."""
+    return (burn.restart_at or 0) - 300 < (reading["installed"] or 0) < (burn.ended_at or 0) + 300
+
+
+def other_image(burn, reading):
+    """Whether the installer's own log names another kickstart file, repository or POSTFILE than the image of this burn: its
+    installer had stopped, and somebody installed the server otherwise. That log cuts a very long command line short."""
+    ran, own = setup_of(reading["installer"]), setup_of(map(unasked, (server_use.loads(burn.entry_json) or {}).get("args", [])))
+    return any(not own[name].startswith(ran[name]) and not OPEN.search(own[name]) for name in own.keys() & ran.keys())
+
+
 def said_by(burns, reading):
     """The burn that made the system that was read, when one of this site did. burns: of this server, the newest first. Without
     the disk it had then, the system must have been installed while that burn ran: a later one was installed otherwise."""
     for burn in burns:
         after = server_use.loads(burn.after_json) or {}
-        if burn.state == "done" and (after["disk"] == reading["disk"] if after.get("disk") and reading["disk"]
-                                     else (burn.restart_at or 0) - 300 < (reading["installed"] or 0) < (burn.ended_at or 0) + 300):
+        if burn.state == "done" and not other_image(burn, reading) and (after["disk"] == reading["disk"] if after.get("disk") and reading["disk"] else while_it_ran(burn, reading)):
             return burn
     return None
 
@@ -1214,7 +1225,8 @@ async def read(server, config, known, networks, session_factory=None):
             reason = failure.reason
         await keep(server["key"], reading, reason, factory)
         if reading is not None:
-            await take_back(server["key"], reading, factory)
+            await take_back(server["key"], reading, factory, server["host"])
+            await look_back(server["key"], reading, factory)
         return reading
     task = _reads.get(server["key"])
     if task is None:
@@ -1570,6 +1582,8 @@ class Burning:
                     if older_system(self.before, reading):          # the installer may still be the next start of the disk it had
                         return await end_burn(self.factory, burn, "unknown", "other_system")
                     await self.clean()
+                    if other_image(burn, reading):
+                        return await end_burn(self.factory, burn, "failed", "other_image")
                     return await end_burn(self.factory, burn, "done", after_json=json.dumps({"disk": reading["disk"], "installed": reading["installed"]}))
                 again = (reading["since"] or 0) > (self.before.get("since") or 0) + 60
                 # Only a server that forgot the installer is said to be as it was: else its next start would erase it.
@@ -1591,8 +1605,9 @@ class Burning:
             await asyncio.sleep(WATCH_SECONDS)
 
 
-async def take_back(key, reading, session_factory):
-    """A server answers again. When a burn has left something on it, and it has the system it had, that is taken back now."""
+async def take_back(key, reading, session_factory, host=None):
+    """A server answers again, at this address. When a burn has left something on it, and it has the system it had, that is
+    taken back now."""
     async with session_factory() as db:
         burn = await db.scalar(select(ImageBurn).where(ImageBurn.server_key == key, ImageBurn.left > 0).order_by(ImageBurn.started_at.desc()).limit(1))
         if burn is None or await burning(db, key):      # one that is under way does it itself
@@ -1600,9 +1615,14 @@ async def take_back(key, reading, session_factory):
         db.expunge(burn)
     before = server_use.loads(burn.before_json) or {}
     new, again = new_system(before, reading), bool(reading["disk"]) and before.get("disk") == reading["disk"]
+    earlier = Burning(burn, session_factory)
+    if another_computer(before, reading) and before.get("disk") and reading["disk"] and not again and (burn.ended_at or 0) < time.time() - 24 * 3600:
+        await earlier.clean()                       # another computer has had its name for a day: nothing was left on that one
+        return await changes.record(("use",))
     if reading["installing"] or another_computer(before, reading) or (new and older_system(before, reading)):
         return
-    earlier = Burning(burn, session_factory)
+    if host and before.get("hardware") and before["hardware"].casefold() == reading["hardware"].casefold():
+        burn.host = host                            # this very computer, whatever its address was then
     if new:                                         # it has nothing of it
         await earlier.clean()
     elif not await earlier.undo((0,), 1):           # never waits: a copy that is under way there is another burn's
@@ -1610,6 +1630,15 @@ async def take_back(key, reading, session_factory):
     if again:
         await change(session_factory, burn.id, ("unknown",), state="failed", reason="old_system", detail="")
     await changes.record(("use",))
+
+
+async def look_back(key, reading, session_factory):
+    """The first answer after a burn that was called done without a look at the new system, whose host key was new. When that
+    system came from another image, the burn did not make it."""
+    async with session_factory() as db:
+        burn = await db.scalar(select(ImageBurn).where(ImageBurn.server_key == key, ImageBurn.state == "done").order_by(ImageBurn.started_at.desc()).limit(1))
+    if burn is not None and burn.reason == "new_host_key" and while_it_ran(burn, reading) and other_image(burn, reading):
+        await change(session_factory, burn.id, ("done",), state="failed", reason="other_image")
 
 
 async def ask_again(session_factory):

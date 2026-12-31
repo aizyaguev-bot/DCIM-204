@@ -191,7 +191,7 @@ The site switches no outlet and presses no key of a KVM for this.
 
 ### When it does not work
 
-The page says **Not burnt**, and why. The server keeps the system it had.
+The page says **Not burnt**, and why. The server keeps the system it had, unless somebody installed another one on it meanwhile.
 
 | Not burnt, because | What to do |
 |---|---|
@@ -209,6 +209,7 @@ The page says **Not burnt**, and why. The server keeps the system it had.
 | the files on it changed before it restarted, or nothing could be written to its /boot | Look at `/boot` on the server (`df -h /boot`, `ls /boot`), then burn it again |
 | it came back with the system it had | GRUB could not load the installer: the server then starts its own system again by itself. Or it started from something else than its own disk. Look at the screen of the server during the next try |
 | it did not restart | Something on it holds the restart up. Look at its screen |
+| somebody installed another image on it meanwhile | The installer of the burn had stopped, and the server was installed otherwise, for example from the PXE menu at its screen. The page shows the image it has now |
 | its network card is not known, and this image needs it | The arguments of this image name the card the server starts with, and the server did not say which one that is. Install it from the PXE menu at its screen |
 | something went wrong in Lab Manager | Burn it again. When it stays so, the log of the site on the VM says more |
 

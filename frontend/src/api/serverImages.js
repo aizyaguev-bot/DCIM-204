@@ -66,6 +66,7 @@ const NOT_BURNT = {
   other_hardware: "another computer has its address now",
   old_system: "it came back with the system it had, so the installer did not run",
   other_system: "another system answers there, which is older than this burn. It may have started from another disk",
+  other_image: "somebody installed another image on it meanwhile",
   not_restarted: "it did not restart",
   installer_runs: "an installer is running on it",
   not_root: "Lab Manager does not sign in to it as root",

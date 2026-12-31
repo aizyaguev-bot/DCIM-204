@@ -38,7 +38,7 @@ Boot0002* IPv4 Intel	PciRoot(0x0)/Pci(0x1f,0x6)/MAC(f43909010203,0)/IPv4(0.0.0.0
 
 
 def test_a_burn_of_this_site_is_known_until_somebody_installs_the_server_again():
-    burn = SimpleNamespace(state="done", title="RHEL 8.10 bring-up", restart_at=1_770_000_000, ended_at=1_770_002_400, after_json=json.dumps({"disk": NEW_DISK, "installed": 1_770_002_000}))
+    burn = SimpleNamespace(state="done", title="RHEL 8.10 bring-up", restart_at=1_770_000_000, ended_at=1_770_002_400, after_json=json.dumps({"disk": NEW_DISK, "installed": 1_770_002_000}), entry_json="{}")
     assert identify(reading(disk=NEW_DISK), [burn])["how"] == "burnt"
     assert identify(reading(disk=DISK, installer=ROCKY), [burn])["how"] == "installer"
     burn.after_json = "{}"                      # the new system could not be read: its own date tells
@@ -47,10 +47,23 @@ def test_a_burn_of_this_site_is_known_until_somebody_installs_the_server_again()
     assert identify(reading(installed=1_770_100_000), [burn])["how"] == "system"        # somebody installed it by hand after that
 
 
+@pytest.mark.parametrize("after", [json.dumps({"disk": NEW_DISK, "installed": 1_770_002_000}), "{}"])
+def test_a_system_that_somebody_installed_by_hand_after_the_burn_had_stopped_is_not_the_burnt_one(after):
+    entry = next(image for image in menu() if image["title"] == "RHEL 8.10 bring-up")
+    burn = SimpleNamespace(state="done", title=entry["title"], restart_at=1_770_000_000, ended_at=1_770_002_400, after_json=after, entry_json=json.dumps(entry))
+    system = lambda arguments: reading(disk=NEW_DISK, installed=1_770_002_000, installer=arguments)
+    assert identify(system(ROCKY), [burn]) == {"image": "Rocky 9.4 lab image", "how": "installer", "several": [], "more": 0}
+    own = [images.unasked(argument) for argument in entry["args"]]
+    assert any(argument.startswith("inst.ks=") for argument in own) and identify(system(own), [burn])["how"] == "burnt"
+    assert identify(system([own[0][:-3], *own[1:]]), [burn])["how"] == "burnt" and identify(system(None), [burn])["how"] == "burnt"         # its log is cut short, or gone
+    burn.entry_json = json.dumps({**entry, "args": ["inst.repo=http://webrepo/rocky/9.4/BaseOS/x86_64/os", "inst.ks=http://webrepo/ks/{mac}.cfg"]})
+    assert identify(system(ROCKY), [burn])["how"] == "burnt"                                       # nobody knows what the card's address made of it
+
+
 def test_what_was_read_before_a_burn_restarted_the_server_is_said_to_be_from_before():
     server, entries = {"name": "OPT12"}, compared(menu())
     row = SimpleNamespace(reading_json=json.dumps(reading(installer=ROCKY)), read_at=1_770_000_000, tried_at=1_770_000_000, reason="")
-    burn = lambda state, restart_at, ended_at=None: SimpleNamespace(state=state, title="RHEL 8.10 bring-up", restart_at=restart_at, ended_at=ended_at, after_json="{}",
+    burn = lambda state, restart_at, ended_at=None: SimpleNamespace(state=state, title="RHEL 8.10 bring-up", restart_at=restart_at, ended_at=ended_at, after_json="{}", entry_json="{}",
                                                                     active_key=None if ended_at or state == "cancelled" else "opt12")
     plain = routes.shown(server, row, entries, [], True)
     assert plain["image"] == "Rocky 9.4 lab image" and plain["kernel"] and plain["seen"] and "before_burn" not in plain
@@ -428,6 +441,45 @@ async def test_what_a_burn_left_on_a_server_is_taken_back_when_it_answers_again(
     await kept(lab, id="b2", active_key="opt12", state="copying", left=1, ended_at=None, started_at=time.time())
     await images.take_back("opt12", reading(**said), lab.factory)                                   # one that is under way does it itself
     assert (await burn_now(lab, "b2")) == ("copying", "unreachable", 1) and len(calls) == 2 * asked
+
+
+async def test_what_a_burn_left_is_taken_back_at_the_address_the_server_has_now(lab, monkeypatch):  # noqa: F811
+    asked = []
+
+    async def run(burning, do, seconds, **options):
+        asked.append((do, (await burning.way(options["allowed"]))[0]["host"]))
+        return {}
+    monkeypatch.setattr(images.Burning, "run", run)
+    await kept(lab, host="10.7.10.99")                                                              # somebody corrected its address since
+    await images.take_back("opt12", reading(), lab.factory)
+    assert asked == [] and await burn_now(lab) == ("unknown", "unreachable", 2)
+    await images.read_all()
+    assert asked == [("undo", "opt12")] and await burn_now(lab) == ("failed", "old_system", 0)
+
+
+async def test_what_a_burn_left_does_not_pass_to_another_computer_with_the_name_of_the_server(lab): # noqa: F811
+    other = dict(hardware="4c4c4544-0043-3010-8051-b4c04f4b4d33 CZC0123ABD")
+    await kept(lab)
+    await images.take_back("opt12", reading(**other, disk=NEW_DISK), lab.factory, "opt12")
+    assert await burn_now(lab) == ("unknown", "unreachable", 2)                                     # it may only have its address for a while
+    async with lab.factory() as db:
+        (await db.get(ImageBurn, "b1")).ended_at = time.time() - 25 * 3600
+        await db.commit()
+    await images.take_back("opt12", reading(**other), lab.factory, "opt12")
+    assert (await burn_now(lab))[2] == 2                                                            # another board, with the disk that has it
+    await images.take_back("opt12", reading(**other, disk=NEW_DISK), lab.factory, "opt12")
+    assert await burn_now(lab) == ("unknown", "unreachable", 0)
+
+
+async def test_a_burn_that_was_called_done_without_a_look_is_put_right_by_the_first_one(lab):       # noqa: F811
+    entry, now = next(image for image in menu() if image["title"] == "RHEL 8.10 bring-up"), int(time.time())
+    await kept(lab, state="done", reason="new_host_key", left=0, entry_json=json.dumps(entry))
+    said = lambda arguments, installed: images.look_back("opt12", reading(disk=NEW_DISK, installed=installed, installer=arguments), lab.factory)
+    await said([images.unasked(argument) for argument in entry["args"]], now - 5000)
+    await said(ROCKY, now - 100)                                                                    # installed again after the burn: nothing says that it failed
+    assert await burn_now(lab) == ("done", "new_host_key", 0)
+    await said(ROCKY, now - 5000)
+    assert await burn_now(lab) == ("failed", "other_image", 0)
 
 
 async def test_a_server_that_something_was_left_on_is_asked_again_for_a_day(lab, monkeypatch):      # noqa: F811
