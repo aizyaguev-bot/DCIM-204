@@ -1,5 +1,7 @@
 """Burning a PXE image on a server (server_images.py): its script is run by this computer's shell in a made-up root folder with
-commands that only pretend, against a small web server on 127.0.0.1. No server and no PXE server is contacted."""
+commands that only pretend, against a small web server on 127.0.0.1; and whole burns, from the click to the new system, of a server that
+exists only here. No server and no PXE server is contacted."""
+import asyncio
 import hashlib
 import json
 import re
@@ -11,13 +13,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import delete, select, update
 
-from app import server_images as images, ssh_store
+from app import server_images as images, server_use, ssh_store
 from app.assignments import ServerAssignment, assignment_map
+from app.models import PingTarget
 from app.routers import server_images as routes
-from app.server_images import BurnFailure, ImageBurn, ServerImage, compared, parse_menu
-from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, browser, get, lab, menu, reading                     # noqa: F401 (lab: a fixture)
-from tests.test_ssh import api, library, no_system_ssh_config                                       # noqa: F401 (fixtures)
+from app.server_images import BurnFailure, ImageBurn, ImageState, ServerImage, compared, parse_menu
+from app.server_use import CheckFailure, ServerUse, ServerUseAddress, ServerUseState
+from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, answer, browser, entry as menu_entry, get, lab, menu, menu_of, reading                     # noqa: F401 (lab: a fixture)
+from tests.test_server_use import DANA, NOW, answer as use_answer, login, ps, scope, socket
+from tests.test_ssh import PASSWORD, api, library, no_system_ssh_config                                       # noqa: F401 (fixtures)
 
 NEW_DISK = "6f1c9a8e-0000-4000-8000-000000000002"
 
@@ -553,3 +559,440 @@ def test_what_may_be_left_on_a_server_is_told_when_its_burn_has_ended():
     assert routes.burn_of(burn, True)["left"] == 0
     burn.active_key, burn.state, burn.ended_at = None, "unknown", 3.0
     assert routes.burn_of(burn, False)["left"] == 2 and "detail" not in routes.burn_of(burn, False)
+
+
+# ── whole burns, from the click to the new system, of a server that exists only here ──────────
+
+OTHER = "4c4c4544-0043-3010-8051-b4c04f4b4d33 CZC0123ABD"
+COPY = ["read", "check", "use", "copy", "use"]
+WHOLE = [*COPY, "restart", "read"]
+
+
+def works(address):
+    """Somebody pressed a key half a minute ago, in a session from this address that began a minute ago."""
+    return dict(net=[socket(address, 51514, 2101, 2088)], sessions=[login(5, address)], tty=[f"/dev/pts/0 {NOW - 30}"], group=[scope(pid, 5) for pid in (2088, 2101, 2102)],
+                processes=[ps(2088, 1200, "01:00", "sshd"), ps(2101, 2088, "01:00", "sshd"), ps(2102, 2101, "01:00", "bash", "pts/0")])
+
+
+class Bench:
+    """OPT12 as the site sees it. did: what it was asked for and answered, in order; no other server is ever asked."""
+
+    def __init__(self, lab):                                                                        # noqa: F811
+        self.lab, self.did, self.scripts, self.said, self.use = lab, [], {}, {}, {}
+        now = int(time.time())
+        self.comes = [*["unreachable"] * 3, {"disk": NEW_DISK, "installed": now, "since": now, "installer": ROCKY}]        # after its restart every look finds the next one; the last one stays
+        self.coming, self.fails, self.during, self.text = [], {}, {}, lambda text: text
+
+    async def ask(self, server, config, known, networks, script, seconds=15):
+        await asyncio.sleep(0)
+        assert (server["key"], server["host"]) == ("opt12", "opt12")
+        tool, mark = re.search(r"@@lm-(image|use|burn) (\w+) begin", script).groups()
+        what = {"image": "read", "use": "use"}.get(tool) or re.search(r"^DO=(\w+)$", script, re.M)[1]
+        if what == "read" and self.coming:
+            self.said = self.coming.pop(0)
+        if isinstance(self.said, str):
+            raise CheckFailure(self.said)
+        self.did.append(what)
+        self.scripts[what] = script
+        if what in self.during:
+            await self.during[what]()
+        says = self.fails.get(what, "")
+        if isinstance(says, list):
+            says = says.pop(0) if says else ""
+        if what == "restart" and says in ("", "connection_failed"):
+            self.coming = list(self.comes)
+        if says and not says.startswith("@"):
+            raise CheckFailure(says)
+        if what == "read":
+            return self.text(answer(mark=mark, **self.said))
+        if what == "use":
+            return use_answer(mark=mark, **self.use)
+        return "\n".join([f"@@lm-burn {mark} begin", says or {"check": "@size 1000", "copy": "@ready abc", "restart": "@restarting", "undo": "@undone"}[what], f"@@lm-burn {mark} end", ""])
+
+
+@pytest.fixture
+async def bench(lab, monkeypatch):                                                                  # noqa: F811
+    """The site after its daily reading, with OPT12 named by an Admin; from here on Bench answers."""
+    lab.answers["opt12"] = {}
+    await images.read_all()
+    ssh_store.write_config("root", {}, {"local": "127.0.0.1", "opt12": "opt12", "opt13": "opt13"}, expected_etag=ssh_store.config_etag(), auto_allow=False, key_source="vm")
+    with browser(lab, "admin") as client:
+        assert client.put("/api/server-images/settings", json={"burn_servers": {"opt12": "opt12"}}).status_code == 200
+    bench = Bench(lab)
+    lab.recorded.clear()
+    monkeypatch.setattr(server_use, "ask", bench.ask)
+    monkeypatch.setattr(images, "WATCH_SECONDS", 0.01)
+    monkeypatch.setattr(images.Burning.undo, "__defaults__", ((0, 0, 0), 2))
+    return bench
+
+
+def click(client, title="Rocky 9.4 lab image", key="opt12", **changed):
+    """The last button of the dialog. A field that is None is left out."""
+    image = next((image["id"] for image in get(client)["menu"]["images"] if image["name"] == title), "gone")
+    body = {"image": image, "name": "OPT12", "seen": images.seen_of(reading()), "although": [], "password": PASSWORD, **changed}
+    return client.post(f"/api/server-images/{key}/burn", json={field: value for field, value in body.items() if value is not None})
+
+
+async def begin(bench, image=0, **values):
+    """A burn that was asked for, as the site writes it down."""
+    async with bench.lab.factory() as db:
+        db.add(ImageBurn(**{"id": "one", "active_key": "opt12", "server_key": "opt12", "name": "OPT12", "host": "opt12", "title": "Rocky 9.4 lab image", "entry_json": json.dumps(menu()[image]),
+                            "by": "operator", "by_name": "Operator", "before_json": json.dumps({"seen": images.seen_of(reading())}), "started_at": time.time(), **values}))
+        await db.commit()
+
+
+async def carry(bench):
+    """What the loop does with the burn that waits, and what the database says of it after that."""
+    async with bench.lab.factory() as db:
+        burn = (await db.execute(select(ImageBurn).where(ImageBurn.active_key == "opt12"))).scalar_one()
+        db.expunge(burn)
+    await asyncio.wait_for(images.Burning(burn, bench.lab.factory).carry_on(), 30)
+    async with bench.lab.factory() as db:
+        row = await db.get(ImageBurn, burn.id)
+    assert row.active_key is None
+    return row
+
+
+def end_of(burn):
+    return burn.state, burn.reason, burn.left
+
+
+async def test_a_whole_burn_from_the_click_to_the_new_system(bench):
+    lab = bench.lab                                                                                 # noqa: F811
+    with browser(lab, "operator") as client:
+        before = get(client)["servers"]["opt12"]["seen"]
+        said = click(client)
+        assert said.status_code == 200 and said.headers["cache-control"] == "no-store" and PASSWORD not in said.text
+        burn, = said.json()["burns"]
+        assert (burn["state"], burn["server"], burn["image"], burn["by"], burn["can_cancel"], burn["busy"], burn["left"]) == ("checking", "opt12", "Rocky 9.4 lab image", "Operator", True, True, 0)
+        again = click(client)
+        assert again.status_code == 409 and "already being burnt" in again.json()["detail"] and bench.did == []
+    row = await carry(bench)
+    assert end_of(row) == ("done", "", 0) and bench.did == WHOLE and row.started_at <= row.restart_at <= row.ended_at
+    assert json.loads(row.after_json) == {"disk": NEW_DISK, "installed": bench.comes[-1]["installed"]}
+    assert "SUM=abc\n" in bench.scripts["restart"] and f"HARDWARE='{HARDWARE}'\n" in bench.scripts["restart"] and f"KS=http://{PXE}/ks/rocky94-lab.cfg\n" in bench.scripts["copy"]
+    with browser(lab, "operator") as client:
+        page = get(client)
+    server, (burn,) = page["servers"]["opt12"], page["burns"]
+    assert (server["image"], server["how"], server["reason"], server["burnable"]) == ("Rocky 9.4 lab image", "burnt", "", True) and "before_burn" not in server
+    assert server["seen"] == images.seen_of(reading(disk=NEW_DISK)) != before and (burn["state"], burn["busy"], burn["can_cancel"], burn["left"]) == ("done", False, False, 0)
+    async with lab.factory() as db:
+        events = [(event["event"], event["user"], event["server_key"]) for event in await ssh_store.list_sessions(db)]
+    assert {("burn_started", "operator", "opt12"), ("burn_done", "operator", "opt12")} <= set(events) and ("use",) in lab.recorded
+
+
+@pytest.mark.parametrize("quickest,end,how", [(0, ("done", "new_host_key", 0), "burnt"), (240, ("unknown", "other_system", 2), "system")])
+async def test_a_new_host_key_is_never_trusted_by_the_site_itself(bench, monkeypatch, quickest, end, how):
+    monkeypatch.setattr(ssh_store, "accept_host", lambda *args, **more: pytest.fail("the site trusted a new key by itself"))
+    monkeypatch.setattr(images, "QUICKEST_SECONDS", quickest)
+    bench.comes = ["unreachable", "refused", "host_key_changed"]
+    await begin(bench)
+    assert end_of(await carry(bench)) == end and bench.did == WHOLE[:-1]
+    with browser(bench.lab, "viewer") as client:
+        server = get(client)["servers"]["opt12"]
+    assert (server["reason"], server["before_burn"], server["how"]) == ("host_key_changed", True, how)
+
+
+@pytest.mark.parametrize("step,says,did,end,detail", [
+    ("check", "@fail no_space 200 100", COPY[:2], ("failed", "no_space", 0), "200 100"), ("copy", "@fail damaged", COPY[:4], ("failed", "damaged", 0), ""),
+    ("copy", "@left\n@fail no_write", [*COPY[:4], "undo"], ("failed", "no_write", 0), ""), ("copy", "no_answer", [*COPY[:4], "undo"], ("failed", "no_answer", 0), ""),
+    ("restart", "@fail changed", [*COPY, "restart"], ("failed", "changed", 0), ""), ("restart", "auth_failed", [*COPY, "restart", "undo"], ("failed", "auth_failed", 0), ""),
+    ("restart", "connection_failed", WHOLE, ("done", "", 0), "")])
+async def test_a_step_that_fails_ends_the_burn_and_leaves_nothing_on_the_server(bench, step, says, did, end, detail):
+    bench.fails[step] = says
+    await begin(bench)
+    row = await carry(bench)
+    assert (end_of(row), bench.did, row.detail) == (end, did, detail)
+
+
+async def test_a_burn_waits_for_what_an_earlier_try_left_behind(bench):
+    bench.fails["check"] = ["@fail busy", "@fail busy"]
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == ["read", "check", "check", *WHOLE[1:]]
+
+
+async def test_what_could_not_be_taken_back_stands_on_the_page_until_it_is(bench):
+    async def gone():
+        bench.said = "unreachable"
+    bench.during["copy"], bench.fails["copy"] = gone, "no_answer"
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("failed", "no_answer", 1) and bench.did == COPY[:4]
+    with browser(bench.lab, "operator") as client:
+        assert [burn["left"] for burn in get(client)["burns"]] == [1]
+        bench.said, bench.fails, bench.during = {}, {}, {}
+        said = client.post("/api/server-images/opt12/read")
+        assert said.status_code == 200 and [(burn["state"], burn["reason"], burn["left"]) for burn in said.json()["burns"]] == [("failed", "no_answer", 0)]
+    assert bench.did == [*COPY[:4], "read", "undo"]
+
+
+async def test_a_server_that_comes_back_with_its_old_system_forgets_the_installer(bench):
+    bench.comes = ["unreachable", {"since": 1_790_004_000}]
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("failed", "old_system", 0) and bench.did == [*WHOLE, "undo"]
+
+
+@pytest.mark.parametrize("undo,end,tries", [("", ("failed", "not_restarted", 0), 1), ("@fail no_write", ("unknown", "not_restarted", 2), 3)])
+async def test_a_server_that_does_not_restart(bench, monkeypatch, undo, end, tries):
+    monkeypatch.setattr(images, "DOWN_SECONDS", -1)
+    monkeypatch.setattr(images, "INSTALL_SECONDS", -1)
+    bench.comes, bench.fails["undo"] = [{}], undo
+    await begin(bench)
+    assert end_of(await carry(bench)) == end and bench.did == [*WHOLE, *["undo"] * tries]
+
+
+async def test_after_hours_without_an_answer_nobody_knows_until_it_answers_again(bench, monkeypatch):
+    monkeypatch.setattr(images, "INSTALL_SECONDS", -1)
+    bench.comes = ["unreachable"]
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("unknown", "unreachable", 2) and bench.did == WHOLE[:-1]
+    bench.said, bench.did = {"since": 1_790_004_000}, []
+    with browser(bench.lab, "operator") as client:
+        burn, = client.post("/api/server-images/opt12/read").json()["burns"]
+    assert (burn["state"], burn["reason"], burn["left"]) == ("failed", "old_system", 0) and bench.did == ["read", "undo"]
+
+
+async def test_who_works_on_the_server_is_not_burnt_away_unless_that_was_said(bench):
+    bench.use = works(DANA)
+    await begin(bench)
+    row = await carry(bench)
+    assert (*end_of(row), row.detail) == ("failed", "in_use", 0, DANA) and bench.did == COPY[:3]
+    bench.did = []
+    await begin(bench, id="two", although="used")
+    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == [what for what in WHOLE if what != "use"]
+
+
+async def test_somebody_who_comes_while_the_files_are_copied_stops_it(bench):
+    async def comes():
+        bench.use = works(DANA)
+    bench.during["copy"] = comes
+    await begin(bench)
+    row = await carry(bench)
+    assert (*end_of(row), row.detail) == ("failed", "in_use", 0, DANA) and bench.did == [*COPY, "undo"]
+
+
+async def test_a_terminal_of_this_site_counts_also_where_the_address_of_the_vm_does_not(bench):
+    bench.use, terminal = works(VM), ssh_store.SshSession
+    async with bench.lab.factory() as db:
+        db.add(ServerUseAddress(address=VM, counts=False, name="", host="", host_at=0.0, first_seen=1.0, last_seen=1.0))
+        db.add(terminal(user="noam", user_name="Noam", server_key="opt12", host="opt12", started_at=time.time() - 60))
+        await db.commit()
+    await begin(bench)
+    row = await carry(bench)
+    assert (*end_of(row), row.detail) == ("failed", "in_use", 0, "Noam")
+    async with bench.lab.factory() as db:
+        await db.execute(update(terminal).where(terminal.user == "noam").values(ended_at=time.time()))
+        await db.commit()
+    await begin(bench, id="two")
+    assert end_of(await carry(bench)) == ("done", "", 0)
+
+
+async def give(bench, name):
+    """OPT12 is given to somebody; what whoever burns it must have said then."""
+    async with bench.lab.factory() as db:
+        await db.execute(delete(ServerAssignment))
+        db.add(ServerAssignment(server_key="opt12", name=name, since="2026-12-29"))
+        await db.commit()
+        return f"assigned:{(await assignment_map(db))['opt12']['rev']}"
+
+
+async def test_a_server_that_was_given_to_somebody_is_burnt_only_when_that_was_said(bench):
+    noam, dana = await give(bench, "Noam Bar"), []
+    with browser(bench.lab, "operator") as client:
+        for although in ([], ["used"]):
+            refused = click(client, although=although)
+            assert refused.status_code == 409 and "it is assigned to Noam Bar" in refused.json()["detail"], although
+        assert click(client, although=[noam]).status_code == 200
+
+    async def another():
+        dana.append(await give(bench, "Dana Levi"))
+    bench.during["copy"] = another
+    row = await carry(bench)
+    assert (*end_of(row), row.detail) == ("failed", "assigned", 0, "Dana Levi") and bench.did == [*COPY[:4], "undo"]
+    bench.during = {}
+    await begin(bench, although=dana[0])
+    assert end_of(await carry(bench)) == ("done", "", 0)
+
+
+@pytest.mark.parametrize("said,reason,detail,did", [
+    ({"disk": NEW_DISK}, "not_seen", "", ["read"]), ({"hardware": OTHER}, "not_seen", "", ["read"]), ({"hardware": ""}, "not_seen", "", ["read"]), ({"cmdline": ["inst.ks"]}, "installer_runs", "", ["read"]),
+    ({"host": "OPT13.lab.example"}, "other_name", "OPT13.lab.example", ["read"]), ("auth_failed", "auth_failed", "", []), ("host_key_changed", "host_key_changed", "", []), ("unreachable", "unreachable", "", [])])
+async def test_a_server_that_is_not_as_the_page_showed_it_is_left_alone(bench, said, reason, detail, did):
+    bench.said = said
+    await begin(bench)
+    row = await carry(bench)
+    assert (*end_of(row), row.detail, bench.did) == ("failed", reason, 0, detail, did)
+
+
+async def test_an_admin_who_takes_the_permission_back_stops_a_burn(bench):
+    async def taken():
+        async with bench.lab.factory() as db:
+            await db.execute(update(ImageState).values(burn_json="{}"))
+            await db.commit()
+    bench.during["copy"] = taken
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("failed", "not_allowed_here", 0) and bench.did == [*COPY[:4], "undo"]
+    bench.did = []
+    await begin(bench, id="two")
+    assert end_of(await carry(bench)) == ("failed", "not_allowed_here", 0) and bench.did == []
+
+
+async def test_a_server_whose_address_was_changed_is_not_looked_for_elsewhere(bench):
+    async def moved():
+        async with bench.lab.factory() as db:
+            (await db.get(PingTarget, "OPT12")).host = "10.7.10.99"
+            await db.commit()
+    bench.during["restart"] = moved
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("unknown", "not_in_lab", 2) and bench.did == WHOLE[:-1]
+    bench.did, bench.during = [], {}
+    await begin(bench, id="two")
+    assert end_of(await carry(bench)) == ("failed", "not_in_lab", 0) and bench.did == []
+
+
+async def test_a_burn_that_comes_an_hour_late_is_given_up(bench, monkeypatch):
+    await begin(bench, started_at=time.time() - 3700)
+    assert end_of(await carry(bench)) == ("failed", "too_late", 0) and bench.did == []
+
+    async def slow():
+        monkeypatch.setattr(images, "LATE_SECONDS", -1)
+    bench.during["copy"] = slow
+    await begin(bench, id="two")
+    assert end_of(await carry(bench)) == ("failed", "too_late", 0) and bench.did == [*COPY, "undo"]
+
+
+async def test_a_burn_is_taken_up_where_it_stands_and_the_server_is_told_to_restart_only_once(bench):
+    await begin(bench, state="copying", left=1)
+    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == WHOLE
+    before = json.dumps({"hardware": HARDWARE, "disk": DISK, "installed": 1_760_000_000, "since": 1_790_000_000, "mac": ""})
+    for state in ("restarting", "installing"):
+        bench.did, bench.said, bench.coming = [], {}, list(bench.comes)
+        await begin(bench, id=state, state=state, left=2, restart_at=time.time(), before_json=before)
+        assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == ["read"], state
+
+
+async def test_a_burn_that_is_cancelled_while_the_files_are_copied_leaves_nothing(bench):
+    copies, goes_on = asyncio.Event(), asyncio.Event()
+
+    async def wait():
+        copies.set()
+        await goes_on.wait()
+    bench.during["copy"] = wait
+    with browser(bench.lab, "operator") as client:
+        assert click(client).status_code == 200
+        task = asyncio.create_task(carry(bench))
+        await asyncio.wait_for(copies.wait(), 30)
+        said = await asyncio.to_thread(client.post, "/api/server-images/opt12/burn/cancel")
+        burn, = said.json()["burns"]
+        assert (said.status_code, burn["state"], burn["busy"], burn["can_cancel"]) == (200, "cancelled", True, False)
+        goes_on.set()
+        assert end_of(await task) == ("cancelled", "", 0) and bench.did == [*COPY, "undo"]
+        assert client.post("/api/server-images/opt12/burn/cancel").status_code == 409 and click(client).status_code == 200
+
+
+@pytest.mark.parametrize("comes,end", [
+    ({"hardware": OTHER, "disk": NEW_DISK}, ("unknown", "other_hardware", 2)), ({"disk": NEW_DISK}, ("unknown", "other_system", 2)),
+    ({"disk": NEW_DISK, "installed": int(time.time()), "installer": [images.unasked(argument) for argument in menu()[1]["args"]]}, ("failed", "other_image", 0))])
+async def test_what_answers_after_the_restart_is_looked_at(bench, comes, end):
+    bench.comes = [comes]
+    await begin(bench)
+    assert end_of(await carry(bench)) == end and bench.did == WHOLE
+
+
+async def test_an_installer_that_can_be_signed_in_to_is_not_taken_for_the_new_system(bench, monkeypatch):
+    image = menu()[0]
+    entry, runs = json.dumps({**image, "args": [*image["args"], "inst.sshd"]}), {"disk": "", "cmdline": ["inst.ks"]}
+    bench.comes = ["unreachable", "host_key_changed", runs, runs, bench.comes[-1]]
+    await begin(bench, entry_json=entry)
+    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == [*WHOLE, "read", "read"]
+    monkeypatch.setattr(images, "INSTALL_SECONDS", -1)
+    bench.said, bench.comes = {}, [runs]
+    await begin(bench, id="two", entry_json=entry)
+    assert end_of(await carry(bench)) == ("unknown", "installer_runs", 0)
+
+
+async def test_what_is_refused_before_the_server_is_asked_anything(bench, monkeypatch):
+    with browser(bench.lab, "viewer") as client:
+        assert click(client).status_code == 403
+    with browser(bench.lab, "operator") as client:
+        for changed, status, words in (
+                ({"password": "wrong"}, 403, "incorrect"), ({"password": None}, 400, "Password"), ({"name": "OPT13"}, 400, "OPT12"), ({"key": "opt13"}, 403, "An Admin"), ({"key": "nobody"}, 404, "not found"),
+                ({"image": "gone"}, 409, "again"), ({"title": "RHEL 8.10 by hand"}, 409, "kickstart"), ({"title": "RHEL 9 for a rack"}, 409, "only the PXE server knows"),
+                ({"seen": images.seen_of(reading(disk=NEW_DISK))}, 409, "Look at what is on it now"), ({"although": "used"}, 400, "Supply"), ({"although": ["everything"]}, 400, "Supply"), ({"although": None}, 400, "Supply"), ({"more": 1}, 400, "Supply")):
+            refused = click(client, **changed)
+            assert refused.status_code == status and words in refused.json()["detail"], (changed, refused.text)
+        monkeypatch.setattr(images, "MAX_BURNS", 1)
+        await kept(bench.lab, active_key="opt13", server_key="opt13", state="installing", ended_at=None)
+        refused = click(client)
+        assert refused.status_code == 409 and "being burnt now" in refused.json()["detail"]
+    async with bench.lab.factory() as db:
+        assert (await db.execute(select(ImageBurn.id))).scalars().all() == ["b1"] and bench.did == []
+
+
+async def test_somebody_the_site_knows_of_is_named_before_anything_is_asked(bench):
+    async with bench.lab.factory() as db:
+        db.add(ServerUseState(id=1, enabled=True, interval_minutes=5, next_run_at=0.0, lease_owner="", lease_until=0.0))
+        db.add(ServerUse(server_key="opt12", state="in_use", reason="", checked_at=time.time(), reading_json="", retry_at=0.0, last_used_json=""))
+        await db.commit()
+    with browser(bench.lab, "operator") as client:
+        refused = click(client)
+        assert refused.status_code == 409 and "somebody uses it" in refused.json()["detail"] and click(client, although=["used"]).status_code == 200
+
+
+async def test_an_image_of_the_menu_for_the_other_kind_of_server_is_not_burnt(bench):
+    text = "if [ $grub_platform = efi ]; then\n" + menu_entry("New", "new", "ks/new.cfg") + "else\n" + menu_entry("Old", "old", "ks/old.cfg") + "fi\n"
+    with browser(bench.lab, "admin") as client:
+        assert client.put("/api/server-images/settings", json={"menu_text": text}).status_code == 200
+        assert {image["name"]: image["on"] for image in menu_of(client)["images"]} == {"New": "uefi", "Old": "bios"}
+    with browser(bench.lab, "operator") as client:
+        refused = click(client, "Old")
+        assert refused.status_code == 409 and "start with BIOS" in refused.json()["detail"] and click(client, "New").status_code == 200
+
+
+async def test_an_image_that_names_the_card_gets_its_address_and_is_not_burnt_without_it(bench):
+    bench.comes[-1]["installer"] = None                                                             # the log of the installer is gone
+    await begin(bench, 3)
+    assert end_of(await carry(bench)) == ("done", "", 0) and "BOOTIF=01-f4:39:09:01:02:03" in bench.scripts["copy"]
+    bench.did, bench.said, bench.text = [], {}, lambda text: text.replace("eno1 f4:39:09:01:02:03 up", "eno1 - up")
+    await begin(bench, 3, id="two")
+    assert end_of(await carry(bench)) == ("failed", "no_card", 0) and bench.did == ["read"]
+
+
+async def test_the_loop_carries_a_burn_on_after_a_restart_of_the_site_and_ends_one_it_does_not_understand(bench):
+    factory, copies, goes_on = bench.lab.factory, asyncio.Event(), asyncio.Event()
+
+    async def wait():
+        copies.set()
+        await goes_on.wait()
+
+    async def ended(name):
+        for _ in range(600):
+            async with factory() as db:
+                row = await db.get(ImageBurn, name)
+            if row.active_key is None:
+                return row
+            await asyncio.sleep(0.05)
+        raise AssertionError("the burn did not end")
+
+    async def stop(loop):
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+    bench.during["copy"] = wait
+    await begin(bench)
+    loop = asyncio.create_task(images.images_loop(factory))
+    try:
+        await asyncio.wait_for(copies.wait(), 30)
+        async with factory() as db:
+            assert await images.claim_burns(db, "another process") == []
+        await stop(loop)
+        async with factory() as db:
+            row = await db.get(ImageBurn, "one")
+        assert (row.state, row.left, row.active_key, row.lease_owner) == ("copying", 1, "opt12", "") and bench.did == COPY[:4]
+        goes_on.set()
+        loop = asyncio.create_task(images.images_loop(factory))
+        assert end_of(await ended("one")) == ("done", "", 0) and bench.did == [*COPY[:4], *WHOLE]
+        bench.did, bench.said = [], {}
+        await begin(bench, id="two", entry_json=json.dumps({"args": [], "why": ""}))
+        images.wake()
+        assert end_of(await ended("two")) == ("failed", "failed", 0) and bench.did == ["read", "undo"]
+    finally:
+        await stop(loop)

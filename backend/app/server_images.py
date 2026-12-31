@@ -1260,13 +1260,18 @@ def installer_files(image, server):
     return [*([tuple(own)] if len(own) == 2 else []), (f"{repo}/images/pxeboot/vmlinuz", f"{repo}/images/pxeboot/initrd.img")]
 
 
+def needs_card(image):
+    """Whether its arguments name the network card the server starts with."""
+    return any(MAC in word for word in image["args"])
+
+
 def burn_script(do, mark, image=None, *, server="", hardware="", total="", mac=""):
     """BURN with its values. This runs as root: every value went through SAFE or WEB when the menu was read, and does again."""
     values = {"DO": do, "HARDWARE": hardware, "SUM": total}
     if image is not None:
         kernels, initrds = zip(*installer_files(image, server))
         arguments = [word.replace(MAC, mac) for word in image["args"]]
-        if (image["why"] or not all(SAFE.fullmatch(word) for word in arguments) or any(MAC in word for word in arguments)
+        if (image["why"] or not all(SAFE.fullmatch(word) for word in arguments) or needs_card(image) and not mac
                 or not all(WEB.fullmatch(url) for url in (image["ks"], image["repo"], *kernels, *initrds))):
             raise ValueError("This image cannot be burnt")
         values |= {"KERNELS": " ".join(kernels), "INITRDS": " ".join(initrds), "KS": image["ks"], "ARGS": " ".join(f"'{word}'" for word in arguments)}
@@ -1688,6 +1693,8 @@ class Burning:
         if called and ssh_store.slug(called[0]) != self.burn.server_key and any(ssh_store.slug(called[0]) == other["key"] for other in way[2]):
             raise BurnFailure("other_name", reading["host"])        # its name in the network leads to another server
         main = next((nic for nic in reading["nics"] if nic["main"]), {})
+        if needs_card(self.image) and not main.get("mac"):
+            raise BurnFailure("no_card")
         self.before |= {"hardware": reading["hardware"], "disk": reading["disk"], "installed": reading["installed"], "since": reading["since"],
                         "os": reading["os"], "mac": main.get("mac", "")}
         try:                                        # this waits until what an earlier try left behind has ended: it is nobody's work
