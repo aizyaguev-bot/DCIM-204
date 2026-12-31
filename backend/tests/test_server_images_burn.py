@@ -70,6 +70,15 @@ def test_a_system_that_somebody_installed_by_hand_after_the_burn_had_stopped_is_
     assert identify(system([*ROCKY[:2], images.unasked("POSTFILE=http://webrepo/post.php?mac=f4:39:09:01:02:03")]), [burn])["how"] == "burnt"         # nobody knows what the card's address made of it
 
 
+def test_a_log_that_cut_the_arguments_short_names_no_other_image():
+    many = [f"rd.driver.blacklist=mlx5_driver_{n:02d}" for n in range(24)]
+    burn = lambda ks: SimpleNamespace(entry_json=json.dumps({"args": ["inst.repo=http://webrepo/a", *many, f"inst.ks=http://webrepo/{ks}"]}))
+    said = lambda ks: reading(installer=["inst.repo=http://10.0.0.1/a", images.unasked(f"inst.ks=http://10.0.0.1/{ks}")])
+    for whole, cut in (("ks.php?profile=bringup&serial=ttyS0", "ks.php?profile=bri"), ("ks.php?profile=bringup", "ks.p"), ("ks/bringup.cfg", "ks/brin"), ("ks/bringup.cfg", "ks/bringup.cfg")):
+        assert not images.other_image(burn(whole), said(cut)), cut
+        assert images.other_image(burn(whole), said("other.php?profile=bri")) and images.other_image(burn(whole), said("ks/other")), whole
+
+
 def test_what_was_read_before_a_burn_restarted_the_server_is_said_to_be_from_before():
     server, entries = {"name": "OPT12"}, compared(menu())
     row = SimpleNamespace(reading_json=json.dumps(reading(installer=ROCKY)), read_at=1_770_000_000, tried_at=1_770_000_000, reason="")
@@ -705,10 +714,16 @@ async def test_a_step_that_fails_ends_the_burn_and_leaves_nothing_on_the_server(
     assert (end_of(row), bench.did, row.detail) == (end, did, detail)
 
 
-async def test_a_burn_waits_for_what_an_earlier_try_left_behind(bench):
+async def test_a_burn_waits_for_what_an_earlier_try_left_behind(bench, monkeypatch):
+    waited, sleep = [], asyncio.sleep
+
+    async def pause(seconds, *more):
+        waited.extend([len(bench.did)] if seconds == images.WATCH_SECONDS else [])          # what was done before each pause
+        await sleep(seconds, *more)
+    monkeypatch.setattr(asyncio, "sleep", pause)
     bench.fails["check"] = ["@fail busy", "@fail busy"]
     await begin(bench)
-    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == ["read", "check", "check", *WHOLE[1:]]
+    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did == ["read", "check", "check", *WHOLE[1:]] and waited[:2] == [2, 3]
 
 
 async def test_what_could_not_be_taken_back_stands_on_the_page_until_it_is(bench):
@@ -729,6 +744,12 @@ async def test_a_server_that_comes_back_with_its_old_system_forgets_the_installe
     bench.comes = ["unreachable", {"since": 1_790_004_000}]
     await begin(bench)
     assert end_of(await carry(bench)) == ("failed", "old_system", 0) and bench.did == [*WHOLE, "undo"]
+
+
+async def test_the_old_system_that_still_answers_right_after_the_order_to_restart_is_waited_for(bench):
+    bench.comes = [{}, {}, "unreachable", bench.comes[-1]]
+    await begin(bench)
+    assert end_of(await carry(bench)) == ("done", "", 0) and bench.did[:len(WHOLE) - 1] == WHOLE[:-1] and set(bench.did[len(WHOLE) - 1:]) == {"read"}
 
 
 @pytest.mark.parametrize("undo,end,tries", [("", ("failed", "not_restarted", 0), 1), ("@fail no_write", ("unknown", "not_restarted", 2), 3)])
@@ -957,25 +978,49 @@ async def test_an_image_that_names_the_card_gets_its_address_and_is_not_burnt_wi
     assert end_of(await carry(bench)) == ("failed", "no_card", 0) and bench.did == ["read"]
 
 
+async def ended(factory, name):
+    for _ in range(600):
+        async with factory() as db:
+            row = await db.get(ImageBurn, name)
+        if row.active_key is None:
+            return row
+        await asyncio.sleep(0.05)
+    raise AssertionError("the burn did not end")
+
+
+async def stop(loop):
+    loop.cancel()
+    await asyncio.gather(loop, return_exceptions=True)
+
+
+async def test_a_site_that_stops_while_the_server_is_told_to_restart_does_not_tell_it_again(bench):
+    factory, told = bench.lab.factory, asyncio.Event()
+
+    async def wait():
+        told.set()
+        await asyncio.Event().wait()
+    bench.during["restart"] = wait
+    await begin(bench)
+    loop = asyncio.create_task(images.images_loop(factory))
+    try:
+        await asyncio.wait_for(told.wait(), 30)
+        await stop(loop)
+        async with factory() as db:
+            row = await db.get(ImageBurn, "one")
+        assert (row.state, row.left, row.active_key) == ("restarting", 2, "opt12") and row.restart_at
+        bench.coming = [{}, *bench.comes]              # it answers once more with its old system
+        loop = asyncio.create_task(images.images_loop(factory))
+        assert end_of(await ended(factory, "one")) == ("done", "", 0) and bench.did.count("restart") == 1 and "undo" not in bench.did
+    finally:
+        await stop(loop)
+
+
 async def test_the_loop_carries_a_burn_on_after_a_restart_of_the_site_and_ends_one_it_does_not_understand(bench):
     factory, copies, goes_on = bench.lab.factory, asyncio.Event(), asyncio.Event()
 
     async def wait():
         copies.set()
         await goes_on.wait()
-
-    async def ended(name):
-        for _ in range(600):
-            async with factory() as db:
-                row = await db.get(ImageBurn, name)
-            if row.active_key is None:
-                return row
-            await asyncio.sleep(0.05)
-        raise AssertionError("the burn did not end")
-
-    async def stop(loop):
-        loop.cancel()
-        await asyncio.gather(loop, return_exceptions=True)
     bench.during["copy"] = wait
     await begin(bench)
     loop = asyncio.create_task(images.images_loop(factory))
@@ -989,10 +1034,10 @@ async def test_the_loop_carries_a_burn_on_after_a_restart_of_the_site_and_ends_o
         assert (row.state, row.left, row.active_key, row.lease_owner) == ("copying", 1, "opt12", "") and bench.did == COPY[:4]
         goes_on.set()
         loop = asyncio.create_task(images.images_loop(factory))
-        assert end_of(await ended("one")) == ("done", "", 0) and bench.did == [*COPY[:4], *WHOLE]
+        assert end_of(await ended(factory, "one")) == ("done", "", 0) and bench.did == [*COPY[:4], *WHOLE]
         bench.did, bench.said = [], {}
         await begin(bench, id="two", entry_json=json.dumps({"args": [], "why": ""}))
         images.wake()
-        assert end_of(await ended("two")) == ("failed", "failed", 0) and bench.did == ["read", "undo"]
+        assert end_of(await ended(factory, "two")) == ("failed", "failed", 0) and bench.did == ["read", "undo"]
     finally:
         await stop(loop)
