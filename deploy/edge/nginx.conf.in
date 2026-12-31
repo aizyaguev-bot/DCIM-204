@@ -1,0 +1,20 @@
+# Lab Manager HTTPS edge: main configuration of a dedicated nginx (distro nginx or OpenResty).
+# Rendered by scripts/edge-config.py from deploy/edge/nginx.conf.in. Do not edit the rendered copy: render again.
+#   validate: nginx -t -p {{prefix}} -c {{conf_dir}}/nginx.conf
+#   start:    nginx -p {{prefix}} -c {{conf_dir}}/nginx.conf
+#   reload:   nginx -s reload -p {{prefix}} -c {{conf_dir}}/nginx.conf   (only after validate succeeded)
+# A reload lets open requests and WebSockets finish on the old workers; it never cuts a console or SSH session.
+
+load_module {{load_module}};
+user {{worker_user}};
+worker_processes {{worker_processes}};
+pid {{prefix}}/nginx.pid;
+error_log {{log_dir}}/error.log warn;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include lab-manager.conf;
+}

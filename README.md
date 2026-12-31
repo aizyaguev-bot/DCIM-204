@@ -1,8 +1,14 @@
 # Lab Manager
 
+Deployment repository: [DCIM-204](https://github.com/aizyaguev-bot/DCIM-204).
+Additional private copy: [DCIM-204-Lab-Manager](https://github.com/A7asaf-cloud/DCIM-204-Lab-Manager).
+
+What is on which page, and the addresses that can be shared: [where everything is](docs/layout.md).
+What changed in each version: [CHANGELOG.md](CHANGELOG.md). Engineers, owners and the console sign-in: [navigation and owners](docs/navigation-and-owners.md).
+
 ## Server ping monitoring
 
-The **Ping Monitor** tab checks server reachability in the backend, including when
+The **Ping monitor** page checks server reachability in the backend, including when
 the browser is closed. Checks run every 5 minutes from 07:00 to 20:00 and every
 30 minutes overnight, every day in `Asia/Jerusalem` (including daylight saving).
 It imports server labels from PDUs/KVMs and computer inventory, supports IP/hostname
@@ -13,9 +19,9 @@ See [setup, schedule, and monitoring limitations](docs/ping-monitoring.md).
 
 ## Barcode scanning and equipment location
 
-The **Scan & Track** tab supports USB / Bluetooth keyboard scanners, existing
+The **Scan & Track** page supports USB / Bluetooth keyboard scanners, existing
 serial numbers, barcode linking, rack and shelf positions, printable shelf labels
-and movement history shared with DCIM and the 3D Twin.
+and the movement history of every unit.
 See [scanner setup, installation and API compatibility](docs/barcode-scanning.md).
 
 The Phase 1 notes below describe the original mockup; the current application is

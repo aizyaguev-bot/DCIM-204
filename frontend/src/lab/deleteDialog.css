@@ -1,0 +1,31 @@
+/* The one delete dialog (lab/DeleteDialog.jsx): its own parts on the frame of index.css (.racks-dialog.dlg). Prefix dl-. */
+
+/* The items of a bulk delete: each can be left out. */
+.dl-items { margin: 0; padding: 0; list-style: none; }
+.dl-items > li { padding: 7px 0; border-top: 1px solid var(--line); } .dl-items > li:first-child { border-top: 0; }
+.dl-items label { display: flex; align-items: center; gap: 9px; min-height: 24px; cursor: pointer; }
+.dl-items input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.dl-items b { flex: 1; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--ink); } .dl-items label > span { flex: none; color: var(--ink-3); }
+.dl-items [data-selected="false"] b { font-weight: 400; color: var(--ink-3); }
+.dl-items > li > :is(p, ul) { margin: 0; padding: 0 0 0 25px; font-size: 12px; line-height: 17px; list-style: none; }
+
+/* Signs of life, and what blocks the delete */
+.dl-note[data-evidence] { margin-top: 0; } .dl-note b { display: block; font-weight: 700; } .dl-note ul { margin: 2px 0 0; padding: 0; list-style: none; }
+
+/* What changes with it: the subject, then its lines */
+.dl-rows { display: grid; gap: 8px; margin: 16px 0 0; } .dl-rows[data-old] { opacity: .55; }
+.dl-rows > div { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 12px; }
+.dl-rows dt { color: var(--ink-3); } .dl-rows dd { margin: 0; color: var(--ink); }
+.dl-more { margin: 8px 0 0 -10px; } .dl-more > .k-i { transition: none; } .dl-more[aria-expanded="true"] > .k-i { transform: rotate(180deg); }
+.dl-more + .dl-rows { margin-top: 6px; }
+
+.dl-options { min-width: 0; margin: 10px 0 0; padding: 0; border: 0; } .dl-options .dlg-check { margin-top: 4px; }
+.dl-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 8px; } .dl-choice > span { flex-basis: 100%; font-size: 12px; line-height: 16px; color: var(--ink-3); } .dl-choice .dlg-check { margin-top: 2px; }
+.dl-why { margin-top: 14px; }
+
+/* The name (or the count) to type stands beside the buttons, so it is never out of sight. */
+.lab-delete .dlg-foot { align-items: flex-end; } .lab-delete .dlg-foot > .k-field { flex: 1 1 200px; }
+@media (max-width: 640px) {
+  .dl-rows > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .lab-delete .dlg-foot > .k-field { flex: none; width: 100%; }
+}

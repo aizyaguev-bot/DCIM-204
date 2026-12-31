@@ -1,0 +1,56 @@
+/* The server window's rows (server/ServerWindow.jsx, server/sections/*), on the frame of window/window.css. Prefix sv-.
+   A subject at the left, its facts beside it; a value with a pencil opens its editor. No boxes, a thin line between. */
+.lab-window-section.sv-sec { padding-block: 10px; }
+.lab-window-section.sv-sec > h3 { line-height: 28px; }
+.sv-sec p { padding-block: 4px; }
+.sv-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 28px; }
+.sv-line > .k-btn { margin-block: 0; } .sv-end { margin-left: auto; }
+.sv-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; min-width: 0; padding-block: 4px; }
+.sv-facts > * { min-width: 0; }
+.sv-main, .sv-value { min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; overflow-wrap: anywhere; } .sv-main, .sv-value:not(.k-dim, .k-warn, .k-bad) { color: var(--ink); }
+.sv-value.k-dim { font-weight: 400; }
+.sv-edit { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; margin-left: -8px; padding: 3px 8px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
+.sv-edit > .k-i { color: var(--ink-3); } .sv-edit:hover { background: var(--raised-2); } .sv-edit:hover > .k-i { color: var(--ink); }
+.k-btn.quiet.sv-own { height: 28px; margin-left: -8px; padding: 0 8px; font-size: 14px; } .k-btn.quiet.sv-own:not(.k-dim, :disabled) { color: var(--ink); } .sv-own > .k-i { color: var(--ink-3); }
+.k-btn.quiet.sv-pen { width: 28px; margin-left: -11px; color: var(--ink-3); } .k-btn.quiet.sv-pen:hover { color: var(--ink); }
+.sv-flag { padding: 1px 6px; border-radius: 4px; background: var(--warn-fill); color: var(--warn-ink); font-size: 11px; line-height: 16px; font-weight: 700; white-space: nowrap; }
+
+/* Power: one line per outlet, its switches at the right */
+.srv-feed + .srv-feed { margin-top: 4px; }
+.srv-feed-actions { display: inline-flex; gap: 4px; margin-left: auto; }
+
+/* Console, address, switch port: three subjects without lines between them */
+.sv-net { row-gap: 2px; } .sv-cell { min-width: 0; } .sv-cell > span.sv-value { display: block; padding-block: 4px; }
+
+/* The editor in the place of a value */
+.sv-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 2px 0 10px; }
+.sv-form .k-field { flex: 1 1 170px; } .sv-form .k-field.is-narrow { flex: 0 1 84px; } .sv-form > p { flex-basis: 100%; padding: 0; } .sv-form-end { display: flex; gap: 6px; }
+
+.sv-units > li { padding-block: 1px 5px; } .sv-units .sv-facts { padding-block: 2px; }
+.sv-acts { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 6px 4px; }
+
+/* Activity: when, what, and a line about it */
+.sv-events > li { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 0 12px; padding-block: 4px; }
+.sv-events time { color: var(--ink-3); font-variant-numeric: tabular-nums; } .sv-event { color: var(--ink); } .sv-events small { grid-column: 2; font-size: 12px; line-height: 17px; color: var(--ink-3); }
+.sv-more { margin: 4px 0 0 -10px; }
+.sv-fold.sv-end { margin-right: -10px; } .sv-fold > .k-i { transition: none; } .sv-fold[aria-expanded="true"] > .k-i { transform: rotate(180deg); }
+.sv-monitor { grid-column: 1 / -1; min-width: 0; padding-top: 12px; }
+
+/* A notice at the top: what was just changed, a deleted server */
+.sv-note { display: flex; align-items: center; gap: 12px; } .sv-note > span { flex: 1; min-width: 0; } .sv-note small { display: block; color: var(--ink-2); font-size: 12px; line-height: 17px; }
+.lab-window-banner[data-tone="ok"] { background: var(--accent-bg); color: var(--accent-ink); }
+.sv-find { display: grid; gap: 12px; max-width: 360px; padding-block: 16px; }
+
+/* Touch: 44 px for what opens something; the subject stands beside the first line. */
+@media (max-width: 1000px) {
+  .sv-edit, .sv-sec .k-btn { min-width: 44px; min-height: 44px; } .k-btn.quiet.sv-pen { width: 44px; margin-left: -12px; } .lab-window .k-lk { padding-block: 12px; margin-block: -12px; }
+  .lab-window-section.sv-sec { padding-block: 6px; } .lab-window-section.sv-sec > h3 { padding-top: 12px; line-height: 20px; }
+  .sv-sec .sv-line > span:not(.srv-feed-actions, :empty), .sv-cell > span.sv-value, .sv-sec :is(.lab-window-section-body, .sv-cell, [data-activity]) > p:first-child, .sv-events { padding-block: 12px; } .sv-units { padding-top: 10px; } .sv-units > li + li { margin-top: 8px; }
+}
+@media (max-width: 640px) {
+  .srv-feed-actions { flex: 1 0 100%; margin-left: 0; padding-block: 4px 6px; } .srv-feed-actions > .k-btn { flex: 1; }
+  .sv-form-end { flex: 1 0 100%; } .sv-form-end > .k-btn { flex: 1; }
+  .sv-map { display: none; }                       /* it is in More */
+  .sv-acts > .k-btn { flex: 1 1 auto; }
+  .sv-events > li { grid-template-columns: minmax(0, 1fr); } .sv-events small { grid-column: 1; }
+}

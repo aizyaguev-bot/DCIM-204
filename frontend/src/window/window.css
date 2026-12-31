@@ -1,0 +1,94 @@
+/* The lab's windows (window/WindowShell.jsx): one at a time, a sheet at the right of the page it was opened from.
+   - From 1280 px (1440 px while the assistant is open at the left) it stands beside the page, under the bar, 620 px wide.
+   - Narrower, the page behind it is dimmed; at 640 px and below it is the whole screen.
+   The name, the state and the actions stay in sight; only the body scrolls. Colours and controls: ui/kit.css. */
+.lab-window-layer { position: fixed; inset: 0; z-index: 55; display: flex; justify-content: flex-end; background: rgb(5 7 5 / .64); }
+.lab-window { --w-pad: 20px; --w-label: 112px; position: relative; display: flex; flex-direction: column; width: 620px; max-width: 100%; height: 100%; overflow: hidden; border-left: 1px solid var(--line-2);
+  background: var(--sheet); color: var(--ink-2); font: 400 13px/20px var(--sans); outline: none; }
+@media (min-width: 1280px) {
+  body:not(:has([data-assistant-panel])) .lab-window-layer { top: var(--bar); background: none; pointer-events: none; }
+  body:not(:has([data-assistant-panel])) .lab-window { pointer-events: auto; }
+}
+@media (min-width: 1440px) {
+  .lab-window-layer { top: var(--bar); background: none; pointer-events: none; }
+  .lab-window { pointer-events: auto; }
+}
+
+/* The head: the name with its mark, one line about it, the actions. */
+.lab-window-head { flex: none; position: relative; z-index: 1; padding: 14px var(--w-pad) 12px; border-bottom: 1px solid var(--line); background: var(--sheet); }
+.lab-window-top { display: flex; align-items: flex-start; gap: 10px; }
+.lab-window-top > .k-mark { margin-top: 8px; }
+.lab-window-name { min-width: 0; margin: 0; font-size: 24px; line-height: 34px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.lab-window-badge { flex: none; margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--ink-3); white-space: nowrap; }
+.lab-window-badge[data-tone] { padding: 1px 6px; border-radius: 4px; background: var(--warn-fill); color: var(--warn-ink); font-size: 11px; line-height: 16px; font-weight: 700; }
+.lab-window-badge[data-tone="bad"] { background: var(--bad-fill); color: var(--bad-ink); } .lab-window-top > .use-given { flex: 0 1 auto; margin-top: 5px; }
+.lab-window-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; margin-left: auto; }
+.lab-window-close { margin-right: -8px; }
+.lab-window-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; margin: 2px 0 0; overflow-wrap: anywhere; }
+.lab-window-state { font-size: 14px; font-weight: 500; } .lab-window-state:not(.k-bad, .k-warn) { color: var(--ink); }
+.lab-window-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.lab-window-readonly { margin-right: auto; padding-right: 10px; color: var(--ink-3); }
+
+/* A button inside a window: the kit's button by its class name. */
+.lab-window-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 13px; border: 0; border-radius: 6px; background: var(--key); color: var(--ink);
+  font: 500 13px/18px var(--sans); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.lab-window-btn:hover { background: var(--key-hi); }
+.lab-window-btn[data-tone="danger"] { color: var(--bad-ink); }
+.lab-window-btn[data-tone="accent"] { background: var(--accent); color: var(--on-accent); font-weight: 700; } .lab-window-btn[data-tone="accent"]:hover { background: var(--accent-hi); }
+.lab-window-btn:disabled, .lab-window-btn[aria-disabled="true"] { opacity: 1; background: var(--key-lo); color: var(--ink-3); font-weight: 400; cursor: not-allowed; }
+
+/* The body: titled rows on one surface, a thin line between them, no boxes. */
+.lab-window-body { flex: 1; min-height: 0; padding: 0 var(--w-pad) 28px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.lab-window-body > * { min-width: 0; }
+.lab-window-body > p { margin: 14px 0; }
+.lab-window-section { display: grid; grid-template-columns: var(--w-label) minmax(0, 1fr); gap: 4px 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.lab-window-section:first-child { border-top: 0; }
+.lab-window-section[data-stacked] { display: block; }
+.lab-window-section > h3, .lab-window-section > summary { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--ink-3); }
+.lab-window-section[data-stacked] > h3 { padding-bottom: 6px; }
+.lab-window-section > summary { display: flex; align-items: center; gap: 6px; min-height: 28px; margin: -4px 0; color: var(--ink-2); list-style: none; cursor: pointer; }
+.lab-window-section > summary::-webkit-details-marker { display: none; }
+.lab-window-section > summary:hover { color: var(--ink); }
+.lab-window-section[open] > summary { padding-bottom: 8px; } .lab-window-section[open] > summary > .k-i { transform: rotate(90deg); }
+.lab-window-section-body { min-width: 0; overflow-wrap: anywhere; }
+.lab-window-banner { margin: 14px 0; padding: 10px 12px; border-radius: 6px; background: var(--bad-bg); color: var(--bad-ink); overflow-wrap: anywhere; }
+.lab-window-banner[data-tone="warn"] { background: var(--warn-bg); color: var(--warn-ink); }
+
+@media (max-width: 1000px) {
+  .lab-window-btn { min-height: 44px; } .lab-window-section > summary { min-height: 44px; margin: -8px 0; }
+}
+@media (max-width: 640px) {
+  .lab-window { --w-pad: 14px; --w-label: 84px; width: 100%; border: 0; }
+  .lab-window-section { column-gap: 10px; }
+  .lab-window-head { padding-block: 8px 12px; }
+  .lab-window-top > .k-mark { margin-top: 13px; } .lab-window-name { font-size: 22px; line-height: 30px; padding-block: 7px; } .lab-window-badge { margin-top: 13px; }
+  .lab-window-bar > :is(.k-btn, .lab-window-btn) { flex: 1 1 auto; padding-inline: 8px; } .lab-window-bar > .k-btn:not(.lab-window-more) > .k-i { display: none; }
+  .lab-window-bar > .lab-window-more { flex: none; width: 44px; padding: 0; } .lab-window-more > span { display: none; }
+}
+/* A phone on its side: the head scrolls away with the rest. */
+@media (max-height: 500px) { .lab-window { overflow-y: auto; } .lab-window-body { flex: none; overflow: visible; } }
+
+/* What was just done, with its Undo (window/LabWindowProvider.jsx). It outlives the window it came from and stands at one
+   place, set in this list only: the last line that fits wins. That is the top, over the bar (on a wide screen over its
+   search field): nothing there is being worked with at that moment. A window and a console have their own buttons at the
+   top, so on a small screen it goes to the bottom for them, and beside the window where there is room; it also makes way
+   for the search field while that is in use. */
+:where(:root) { --note: calc(8px + env(safe-area-inset-top)) 12px auto 12px; --note-w: 480px; }
+@media (max-width: 1000px) {
+  :where(:root:has(.lab-window-layer, [data-console-pane])) { --note: auto 12px calc(16px + env(safe-area-inset-bottom)) 12px; }
+  :where(:root:has(#assistant-panel:not([data-under]))) { --note: 106px 12px auto 12px; }
+  :where(:root:has([aria-modal="true"]:not(.lab-window, .cn, #assistant-panel))) { --note: 8px 12px auto 12px; }
+}
+@media (max-width: 640px) { :where(:root:has([aria-modal="true"]:not(.lab-window, .cn, #assistant-panel))) { --note: 8px auto auto 12px; --note-w: calc(100vw - 76px); } }      /* beside the × of a question that fills the screen */
+@media (min-width: 1001px) { :where(:root) { --note: 3px auto auto max(484px, 50vw - 260px); --note-w: min(520px, 100vw - 496px); } }
+@media (min-width: 1181px) { :where(:root) { --note-w: min(520px, 100vw - 739px); } }
+@media (min-width: 1361px) { :where(:root) { --note: 3px auto auto max(526px, 50vw - 260px); } }
+@media (min-width: 1001px) and (max-width: 1279px) { :where(:root:has(.lab-window-layer)) { --note: 4px auto auto 12px; --note-w: calc(100vw - 644px); } }
+:where(:root:has(.sh-find :focus)) { --note: auto 12px calc(16px + env(safe-area-inset-bottom)) 12px; --note-w: 480px; }
+.lab-toasts { position: fixed; z-index: 70; inset: var(--note); display: flex; flex-direction: column; gap: 8px; width: min(var(--note-w), calc(100vw - 24px)); margin-inline: auto; pointer-events: none; }
+.lab-toast { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 6px 6px 14px; border: 1px solid var(--rim); border-radius: 8px; background: var(--pop); color: var(--ink); font: 400 13px/19px var(--sans); pointer-events: auto; }
+.lab-toast[data-tone="error"] { border-color: var(--bad-line); background: var(--bad-bg); color: var(--bad-ink); }
+.lab-toast > span { flex: 1; min-width: 0; padding-block: 4px; overflow-wrap: anywhere; }
+.lab-toast .lab-window-btn { flex: none; min-height: 32px; } .lab-toast .lab-window-btn[aria-label="Dismiss"] { width: 32px; padding: 0; background: none; color: inherit; font-size: 18px; } .lab-toast .lab-window-btn[aria-label="Dismiss"]:hover { background: var(--key-hi); }
+@media (min-width: 1001px) { .lab-toast { padding-block: 2px; line-height: 18px; } .lab-toast > span { padding-block: 3px; } }      /* two lines fit into the bar */
+@media (max-width: 1000px) { .lab-toast .lab-window-btn { min-height: 44px; } .lab-toast .lab-window-btn[aria-label="Dismiss"] { width: 44px; } }

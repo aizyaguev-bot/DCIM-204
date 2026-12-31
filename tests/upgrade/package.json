@@ -1,0 +1,12 @@
+{
+  "name": "lab-manager-upgrade-verification",
+  "private": true,
+  "type": "module",
+  "description": "Isolated checks for scripts/verify-upgrade.mjs. Loopback fixtures only; never a live site or lab device.",
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "lighthouse": "13.8.0",
+    "playwright": "1.66.0",
+    "ws": "8.23.2"
+  }
+}

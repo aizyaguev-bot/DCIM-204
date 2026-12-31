@@ -1,0 +1,66 @@
+/* The dialogs that change where a server stands (server/MoveDialog.jsx, PortsMoveDialog.jsx, ClearLocationDialog.jsx,
+   RenameAction.jsx, AddServerDialog.jsx): their fields, the list of places and the "Now / After" table. The frame, its
+   head and its buttons are index.css (.racks-dialog.dlg), fields and buttons ui/kit.css. Prefix pl-. */
+
+/* Two columns; one on a phone. .pl-pick: a rack, the floors it has at the right, and under the rack what the floor needs. */
+.pl-grid, .pl-pick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px 24px; }
+.pl-pick { grid-template-rows: auto 1fr; } .pl-pick > .pl-choice { grid-area: 1 / 2 / 3 / 3; }
+.pl-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pl-line, :is(.pl-grid, .pl-pick) + * { margin-top: 12px; }
+.pl-line:first-child { margin-top: 0; }
+.pl-not { font-size: 12px; line-height: 16px; } .pl-not > p + p { margin-top: 4px; }
+.pl-swaps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* The places to choose from: a radio button per floor, with who is on it. */
+.pl-choice { min-width: 0; margin: 0; padding: 0; border: 0; }
+.pl-choice > legend { margin-bottom: 4px; padding: 0; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.pl-choice > div { display: grid; gap: 2px 8px; }
+.pl-choice.is-long > div { max-height: 230px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.pl-place { display: flex; align-items: center; gap: 9px; min-width: 0; height: 32px; padding: 0 10px; border-radius: 6px; background: var(--raised-2); color: var(--ink-3); cursor: pointer; }
+.pl-place:hover { background: var(--hover); }
+.pl-place > input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: inherit; }
+.pl-place > span { flex: none; min-width: 10px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pl-place > b { flex: 1; font-weight: 500; color: var(--ink); } .pl-place > b.is-dim { font-weight: 400; color: var(--ink-2); }
+.pl-place[data-on] { background: var(--accent-bg); } .pl-place[data-on] > :is(span, b, b.is-dim) { color: var(--ink); }
+.pl-place[data-off] { background: none; cursor: default; } .pl-place[data-off] > :is(span, b, b.is-dim) { font-weight: 400; color: var(--ink-3); }
+.pl-place:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; } .pl-place > input:focus-visible { outline: 0; }
+
+/* The search for another server (SwapWithPicker.jsx). */
+.pl-picker > ul { max-height: 232px; margin: 2px 0 0; padding: 4px; overflow-y: auto; border-radius: 6px; background: var(--raised-2); list-style: none; }
+.pl-picker > ul > li { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border-radius: 4px; font-size: 13px; line-height: 18px; color: var(--ink-3); cursor: pointer; }
+.pl-picker > ul > li[aria-selected="true"] { background: #3f473f; color: var(--ink-2); }
+.pl-picker > ul b { font-weight: 500; color: var(--ink); }
+.pl-picker > p { font-size: 12px; line-height: 16px; color: var(--ink-3); }
+
+/* What changes: every server of the plan, now and after. */
+.pl-changes { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); } .dlg-body > :first-child > .pl-changes:first-child { margin-top: 4px; padding-top: 0; border-top: 0; }
+.pl-changes[data-old] { opacity: .55; }
+.pl-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; line-height: 18px; text-align: left; }
+.pl-table :is(th, td) { padding: 3px 12px 3px 0; font-weight: 400; vertical-align: top; overflow-wrap: anywhere; text-wrap: balance; }
+.pl-table th:first-child { width: 104px; color: var(--ink-3); }
+.pl-table.is-wide th:first-child { width: 42%; }
+.pl-table thead th { padding-top: 0; font-size: 12px; color: var(--ink-3); }
+.pl-table td { color: var(--ink-2); } .pl-table td.k-dim { color: var(--ink-3); } .pl-table td[data-new] { color: var(--ink); font-weight: 500; }
+.pl-table td > span { display: block; }
+.pl-table .pl-name th { padding-top: 10px; font-size: 14px; font-weight: 700; color: var(--ink); } .pl-table thead + tbody .pl-name th { padding-top: 2px; }
+.pl-other { margin: 8px 0 0; padding: 0; list-style: none; color: var(--ink-2); }
+
+/* The ports of a server (PortsMoveDialog.jsx): each can be taken off, a free one of a PDU or a KVM is added by its number. */
+.pl-side { min-width: 0; margin: 0; padding: 0; border: 0; } .pl-side > legend, .pl-label { margin-bottom: 4px; padding: 0; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.pl-add { display: flex; align-items: center; gap: 10px; margin: 10px 0 6px; font-size: 12px; color: var(--ink-3); } .pl-add > span { flex: none; } .pl-add > .k-in { height: 30px; padding: 0 6px; font-size: 13px; }
+.pl-chips { display: flex; flex-wrap: wrap; gap: 4px; } .pl-hint { margin-top: 6px; font-size: 12px; line-height: 16px; } .pl-ask { margin-bottom: 6px; }
+.pl-chips button { min-width: 30px; height: 26px; padding: 0 5px; border: 0; border-radius: 4px; background: var(--key); color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pl-chips button:hover { background: var(--key-hi); } .pl-chips button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.pl-chips button[data-load]:not([aria-pressed="true"]) { background: none; box-shadow: inset 0 0 0 1.5px var(--warn-line); }
+.pl-ports { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.pl-ports > li { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 3px 0 10px; border-radius: 6px; background: var(--raised-2); color: var(--ink); }
+.pl-ports > li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .pl-ports > li[data-taken] { background: var(--bad-bg); color: var(--bad-ink); }
+.pl-ports > li > span > small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); } .pl-ports > li:has(small) { padding-block: 5px; }
+
+@media (max-width: 640px) {
+  .pl-grid, .pl-pick { grid-template: none / minmax(0, 1fr); } .pl-pick > .pl-choice { grid-area: auto; }
+  .pl-table th:first-child { width: 92px; }
+}
+@media (max-width: 1000px) {
+  .pl-place { height: 44px; } .pl-chips { gap: 6px; } .pl-chips button { min-width: 44px; height: 44px; font-size: 14px; } .pl-add > .k-in { height: 44px; font-size: 16px; } .pl-picker > ul > li { padding-block: 13px; } .pl-ports > li { min-height: 44px; }
+}

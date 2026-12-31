@@ -1,244 +1,133 @@
-import { Fragment, useState } from "react";
-import StatusDot from "../components/StatusDot";
+// The window of a PDU (devices/PduWindow.jsx passes its data and what is done with it): how it is and what it carries in
+// one line, its outlets as two columns of rows (number, name, watts, state with its menu), and the names that the PDU
+// keeps itself. A name is edited in its row, or all of them together (devices/usePortNames.js).
+// Every outlet switch asks first: onOutletAction and Turn on all outlets go through outletConfirm.js.
+import { useMemo, useRef, useState } from "react";
+import DeviceNamesPanel from "../components/DeviceNamesPanel";
+import NameSyncBadge, { useNameSync } from "../components/NameSyncBadge";
+import { formatMaintenanceTime } from "../components/MaintenanceColumn";
+import { api } from "../api/client";
+import { useConfirm } from "../components/ConfirmDialog";
+import Notice from "../components/Notice";
+import { rackLabel } from "../components/racks/floors.js";
+import { turnOnAllQuestion, turnOnAllSummary } from "../outletConfirm.js";
+import { deviceWords, maintenanceText, maintenanceWhy, NEEDS_ADMIN, OUTLET_STATE, outletBlank, outletRows, outletWhy, outletsSentence, outletsToTurnOn, pduFacts, plainNotes, turnOnAllWhy } from "../devices/deviceModel.js";
+import { NamesBar, PortColumns, PortField, PortName, PortRow, useFirstField } from "../devices/PortRows.jsx";
+import { serverMark } from "../devices/rackModel.js";
+import usePortNames from "../devices/usePortNames.js";
+import { many, pduAlarm } from "../map/mapModel.js";
+import { loadTone } from "./powerModel.js";
+import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
+import WindowShell, { WindowSection } from "../window/WindowShell.jsx";
 
-export default function PduDetail({ device, status, onBack, onOutletAction, onDelete, onLabelsSave }) {
-  if (!device) return null;
-  const outlets = status?.outlets || [];
-  const on = outlets.filter(o => o.state === "on").length;
+const POWER = [["on", "Power on", "power"], ["off", "Power off", "power"], ["cycle", "Power cycle", "cycle"]];
 
-  const [editMode, setEditMode] = useState(false);
-  const [draftLabels, setDraftLabels] = useState({});
-  const [saving, setSaving] = useState(false);
+// device, status: as shown (a removed server's name reads as the outlet's default name); saved: the device with its names
+// as they are saved; pdu, map: map/mapModel.js.
+export default function PduDetail({ device, status, saved, pdu, map, port, maintenance, maintenances, devices, can, act, deleteTarget, deleteRole,
+  starts, onMaintenance, onOutletAction, onTurnOnAll, onServer, onRack, onMap, onEdit, onCopyLink, onClose }) {
+  const rootRef = useRef(null);
+  const confirm = useConfirm();
+  const nameSync = useNameSync(device.id, device.labels_revision);
+  const names = usePortNames({ device: saved, ports: status?.outlets || [], word: "outlet", devices, act, sync: nameSync, rootRef });
+  useFirstField(names, rootRef);
+  const [busy, setBusy] = useState(0);                    // the outlet that is being switched, -1 for all of them
+  const [outletError, setOutletError] = useState("");     // an outlet switch that failed
+  const [turnOnResult, setTurnOnResult] = useState(null); // Turn on all outlets: turnOnAllSummary()
+  const guards = useRef(null);                            // read when a confirmation is answered
+  guards.current = { can, pdu };
+  const rows = useMemo(() => outletRows(pdu, map), [pdu, map]);
+  const words = deviceWords({ kind: "pdu", name: device.name, status, maintenance, enabled: device.enabled !== false, alarm: pduAlarm(pdu) });
+  const facts = pduFacts(pdu), notes = plainNotes(device.notes), told = maintenanceText(maintenance, formatMaintenanceTime);
+  const toTurnOn = outletsToTurnOn(status);
+  const turnOnBlocked = busy ? "A power request is in progress" : turnOnAllWhy({ pdu, status, can });
+  const noMaintenance = maintenanceWhy(maintenances, can, pdu);
 
-  function startEdit() {
-    const current = {};
-    outlets.forEach(o => { current[o.number] = o.label || ""; });
-    setDraftLabels(current);
-    setEditMode(true);
-  }
-
-  async function saveLabels() {
-    setSaving(true);
+  async function switchOutlet(o, action) {
+    setOutletError("");
+    setBusy(o.n);
     try {
-      await onLabelsSave(draftLabels);
-      setEditMode(false);
-    } finally {
-      setSaving(false);
-    }
+      const result = await onOutletAction(o.n, action);
+      if (result?.ok === false) setOutletError(`Outlet ${o.n}: ${result.error}`);
+      else if (result) act.toast(`${device.name} outlet ${o.n}${o.name ? ` (${o.name})` : ""} is ${action === "cycle" ? "cycled" : action}.`);
+    } finally { setBusy(0); }
   }
 
-  return (
-    <main className="flex-1 px-6 py-5 max-w-[1600px] w-full mx-auto">
-      <BackBar onBack={onBack} crumbs={["Dashboard", device.name]} />
-      <div className="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <section className="lg:col-span-2 bg-zinc-900/70 border border-zinc-800 rounded-xl">
-          <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-            <div>
-              <div className="text-lg font-semibold">{device.name}</div>
-              <div className="text-xs text-zinc-500">{device.model} · {device.ip}</div>
-            </div>
-            <a href={`https://${device.ip}/`} target="_blank" rel="noreferrer" className="text-xs text-zinc-400 hover:text-nv-400">
-              Open native UI ↗
-            </a>
-          </div>
-          <div className="p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-xs uppercase tracking-wider text-zinc-500">Outlets</div>
-              {!editMode ? (
-                <button onClick={startEdit}
-                  className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-nv-400 px-2 py-1 rounded hover:bg-zinc-800 transition">
-                  <PencilIcon /> Edit Labels
-                </button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button onClick={() => setEditMode(false)}
-                    className="text-xs text-zinc-400 hover:text-zinc-200 px-3 py-1 rounded border border-zinc-700 hover:bg-zinc-800 transition">
-                    Cancel
-                  </button>
-                  <button onClick={saveLabels} disabled={saving}
-                    className="text-xs bg-nv-400 hover:bg-nv-300 text-zinc-950 font-semibold px-3 py-1 rounded transition disabled:opacity-50">
-                    {saving ? "Saving…" : "Save"}
-                  </button>
-                </div>
-              )}
-            </div>
-            {outlets.length === 0 ? (
-              <div className="text-zinc-600 text-sm text-center py-8">
-                {status?.reachable === false ? `Cannot reach device: ${status.error}` : "Loading…"}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                {outlets.map(o => {
-                  const hasName = !/^Outlet \d+$/.test(o.label);
-                  const isOn = o.state === "on";
-                  const hasWatts = o.watts > 0;
-                  const borderCls = hasName
-                    ? "border-nv-400/30 bg-nv-400/5"
-                    : "border-rose-500/25 bg-rose-500/5";
+  async function turnOnAll() {
+    if (turnOnBlocked) return;
+    setTurnOnResult(null);
+    const accepted = await confirm(turnOnAllQuestion({ device, status, numbers: toTurnOn, reread: () => api.getPduStatus(device.id), starts,
+      blocked: () => (guards.current.can.operate && !guards.current.pdu.maintenance ? "" : turnOnAllWhy({ ...guards.current, status })) }));
+    if (!accepted) return;
+    setBusy(-1);
+    try {
+      const results = await onTurnOnAll(toTurnOn);
+      if (results?.length) setTurnOnResult(turnOnAllSummary(device, status, results));
+    } finally { setBusy(0); }
+  }
 
-                  if (editMode) {
-                    return (
-                      <div key={o.number} className="rounded-lg border border-nv-400/40 bg-nv-400/5 p-2.5 flex flex-col gap-1.5">
-                        <span className="text-xs font-mono text-zinc-500">Outlet {o.number}</span>
-                        <input
-                          value={draftLabels[o.number] ?? ""}
-                          onChange={e => setDraftLabels(d => ({ ...d, [o.number]: e.target.value }))}
-                          placeholder={`Outlet ${o.number}`}
-                          className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-sm text-zinc-200 focus:outline-none focus:border-nv-400 w-full"
-                        />
-                      </div>
-                    );
-                  }
+  const menu = o => () => {
+    const reading = [o.watts != null && `${Math.round(o.watts)} W`, o.amps != null && `${o.amps} A`, o.protected && "protected"].filter(Boolean).join(", ");
+    return [`Outlet ${o.n}${reading ? `, ${reading}` : ""}`,
+      ...POWER.map(([action, label, icon]) => { const why = outletWhy(action, { pdu, outlet: o, can, busy: !!busy, protection: maintenances?.protection }); return { id: action, label, icon, tone: action === "on" ? undefined : "danger", disabled: !!why, note: why || undefined, onSelect: () => switchOutlet(o, action) }; }),
+      "-", { id: "rename", label: o.name ? "Rename" : "Name", icon: "edit", onSelect: () => names.start(o.n) },
+      o.server && { id: "server", label: `Show ${o.server.name}`, icon: "server", onSelect: () => onServer(o.server) },
+      { id: "link", label: "Copy link", icon: "link", onSelect: () => onCopyLink(o.n) }];
+  };
+  const waiting = words.state === "unknown";              // the first reading is on its way: no row says "no reading" yet
+  const row = o => {
+    const shown = OUTLET_STATE[waiting ? "waiting" : o.state], said = waiting ? "not read yet" : shown.toLowerCase();
+    const watts = o.kind === "free" || o.state !== "on" ? "" : o.watts == null ? "–" : `${Math.round(o.watts)} W`, seen = serverMark(o.server);
+    return <PortRow key={o.n} n={o.n} at={o.n === port} names={names} data-kind={o.kind}>
+      {names.isOpen(o.n) ? <><PortField n={o.n} names={names} device={device}/>{names.all && <span className="dv-w">{watts}</span>}</> : <>
+        <PortName n={o.n} name={o.name} empty={waiting ? "" : outletBlank(o.kind)} names={names} device={device} can={can} server={o.server} onServer={onServer}
+          mark={seen?.word ? seen : null}/>
+        <NameSyncBadge row={nameSync.ports[String(o.n)]}/>
+        <span className="dv-w" title={o.amps != null ? `${o.amps} A` : o.state === "on" && o.watts == null ? "No power reading" : undefined}>{watts}</span>
+        {can.operate ? <MenuBtn size="xs" kind="quiet" className="dv-state" data-state={o.state} aria-label={`Outlet ${o.n}${o.name ? `, ${o.name}` : ""}: ${said}. Switch it`} menuLabel={`Outlet ${o.n} of ${device.name}`} items={menu(o)}>
+          <span>{busy === o.n ? "Wait" : shown}</span></MenuBtn> : <span className="dv-state" data-state={o.state}>{shown}</span>}
+      </>}
+    </PortRow>;
+  };
 
-                  return (
-                    <div key={o.number} className={`flex items-center gap-3 p-2.5 rounded-lg border ${isOn ? borderCls : "border-zinc-800 bg-zinc-900/40"}`}>
-                      <div className={`w-8 text-center font-mono text-xs shrink-0 ${hasName ? "text-nv-400/70" : "text-rose-500/60"}`}>{o.number}</div>
-                      <div className="flex-1 min-w-0">
-                        <div className={`truncate text-sm font-medium ${hasName ? "text-zinc-200" : "text-zinc-500"}`}>{o.label}</div>
-                        <div className="text-[11px] tabular-nums mt-0.5">
-                          {!isOn
-                            ? <span className="text-zinc-600">{o.state}</span>
-                            : hasWatts
-                            ? <span className="text-zinc-400">{o.watts}W · {o.current}A</span>
-                            : <span className="text-zinc-700">—</span>
-                          }
-                        </div>
-                      </div>
-                      <PowerButtons outlet={o} onAction={a => onOutletAction(o.number, a)} />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
+  return <><WindowShell kind="pdu" name={device.name} state={words} can={can} busyRef={names.busyRef} onClose={onClose} deleteTarget={deleteTarget} deleteRole={deleteRole}
+    badges={maintenance && device.enabled === false ? ["Disabled"] : []}
+    facts={[pdu.racks.length > 0 && <>{pdu.racks.map((rack, i) => <span key={rack}>{i > 0 && " and "}<button type="button" className="k-lk" onClick={() => onRack(rack)}>{rackLabel(rack)}</button></span>)}</>, device.model, device.ip && <span className="k-mono">{device.ip}</span>]}
+    tools={device.ip && <Btn kind="quiet" icon="external" data-tool="native" href={`https://${device.ip}/`} target="_blank" rel="noopener noreferrer" title={`Open the web page of ${device.name} in a new tab`}>Web page</Btn>}
+    bar={<>
+      {maintenance ? <Btn icon="power" kind="go" data-action="restore-power" disabled={!!noMaintenance} title={noMaintenance || undefined} onClick={() => onMaintenance("restore")}>Restore power</Btn>
+        : <Btn icon="tool" data-action="maintenance" disabled={!!noMaintenance} title={noMaintenance || "Switch every outlet off for maintenance"} onClick={() => onMaintenance("shutdown")}>Maintenance</Btn>}
+      <Btn icon="edit" data-action="edit-names" aria-pressed={names.all} disabled={!rows.length || names.all} title={rows.length ? undefined : "It has no list of outlets yet"} onClick={names.startAll}>Edit names</Btn>
+      <Btn icon="map" className="dv-roomy" data-action="show-on-map" onClick={() => onMap(port)}>Show on the map</Btn>
+    </>}
+    more={[
+      { id: "turn-on-all", label: "Turn on all outlets", icon: "power", disabled: !!turnOnBlocked, title: turnOnBlocked, onSelect: turnOnAll },
+      { id: "edit-device", label: "Edit details", icon: "settings", disabled: !can.admin, title: can.admin ? undefined : NEEDS_ADMIN, onSelect: onEdit },
+      { id: "map", label: "Show on the map", icon: "map", anyone: true, onSelect: () => onMap(port) },
+      { id: "link", label: "Copy link", icon: "link", anyone: true, onSelect: () => onCopyLink(port) },
+    ]}>
+    <div ref={rootRef} className="dv">
+      {words.say && <p role={words.tone === "bad" ? "alert" : "status"} className="k-note dv-top" data-tone={["offline", "error", "online"].includes(words.state) ? "bad" : undefined} dir="auto">{words.say}</p>}
+      {told && <div role="status" className="k-note dv-top" data-tone="warn" data-maintenance=""><b>{told.title}</b>{told.reason && <p dir="auto">{told.reason}</p>}<p>{told.back}</p>{told.failed && <p className="k-bad">{told.failed}</p>}</div>}
+      {can.operate && noMaintenance && maintenances?.password_mode === "unavailable" && <p className="k-note dv-top" data-tone="warn">Maintenance switches every outlet off and needs a password. None is configured yet.</p>}
+      <Notice tone="error" className="k-note dv-top" data-tone="bad" data-notice-for="outlet">{outletError}</Notice>
+      {turnOnResult && <Notice tone={turnOnResult.tone} data-notice-for="turn-on-all" className="k-note dv-top" data-tone={turnOnResult.tone === "error" ? "bad" : "ok"}>
+        <p>{turnOnResult.text}</p>
+        {turnOnResult.lines.length > 0 && <ul className="dv-list">{turnOnResult.lines.map(line => <li key={line.number} dir="auto" data-ok={line.ok ? "" : undefined}>{line.text}</li>)}</ul>}
+      </Notice>}
 
-        <aside className="space-y-4">
-          <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Summary</div>
-            <Row label="Status">
-              <StatusDot status={status?.reachable ? "online" : "offline"} />
-              <span className="ml-1.5">{status?.reachable ? "Online" : status ? "Offline" : "Unknown"}</span>
-            </Row>
-            <Row label="Rack" v={device.rack} />
-            <Row label="IP" v={device.ip} />
-            <Row label="Inlet voltage" v={status ? `${status.inlet_voltage} V` : "—"} />
-            <Row label="Active outlets" v={outlets.length ? `${on} / ${outlets.length}` : "—"} />
-            <Row label="Total draw" v={status ? `${(status.total_watts/1000).toFixed(2)} kW` : "—"} />
-            {status?.inlet_voltage > 0 && status?.total_watts > 0 && (
-              <Row label="Current">
-                <span className="tabular-nums">{(status.total_watts / status.inlet_voltage).toFixed(1)} A</span>
-                <span className="text-zinc-600 text-xs ml-1">/ 16 A</span>
-              </Row>
-            )}
-          </div>
-          <EnvSensorsPanel status={status} />
-          <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4 space-y-1">
-            <div className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Quick actions</div>
-            <button className="w-full text-left text-sm px-3 py-2 rounded hover:bg-zinc-800 text-zinc-200"
-              onClick={() => { if (confirm("Turn ON all outlets?")) outlets.forEach(o => o.state !== "on" && onOutletAction(o.number, "on")); }}>
-              ⏻ Turn on all outlets
-            </button>
-            <button className="w-full text-left text-sm px-3 py-2 rounded hover:bg-rose-500/15 text-rose-300"
-              onClick={() => { if (confirm("Turn OFF all outlets on this PDU? This affects connected devices.")) outlets.forEach(o => o.state === "on" && onOutletAction(o.number, "off")); }}>
-              ⏻ Turn off all outlets
-            </button>
-            <div className="border-t border-zinc-800 my-2" />
-            <button onClick={onDelete} className="w-full text-left text-sm px-3 py-2 rounded hover:bg-rose-500/10 text-rose-400">
-              Remove device
-            </button>
-          </div>
-        </aside>
-      </div>
-    </main>
-  );
-}
+      {facts.length > 0 && <WindowSection title="Load" id="load">
+        <dl className="dv-facts">{facts.map(f => <div key={f.key} data-tone={f.tone || undefined}><dt>{f.label}</dt><dd><b>{f.value}</b>{f.note && ` ${f.note}`}</dd></div>)}</dl>
+        {pdu.load != null && <div className="dv-meter" data-tone={loadTone(pdu.load) || undefined} role="img" aria-label={`${Math.round(pdu.load * 100)}% of ${pdu.ratedAmps} A`}><i style={{ width: `${Math.min(100, Math.max(1, pdu.load * 100))}%` }}/></div>}
+      </WindowSection>}
 
-function EnvSensorsPanel({ status }) {
-  const { temperature, humidity, leak_detected } = status || {};
-  if (temperature == null && humidity == null && leak_detected == null) return null;
-  return (
-    <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4 mt-4">
-      <div className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Environment</div>
-      {temperature != null && (
-        <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-800/50">
-          <span className="text-zinc-500 flex items-center gap-1.5">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-            Temperature
-          </span>
-          <span className={`tabular-nums font-medium ${temperature > 35 ? "text-rose-400" : temperature > 24 ? "text-amber-400" : "text-zinc-200"}`}>{temperature}°C</span>
-        </div>
-      )}
-      {humidity != null && (
-        <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-800/50">
-          <span className="text-zinc-500 flex items-center gap-1.5">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
-            Humidity
-          </span>
-          <span className={`tabular-nums font-medium ${humidity > 70 ? "text-amber-400" : "text-zinc-200"}`}>{humidity}%</span>
-        </div>
-      )}
-      {leak_detected != null && (
-        <div className="flex items-center justify-between text-sm py-1.5">
-          <span className="text-zinc-500 flex items-center gap-1.5">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10a8 8 0 0 0-16 0c0 6 8 10 8 10z"/></svg>
-            Leak detection
-          </span>
-          {leak_detected ? <span className="font-medium text-rose-400">⚠ Leak detected</span> : <span className="text-emerald-500 font-medium">Clear</span>}
-        </div>
-      )}
+      <WindowSection stacked id="outlets" title={<>Outlets <span className="dv-say" data-outlets-say="">{outletsSentence(rows, { waiting })}</span></>}>
+        {rows.length ? <PortColumns rows={rows} columns={2} label={`${many(rows.length, "outlet")} of ${device.name}`}>{row}</PortColumns>
+          : <p className={cx(!waiting && "k-dim")}>{waiting ? "Reading the outlets" : "It reported no outlets, and no name is saved for one."}</p>}
+        <NamesBar names={names}/>
+      </WindowSection>
+      {notes && <WindowSection title="Notes" id="notes"><p dir="auto">{notes}</p></WindowSection>}
+      <DeviceNamesPanel key={device.id} device={device} kind="pdu" sync={nameSync} can={can}/>
     </div>
-  );
-}
-
-function PencilIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-    </svg>
-  );
-}
-
-function PowerButtons({ outlet, onAction }) {
-  const on = outlet.state === "on";
-  return (
-    <div className="flex gap-1">
-      {on ? (
-        <>
-          <button onClick={() => onAction("cycle")} title="Cycle" className="w-7 h-7 rounded border border-zinc-700 hover:border-nv-400/60 hover:bg-nv-400/10 text-zinc-300 text-sm">↻</button>
-          <button onClick={() => { if (confirm(`Turn OFF outlet ${outlet.number}?`)) onAction("off"); }} title="Off" className="w-7 h-7 rounded border border-zinc-700 hover:border-rose-500/60 hover:bg-rose-500/10 text-zinc-300 text-sm">⏻</button>
-        </>
-      ) : (
-        <button onClick={() => onAction("on")} className="px-2 h-7 rounded border border-zinc-700 hover:border-nv-400/60 hover:bg-nv-400/10 text-zinc-300 text-xs">on</button>
-      )}
-    </div>
-  );
-}
-
-function Row({ label, v, children }) {
-  return (
-    <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-800/50 last:border-0">
-      <span className="text-zinc-500">{label}</span>
-      <span className="text-zinc-200">{children ?? v}</span>
-    </div>
-  );
-}
-
-function BackBar({ onBack, crumbs }) {
-  return (
-    <div className="flex items-center gap-3 text-sm">
-      <button onClick={onBack} className="text-zinc-400 hover:text-nv-400 flex items-center gap-1">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-        Back
-      </button>
-      <span className="text-zinc-600">/</span>
-      {crumbs.map((c, i) => (
-        <Fragment key={i}>
-          <span className={i === crumbs.length - 1 ? "text-zinc-200" : "text-zinc-500"}>{c}</span>
-          {i < crumbs.length - 1 && <span className="text-zinc-700">/</span>}
-        </Fragment>
-      ))}
-    </div>
-  );
+  </WindowShell>{names.dialog}</>;
 }

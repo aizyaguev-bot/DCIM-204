@@ -1,0 +1,5 @@
+# The HTTPS edge runs on Linux: its nginx templates and renderer keep LF line endings in every checkout.
+deploy/edge/** text eol=lf
+scripts/edge-config.py text eol=lf
+scripts/edge-assets.py text eol=lf
+tests/upgrade/edge/** text eol=lf

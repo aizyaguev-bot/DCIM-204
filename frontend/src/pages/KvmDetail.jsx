@@ -1,205 +1,80 @@
-import { Fragment, useState } from "react";
-import StatusDot from "../components/StatusDot";
+// The window of a KVM (devices/KvmWindow.jsx passes its data and what is done with it): how it is, who is on it, its ports
+// as rows (number, name, in use, Open), and the names that the KVM keeps itself. A name is edited in its row, or all of
+// them together (devices/usePortNames.js). Opening a console marks its port; a port that is marked asks first (App).
+import { useEffect, useMemo, useRef } from "react";
+import DeviceNamesPanel from "../components/DeviceNamesPanel";
+import NameSyncBadge, { useNameSync } from "../components/NameSyncBadge";
+import { rackLabel } from "../components/racks/floors.js";
+import { deviceWords, inUseText, markFreeWhy, NEEDS_ADMIN, plainNotes, portRows, portsSentence } from "../devices/deviceModel.js";
+import { NamesBar, PortColumns, PortField, PortName, PortRow, useFirstField } from "../devices/PortRows.jsx";
+import { serverMark } from "../devices/rackModel.js";
+import usePortNames from "../devices/usePortNames.js";
+import { many } from "../map/mapModel.js";
+import { Btn, cx, MenuBtn } from "../ui/kit.jsx";
+import WindowShell, { WindowSection } from "../window/WindowShell.jsx";
 
-export default function KvmDetail({ device, status, onBack, onPortClick, onDelete, onLabelsSave, onMarkFree }) {
-  if (!device) return null;
-  const ports = status?.ports || [];
-  const active = ports.filter(p => p.status === "active").length;
-  const inUsePorts = ports.filter(p => p.in_use);
-  const isLx = device.model?.includes("LX");
+// device, status: as shown (a removed server's name reads as the port's default name); saved: the device with its names
+// as they are saved; kvm, map: map/mapModel.js.
+export default function KvmDetail({ device, status, saved, kvm, map, port, devices, can, act, deleteTarget, deleteRole,
+  onPortClick, onMarkFree, onServer, onRack, onMap, onEdit, onCopyLink, onClose }) {
+  const rootRef = useRef(null);
+  const nameSync = useNameSync(device.id, device.labels_revision);
+  const names = usePortNames({ device: saved, ports: status?.ports || [], word: "port", devices, act, sync: nameSync, rootRef });
+  useFirstField(names, rootRef);
+  const rows = useMemo(() => portRows(kvm, map), [kvm, map]);
+  const words = deviceWords({ kind: "kvm", name: device.name, status, enabled: device.enabled !== false });
+  const notes = plainNotes(device.notes), held = rows.filter(p => p.inUse), whyNotFree = markFreeWhy(rows, kvm.reach);
+  // "Mark free" goes away with its note: the focus goes to the first port that was marked.
+  const freed = useRef(0);
+  useEffect(() => {
+    if (held.length) { freed.current = held[0].n; return; }
+    if (freed.current && document.activeElement === document.body) rootRef.current?.querySelector(`[data-n="${freed.current}"] [data-action="open-console"]`)?.focus({ preventScroll: true });
+    freed.current = 0;
+  }, [held.length]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [editMode, setEditMode] = useState(false);
-  const [draftLabels, setDraftLabels] = useState({});
-  const [saving, setSaving] = useState(false);
+  const menu = p => () => [p.name ? `${p.name}, port ${p.n}` : `Port ${p.n}`,
+    { id: "tab", label: "Open in a new tab", icon: "external", onSelect: () => onPortClick(p.n, { newTab: true }) },
+    { id: "rename", label: p.name ? "Rename" : "Name", icon: "edit", onSelect: () => names.start(p.n) },
+    p.server && { id: "server", label: `Show ${p.server.name}`, icon: "server", onSelect: () => onServer(p.server) },
+    { id: "link", label: "Copy link", icon: "link", onSelect: () => onCopyLink(p.n) }];
+  const row = p => <PortRow key={p.n} n={p.n} at={p.n === port} names={names} data-kind={p.label ? "server" : "free"}>
+    {names.isOpen(p.n) ? <PortField n={p.n} names={names} device={device}/> : <>
+      <PortName n={p.n} name={p.name} empty="Free" names={names} device={device} can={can} server={p.server} onServer={onServer}
+        mark={serverMark(p.server)}/>
+      <NameSyncBadge row={nameSync.ports[String(p.n)]}/>
+      {p.inUse ? <span className="dv-now">In use</span> : p.active && <span className="dv-now k-dim" title="The KVM reports a signal on this port">Active</span>}
+      {can.operate && <>
+        <Btn size="xs" kind="quiet" icon="console" className="dv-open" data-action="open-console" aria-label={`Open the console of ${p.name || `port ${p.n}`}${p.inUse ? ", in use now" : ""}`} onClick={() => onPortClick(p.n)}>Open</Btn>
+        <MenuBtn icon="more" square size="xs" kind="quiet" className="dv-more" label={`More for port ${p.n}${p.name ? `, ${p.name}` : ""}`} items={menu(p)}/>
+      </>}
+    </>}
+  </PortRow>;
 
-  function startEdit() {
-    const current = {};
-    ports.forEach(p => { current[p.number] = p.label || ""; });
-    setDraftLabels(current);
-    setEditMode(true);
-  }
-
-  async function saveLabels() {
-    setSaving(true);
-    try {
-      await onLabelsSave(draftLabels);
-      setEditMode(false);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <main className="flex-1 px-6 py-5 max-w-[1600px] w-full mx-auto">
-      <BackBar onBack={onBack} crumbs={["Dashboard", device.name]} />
-      <div className="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <section className="lg:col-span-2 bg-zinc-900/70 border border-zinc-800 rounded-xl">
-          <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-            <div>
-              <div className="text-lg font-semibold">{device.name}</div>
-              <div className="text-xs text-zinc-500">{device.model} · {device.ip}</div>
-            </div>
-            <a href={`https://${device.ip}/`} target="_blank" rel="noreferrer" className="text-xs text-zinc-400 hover:text-nv-400">
-              Open native UI ↗
-            </a>
-          </div>
-          {inUsePorts.length > 0 && (
-            <div className="px-4 py-2.5 bg-emerald-500/10 border-b border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" />
-              <span className="flex-1">KVM in use — {inUsePorts.map(p => p.label || `Port ${p.number}`).join(", ")}</span>
-              <button onClick={e => { e.stopPropagation(); onMarkFree && onMarkFree(); }}
-                title="Mark as free"
-                className="text-emerald-600 hover:text-emerald-300 transition leading-none px-1">✕</button>
-            </div>
-          )}
-          {isLx && (
-            <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-300 text-xs">
-              LX II unit — clicking a port opens the native viewer in a new tab
-            </div>
-          )}
-          <div className="p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-xs uppercase tracking-wider text-zinc-500">Ports</div>
-              {!editMode ? (
-                <button onClick={startEdit}
-                  className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-nv-400 px-2 py-1 rounded hover:bg-zinc-800 transition">
-                  <PencilIcon /> Edit Labels
-                </button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button onClick={() => setEditMode(false)}
-                    className="text-xs text-zinc-400 hover:text-zinc-200 px-3 py-1 rounded border border-zinc-700 hover:bg-zinc-800 transition">
-                    Cancel
-                  </button>
-                  <button onClick={saveLabels} disabled={saving}
-                    className="text-xs bg-nv-400 hover:bg-nv-300 text-zinc-950 font-semibold px-3 py-1 rounded transition disabled:opacity-50">
-                    {saving ? "Saving…" : "Save"}
-                  </button>
-                </div>
-              )}
-            </div>
-            {ports.length === 0 ? (
-              <div className="text-zinc-600 text-sm text-center py-8">
-                {status?.reachable === false ? `Cannot reach device: ${status.error}` : "Loading…"}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                {ports.map(p => (
-                  <div key={p.number} className="space-y-1">
-                    {editMode ? (
-                      <div className="rounded border border-nv-400/40 bg-nv-400/5 p-3 flex flex-col gap-2">
-                        <span className="text-xs font-mono text-zinc-500">Port {p.number}</span>
-                        <input
-                          value={draftLabels[p.number] ?? ""}
-                          onChange={e => setDraftLabels(d => ({ ...d, [p.number]: e.target.value }))}
-                          placeholder="Empty"
-                          className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-sm text-zinc-200 focus:outline-none focus:border-nv-400 w-full"
-                        />
-                      </div>
-                    ) : (
-                      <PortCard port={p} onClick={() => onPortClick(p)} />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <aside className="space-y-4">
-          <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Summary</div>
-            <Row label="Status">
-              <StatusDot status={status?.reachable ? "online" : "offline"} />
-              <span className="ml-1.5">{status?.reachable ? "Online" : status ? "Offline" : "Unknown"}</span>
-            </Row>
-            <Row label="Rack" v={device.rack} />
-            <Row label="IP" v={device.ip} />
-            <Row label="Model" v={device.model} />
-            <Row label="Ports" v={ports.length ? `${active} / ${ports.length} active` : `${device.port_count || "—"} configured`} />
-          </div>
-          {device.notes && (
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 text-xs text-amber-200">ⓘ {device.notes}</div>
-          )}
-          <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4">
-            <button onClick={onDelete} className="w-full text-left text-sm px-3 py-2 rounded hover:bg-rose-500/10 text-rose-400">
-              Remove device
-            </button>
-          </div>
-        </aside>
-      </div>
-    </main>
-  );
-}
-
-function PortCard({ port, onClick }) {
-  const active = port.status === "active";
-  const occupied = !!port.label && !/^port\s*\d+$/i.test(port.label);
-  return (
-    <button onClick={onClick}
-      className={`w-full relative rounded border cursor-pointer overflow-hidden aspect-[4/3] transition
-        ${active
-          ? "bg-emerald-950/40 border-emerald-500/70 shadow-[0_0_14px_rgba(52,211,153,0.25)]"
-          : occupied
-            ? "bg-nv-400/5 border-nv-400/40 hover:border-nv-400/70"
-            : "bg-zinc-950 border-zinc-800 hover:border-zinc-700"
-        }`}>
-
-      <div className="absolute inset-0 flex flex-col items-center justify-center px-2 pb-6">
-        {occupied ? (
-          <span className={`font-mono font-semibold text-center leading-tight
-            ${active ? "text-emerald-300 text-base" : "text-nv-300 text-sm"}`}>
-            {port.label}
-          </span>
-        ) : (
-          <span className="text-zinc-700 text-xs">—</span>
-        )}
-      </div>
-
-      <div className="absolute inset-x-0 bottom-0 px-2 py-1.5 bg-gradient-to-t from-black to-transparent flex items-center gap-1.5">
-        <span className="font-mono text-zinc-500 text-[11px]">P{port.number}</span>
-        <StatusDot status={port.status} />
-        {active && <span className="ml-auto text-[10px] font-bold text-emerald-400 tracking-wide">ACTIVE</span>}
-      </div>
-
-      {active   && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />}
-      {occupied && !active && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-nv-400/70" />}
-    </button>
-  );
-}
-
-function PencilIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-    </svg>
-  );
-}
-
-function Row({ label, v, children }) {
-  return (
-    <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-800/50 last:border-0">
-      <span className="text-zinc-500">{label}</span>
-      <span className="text-zinc-200">{children ?? v}</span>
+  return <><WindowShell kind="kvm" name={device.name} state={words} can={can} busyRef={names.busyRef} onClose={onClose} deleteTarget={deleteTarget} deleteRole={deleteRole}
+    readOnlyText="Read only. Opening a console and changing a name need the Operator role."
+    facts={[device.rack && <button type="button" className="k-lk" onClick={() => onRack(device.rack)}>{rackLabel(device.rack)}</button>, device.model, device.ip && <span className="k-mono">{device.ip}</span>]}
+    tools={device.ip && <Btn kind="quiet" icon="external" data-tool="native" href={`https://${device.ip}/`} target="_blank" rel="noopener noreferrer" title={`Open the web page of ${device.name} in a new tab`}>Web page</Btn>}
+    bar={<>
+      <Btn icon="edit" data-action="edit-names" aria-pressed={names.all} disabled={!rows.length || names.all} title={rows.length ? undefined : "It has no list of ports yet"} onClick={names.startAll}>Edit names</Btn>
+      <Btn icon="map" className="dv-roomy" data-action="show-on-map" onClick={() => onMap(port)}>Show on the map</Btn>
+    </>}
+    more={[
+      { id: "free", label: "Mark all free", icon: "check", disabled: !!whyNotFree, title: whyNotFree || undefined, onSelect: onMarkFree },
+      { id: "edit-device", label: "Edit details", icon: "settings", disabled: !can.admin, title: can.admin ? undefined : NEEDS_ADMIN, onSelect: onEdit },
+      { id: "map", label: "Show on the map", icon: "map", anyone: true, onSelect: () => onMap(port) },
+      { id: "link", label: "Copy link", icon: "link", anyone: true, onSelect: () => onCopyLink(port) },
+    ]}>
+    <div ref={rootRef} className="dv">
+      {words.say && <p role={words.tone === "bad" ? "alert" : "status"} className="k-note dv-top" data-tone={words.state === "offline" || words.state === "error" ? "bad" : undefined} dir="auto">{words.say}</p>}
+      {held.length > 0 && <div className="k-note dv-top dv-line" data-tone="warn" data-in-use={held.length}><p dir="auto">In use now: {inUseText(rows)}. Somebody may be working on {held.length === 1 ? "it" : "them"}.</p>
+        {can.operate && <Btn size="sm" data-action="mark-free" title={`Clear the In use mark of ${held.length === 1 ? "this port" : "these ports"}`} onClick={onMarkFree}>Mark free</Btn>}</div>}
+      <WindowSection stacked id="ports" title={<>Ports <span className="dv-say">{rows.length ? portsSentence(rows) : ""}</span></>}>
+        {rows.length ? <PortColumns rows={rows} columns={rows.length > 6 ? 2 : 1} label={`${many(rows.length, "port")} of ${device.name}`}>{row}</PortColumns>
+          : <p className={cx(words.state !== "unknown" && "k-dim")}>{words.state === "unknown" ? "Reading the ports" : "The port list is not available, and no name is saved for a port."}</p>}
+        <NamesBar names={names}/>
+      </WindowSection>
+      {notes && <WindowSection title="Notes" id="notes"><p dir="auto">{notes}</p></WindowSection>}
+      <DeviceNamesPanel key={device.id} device={device} kind="kvm" sync={nameSync} can={can}/>
     </div>
-  );
-}
-
-function BackBar({ onBack, crumbs }) {
-  return (
-    <div className="flex items-center gap-3 text-sm">
-      <button onClick={onBack} className="text-zinc-400 hover:text-nv-400 flex items-center gap-1">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-        Back
-      </button>
-      <span className="text-zinc-600">/</span>
-      {crumbs.map((c, i) => (
-        <Fragment key={i}>
-          <span className={i === crumbs.length - 1 ? "text-zinc-200" : "text-zinc-500"}>{c}</span>
-          {i < crumbs.length - 1 && <span className="text-zinc-700">/</span>}
-        </Fragment>
-      ))}
-    </div>
-  );
+  </WindowShell>{names.dialog}</>;
 }
