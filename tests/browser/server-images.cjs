@@ -276,7 +276,9 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   await until(async () => await told401() === 'Another computer or another system was read there just now. Look at what is on it, then type its name again.', 'it is said, and at once', 15000);
   assert.equal(await typed.inputValue(), '', 'its name was typed for the other one');
   await burner.unroute('**/api/server-images', other);
+  const again = burner.waitForResponse(answer => new URL(answer.url()).pathname === '/api/server-images', { timeout: 15000 });
   await page.evaluate(() => fetch('/api/server-images/opt12/read', { method: 'POST' }));
+  await (await again).finished();
   await new Promise(done => setTimeout(done, 1500));
   await typed.fill('OPT11'); await tick.check();
   pass('BURN-4 who has the server is named, and another computer is not burnt for the one that was shown');
