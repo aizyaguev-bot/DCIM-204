@@ -5,6 +5,7 @@ Everyone who is signed in reads which image a server has; an Operator also sees 
 image on a server an Admin named for it, with the server's name and the own password; an Admin says where the menu is and
 which servers may be burnt."""
 import json
+import re
 import time
 from uuid import uuid4
 
@@ -28,6 +29,7 @@ SHOWN_BURNS = 30
 WHY = {"variables": "it uses values only the PXE server knows", "no_kickstart": "it has no kickstart file, so the installer would wait for somebody at the screen",
        "unsafe": "its arguments hold characters the site does not pass on", "address": "its repository or its kickstart file is not an http address",
        "two_disks": "its installer starts with more than one file (initrd)", "older": "an earlier version of the site read the menu. Have it read again"}
+ALTHOUGH = re.compile(r"used|assigned:[A-Za-z0-9-]{0,64}")
 SYSTEM = ("seen", "kernel", "host", "running_since", "repo", "kickstart")       # what a server says of its system, not of the computer
 
 
@@ -62,8 +64,9 @@ def shown(server, row, entries, burns, operator):
         server_images.log.exception("PXE images: what was read of a server could not be shown")
         entry |= told(None, entries, burns, operator) | {"reason": "no_answer"}
     # The newest burn that restarted it into an installer: what was read before that is not of the system it has now.
+    # One that was never read may be another server with the name of the one that was burnt.
     since = next((burn for burn in burns if burn.restart_at and burn.state != "failed"), None)
-    if since is not None and since.restart_at > ((row.read_at if row else None) or 0):
+    if since is not None and row is not None and row.read_at and since.restart_at > row.read_at:
         entry = {name: value for name, value in entry.items() if name not in SYSTEM} | {"before_burn": True}
         if since.state == "done":                   # the new system could not be read yet: the burn itself is what is known
             entry |= {"image": since.title, "how": "burnt", "several": [], "more": 0, "installed_at": iso(since.ended_at), "os": ""}
@@ -75,7 +78,7 @@ def shown(server, row, entries, burns, operator):
 def burn_of(burn, operator):
     entry = {"id": burn.id, "server": burn.server_key, "name": burn.name, "image": burn.title, "state": burn.state, "reason": burn.reason, "by": burn.by_name or burn.by,
              "started_at": iso(burn.started_at), "restart_at": iso(burn.restart_at), "ended_at": iso(burn.ended_at), "can_cancel": burn.state in BEFORE_RESTART,
-             "busy": burn.active_key is not None}
+             "busy": burn.active_key is not None, "left": burn.left if burn.active_key is None else 0}
     return entry | ({"detail": burn.detail} if operator else {})
 
 
@@ -90,8 +93,9 @@ async def answer(db, current):
     _, servers = await server_use.lab_servers(db)
     allowed = server_images.burnable(row, servers)
     plain, entries = lambda value: server_images.address_only(value) or value, server_images.compared(images)
+    own = lambda image: list(filter(None, map(server_images.place, (image["kernel"], *image["initrd"][:1]))))
     public = [{"id": image["id"], "name": entry["name"], "title": image["title"], "group": image["group"], "why": image["why"],
-               **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"], "args": [server_images.told_argument(word) for word in image["args"]]}
+               **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"], "files": own(image), "args": [server_images.told_argument(word) for word in image["args"]]}
                   if operator else {})} for image, entry in zip(images, entries)]
     return {"can_read": not why_not, "why_not": why_not, "reading": bool(not why_not and (row.round_wanted or row.lease_until > now)), "read_at": iso(row.round_at) if row.round_at else None,
             "servers": {server["key"]: {**shown(server, rows.get(server["key"]), entries, of_server.get(server["key"], []), operator), "burnable": server["key"] in allowed} for server in servers},
@@ -145,9 +149,10 @@ async def read_one(key: str, request: Request, response: Response, db: AsyncSess
 
 
 def settings_of(row, servers):
-    old, new = server_images.repo_hosts()
+    """addresses: of every server. burn_servers: of those that may be burnt; an Admin's word counts for the address they saw."""
+    old, new, allowed, addresses = *server_images.repo_hosts(), server_images.burnable(row, servers), {server["key"]: server["host"] for server in servers}
     return {"pxe_server": row.pxe_server, "default_server": new, "old_host": old, "new_host": new, "menu_path": row.menu_path, "menu_text": row.menu_text,
-            "burn_servers": sorted(server_images.burnable(row, servers))}
+            "burn_servers": {key: host for key, host in addresses.items() if key in allowed}, "addresses": addresses}
 
 
 @router.get("/settings")
@@ -181,10 +186,12 @@ async def set_settings(request: Request, response: Response, db: AsyncSession = 
         if values["menu_text"] and not (await server_images.parsed(values["menu_text"]))[0]:
             raise HTTPException(400, "No image was found in this text. Paste the whole grub.cfg of the PXE server.")
     if "burn_servers" in body:
-        hosts = {server["key"]: server["host"] for server in servers}
-        if not isinstance(body["burn_servers"], list) or not all(isinstance(key, str) and key in hosts for key in body["burn_servers"]):
-            raise HTTPException(400, "burn_servers must be servers of the lab")
-        values["burn_json"] = json.dumps({key: hosts[key] for key in sorted(set(body["burn_servers"]))})
+        hosts, named = {server["key"]: server for server in servers}, body["burn_servers"]
+        if not isinstance(named, dict) or not all(key in hosts and isinstance(host, str) for key, host in named.items()):
+            raise HTTPException(400, "burn_servers must be servers of the lab, each with its address")
+        if moved := next((hosts[key]["name"] for key, host in named.items() if hosts[key]["host"] != host), ""):
+            raise HTTPException(409, f"The address of {moved} changed since this page was opened. Look at it again.")
+        values["burn_json"] = json.dumps(dict(sorted(named.items())))
     changed = {field for field in values if values[field] != getattr(row, field)}
     if changed:
         menu = changed - {"burn_json"}
@@ -217,12 +224,12 @@ async def read_menu(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 async def in_the_way(db, server):
-    """Who has the server ("assigned") or works on it ("used"), as far as the site knows: the burn asks once more on the
-    server itself."""
-    name = await server_images.given_to(db, server)
+    """Who has the server ("assigned:" and which assignment that is) or works on it ("used"), as far as the site knows: the burn
+    asks once more on the server itself."""
+    given = await server_images.given_to(db, server)
     row, option = await db.get(server_use.ServerUse, server["key"]), await db.get(server_use.ServerUseState, 1)
     used = option is not None and option.enabled and row is not None and row.state in ("in_use", "running") and (row.checked_at or 0) >= server_use.oldest_reading(option)
-    return {**({"assigned": f"it is assigned to {name}"} if name else {}), **({"used": "somebody uses it"} if used else {})}
+    return {**({f"assigned:{given['rev']}": f"it is assigned to {given['name']}"} if given else {}), **({"used": "somebody uses it"} if used else {})}
 
 
 @router.post("/{key}/burn")
@@ -232,7 +239,7 @@ async def burn(key: str, request: Request, response: Response, db: AsyncSession 
     ready(await ssh_store.run_file_op(server_use.unavailable))
     body = await ssh.reconfirm(request, db)
     if (set(body) != {"image", "name", "seen", "although"} or not all(isinstance(body[field], str) for field in ("image", "name", "seen"))
-            or not isinstance(body["although"], list) or any(what not in ("assigned", "used") for what in body["although"])):
+            or not isinstance(body["although"], list) or not all(isinstance(what, str) and ALTHOUGH.fullmatch(what) for what in body["although"])):
         raise HTTPException(400, "Supply image, name, seen and although")
     known, servers = await server_use.lab_servers(db)
     server, row = ssh.server_in(servers, key), await server_images.state(db)
@@ -261,7 +268,7 @@ async def burn(key: str, request: Request, response: Response, db: AsyncSession 
         raise HTTPException(409, f"{server_images.MAX_BURNS} servers are being burnt now. Wait until one of them is done.")
     user = current["user"]
     db.add(ImageBurn(id=uuid4().hex, active_key=key, server_key=key, name=server["name"], host=server["host"], title=title, entry_json=json.dumps(image), by=user["username"],
-                     by_name=user.get("name") or user["username"], although=" ".join(sorted(set(body["although"]))), state="checking", reason="", detail="",
+                     by_name=user.get("name") or user["username"], although=" ".join(sorted(set(body["although"]))), state="checking", reason="", detail="", left=0,
                      before_json=json.dumps({"seen": seen}), after_json="{}", started_at=time.time(), lease_owner="", lease_until=0.0))
     try:
         await db.commit()

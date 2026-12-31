@@ -6,15 +6,18 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
-from app import server_images as images
+from app import server_images as images, ssh_store
+from app.assignments import ServerAssignment
 from app.routers import server_images as routes
-from app.server_images import BurnFailure, compared, parse_menu
-from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, menu, reading
+from app.server_images import BurnFailure, ImageBurn, ServerImage, compared, parse_menu
+from tests.test_server_images import DISK, HARDWARE, MARK, PXE, ROCKY, VM, lab, menu, reading       # noqa: F401 (lab: a fixture)
+from tests.test_ssh import api, library, no_system_ssh_config                                       # noqa: F401 (fixtures)
 
 NEW_DISK = "6f1c9a8e-0000-4000-8000-000000000002"
 
@@ -63,6 +66,11 @@ def test_what_was_read_before_a_burn_restarted_the_server_is_said_to_be_from_bef
         assert (done["image"], done["how"], done["os"], done["before_burn"]) == ("RHEL 8.10 bring-up", "burnt", "", True)
     row.read_at = 1_770_002_399                 # the new system was read, right before the burn was written down as done
     assert "before_burn" not in routes.shown(server, row, entries, [burnt], True)
+    # Another server got the name of one that was burnt: nothing was read of it yet, and nothing is said of it.
+    unread = SimpleNamespace(reading_json="", read_at=None, tried_at=1_780_000_000, reason="not_allowed")
+    for row in (None, unread):
+        said = routes.shown(server, row, entries, [burnt], True)
+        assert (said["image"], said["how"], "before_burn" in said) == ("", "", False)
 
 
 def test_the_same_computer_is_known_again_whatever_its_new_system_writes():
@@ -70,6 +78,15 @@ def test_the_same_computer_is_known_again_whatever_its_new_system_writes():
     assert not images.another_computer(before, reading()) and images.seen_of(reading()) == images.seen_of(reading(hardware=HARDWARE.upper()))
     assert not images.another_computer(before, reading(hardware="")) and not images.another_computer({}, reading())       # it does not say so
     assert images.another_computer(before, reading(hardware="4c4c4544-0043-3010-8051-b4c04f4b4d33 CZC0123ABC"))
+
+
+def test_a_system_that_was_there_before_the_burn_is_not_the_burnt_one():
+    before = {"disk": DISK, "since": 1_790_000_000}
+    new, old = reading(disk=NEW_DISK, installed=1_790_050_000), reading(disk=NEW_DISK, installed=1_760_000_000)
+    assert images.new_system(before, new) and not images.older_system(before, new)
+    assert images.new_system(before, old) and images.older_system(before, old)
+    assert not images.older_system(before, reading(disk=NEW_DISK, installed=None)) and not images.older_system({}, old)          # it does not say so
+    assert not images.new_system(before, reading())
 
 
 @pytest.mark.parametrize("arguments", [
@@ -121,7 +138,7 @@ class Machine:
         "grub2-editenv": 'f=$1; case $2 in list) grep -v "^#" "$f" | grep .;; set) grep -v "^${3%%=*}=" "$f" > "$f.new"; echo "$3" >> "$f.new"; cat "$f.new" > "$f"; rm "$f.new";;'
                          ' unset) grep -v "^$3=" "$f" > "$f.new"; cat "$f.new" > "$f"; rm "$f.new";; esac',
         "grub2-probe": 'case "$2" in fs) echo ${FS:-xfs};; fs_uuid) echo 1111-2222;; abstraction) echo $ABSTRACTION;; esac', "grub2-mkrelpath": 'echo "/${1##*/}"', "grub2-script-check": "exit ${BAD:-0}",
-        "systemctl": 'echo "systemctl $*" >> "$LOG"', "shutdown": 'echo "shutdown $*" >> "$LOG"', "reboot": 'echo "reboot $*" >> "$LOG"', "flock": "exit ${BUSY:-0}", "findmnt": "echo root-uuid",
+        "systemctl": 'echo "systemctl $*" >> "$LOG"', "shutdown": 'echo "shutdown $*" >> "$LOG"', "reboot": 'echo "reboot $*" >> "$LOG"', "flock": "exit ${BUSY:-0}", "findmnt": 'case "$*" in *PARTUUID*) echo "${ESP_ID-6f1c9a8e}";; *) echo root-uuid;; esac',
         "df": 'echo head; echo "/dev/sda2 1000000 1 ${FREE:-900000} 1% /boot"',
         "efibootmgr": 'if [ $# = 0 ] || [ "$1" = -v ]; then cat "$EFI"; else echo "efibootmgr $*" >> "$LOG"; fi',
         "nmcli": "echo GENERAL.DEVICE:eno1; echo 'DHCP4.OPTION[1]:next_server = 192.168.136.101'", "ip": "echo '2: eno1    inet 10.7.10.12/24 scope global eno1'",
@@ -164,7 +181,8 @@ class Machine:
         return ran.stdout.decode("utf-8", "replace").replace("\r", "")
 
     def burn(self, do, image=None, total="", hardware=HARDWARE, **given):
-        return images.burn_answer(self.run(images.burn_script(do, MARK, image, server="127.0.0.1", hardware=hardware, total=total, mac="f4:39:09:01:02:03"), **given), MARK)
+        server = image["repo"].split("/")[2] if image else ""              # the PXE server and the repository are one web server here
+        return images.burn_answer(self.run(images.burn_script(do, MARK, image, server=server, hardware=hardware, total=total, mac="f4:39:09:01:02:03"), **given), MARK)
 
     def files(self):
         return {path.relative_to(self.root).as_posix() for path in (self.root / "boot").rglob("*") if path.is_file()}
@@ -178,9 +196,13 @@ def machine(tmp_path):
     return Machine(tmp_path)
 
 
-def image_at(url, more=""):
-    image, = parse_menu(f"menuentry 'Rocky' {{\n linuxefi /tftp/vmlinuz ip=dhcp BOOTIF=01-$net_default_mac inst.repo={url}/rocky inst.ks={url}/ks/a.cfg {more}\n initrdefi /tftp/initrd.img\n}}", "webrepo", PXE)[0]
+def image_at(url, own="only-by-tftp"):
+    """An image of this menu. own: the folder of its own kernel and first disk, which the web server has too when it is "tftp"."""
+    image, = parse_menu(f"menuentry 'Rocky' {{\n linuxefi /{own}/vmlinuz ip=dhcp BOOTIF=01-$net_default_mac inst.repo={url}/rocky inst.ks={url}/ks/a.cfg\n initrdefi /{own}/initrd.img\n}}", "webrepo", PXE)[0]
     return image
+
+
+SOME_GRUB = r"""if [ -z "$lab_manager" ]; then set lab_manager=1; export lab_manager; configfile $prefix/grub.cfg; fi"""
 
 
 @needs_shell
@@ -194,10 +216,10 @@ def test_a_burn_is_prepared_and_the_next_start_is_the_installer_only_when_the_se
     assert machine.env() == ["saved_entry=0"] and machine.log.read_text() == ""       # whoever restarts it now gets the old system
     entry = (tmp_path / machine.grub / "custom.cfg").read_text()
     arguments = f"'ip=dhcp' 'BOOTIF=01-f4:39:09:01:02:03' 'inst.repo={repository.url}/rocky' 'inst.ks={repository.url}/ks/a.cfg'"
-    assert re.findall(r"^  if (.*)$", entry, re.M) == [f"{linux} /lab-manager-burn/vmlinuz {arguments}; then if {initrd} /lab-manager-burn/initrd.img; then boot; fi; fi"
+    assert re.findall(r"^  if (linux.*)$", entry, re.M) == [f"{linux} /lab-manager-burn/vmlinuz {arguments}; then if {initrd} /lab-manager-burn/initrd.img; then boot; fi; fi"
                                                         for linux, initrd in ([("linuxefi", "initrdefi")] if uefi else []) + [("linux", "initrd")]]
     assert "--unrestricted --id lab-manager-burn {" in entry and "--set=root 1111-2222" in entry
-    assert entry.endswith("  sleep 10\n  reboot\n}\n")            # an installer that cannot be loaded: its own system starts again
+    assert entry.endswith(f"  sleep 10\n  {SOME_GRUB}\n  reboot\n}}\n")       # an installer that cannot be loaded: its own menu again, also where the network comes first
     assert machine.burn("copy", image)["ready"] == total           # once more, as after a restart of the site
     assert "restarting" in machine.burn("restart", total=total)
     assert machine.env() == ["saved_entry=0", "next_entry=lab-manager-burn"] and machine.log.read_text() == "systemctl reboot\n"
@@ -214,6 +236,60 @@ def test_a_server_that_starts_from_the_network_first_is_sent_to_its_own_disk_onc
     with pytest.raises(BurnFailure) as error:
         machine.burn("check", image_at(repository.url))
     assert error.value.code == "starts_from_network"
+
+
+@needs_shell
+def test_an_entry_of_another_disk_is_not_the_servers_own(machine, repository):
+    other = "Boot0003* Red Hat	HD(1,GPT,aaaaaaaa,0x800,0x12c000)/File(\\EFI\\redhat\\shimx64.efi)\n"
+    machine.write("efi", EFI.replace("BootCurrent: 0001", "BootCurrent: 0002").replace("0001,0002", "0003,0001,0002") + other)
+    image = image_at(repository.url)
+    machine.burn("restart", total=machine.burn("copy", image)["ready"])
+    assert machine.log.read_text() == "efibootmgr -q -n 0001\nsystemctl reboot\n"
+    machine.burn("undo")
+    # An older partition table: findmnt says a1b2c3d4-01, and the firmware 0xa1b2c3d4.
+    machine.write("efi", EFI.replace("HD(1,GPT,6f1c9a8e", "HD(1,MBR,0xa1b2c3d4"))
+    assert "size" in machine.burn("check", image, ESP_ID="a1b2c3d4-01") and "size" in machine.burn("check", image, ESP_ID="")
+    with pytest.raises(BurnFailure) as error:
+        machine.burn("check", image)
+    assert error.value.code == "starts_from_network"
+
+
+@needs_shell
+def test_a_whole_menu_beside_the_way_to_the_menu_of_this_system_is_not_chosen(machine, repository):
+    leads_to = lambda uuid: f"search.fs_uuid {uuid} root hd0,gpt2\nset prefix=($root)'/grub2'\nconfigfile $prefix/grub.cfg\n"
+    machine.write("boot/efi/EFI/redhat/grub.cfg", leads_to("1111-2222"))        # this system's own /boot
+    with pytest.raises(BurnFailure) as error:
+        machine.burn("check", image_at(repository.url))
+    assert error.value.code == "two_loaders"
+    machine.write("boot/efi/EFI/redhat/grub.cfg", leads_to("3333-4444"))        # left over from a system that is gone
+    assert "ready" in machine.burn("copy", image_at(repository.url)) and "boot/efi/EFI/rocky/custom.cfg" in machine.files()
+    machine.burn("undo")
+    (machine.root / "boot/efi/EFI/rocky/grub.cfg").unlink()                    # and where the menu itself is in /boot
+    for name in ("grub.cfg", "grubenv"):
+        machine.write(f"boot/grub2/{name}", GRUB if name == "grub.cfg" else "# GRUB Environment Block\n" + "#" * 900 + "\n")
+    assert "ready" in machine.burn("copy", image_at(repository.url)) and "boot/grub2/custom.cfg" in machine.files()
+
+
+@needs_shell
+def test_the_entrys_own_kernel_and_first_disk_are_taken_when_both_are_there(machine, repository):
+    copied = lambda: [(machine.root / "boot/lab-manager-burn" / name).read_bytes() for name in ("vmlinuz", "initrd.img")]
+    kernel, initrd = KERNEL + b"own", INITRD + b"with drivers"
+    kept = {path: repository.files[path] for path in ("/tftp/vmlinuz", "/tftp/initrd.img")}
+    try:
+        repository.files.update({"/tftp/vmlinuz": kernel, "/tftp/initrd.img": initrd})
+        machine.burn("copy", image_at(repository.url, "tftp"))
+        assert copied() == [kernel, initrd]
+        machine.burn("copy", image_at(repository.url))
+        assert copied() == [KERNEL, INITRD]
+        del repository.files["/tftp/initrd.img"]                               # one of the two would not fit the other one's
+        machine.burn("copy", image_at(repository.url, "tftp"))
+        assert copied() == [KERNEL, INITRD]
+    finally:
+        repository.files.update(kept)
+    image = image_at("http://10.0.0.1", "tftp")
+    assert images.installer_files(image, PXE) == [(f"http://{PXE}/tftp/vmlinuz", f"http://{PXE}/tftp/initrd.img"),
+                                                  ("http://10.0.0.1/rocky/images/pxeboot/vmlinuz", "http://10.0.0.1/rocky/images/pxeboot/initrd.img")]
+    assert len(images.installer_files({**image, "initrd": []}, PXE)) == 1
 
 
 @needs_shell
@@ -275,6 +351,22 @@ def test_a_server_that_changed_since_or_does_not_restart_is_as_it_was(machine, r
     assert error.value.code == "not_restarted" and machine.files() == before and machine.env() == ["saved_entry=0"]
 
 
+@needs_shell
+def test_a_server_that_cannot_forget_the_installer_does_not_say_that_it_did(machine, repository):
+    total = machine.burn("copy", image_at(repository.url))["ready"]
+    for name in ("systemctl", "shutdown", "reboot"):
+        machine.write(f"bin/{name}", "#!/bin/sh\nexit 1\n")
+    machine.write("bin/grub2-editenv", "#!/bin/sh\n" + Machine.COMMANDS["grub2-editenv"].replace("unset)", "unset) exit 1;; never)") + "\n")
+    with pytest.raises(BurnFailure) as error:
+        machine.burn("restart", total=total)
+    assert (error.value.code, error.value.came) == ("not_restarted", "unknown") and "next_entry=lab-manager-burn" in machine.env()
+    with pytest.raises(BurnFailure) as error:
+        machine.burn("undo")
+    assert error.value.code == "no_write"
+    machine.write("bin/grub2-editenv", "#!/bin/sh\n" + Machine.COMMANDS["grub2-editenv"] + "\n")
+    assert "undone" in machine.burn("undo") and machine.env() == ["saved_entry=0"]
+
+
 def test_the_values_of_the_burn_script_cannot_end_their_quotes():
     image = image_at("http://127.0.0.1")
     script = images.burn_script("copy", MARK, image, server=PXE, hardware="a'; reboot; '", mac="f4:39:09:01:02:03")
@@ -286,3 +378,107 @@ def test_the_values_of_the_burn_script_cannot_end_their_quotes():
         images.burn_script("copy", MARK, image, server=PXE)
     with pytest.raises(ValueError):
         images.burn_script("copy", MARK, {**image, "args": ["x'; reboot"]}, server=PXE, mac="f4:39:09:01:02:03")
+
+
+# ── what is kept of a burn ─────────────────────────────────────────────────────────────
+
+async def kept(lab, **values):                                                                      # noqa: F811
+    """A burn as it stands in the database after its end; nothing is burnt by it."""
+    now = time.time()
+    async with lab.factory() as db:
+        db.add(ImageBurn(**{"id": "b1", "active_key": None, "server_key": "opt12", "name": "OPT12", "host": "opt12", "title": "RHEL 8.10 bring-up", "entry_json": "{}", "state": "unknown", "reason": "unreachable",
+                            "before_json": json.dumps({"disk": DISK, "hardware": HARDWARE, "since": 1_790_000_000, "installed": 1_760_000_000}), "left": 2,
+                            "started_at": now - 12_000, "restart_at": now - 11_800, "ended_at": now - 1000, **values}))
+        await db.commit()
+
+
+async def burn_now(lab, name="b1"):                                                                 # noqa: F811
+    async with lab.factory() as db:
+        burn = await db.get(ImageBurn, name)
+        return burn.state, burn.reason, burn.left
+
+
+@pytest.mark.parametrize("said,asked,after", [
+    ({}, 1, ("failed", "old_system", 0)),                                                           # the system it had: the installer is taken out of its menu
+    ({"disk": NEW_DISK, "installed": 1_790_050_000}, 0, ("unknown", "unreachable", 0)),             # a new one has nothing of it
+    ({"disk": NEW_DISK}, 0, ("unknown", "unreachable", 2)),                                         # one of another disk, from before: the first disk still has it
+    ({"cmdline": ["inst.ks"]}, 0, ("unknown", "unreachable", 2)), ({"hardware": "4c4c4544-0043-3010-8051-b4c04f4b4d33 CZC0123ABD"}, 0, ("unknown", "unreachable", 2))])
+async def test_what_a_burn_left_on_a_server_is_taken_back_when_it_answers_again(lab, monkeypatch, said, asked, after):       # noqa: F811
+    calls, works = [], [True]
+
+    async def undo(burning, pauses, tries):
+        calls.append((burning.burn.id, tuple(pauses), tries))
+        return works[0]
+    monkeypatch.setattr(images.Burning, "undo", undo)
+    await images.take_back("opt12", reading(**said), lab.factory)                                   # nothing was ever burnt there
+    await kept(lab, id="older", started_at=1.0)
+    await kept(lab)
+    works[0] = False                                                                                # it does not answer any more: everything stays
+    await images.take_back("opt12", reading(**said), lab.factory)
+    if asked:
+        assert await burn_now(lab) == ("unknown", "unreachable", 2)
+    works[0] = True
+    await images.take_back("opt12", reading(**said), lab.factory)
+    assert await burn_now(lab) == after and calls == [("b1", (0,), 1)] * 2 * asked
+    assert (await burn_now(lab, "older"))[2] == after[2]                                            # there is one place for it on a server
+    await kept(lab, id="b2", active_key="opt12", state="copying", left=1, ended_at=None, started_at=time.time())
+    await images.take_back("opt12", reading(**said), lab.factory)                                   # one that is under way does it itself
+    assert (await burn_now(lab, "b2")) == ("copying", "unreachable", 1) and len(calls) == 2 * asked
+
+
+async def test_a_server_that_something_was_left_on_is_asked_again_for_a_day(lab, monkeypatch):      # noqa: F811
+    read = []
+
+    async def look(server, config, known, networks, factory):
+        read.append(server["key"])
+    monkeypatch.setattr(images, "read", look)
+    await images.ask_again(lab.factory)
+    await kept(lab)
+    await kept(lab, id="b2", server_key="opt13", left=0)
+    await kept(lab, id="b3", server_key="opt14", ended_at=time.time() - 25 * 3600)
+    await kept(lab, id="b4", server_key="local", active_key="local", state="installing", ended_at=None)
+    await kept(lab, id="b5", server_key="gone")
+    await images.ask_again(lab.factory)
+    assert read == ["opt12"]
+    async with lab.factory() as db:
+        db.add(ServerImage(server_key="opt12", tried_at=time.time() - 60, reason="auth_failed", reading_json=""))
+        await db.commit()
+    await images.ask_again(lab.factory)                                                             # it refused the sign-in a minute ago
+    assert read == ["opt12"]
+
+
+async def test_a_burn_that_this_process_still_carries_on_is_not_begun_a_second_time(lab):           # noqa: F811
+    await kept(lab, id="b1", active_key="opt12", state="copying", lease_owner="me", lease_until=time.time() - 5)            # its lease ran out while the VM stood still
+    await kept(lab, id="b2", active_key="opt13", server_key="opt13", state="copying", lease_owner="other", lease_until=time.time() + 60)
+    await kept(lab, id="b3")
+    async with lab.factory() as db:
+        assert await images.claim_burns(db, "me", ["b1"]) == []
+        assert await images.claim_burns(db, "me") == ["b1"] and await images.claim_burns(db, "me") == []
+
+
+async def test_an_assigned_server_is_known_by_its_key_when_its_name_was_written_otherwise(lab):     # noqa: F811
+    key = ssh_store.slug("gpu box 7")
+    async with lab.factory() as db:
+        db.add(ServerAssignment(server_key="gpu box 7", name="Dana Levi", since="2026-12-29"))
+        await db.commit()
+        assert (await images.given_to(db, {"key": key, "name": "GPU box 7"}))["name"] == "Dana Levi"
+        given = await images.given_to(db, {"key": key, "name": "GPU box 7 (new card)"})
+        assert given["name"] == "Dana Levi" and routes.ALTHOUGH.fullmatch(f"assigned:{given['rev']}") and given["rev"]
+        assert await images.given_to(db, {"key": "opt13", "name": "OPT13"}) is None
+        assert await routes.in_the_way(db, {"key": key, "name": "GPU box 7 (new card)"}) == {f"assigned:{given['rev']}": "it is assigned to Dana Levi"}
+
+
+async def test_a_server_that_leaves_the_lab_takes_what_was_read_of_it_along(lab):                   # noqa: F811
+    await images.read_all()
+    async with lab.factory() as db:
+        assert await db.get(ServerImage, "local") is not None
+        await images.ended(db, "local")
+        await db.commit()
+        assert await db.get(ServerImage, "local") is None and await db.get(ServerImage, "opt12") is not None
+
+
+def test_what_may_be_left_on_a_server_is_told_when_its_burn_has_ended():
+    burn = SimpleNamespace(id="b1", server_key="opt12", name="OPT12", title="x", state="installing", reason="", by="", by_name="Dana", started_at=1.0, restart_at=2.0, ended_at=None, active_key="opt12", left=2, detail="10.0.0.1")
+    assert routes.burn_of(burn, True)["left"] == 0
+    burn.active_key, burn.state, burn.ended_at = None, "unknown", 3.0
+    assert routes.burn_of(burn, False)["left"] == 2 and "detail" not in routes.burn_of(burn, False)

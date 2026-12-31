@@ -215,6 +215,76 @@ def one(body, head=""):
     return image
 
 
+TREE = "linuxefi /v inst.repo=http://webrepo/$tree inst.ks=http://webrepo/k.cfg\n initrdefi /i"
+
+
+def trees(text, **more):
+    """{title: the repository after the host, or why it is not known} of the entries of a menu that name $tree."""
+    return {image["title"]: image["why"] or image["repo"].removeprefix(f"http://{PXE}/") for image in parse_menu(text, "webrepo", PXE, images.grubs(PXE) | {"prefix": "/grub"}, **more)[0]}
+
+
+def test_the_words_of_a_variable_are_taken_apart_as_grub_does():
+    plain = "inst.repo=http://webrepo/a inst.ks=http://webrepo/k"
+    several = one(f"linuxefi /v {plain} $common\ninitrdefi /i", 'set common="ip=dhcp inst.sshd  inst.text"')
+    assert several["args"][2:] == ["ip=dhcp", "inst.sshd", "inst.text"] and several["why"] == ""
+    assert one(f"linuxefi /v {plain} $extra quiet\ninitrdefi /i", "set extra=")["args"][2:] == ["quiet"]
+    assert one(f'linuxefi /v {plain} "$common"\ninitrdefi /i', 'set common="ip=dhcp inst.sshd"')["why"] == "unsafe"          # one word with a blank in it
+    whole = one("linuxefi $all\ninitrdefi $files", f'set all="/images/a/vmlinuz {plain}"\nset files="/i /drivers.img"')
+    assert (whole["kernel"], whole["ks"], whole["why"], whole["initrd"]) == ("/images/a/vmlinuz", f"http://{PXE}/k", "two_disks", ["/i", "/drivers.img"])
+    assert one(f"linuxefi /v {plain} b=$b\ninitrdefi /i", 'set a="1 2"\nset b=$a')["args"][2:] == ["b=1"]          # "set" takes the first of them
+    assert one(f"linuxefi /v {plain} $quoted\ninitrdefi /i", "set quoted='$HOME'")["why"] == "unsafe"
+
+
+def test_a_variable_has_the_value_it_has_where_the_entry_stands():
+    entry = f"menuentry 'x' {{ {TREE} }}"
+    assert trees(f"set tree=a\ntree=b\n{entry}") == {"x": "b"}                    # "set" can be left out
+    for lost in ("read tree", "for tree in b c; do echo; done", "regexp --set 1:tree (.*) b", "regexp --set=tree b b", "load_env", "function f { set tree=b; }\nf", "source /other.cfg", "if tree=b; then echo; fi",
+                 "if [ -s /b ]; then unset tree; fi", "search --set=tree --file /b", "search.file /b tree"):
+        assert trees(f"set tree=a\n{lost}\n{entry}") == {"x": "variables"}, lost
+        assert trees(f"{lost}\nset tree=a\n{entry}") == {"x": "a"}, lost          # set anew after it
+    for harmless in ("[ -s tree ]", "function f { set tree=b; }", "load_video", "search --set=root --file /b", "if [ -s /b ]; then set other=b; fi", "export tree"):
+        assert trees(f"set tree=a\n{harmless}\n{entry}") == {"x": "a"}, harmless
+    assert trees(f"set tree=a\nmenuentry 'other' {{ set tree=b; exit }}\n{entry}") == {"x": "a"}
+    assert trees("set tree=a\nmenuentry 'x' { source /common.cfg; " + TREE + " }") == {"x": "variables"}
+
+
+def test_a_condition_leaves_sure_what_every_way_through_it_sets_alike():
+    entry = lambda title: f"menuentry '{title}' {{ {TREE} }}\n"
+    both = f"if [ $grub_platform = efi ]; then set tree=a; {entry('efi')} else set tree=b; {entry('bios')} fi\n{entry('after')}"
+    assert trees(both) == {"efi": "a", "bios": "b", "after": "variables"}
+    assert trees(both.replace("tree=b", "tree=a")) == {"efi": "a", "bios": "a", "after": "a"}
+    assert trees(f"set tree=a\nif x; then set tree=b; elif y; then {entry('elif')} else {entry('else')} fi") == {"elif": "a", "else": "a"}
+    assert trees(f"if x; then set tree=a; elif y; then set tree=a; fi\n{entry('after')}") == {"after": "variables"}            # and neither of them
+    server = "if [ -z \"$net_default_server\" ]; then set net_default_server=$pxe_default_server; fi\n"
+    image, = parse_menu(server + "menuentry 'x' { linuxefi /v inst.repo=http://$net_default_server/a inst.ks=http://$net_default_server/k; initrdefi /i }", "webrepo", PXE, images.grubs(PXE))[0]
+    assert image["why"] == "" and image["repo"] == f"http://{PXE}/a"
+    assert trees(f"if x; then menuentry 'one line' {{ set tree=a; {TREE} }}; fi") == {"one line": "a"}
+
+
+def test_what_a_submenu_sets_stays_there_and_it_sees_what_was_exported():
+    text = f"set tree=a\nexport tree\nsubmenu 'Nightly' {{ set tree=nightly; menuentry 'inside' {{ {TREE} }} }}\nmenuentry 'after' {{ {TREE} }}"
+    assert trees(text) == {"inside": "nightly", "after": "a"}
+    assert trees(text.replace("set tree=nightly; ", "")) == {"inside": "a", "after": "a"}
+    assert trees(text.replace("set tree=nightly; ", "").replace("export tree", "")) == {"inside": "variables", "after": "a"}
+
+
+def test_the_files_of_a_menu_are_read_where_they_are_named():
+    entry = lambda title: f"menuentry '{title}' {{ {TREE} }}\n"
+    text = (f"set tree=a\nsource $prefix/values.cfg\n{entry('main')}menuentry 'More' {{ set tree=c; export tree; configfile $prefix/more.cfg }}\n"
+            f"menuentry 'Hidden' {{ configfile /more.cfg }}\nsubmenu 'Sub' {{ source ${{config_directory}}/sub.cfg }}")
+    parts = {"grub/values.cfg": "set tree=$tree/9", "grub/more.cfg": f"{entry('more')}menuentry 'Back' {{ configfile $prefix/grub.cfg }}", "more.cfg": entry("hidden"), "grub/sub.cfg": f"set tree=d\n{entry('sub')}"}
+    assert parse_menu(text, "webrepo", PXE, {"prefix": "/grub"}, None, "grub/grub.cfg")[1] == ["grub/values.cfg", "grub/more.cfg", "more.cfg", "grub/sub.cfg"]
+    assert trees(text, at="grub/grub.cfg") == {"main": "variables"}                 # until the file is there nobody knows what it sets
+    assert trees(text, at="grub/grub.cfg", parts=parts) == {"main": "a/9", "sub": "d", "more": "c", "hidden": "variables"}
+    found = parse_menu(text, "webrepo", PXE, {"prefix": "/grub"}, parts, "grub/grub.cfg")
+    assert [(image["group"], image["title"]) for image in found[0]] == [("", "main"), ("Sub", "sub"), ("More", "more"), ("Hidden", "hidden")] and found[1][-1] == "grub/grub.cfg"
+    # menus that all lead to each other, and a file that names itself
+    round_about = {f"{n}.cfg": f"{entry(f'in {n}')}" + "".join(f"menuentry 'To {m}' {{ configfile /{m}.cfg }}\n" for m in range(12)) for n in range(12)}
+    start = time.monotonic()
+    assert len(trees("set tree=a\nexport tree\nconfigfile /0.cfg", parts=round_about)) == 12 and time.monotonic() - start < 5
+    assert trees(f"source /self.cfg\n{entry('x')}", parts={"self.cfg": "set tree=a\nsource /self.cfg"}) == {"x": "variables"}
+
+
 def test_what_a_menu_sets_under_a_condition_is_not_known_here():
     linux = "linuxefi $root/vmlinuz inst.repo=http://webrepo/$tree inst.ks=http://webrepo/k.cfg\ninitrdefi $root/initrd.img"
     plain = one(linux, "set root=/images/a\nset tree=a")
@@ -269,7 +339,7 @@ def test_an_entry_that_is_not_plain_is_shown_all_the_same(arguments, why):
 
 def test_a_menu_that_is_split_over_files_and_one_that_is_nonsense():
     text = "source $prefix/more.cfg\nmenuentry 'Rocky' { configfile /rocky/grub.cfg }\nsubmenu 'All' { source ${config_directory}/all.cfg\n }"
-    assert parse_menu(text, "webrepo", PXE, {"prefix": "/grub"})[1] == [("/grub/more.cfg", ""), ("/rocky/grub.cfg", "Rocky")]
+    assert parse_menu(text, "webrepo", PXE, {"prefix": "/grub"})[1] == ["grub/more.cfg", "rocky/grub.cfg"]           # a pasted one lies nowhere
     for nonsense in ("", "}" * 50, "{" * 50, "menuentry", "menuentry 'x' {", "menuentry 'x' { linux", "'" * 9, '"' * 9, "\\", "$", "${", "menuentry 'a' { linux /v inst.ks=", "\0x\0 \0", "set a=\nset =b\nset"):
         parse_menu(nonsense, "webrepo", PXE)
     big = "menuentry 'x' { linux /v inst.repo=http://a/b inst.ks=http://a/c }\n" * 9000
@@ -685,7 +755,7 @@ async def test_every_server_is_read_and_compared_with_the_menu(lab):
     assert (other["image"], other["how"], other["several"]) == ("Ubuntu 24.04 LTS", "system", [])
     assert {key: said["servers"][key]["reason"] for key in ("opt13", "opt14")} == {"opt13": "auth_failed", "opt14": "unreachable"}
     assert [image["title"] for image in said["menu"]["images"]][:2] == ["Rocky 9.4 lab image", "RHEL 8.10 bring-up"] and said["menu"]["from"] == "tftp:grub/grub.cfg" and said["menu"]["error"] == ""
-    assert not {"kernel", "initrd", "ks_sha"} & set(said["menu"]["images"][0])
+    assert not {"kernel", "initrd", "ks_sha"} & set(said["menu"]["images"][0]) and said["menu"]["images"][0]["files"] == ["images/rocky94/vmlinuz", "images/rocky94/initrd.img"]
     assert said["menu"]["images"][0]["args"] == ["ip=dhcp", f"inst.repo=http://{PXE}/rocky/9.4/BaseOS/x86_64/os", f"inst.ks=http://{PXE}/ks/rocky94-lab.cfg", "POSTFILE=http://webrepo/post/lab-post.sh", "quiet"]
     assert local["seen"] == images.seen_of(reading()) and re.fullmatch(r"[0-9a-f]{12}", local["seen"])
 
@@ -753,9 +823,10 @@ async def test_where_the_menu_is_and_a_menu_that_is_pasted(lab):
         assert (await images.state(db)).pxe_server == ""
     with browser(lab) as client:
         settings = client.get("/api/server-images/settings").json()
-        assert settings == {"pxe_server": "", "default_server": PXE, "old_host": "webrepo", "new_host": PXE, "menu_path": "", "menu_text": "", "burn_servers": []}
+        assert settings == {"pxe_server": "", "default_server": PXE, "old_host": "webrepo", "new_host": PXE, "menu_path": "", "menu_text": "", "burn_servers": {}, "addresses": settings["addresses"]}
+        assert sorted(settings["addresses"]) == ["local", "opt12", "opt13", "opt14"] and settings["addresses"]["opt12"] == "opt12"
         for body, words in (({"pxe_server": "a b"}, "address or a host name"), ({"pxe_server": 5}, "text"), ({"menu_path": "a b"}, "must be a path"), ({"menu_text": "set timeout=5"}, "No image was found"),
-                            ({"menu_text": "x" * 300_001}, "too long"), ({"burn_servers": ["nobody"]}, "servers of the lab"), ({"burn_servers": "opt12"}, "servers of the lab"), ({"burn": []}, "Supply"), ({}, "Supply"), ([], "Supply")):
+                            ({"menu_text": "x" * 300_001}, "too long"), ({"burn_servers": {"nobody": "nobody"}}, "servers of the lab"), ({"burn_servers": {"opt12": 5}}, "servers of the lab"), ({"burn_servers": ["opt12"]}, "servers of the lab"), ({"burn": []}, "Supply"), ({}, "Supply"), ([], "Supply")):
             refused = client.put("/api/server-images/settings", json=body)
             assert refused.status_code == 400 and words in refused.json()["detail"], body
         lab.files["other/menu.cfg"] = b"menuentry 'Other' { linuxefi /v inst.repo=http://me:hunter2@webrepo/o?token=hunter2 inst.ks=http://webrepo/o.ks\ninitrdefi /i }"
@@ -790,14 +861,19 @@ async def test_an_admin_names_the_servers_that_may_be_burnt_and_a_word_counts_fo
             (await db.get(PingTarget, name)).host = host
             await db.commit()
 
-    def name_them(*keys):
+    def name_them(*keys, **seen):
+        """seen: the addresses the Admin's page showed; without them those of now."""
         with browser(lab) as client:
-            return client.put("/api/server-images/settings", json={"burn_servers": list(keys)})
-    assert allowed() == [] and name_them("opt12", "opt13").json()["burn_servers"] == ["opt12", "opt13"] == allowed()
+            now = client.get("/api/server-images/settings").json()["addresses"]
+            return client.put("/api/server-images/settings", json={"burn_servers": {key: seen.get(key, now.get(key, key)) for key in keys}})
+    assert allowed() == [] and name_them("opt12", "opt13").json()["burn_servers"] == {"opt12": "opt12", "opt13": "opt13"} and allowed() == ["opt12", "opt13"]
     await address("OPT12", "10.7.10.99")                # an Operator may do that, and another computer may answer there
     assert allowed() == ["opt13"]
     with browser(lab) as client:
-        assert client.get("/api/server-images/settings").json()["burn_servers"] == ["opt13"]
+        settings = client.get("/api/server-images/settings").json()
+        assert settings["burn_servers"] == {"opt13": "opt13"} and settings["addresses"]["opt12"] == "10.7.10.99"
+    refused = name_them("opt12", "opt13", opt12="opt12")        # a window that was opened before shows the old one
+    assert refused.status_code == 409 and "address of OPT12 changed" in refused.json()["detail"] and allowed() == ["opt13"]
     assert name_them("opt12", "opt13").status_code == 200 and allowed() == ["opt12", "opt13"]
     await address("OPT13", "a b")                       # no address at all: it is not among the servers of the site's SSH
     assert name_them("opt12", "opt13").status_code == 400 and allowed() == ["opt12"]
