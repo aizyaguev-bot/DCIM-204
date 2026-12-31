@@ -28,7 +28,7 @@ MENU_TEXT_LIMIT = 300_000
 SHOWN_BURNS = 30
 WHY = {"variables": "it uses values only the PXE server knows", "no_kickstart": "it has no kickstart file, so the installer would wait for somebody at the screen",
        "unsafe": "its arguments hold characters the site does not pass on", "address": "its repository or its kickstart file is not an http address",
-       "two_disks": "its installer starts with more than one file (initrd)", "older": "an earlier version of the site read the menu. Have it read again"}
+       "two_disks": "its installer starts with more than one file (initrd)", "some": "the PXE menu has it only for some servers", "older": "an earlier version of the site read the menu. Have it read again"}
 ALTHOUGH = re.compile(r"used|assigned:[A-Za-z0-9-]{0,64}")
 SYSTEM = ("seen", "kernel", "host", "running_since", "repo", "kickstart")       # what a server says of its system, not of the computer
 
@@ -102,7 +102,7 @@ async def answer(db, current):
     allowed, given = server_images.burnable(row, servers), await assignments.assignment_map(db) if operator else {}
     plain, entries = lambda value: server_images.address_only(value) or value, server_images.compared(images)
     own = lambda image: list(filter(None, map(server_images.place, (image["kernel"], *image["initrd"][:1]))))
-    public = [{"id": image["id"], "name": entry["name"], "title": image["title"], "group": image["group"], "why": image["why"],
+    public = [{"id": image["id"], "name": entry["name"], "title": image["title"], "group": image["group"], "why": image["why"], "on": image["on"],
                **({"repo": plain(image["repo"]), "kickstart": plain(image["ks"]), "changed": image["changed"], "left": image["left"], "files": own(image), "args": [server_images.told_argument(word) for word in image["args"]]}
                   if operator else {})} for image, entry in zip(images, entries)]
     told_burns = [burn_of(burn, operator) | ({"left": 0} if burn.left and elsewhere(burn, rows.get(burn.server_key), now) else {}) for burn in burns]
@@ -274,6 +274,8 @@ async def burn(key: str, request: Request, response: Response, db: AsyncSession 
         raise HTTPException(409, "The PXE menu changed meanwhile. Choose the image again.")
     if image["why"]:
         raise HTTPException(409, f"This image cannot be burnt from the site: {WHY.get(image['why'], image['why'])}.")
+    if image["on"] not in ("", server_use.loads(last.reading_json)["boot"]["mode"]):
+        raise HTTPException(409, f"The PXE menu has this image only for servers that start with {image['on'].upper()}.")
     config = await ssh_store.run_file_op(ssh_store.read_config)
     ssh.approved_host(server, config, ssh.blocked_hosts(config, known))
     if way := [said for what, said in (await in_the_way(db, server)).items() if what not in body["although"]]:

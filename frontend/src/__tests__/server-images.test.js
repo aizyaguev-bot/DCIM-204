@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedAsUsed, serverImagesApi, showsImage, startText, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
+import { burnBlock, burnText, burnWord, cellOf, detailsOf, entryName, factsOf, foundImage, heldBy, imageOf, imagesFor, leftOutText, mainCard, menuErrorText, menuGroups, plainSystem, portOf, refusedAsUsed, serverImagesApi, showsImage, startText, tellsImage, whyText, wordsOf } from "../api/serverImages.js";
 import { assignedOf } from "../api/assignments.js";
 import { useOf } from "../api/serverUse.js";
 import { EVENT_LABELS } from "../api/ssh.js";
@@ -251,6 +251,10 @@ test("the line under the title counts what is known, and when it was read", () =
 test("the menu of the page: how many servers have an image, its search, and what stands of it", () => {
   const { n, groups } = menuRows(map, LAB);
   assert.deepEqual([n, groups.map(({ group, images }) => [group, images.map(image => [image.name, image.n])])], [3, [["RHEL", [["RHEL 9.4 dev", 1], ["RHEL 8.10", 0]]], ["Others", [["Rocky 9", 1]]]]], "a server that can have one of two counts for none");
+  const both = { ...LAB, menu: { ...LAB.menu, images: [{ ...MENU[0], on: "" }, { ...MENU[1], on: "uefi" }, { ...MENU[2], on: "bios" }] } };
+  assert.deepEqual(menuRows(map, both).groups.flatMap(({ images }) => images.map(image => image.only)), ["", "Only for servers that start with UEFI", "Only for servers that start with BIOS"]);
+  const fits = boot => imagesFor(both.menu, { boot }).map(image => image.id).join("");
+  assert.deepEqual([fits("uefi"), fits("bios"), fits(undefined), imagesFor(null, null).length], ["ab", "ac", "abc", 0]);
   assert.deepEqual([menuRows(map, LAB, "rocky").n, menuRows(map, LAB, "others").n, menuRows(map, LAB, "opt11").n, menuRows(map, null).n], [1, 1, 0, 0]);
   const menu = LAB.menu;
   assert.deepEqual(menuNote(menu, at), { text: "3 images, read at 11:00", error: "" });
@@ -295,7 +299,7 @@ test("every reason of the server for not burning has words of its own", () => {
   assert.equal(burnText(ended({ state: "failed", reason: "no_space", detail: "210 95" }), at), "Not burnt: /boot has 95 MB free and the installer needs 210 MB");
   assert.equal(burnText(ended({ state: "failed", reason: "in_use", detail: "Dana Levi, rsync" }), at), "Not burnt: it is in use, by Dana Levi, rsync");
   const router = read("../../../backend/app/routers/server_images.py"), whys = [...router.match(/^WHY = \{([\s\S]*?)\}$/m)[1].matchAll(/"(\w+)": "/g)].map(found => found[1]);
-  assert.deepEqual(whys, ["variables", "no_kickstart", "unsafe", "address", "two_disks", "older"]);
+  assert.deepEqual(whys, ["variables", "no_kickstart", "unsafe", "address", "two_disks", "some", "older"]);
   for (const why of whys) { assert.match(whyText(why), /^[A-Z]/); assert.notEqual(whyText(why), whyText("something_new"), why); }
   assert.equal(whyText(""), "");
   for (const event of ["burn_started", "burn_cancelled", "burn_done", "burn_failed", "burn_unknown", "burn_servers_changed"]) assert.ok(EVENT_LABELS[event], event);
@@ -327,7 +331,7 @@ test("what a burn may have left on a server is said for as long as it may be the
   assert.deepEqual([startText(one({}, { burns: [later, days] })), startText(one({}, { burns: [{ ...days, left: 1 }] })), startText(one({}, { burns: [burn(), days] })), startText(one()), startText(null)],
     ["Rocky 9 was to be burnt on it. Its next start may still be the installer, which erases it: to keep the system it had, choose that one in its boot menu", "", "", "", ""], "only what a start would do");
   const router = read("../../../backend/app/routers/server_images.py");
-  assert.match(router, /if n < SHOWN_BURNS or burn\.active_key is not None or burn\.left\]/, "also when many newer ones were burnt");
+  assert.match(router, /if n < SHOWN_BURNS or burn\["busy"\] or burn\["left"\]\]/, "also when many newer ones were burnt");
 });
 
 test("a server whose image is being burnt is no fault and in no doubt, and the pages say what comes", () => {

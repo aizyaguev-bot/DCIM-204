@@ -40,9 +40,13 @@ const WHY = {
   unsafe: "It has characters that the site does not pass on",
   address: "Its repository or its kickstart file has no http address",
   two_disks: "Its installer starts with more than one file (initrd)",
+  some: "The PXE menu has it only for some servers",
   older: "An earlier version of the site read the menu. Have it read again",
 };
 export const whyText = why => (why ? WHY[why] || "It cannot be burnt from here" : "");
+// The menu may ask a server whether it starts with UEFI or with BIOS. The images that one gets, or all while nobody knows.
+export const imagesFor = (menu, image) => asArray(menu?.images).filter(entry => !entry.on || !image?.boot || entry.on === image.boot);
+export const onlyText = entry => (entry.on ? `Only for servers that start with ${entry.on.toUpperCase()}` : "");
 // Why the PXE menu could not be read.
 const MENU = {
   no_answer: "The PXE server did not answer",
@@ -208,7 +212,7 @@ export function burnBlock(image, images, { admin = false } = {}) {
   if (image.burn) return "An image is being burnt on it now";
   if (image.reason === "no_address") return reasonText("no_address");
   const menu = images?.menu, list = asArray(menu?.images);
-  if (!list.some(entry => !entry.why)) return menu?.reading ? "The PXE menu is being read" : list.length ? (menuIsOlder(menu) ? WHY.older : "No image of the PXE menu can be burnt from here")
+  if (!imagesFor(menu, image).some(entry => !entry.why)) return menu?.reading ? "The PXE menu is being read" : list.length ? (menuIsOlder(menu) ? WHY.older : "No image of the PXE menu can be burnt from here")
     : menu?.error ? `${menuErrorText(menu.error)}, so there is no list of images` : "The PXE menu was not read yet, so there is no list of images";
   if (!image.burnable && !admin) return "An Admin has not allowed burning on this server";
   // Only what the dialog shows is erased: it must say which computer it is, and that since the last burn.

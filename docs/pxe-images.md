@@ -103,6 +103,9 @@ The VM also downloads the kickstart files that the menu names over HTTP, from th
 checksums (section 2, the second way). It keeps nothing else of them. When it has no way to them, that second way works by the
 address alone.
 
+A menu may ask GRUB whether a server starts with UEFI or with BIOS, so it is read for both. An image that only one of them gets
+says so, and can be burnt only on such a server. Where two of them have the same title, **(UEFI)** or **(BIOS)** stands behind it.
+
 The PXE server is `PXE_NEW_REPO_HOST` (`192.168.136.101`) unless an Admin names another one. In the addresses of the images the old
 name of the repository server (`PXE_OLD_REPO_HOST`, `webrepo`) is read as `PXE_NEW_REPO_HOST`, as in the lab's own guide.
 
@@ -119,7 +122,7 @@ An Admin sets it under **Settings** on the page:
 |---|---|
 | **The PXE server did not answer** | Look whether its address is right. If it is, paste the file under **Settings** |
 | **No menu was found on the PXE server** | It answers, but the menu is not in one of the usual places: write its place under **Settings**, or paste the file |
-| **A part of the menu did not come from the PXE server** | The menu includes another file, and that one got no answer. Press **Read again**. If it stays so, paste all its files under **Settings**, one below the other |
+| **A part of the menu did not come from the PXE server** | The menu includes another file, and that one got no answer. Press **Read again**. If it stays so, paste all its files under **Settings**, one below the other, without the lines that include them (`source`, `configfile`) |
 | **There is no image in the menu** | The file was read, but no entry of it installs a system. It may be another file than the one the servers get |
 | **The address of the PXE server could not be found** | Its name is not known to the DNS of the VM: use the address |
 
@@ -240,6 +243,8 @@ Such an image stands in grey in the list, with the reason:
 - it has no kickstart file: its installer would wait for somebody at the screen;
 - its repository or its kickstart file has no `http` or `https` address;
 - its entry has values that only the server's own start from the network settles, for example one that an `if` of the menu sets;
+- the menu has it only for some servers: it stands under a condition that asks for something else than UEFI or BIOS, such as the
+  address of the network card;
 - its installer starts with more than one first disk (`initrd`);
 - its arguments have characters that the site does not pass on.
 

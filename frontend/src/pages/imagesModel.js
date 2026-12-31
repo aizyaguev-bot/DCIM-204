@@ -1,6 +1,6 @@
 // What the page "PXE images" shows (pages/ImagesPage.jsx), on top of the lab's one model (map/mapModel.js) and the words for
 // an image (api/serverImages.js). Pure, so node --test imports it.
-import { entryName, mainCard, menuErrorText, menuGroups, menuIsOlder, plainSystem, portOf, whyText } from "../api/serverImages.js";
+import { entryName, mainCard, menuErrorText, menuGroups, menuIsOlder, onlyText, plainSystem, portOf, whyText } from "../api/serverImages.js";
 import { atText, reasonText } from "../api/serverUse.js";
 import { hasWords, many, searchWords, serverText } from "../map/mapModel.js";
 import { stamp } from "../monitor/time.js";
@@ -49,13 +49,13 @@ export function noteOf(map, images, options) {
   return `The image of ${count(sure)} of ${many(map.servers.length, "server")} is known${at ? `, read ${at}` : ""}${old ? `. ${many(old, "server")} could not be read again` : ""}`;
 }
 
-// The PXE menu by its groups: [{ group, images: [{ id, name, n, why, from }] }], and how many images are found.
+// The PXE menu by its groups: [{ group, images: [{ id, name, n, why, only, from }] }], and how many images are found.
 // n: the servers that have it, by its name, which no other image has. why: not where it holds for the whole menu (menuNote).
 export function menuRows(map, images, q = "") {
   const all = asArray(images?.menu?.images), words = searchWords(q), counts = new Map();
   for (const { image } of map.servers) if (sure(image)) counts.set(image.image, (counts.get(image.image) || 0) + 1);
   const shown = all.filter(entry => !words.length || hasWords([entry.name, entry.group, entry.repo].filter(Boolean).join(" ").toLowerCase(), words));
-  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, why: entry.why === "older" ? "" : whyText(entry.why), from: entry.repo || "" })) })) };
+  return { n: shown.length, groups: menuGroups(shown).map(({ group, images: list }) => ({ group, images: list.map(entry => ({ id: entry.id, name: entryName(entry), n: counts.get(entry.name) || 0, why: entry.why === "older" ? "" : whyText(entry.why), only: onlyText(entry), from: entry.repo || "" })) })) };
 }
 // What stands of the menu: "28 images, read today at 16:02", and why it could not be read. Neither while it is read for the
 // first time.

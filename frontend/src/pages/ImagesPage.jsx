@@ -70,7 +70,7 @@ export default function ImagesPage() {
         {note.error && <p role="status" className="k-warn">{note.error}</p>}
         {q.trim() && images.menu.images.length > 0 && !menu.n && <p className="k-dim">No image of the menu matches</p>}
         {menu.groups.map(({ group, images: list }) => <div key={group}>{group && <h3 dir="auto">{group}</h3>}
-          <ul>{list.map(entry => <li key={entry.id} data-why={entry.why ? "" : undefined}><span dir="auto" title={entry.from || undefined}>{entry.name}</span>{entry.n > 0 && <em>on {entry.n}<span className="k-sr"> {entry.n === 1 ? "server" : "servers"}</span></em>}{entry.why && <small>{entry.why}</small>}</li>)}</ul></div>)}
+          <ul>{list.map(entry => <li key={entry.id} data-why={entry.why ? "" : undefined}><span dir="auto" title={entry.from || undefined}>{entry.name}</span>{entry.n > 0 && <em>on {entry.n}<span className="k-sr"> {entry.n === 1 ? "server" : "servers"}</span></em>}{(entry.why || entry.only) && <small>{entry.why || entry.only}</small>}</li>)}</ul></div>)}
         {leftOut && !q.trim() && <p className="k-dim ip-left" dir="auto">{leftOut}</p>}
       </section>
     </div>

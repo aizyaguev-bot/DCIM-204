@@ -5,7 +5,7 @@
 // burn can be cancelled, and nothing on it was changed.
 import { useEffect, useId, useRef, useState } from "react";
 import { assignedOf } from "../api/assignments.js";
-import { BURN_MINUTES, burnBlock, entryName, factsOf, heldBy, imageOf, menuGroups, refusedAsUsed, serverImagesApi } from "../api/serverImages.js";
+import { BURN_MINUTES, burnBlock, entryName, factsOf, heldBy, imageOf, imagesFor, menuGroups, refusedAsUsed, serverImagesApi } from "../api/serverImages.js";
 import { useOf } from "../api/serverUse.js";
 import { passwordLabel } from "../components/MaintenanceDialog.jsx";
 import { ActBtn } from "../map/dockParts.jsx";
@@ -54,7 +54,7 @@ function Allow({ image, record, act, close }) {
 }
 
 function Burn({ image, record, act, close }) {
-  const { data, can } = useLabWindow(), time = { timeZone: data.monitoring?.timezone }, menu = data.images?.menu?.images || [], id = useId(), seen = image?.seen || "";
+  const { data, can } = useLabWindow(), time = { timeZone: data.monitoring?.timezone }, menu = imagesFor(data.images?.menu, image), id = useId(), seen = image?.seen || "";
   const [form, setForm] = useState({ image: "", name: "", agreed: "", also: "" }), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [refused, setRefused] = useState(false);      // the server says that somebody uses it, whom this page may not know of
   const busyRef = useRef(false), pick = useRef(null), typed = useRef(null), tick = useRef(null), secret = useRef(null), before = useRef(seen);
