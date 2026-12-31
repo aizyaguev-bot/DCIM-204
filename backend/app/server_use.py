@@ -708,8 +708,8 @@ async def _ask(server, config, known, networks, script, seconds):
             raise CheckFailure("connect_timeout") from None
         except OSError:
             raise CheckFailure("connection_failed") from None
-        if status == 255:
-            raise CheckFailure(ssh.system_failure(err))
+        if status == 255:                       # once the server answered it was signed in, whatever ssh says of the end: a server that
+            raise CheckFailure("connection_failed" if out.strip() else ssh.system_failure(err))        # restarts cuts the connection
         return out.decode("utf-8", "replace")
     library = await ssh_store.run_file_op(ssh_store.load_asyncssh)
     connection = None

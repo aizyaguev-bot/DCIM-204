@@ -1249,6 +1249,10 @@ async def test_the_vms_own_ssh_command_gets_the_script_and_a_checked_address(api
         with pytest.raises(CheckFailure) as error:
             await server_use.probe(server, config, known, inside, MARK)
         assert error.value.reason == reason, said
+    outcome[0] = (b"@@lm-burn 1 begin\n@restarting\n", b"Without a permit: Permission denied.\nRead from remote host 127.0.0.1: Connection timed out", 255)
+    with pytest.raises(CheckFailure) as error:      # it was signed in: a restart that cut the answer off is not one that was never told
+        await server_use.probe(server, config, known, inside, MARK)
+    assert error.value.reason == "connection_failed"
 
 
 async def test_the_program_is_given_the_script_and_never_outlives_the_check():
