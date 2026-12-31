@@ -54,10 +54,14 @@ def test_a_system_that_somebody_installed_by_hand_after_the_burn_had_stopped_is_
     system = lambda arguments: reading(disk=NEW_DISK, installed=1_770_002_000, installer=arguments)
     assert identify(system(ROCKY), [burn]) == {"image": "Rocky 9.4 lab image", "how": "installer", "several": [], "more": 0}
     own = [images.unasked(argument) for argument in entry["args"]]
-    assert any(argument.startswith("inst.ks=") for argument in own) and identify(system(own), [burn])["how"] == "burnt"
-    assert identify(system([own[0][:-3], *own[1:]]), [burn])["how"] == "burnt" and identify(system(None), [burn])["how"] == "burnt"         # its log is cut short, or gone
-    burn.entry_json = json.dumps({**entry, "args": ["inst.repo=http://webrepo/rocky/9.4/BaseOS/x86_64/os", "inst.ks=http://webrepo/ks/{mac}.cfg"]})
-    assert identify(system(ROCKY), [burn])["how"] == "burnt"                                       # nobody knows what the card's address made of it
+    assert any(argument.startswith("inst.ks=") for argument in own) and identify(system(own), [burn])["how"] == "burnt" and identify(system(None), [burn])["how"] == "burnt"            # or its log is gone
+    repo, ks = own[:2]
+    for other in ([repo], [repo, ks[:-4]], [repo, f"{ks}2"], [repo, ks, "POSTFILE=http://webrepo/post/b.sh"]):          # without its kickstart file, with one of another name, and with more than it has
+        assert identify(system(other), [burn])["how"] != "burnt", other
+    burn.entry_json = json.dumps({**entry, "args": [*entry["args"], *(f"rd.driver.blacklist=driver{n}" for n in range(30)), "POSTFILE=http://webrepo/post/lab-post.sh"]})
+    assert identify(system([repo, ks[:-4]]), [burn])["how"] == "burnt" and identify(system(ROCKY), [burn])["how"] == "installer"        # the log of a line that is so long is cut short
+    burn.entry_json = json.dumps({**entry, "args": ["inst.repo=http://webrepo/rocky/9.4/BaseOS/x86_64/os", "inst.ks=http://webrepo/ks/{mac}.cfg", "POSTFILE=http://webrepo/post.php?mac={mac}"]})
+    assert identify(system([*ROCKY[:2], images.unasked("POSTFILE=http://webrepo/post.php?mac=f4:39:09:01:02:03")]), [burn])["how"] == "burnt"         # nobody knows what the card's address made of it
 
 
 def test_what_was_read_before_a_burn_restarted_the_server_is_said_to_be_from_before():

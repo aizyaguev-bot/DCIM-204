@@ -946,9 +946,13 @@ def told_argument(argument):
 
 
 def unasked(argument):
-    """An argument of the menu as SCRIPT tells it: a checksum in the place of what follows a "?"."""
+    """An argument of the menu as SCRIPT tells it: a checksum in the place of what follows a "?". Of what only GRUB completes
+    there is none: the sign that it does stays (OPEN)."""
     plain, *rest = re.split(r"[?#]", re.sub(r"//[^/ ]*@", "//", argument), maxsplit=1)
-    return f"{plain}?{hashlib.sha256(rest[0].encode()).hexdigest()[:12]}" if rest else plain
+    if not rest:
+        return plain
+    unknown = OPEN.search(rest[0])
+    return f"{plain}?{unknown[0] if unknown else hashlib.sha256(rest[0].encode()).hexdigest()[:12]}"
 
 
 def setup_of(arguments):
@@ -992,10 +996,13 @@ def while_it_ran(burn, reading):
 
 
 def other_image(burn, reading):
-    """Whether the installer's own log names another kickstart file, repository or POSTFILE than the image of this burn: its
-    installer had stopped, and somebody installed the server otherwise. That log cuts a very long command line short."""
-    ran, own = setup_of(reading["installer"]), setup_of(map(unasked, (server_use.loads(burn.entry_json) or {}).get("args", [])))
-    return any(not own[name].startswith(ran[name]) and not OPEN.search(own[name]) for name in own.keys() & ran.keys())
+    """Whether the installer's own log names another kickstart file, repository or POSTFILE than the image of this burn, or lacks
+    one of them: its installer had stopped, and somebody installed the server otherwise."""
+    arguments = (server_use.loads(burn.entry_json) or {}).get("args", [])
+    ran, own = setup_of(reading["installer"]), setup_of(map(unasked, arguments))
+    if reading["told"] and len(" ".join(arguments)) < 800 and len(reading["installer"]) < 20:       # what a burn starts with has all of its own, and no more
+        return any(own.get(name, "") != ran.get(name, "") and not OPEN.search(own.get(name, "")) for name in own.keys() | ran.keys())
+    return any(not own[name].startswith(ran[name]) and not OPEN.search(own[name]) for name in own.keys() & ran.keys())     # that log cuts a line of 1000 letters short
 
 
 def said_by(burns, reading):
