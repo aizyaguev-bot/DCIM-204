@@ -296,7 +296,7 @@ def test_a_menu_that_asks_for_uefi_or_bios_is_read_for_both():
         assert len({image["id"] for image in found}) == len(found)
         return [(name, image["on"], image["why"] or image["repo"].removeprefix(f"http://{PXE}/")) for image, name in zip(found, images.names_of(found))]
     for asks in ('[ "$grub_platform" = "efi" ]', "[ ${grub_platform} == efi ]", "test x$grub_platform = xefi", "[ ! $grub_platform = pc ]", '[ "$grub_cpu" = x86_64 -a "$grub_platform" = efi ]',
-                 "[ $grub_platform = efi -o $grub_platform = other ]"):
+                 "[ $grub_platform = efi -o $grub_platform = other ]", "! [ $grub_platform = pc ]", "! test ! $grub_platform = efi"):
         text = f"if {asks}; then set tree=a; {entry('efi')} else set tree=b; {entry('bios')} fi\n{entry('after')}"
         assert kinds(text) == [("efi", "uefi", "a"), ("after (UEFI)", "uefi", "a"), ("bios", "bios", "b"), ("after (BIOS)", "bios", "b")], asks
     assert kinds("if [ $grub_platform = pc ]; then set tree=b; elif [ $grub_platform = efi ]; then set tree=a; else set tree=c; fi\n" + entry("x")) == [("x (UEFI)", "uefi", "a"), ("x (BIOS)", "bios", "b")]
@@ -307,6 +307,19 @@ def test_a_menu_that_asks_for_uefi_or_bios_is_read_for_both():
     parts = {"uefi.cfg": f"set tree=a\n{entry('x')}", "bios.cfg": f"set tree=b\n{entry('x')}"}
     text = "if [ $grub_platform = efi ]; then source /uefi.cfg; else source /bios.cfg; fi"
     assert kinds(text, parts=parts) == [("x (UEFI)", "uefi", "a"), ("x (BIOS)", "bios", "b")] and parse_menu(text, "webrepo", PXE)[1] == ["uefi.cfg", "bios.cfg"]
+    # a second question changes nothing for those that the first one leaves out
+    parts = {"uefi.cfg": entry("x", "a"), "bios.cfg": entry("x", "b")}
+    for asks in ("[ $grub_platform = efi -a -f $prefix/uefi.cfg ]", "[ -s /x -a $grub_platform = efi ]", "! [ $grub_platform = pc -o -s /x ]"):
+        assert kinds(text.replace("[ $grub_platform = efi ]", asks), parts=parts) == [("x (UEFI)", "uefi", "a"), ("x", "", "b")], asks
+    assert kinds(text.replace("[ $grub_platform = efi ]", "[ $grub_platform = efi -o -s /x ]"), parts=parts) == [("x", "", "a"), ("x (BIOS)", "bios", "b")]
+    for asks in ("[ ! ( -s /x -a $grub_platform = efi -a -s /y ) ]", "[ $empty $grub_platform = efi ]"):              # not taken apart here
+        assert {on for _, on, _ in kinds(text.replace("[ $grub_platform = efi ]", asks), parts=parts)} == {""}, asks
+    # what stands behind the end of an entry is not run
+    for stop in ("exit", "return", "halt", "if -s /x; then exit; else reboot; fi"):
+        assert kinds(f"menuentry 'x' {{ if [ $grub_platform != efi ]; then echo 'only for UEFI'; {stop}; fi; {TREE.replace('$tree', 'a')} }}") == [("x", "uefi", "a")], stop
+        assert kinds(f"menuentry 'x' {{ set tree=a; if [ ! -s /x ]; then set tree=b; {stop}; fi; {TREE} }}") == [("x", "", "a")], stop
+    assert kinds(f"if [ $grub_platform = pc ]; then exit; fi\n{entry('x', 'a')}") == [("x", "uefi", "a")] and kinds(f"return\n{entry('x', 'a')}") == [("x", "", "a")]
+    assert kinds(f"menuentry 'x' {{ if [ $grub_platform = efi ]; then {TREE.replace('$tree', 'a')}; return; fi; {TREE.replace('$tree', 'b')} }}") == [("x (UEFI)", "uefi", "a"), ("x (BIOS)", "bios", "b")]
     # what is never run changes nothing, however deep it lies
     never = "if [ $grub_platform = other ]; then set tree=b; if x; then set tree=c; else set tree=d; fi; submenu 'S' { " + entry("never") + "}; function f { set tree=e; }; fi\n"
     assert kinds(f"set tree=a\n{never}{entry('x')}") == [("x", "", "a")]
@@ -318,12 +331,62 @@ def test_an_entry_that_only_some_servers_get_is_not_burnt():
     entry = lambda title, tree: f"menuentry '{title}' {{ {TREE.replace('$tree', tree)} }}\n"
     for asks in ('[ "$net_default_mac" = "0c:42:a1:11:22:33" ]', "[ $net_default_ip = 10.0.0.1 ]", "regexp --set=1:n '^opt(.*)' $net_default_hostname", '[ "$grub_platform" = efi -a "$product" = "HP Z2" ]'):
         text = f"if {asks}; then {entry('special', 'b')} else {entry('usual', 'a')} fi\n{entry('all', 'c')}"
-        assert trees(text) == {"special": "some", "usual": "some", "all": "c"}, asks
+        assert trees(text) == {"special": "some", "usual": "a" if "platform" in asks else "some", "all": "c"}, asks         # every BIOS server gets the usual one
+        load, other = TREE.replace("$tree", "a"), "echo 'not for this server'"
+        why = lambda body, head="": parse_menu(f"{head}\nmenuentry 'x' {{\n{body}\n}}", "webrepo", PXE)[0][0]["why"]               # for a server with UEFI
+        assert why(f"if {asks}; then {load}; else {other}; fi") == "some", asks                 # the entry itself asks
+        assert why(f"if {asks}; then {other}; fi\n{load}") == why(f"{load}\nif {asks}; then {other}; fi") == "", asks
+        for stop in ("exit", "return", "reboot", "if [ -s /x ]; then exit; fi"):
+            assert why(f"if {asks}; then {other}; {stop}; fi\n{load}") == "some", (asks, stop)
+        assert trees(f"if {asks}; then exit; fi\n{entry('x', 'a')}") == {"x": "a" if "platform" in asks else "some"}, asks
+        assert why(f"only\n{load}", f"function only {{ if {asks}; then exit; fi; }}") == "some", asks
         assert trees(f"if {asks}; then submenu 'S' {{ {entry('x', 'a')} }}; source /more.cfg; configfile /menu.cfg; fi", parts={"more.cfg": entry("y", "a"), "menu.cfg": entry("z", "a")}) == {"x": "some", "y": "some", "z": "some"}
-        assert trees(f"if {asks}; then {entry('x', 'a')} else {entry('x', 'a')} fi") == {"x": "some"}
+        assert trees(f"if {asks}; then {entry('x', 'a')} else {entry('x', 'a')} fi") == {"x": "a" if "platform" in asks else "some"}
         assert trees(f"if {asks}; then {entry('x', 'a')} fi\n{entry('x', 'a')}") == {"x": "a"}
     for asks in ("[ -s /x ]", "loadfont unicode", "[ x$feature_menuentry_id = xy ]", "[ -f $prefix/x ]"):         # the same on every server, whatever it is
         assert trees(f"if {asks}; then {entry('x', 'a')} fi") == {"x": "a"}, asks
+
+
+def test_a_condition_is_not_decided_with_a_value_that_grub_changes():
+    ks = "linuxefi /v inst.repo=http://webrepo/a inst.ks=http://webrepo/$ks\ninitrdefi /i"
+    entry, which = f"\nmenuentry 'x' {{ {ks} }}", 'if [ "$new" = 1 ]; then set ks=new; else set ks=old; fi'
+
+    def said(text, **more):
+        return {image["why"] or image["ks"].rpartition("/")[2] for image in parse_menu(text, "webrepo", PXE, images.grubs(PXE) | {"prefix": "/grub"}, **more)[0]}
+    # the words that stand behind the title of an entry, and those a function is called with
+    for value in ('"$2"', "$2", "${2}", '"$#"', "$@"):
+        assert said(f"menuentry 'x' '9.4' {{ if [ {value} = 9.4 ]; then set ks=new; else set ks=old; fi; {ks} }}") == {"variables"}, value
+        assert said(f"menuentry 'x' '9.4' {{ set v={value}; if [ \"$v\" = 9.4 ]; then set ks=new; else set ks=old; fi; {ks} }}") == {"variables"}, value
+    # a loop runs several times, each with what the time before left
+    for loop in ("for v in 1 2; do {}; done", "while x; do {}; done", "until [ $grub_platform = efi ]; do {}; done"):
+        state = 'if [ "$first" = 1 ]; then set first=0; else set ks=b; fi'
+        assert said("set ks=a\nset first=1\n" + loop.format(state) + entry) == {"variables"}, loop
+        assert said("set ks=a\nset next=a\n" + loop.format("set ks=$next; set next=b") + entry) == {"variables"}, loop
+        assert said("set ks=a\nset next=a\n" + loop.format(f"echo $next; {state.replace('ks=b', 'c=b')}") + entry) == {"a"}, loop         # and leaves alone what it does not set
+        assert said("set ks=a\n" + loop.format("load_env") + entry) == said("set ks=a\n" + loop.format("set ks=b; set ks=a") + entry.replace("$ks", "$ks$other")) == {"variables"}, loop
+        assert said("set ks=a\n" + loop.format("set ks=b; set ks=a") + entry) == {"a"}, loop
+    assert said(f"menuentry 'x' {{ set ks=a; for v in 1 2; do {ks}; set ks=b; done }}") == {"variables"}
+    # what a function runs, also one that is only made known after it, and what is asked after "if"
+    for text in ("function f { source /new.cfg; }\nf", "function f { g; }\nfunction g { load_env; }\nf", "function f { if source /new.cfg; then echo; fi; }\nf", "function f { eval $x; f; }\nf", "if source /new.cfg; then echo; fi",
+                 "if ! load_env; then echo; fi", "function f { g; }\nfunction g { set new=1; f; }\nf", "function f { if read new; then echo; fi; }\nf", "increment new"):
+        assert said(f"set new=0\n{text}\n{which}{entry}", parts={"new.cfg": "set new=1"}) == {"variables"}, text
+    assert said(f"set new=0\nfunction f {{ set other=1; g; }}\nfunction g {{ echo; }}\nf\n{which}{entry}") == {"old"}
+
+
+def test_an_entry_that_starts_its_installer_in_a_way_that_is_not_followed_is_named():
+    load = "linuxefi /v/$1 inst.repo=http://webrepo/$1 inst.ks=http://webrepo/$2\ninitrdefi /i"
+    left = lambda text, **more: [[image["title"] for image in found] if n == 0 else found for n, found in enumerate(parse_menu(text, "webrepo", PXE, **more)) if n != 1]
+    start = f"function start {{ {load} }}\n"
+    assert left(f"{start}menuentry 'Rocky' {{ start r94 r94.cfg }}") == left(f"{start}function go {{ start $1 $1; }}\nmenuentry 'Rocky' {{ if go r94; then boot; fi }}") == [[], ["Rocky"]]
+    assert left(f"{start}function add {{ menuentry \"$1\" {{ start $2 $3 }}; }}\nadd 'Rocky 9.4' r94 r94.cfg\nadd RHEL r9 r9.cfg") == [[], ["add Rocky 9.4 r94 r94.cfg", "add RHEL r9 r9.cfg"]]
+    plain = load.replace("$1", "a").replace("$2", "k")
+    for command in ("source", "configfile"):
+        assert left(f"menuentry 'Rocky' {{ {command} /r94.cfg }}", parts={"r94.cfg": plain}) == [[], ["Rocky"]], command
+        assert left(f"menuentry 'More' {{ {command} /more.cfg }}", parts={"more.cfg": f"menuentry 'Rocky' {{ {plain} }}"}) == [["Rocky"], []], command
+    assert one(f"if {plain.replace(chr(10), '; then ')}; fi")["why"] == ""
+    for more in ("start b k", "source /b.cfg"):                    # whatever it starts comes after the entry's own
+        assert one(f"{plain}\n{more}", start)["why"] == "variables", more
+    assert one(f"load_video\n{plain}", "function load_video { insmod all_video; }")["why"] == one(f"source /b.cfg\n{plain}")["why"] == ""
 
 
 def test_what_a_submenu_sets_stays_there_and_it_sees_what_was_exported():
@@ -331,6 +394,8 @@ def test_what_a_submenu_sets_stays_there_and_it_sees_what_was_exported():
     assert trees(text) == {"inside": "nightly", "after": "a"}
     assert trees(text.replace("set tree=nightly; ", "")) == {"inside": "a", "after": "a"}
     assert trees(text.replace("set tree=nightly; ", "").replace("export tree", "")) == {"inside": "variables", "after": "a"}
+    for lost in ("export tree\nunset tree\nset tree=a", "export tree\nfunction f { unset tree; }\nf\nset tree=a", "if [ -s /b ]; then export tree; fi", "export tree\nif [ -s /b ]; then unset tree; set tree=a; fi"):              # exported no more, or perhaps not
+        assert trees(text.replace("set tree=nightly; ", "").replace("export tree", lost)) == {"inside": "variables", "after": "a"}, lost
 
 
 def test_the_files_of_a_menu_are_read_where_they_are_named():

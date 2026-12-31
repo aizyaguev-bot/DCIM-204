@@ -251,5 +251,5 @@ export const entryName = entry => (text(entry.group) && entry.name.startsWith(`$
 // The entries of the menu that are not shown, so that nobody takes the list for the whole menu.
 export function leftOutText(titles, most = 8) {
   const list = asArray(titles), named = list.slice(0, most), more = list.length - named.length;
-  return list.length ? `Left out, because no repository and no kickstart file is named there: ${more ? `${named.join(", ")} and ${more} more` : named.join(", ")}` : "";
+  return list.length ? `Left out, because no repository and no kickstart file was found there: ${more ? `${named.join(", ")} and ${more} more` : named.join(", ")}` : "";
 }

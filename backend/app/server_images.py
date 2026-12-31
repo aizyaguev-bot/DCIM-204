@@ -346,7 +346,7 @@ async def tftp_get(host, path, *, port=69, timeout=2.0, tries=3, limit=MENU_LIMI
         transport.close()
 
 
-VARIABLE = re.compile("\0(\"?)([A-Za-z0-9_?]+)\0")      # how words_of() leaves a variable in a word, with the quote it stands in
+VARIABLE = re.compile("\0(\"?)([A-Za-z0-9_?#*@]+)\0")   # how words_of() leaves a variable in a word, with the quote it stands in
 PLAIN = re.compile(r"[^\\'\"$\r\n; \t#{}]+")
 QUOTED = re.compile(r'[^\\"$]+')
 GOES_ON = re.compile(r"\\\r?\n")
@@ -382,7 +382,7 @@ def words_of(text):
 
     def variable(at, quote=""):
         """(the mark of the variable that begins after the "$" at this place, where the text goes on)."""
-        found = re.compile(r"\{([A-Za-z0-9_?]+)\}|([A-Za-z_][A-Za-z0-9_]*|\?)").match(text, at + 1)
+        found = re.compile(r"\{([A-Za-z0-9_?#*@]+)\}|([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[?#*@])").match(text, at + 1)        # "$2": a word of the entry's own line
         return (f"\0{quote}{found[1] or found[2]}\0", found.end()) if found else ("$", at + 1)
 
     while i < size:
@@ -440,7 +440,7 @@ def words_of(text):
 
 
 LINUX, INITRD = ("linux", "linuxefi", "linux16"), ("initrd", "initrdefi", "initrd16")
-OPENS, CLOSES, READS = ("if", "while", "until", "for"), ("fi", "done"), ("configfile", "source", ".")
+OPENS, CLOSES, READS, STOPS = ("if", "while", "until", "for"), ("fi", "done"), ("configfile", "source", "."), ("exit", "halt", "reboot")
 REPO, KICKSTART = ("inst.repo", "repo", "method", "inst.method"), ("inst.ks", "ks")
 ASSIGNS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 GRUBS = ("net_default_mac", "net_default_server", "pxe_default_server", "net_default_next_server", "prefix", "config_directory", "root", "grub_platform", "grub_cpu")
@@ -487,10 +487,17 @@ def parted(words, at):
     return found
 
 
+def bare(command):
+    """What a command runs, without the words that ask for its result."""
+    while len(command) > 1 and command[0] in ("if", "elif", "while", "until", "!"):
+        command = command[1:]
+    return command
+
+
 class Values(dict):
     """The variables of a menu as they are where a command stands. unsure: those that nobody can tell here, because they depend
     on a condition or on a command that is not followed. exported: those that a menu inside this one sees too; the ones GRUB
-    itself sets are. functions: {name: what it sets}. later: the entries and submenus of this menu, which GRUB only runs when
+    itself sets are. functions: {name: its commands}. later: the entries and submenus of this menu, which GRUB only runs when
     somebody chooses them: with the values of its end. for_some: the whole menu is opened only on some servers."""
 
     def __init__(self, known=()):
@@ -498,13 +505,15 @@ class Values(dict):
         self.unsure, self.exported, self.functions = (set(getattr(known, "unsure", ())), set(getattr(known, "exported", self)), dict(getattr(known, "functions", {})))
         # Of every "if" and loop around the command. before: as it was in front of it, None when one of the branches that were
         # read is run for certain; ends: as it is at the end of each branch; void: the branch that is read now is never run,
-        # outer: nor is the whole "if"; some: a condition asks for something that is not the same on every server.
-        self.ways, self.later, self.for_some = [], [], bool(getattr(known, "some", False))
+        # outer: nor is the whole "if"; some: a condition asks for something that is not the same on every server; touched: what
+        # is set in it.
+        # over: a command ended it all.
+        self.ways, self.later, self.over, self.for_some = [], [], False, bool(getattr(known, "some", False))
 
     @property
     def void(self):
         """Whether a command that stands here is never run on this kind of server."""
-        return bool(self.ways) and self.ways[-1].void
+        return self.ways[-1].void if self.ways else self.over
 
     @property
     def some(self):
@@ -524,27 +533,61 @@ class Values(dict):
 
     def holds(self, words):
         """Whether the condition of an "if" is met. None: the menu alone does not tell."""
-        if any(self.open(f"\0{name}\0") or MAC in self[name] or not quote and not re.fullmatch(r"\S+", self[name]) for quote, name in VARIABLE.findall("".join(words))):
+        if words[:1] == ["!"]:
+            met = self.holds(words[1:])
+            return None if met is None else not met
+        said = words[1:-1] if words[:1] == ["["] and words[-1:] == ["]"] else words[1:] if words[:1] == ["test"] else []
+        # no value, or one of several words, makes another condition of it
+        if {"(", ")"} & set(said) or any(not quote and not re.fullmatch(r"\S+", self.get(name, "x")) for quote, name in VARIABLE.findall("".join(said))):
             return None
-        said = [expand(word, self)[0] for word in words]
-        said = said[1:-1] if said[:1] == ["["] and said[-1:] == ["]"] else said[1:] if said[:1] == ["test"] else []
 
         def one(term):
+            if any(self.open(word) or MAC in expand(word, self)[0] for word in term):
+                return None
             no = term[:1] == ["!"]
-            first, *rest = [*term[no:], ""]
+            first, *rest = [*(expand(word, self)[0] for word in term[no:]), ""]
             if len(rest) == 3 and rest[0] in ("=", "==", "!="):
                 return ((first == rest[1]) == (rest[0] != "!=")) != no
             return (bool(rest[0]) == (first == "-n")) != no if len(rest) == 2 and first in ("-n", "-z") else None
         found = [[one(term) for term in parted(every, "-a")] for every in parted(said, "-o")]
-        return None if any(None in every for every in found) else any(map(all, found))
+        found = [False if False in every else None if None in every else True for every in found]            # one that is not met settles the others
+        return True if True in found else None if None in found else False
 
     def asks(self, words):
         """Whether a condition asks for something that is not the same on every server, such as the address of its card."""
-        return any(MAC in expand(word, self)[0] or any(name not in GRUBS and not name.startswith("feature_") for name in self.open(word)) for word in words)
+        return any(MAC in expand(word, self)[0] or any(name not in GRUBS and not re.fullmatch(r"feature_\w+|[0-9#*@]+", name) for name in self.open(word)) for word in words)
 
     def lost(self):
         """A command that is not followed: it may have set any of them."""
+        self.doubt()
+        self.touch(self.keys() - set(GRUBS))
+
+    def doubt(self):
         self.unsure |= self.keys() - set(GRUBS)
+
+    def stop(self):
+        """Nothing more is run, up to the end of the branch in which this stands."""
+        if self.ways:
+            self.ways[-1].void = True
+        else:
+            self.over = True
+
+    def touch(self, names):
+        for way in self.ways:
+            way.touched.update(names)
+
+    def runs(self, name):
+        """The commands of a function, with those of the functions it calls."""
+        found, names = [], [name]
+        for name in names:                          # it grows on the way
+            body = self.functions.get(name, [])
+            found += body
+            names += [called for called in dict.fromkeys(bare(line)[0] for line in body) if called in self.functions and called not in names]
+        return found
+
+    def loads(self, command):
+        """Whether a command loads a kernel or a first disk, itself or in a function."""
+        return any(expand(bare(line)[0], self)[0] in LINUX + INITRD for line in [command, *self.runs(bare(command)[0])])
 
     def sets(self, command):
         """(the variables a command sets, what they are then, or None when that is not said here)."""
@@ -555,8 +598,8 @@ class Values(dict):
         if verb == "unset":
             return rest, ""
         if verb in self.functions:
-            return self.functions[verb], None
-        if verb in ("for", "read", "net_get_dhcp_option"):
+            return sorted({name for line in map(bare, self.runs(verb)) if line[0] not in self.functions for name in self.sets(line)[0]}), None
+        if verb in ("for", "read", "net_get_dhcp_option", "increment", "decrement"):
             return rest[:1], None
         if verb in ("[", "test"):
             return [], None
@@ -569,11 +612,13 @@ class Values(dict):
 
     def take(self, command):
         """Follow one command: what it sets, and the branches of an "if". One that is never run changes nothing."""
-        verb, now = command[0], lambda: (dict(self), set(self.unsure))
+        verb, now = command[0], lambda: (dict(self), set(self.unsure), set(self.exported))
         way = self.ways[-1] if self.ways else None
         if verb in OPENS:
-            way = SimpleNamespace(before=now(), ends=[], void=self.void, outer=self.void, some=False)
+            way = SimpleNamespace(before=now(), ends=[], void=self.void, outer=self.void, some=False, touched=set())
             self.ways.append(way)
+            if verb != "if":                        # it is read once and run several times: with what the time before left
+                self.doubt()
         elif verb in ("else", "elif") and way:
             if not way.void:
                 way.ends.append(now())
@@ -582,9 +627,13 @@ class Values(dict):
             way.void = way.outer or not way.before
         elif verb in CLOSES and way:
             self.ways.pop()
+            if verb == "done":                      # what is not set in a loop is after it as it was
+                self.unsure -= way.before[0].keys() - way.before[1] - way.touched
             ends = [*([way.before] if way.before else []), *way.ends, *([] if way.void else [now()])]
             if ends:
                 self.meet(ends)
+            elif not way.outer:                     # every way through it stops
+                self.stop()
         if verb in ("if", "elif") and way and not way.void:
             met = self.holds(command[1:])
             way.void, way.some = met is False, way.some or met is None and self.asks(command[1:])
@@ -593,11 +642,21 @@ class Values(dict):
             way.before = None
         if self.void:
             return
+        does = bare(command)
+        inside = [bare(line) for line in self.runs(does[0])]
         if verb == "export":
             self.exported.update(command[1:])
-        elif verb in ("load_env", "eval"):
+        elif verb in (*STOPS, "return"):            # what follows is for the servers that do not come here
+            self.for_some = self.some
+            self.stop()
+        elif does[0] in ("load_env", "eval") or does is not command and does[0] in READS or any(line[0] in ("load_env", "eval", *READS) for line in inside):
             self.lost()
-        names, value = self.sets(command[1:] if verb in ("if", "elif", "while", "until") and len(command) > 1 else command)
+        self.for_some = self.for_some or any(line[0] in STOPS for line in inside)
+        for line in (does, *inside):
+            if line[0] == "unset":                  # it is not exported any more either
+                self.exported.difference_update(line[1:])
+        names, value = self.sets(does)
+        self.touch(names)
         for name in names:
             self.unsure.discard(name)
             if value is None:
@@ -605,16 +664,17 @@ class Values(dict):
             else:
                 self[name] = value
 
-    def be(self, values, unsure):
+    def be(self, values, unsure, exported):
         self.clear()
         self.update(values)
-        self.unsure = set(unsure)
+        self.unsure, self.exported = set(unsure), set(exported)
 
     def meet(self, ends):
         """After a condition: sure is what every way through it leaves alike."""
-        said = {name: [values.get(name) for values, _ in ends] for name in set().union(*(values for values, _ in ends))}
+        every, unsure, exported = zip(*ends)
+        said = {name: [values.get(name) for values in every] for name in set().union(*every)}
         self.be({name: [value for value in found if value is not None][-1] for name, found in said.items()},
-                set().union(*(unsure for _, unsure in ends)) | {name for name, found in said.items() if len(set(found)) > 1})
+                set().union(*unsure) | {name for name, found in said.items() if len(set(found)) > 1}, set.intersection(*exported))
 
 
 def title_of(command):
@@ -630,15 +690,19 @@ def title_of(command):
 
 def entry_of(title, group, body, known, old, new):
     """(an image of the menu or None, whether it is left out although it may install something: another kind of installer, which
-    names neither a repository nor a kickstart file). The local disk, a memory test and a rescue system install nothing."""
-    known, linux, initrd, mine, missing, several = Values(known), None, None, False, False, False
+    names neither a repository nor a kickstart file, or one that a function starts). The local disk, a memory test and a rescue
+    system install nothing."""
+    known, linux, initrd, mine, missing, several, some, hidden = Values(known), None, None, False, False, False, False, False
     for command in body:
-        verb = expand(command[0], known)[0]             # some menus keep the command in a variable
         known.take(command)
         if known.void:
             continue
+        command = bare(command)
+        verb = expand(command[0], known)[0]             # some menus keep the command in a variable
         if verb in READS:
             known.lost()
+            missing = missing or linux is not None                  # it may name another one
+        hidden = hidden or verb in known.functions and known.loads(command)
         if verb in LINUX and len(command) > 1:
             words, first = [part for word in command[1:] for part in split(word, known)] or [""], split(command[1], known)
             unknown = any(known.open(word) for word in command[1 if len(first) > 1 else 2:])
@@ -646,13 +710,13 @@ def entry_of(title, group, body, known, old, new):
             missing = missing or unknown or linux is not None and linux[1:] != words[1:]        # two that differ: GRUB takes one of them
             mine = linux is None or installs(words) and not installs(linux)
             if mine:
-                linux = ["" if known.open(command[1]) else words[0], *words[1:]]          # its place is only a second way to it
+                some, linux = known.some, ["" if known.open(command[1]) else words[0], *words[1:]]          # its place is only a second way to it
         elif verb in INITRD and (mine or initrd is None):           # of two kernel lines, that of the one that was taken
             files = [(part, known.open(word)) for word in command[1:] if not word.startswith("--") for part in split(word, known)]
             now = [part for part, unknown in files if not unknown]
             missing, initrd, several = missing or initrd is not None and initrd != now, now, several or len(files) > 1
     if linux is None:
-        return None, False
+        return None, hidden
     values, arguments, changed, left = {}, [], 0, []
     named = re.compile(rf"(?<![\w.-]){re.escape(old.split('.')[0])}(?![\w-])", re.I) if old else None
     for argument in linux[1:]:
@@ -667,10 +731,10 @@ def entry_of(title, group, body, known, old, new):
         arguments.append(argument)
     if not values or any(word in ("rescue", "inst.rescue") for word in arguments):
         return None, not values and "memtest" not in linux[0].casefold()
-    missing = missing or any(MAC in value for value in values.values())             # a kickstart file for every card
+    missing = missing or hidden or any(MAC in value for value in values.values())             # a kickstart file for every card
     why = ("variables" if missing else "no_kickstart" if "ks" not in values else "unsafe" if not all(SAFE.fullmatch(word) for word in arguments)
            else "address" if not WEB.fullmatch(values["ks"]) or not WEB.fullmatch(values.get("repo", ""))
-           else "two_disks" if several else "")
+           else "two_disks" if several else "some" if some else "")
     digest = hashlib.sha256("\n".join([group, title, linux[0], *arguments]).encode()).hexdigest()[:12]
     return {"id": digest, "title": title, "group": group, "kernel": linux[0], "initrd": (initrd or [])[:4], "args": arguments, "repo": values.get("repo", ""),
             "ks": values.get("ks", ""), "changed": changed, "left": left[:5], "why": why, "ks_sha": ""}, True
@@ -680,7 +744,7 @@ def follow_menu(text, old, new, known=None, parts=None, at=""):
     """(the images of a grub.cfg, the other files it names, the titles of the entries that are left out), as GRUB makes them of it
     with these variables. parts: {path: text} of the files that are there: each is read where a command names it. at: the place
     of the menu itself."""
-    images, files, others, parts, opened, left = {}, [], [], {**(parts or {}), at: text}, set(), []
+    images, files, others, parts, opened, left, loose = {}, [], [], {**(parts or {}), at: text}, set(), [], []          # loose: kernels outside of any entry
 
     def other(command, known, group, inside):
         """The file a command names. "source" goes on in it with the same variables; "configfile" opens a menu of its own, which
@@ -696,8 +760,8 @@ def follow_menu(text, old, new, known=None, parts=None, at=""):
             known.lost()
 
     def settle(known):
-        """What is run when somebody chooses it has the values of the end of its menu."""
-        for run in known.later:
+        """What is run when somebody chooses it has the values of the end of its menu, which must come up for that."""
+        for run in [] if known.over else known.later:
             run()
 
     def follow(text, known, group, inside):
@@ -726,13 +790,15 @@ def follow_menu(text, old, new, known=None, parts=None, at=""):
                 if images.get(image["id"], {"why": "some"})["why"] == "some":           # it may stand elsewhere too, for every server
                     images[image["id"]] = image
             elif any(line[0] in READS and len(line) > 1 for line in body):
-                own = Values(known)
+                own, before = Values(known), len(loose)
                 own.for_some = some
                 for line in body:
                     own.take(line)
                     if line[0] in READS and len(line) > 1 and not own.void:
                         other(line, own, under, inside)
                 settle(own)
+                if left_out or len(loose) > before:             # the file that it reads starts one
+                    others.append(title)
             elif left_out:
                 others.append(title)
 
@@ -745,7 +811,7 @@ def follow_menu(text, old, new, known=None, parts=None, at=""):
         def walk(at, group, known, nested):
             while at < len(commands):
                 command, follows = commands[at], commands[at + 1] if at + 1 < len(commands) else None
-                if known.void and command[0] not in (*OPENS, "elif", "else", *CLOSES):
+                if command[0] == "return" or known.void and command[0] not in (*OPENS, "elif", "else", *CLOSES):               # only an entry and a function return
                     at += 1
                 elif command == ["}"]:
                     if nested:
@@ -758,13 +824,17 @@ def follow_menu(text, old, new, known=None, parts=None, at=""):
                     at = after
                 elif command[0] == "function" and len(command) > 1:
                     body, at = block(at + 1)
-                    known.functions[command[1]] = sorted({name for line in body for name in known.sets(line)[0]})
+                    known.functions[command[1]] = [*known.functions.get(command[1], []), *body]
                 elif command == ["{"]:
                     at = walk(at + 1, group, known, True)
                 else:
                     known.take(command)
                     if command[0] in READS and len(command) > 1:
                         other(command, known, group, inside)
+                    elif any(line[0] in ("menuentry", "submenu") for line in known.runs(command[0])):               # a function that makes entries
+                        others.append(tidy(" ".join(expand(word, known)[0] for word in command), 160))
+                    elif known.loads(command):
+                        loose.append(command)
                     at += 1
             return at
         walk(0, group, known, False)
@@ -776,8 +846,11 @@ def follow_menu(text, old, new, known=None, parts=None, at=""):
         same = (path, known.for_some, *sorted((name, value) for name, value in known.items() if name != "config_directory" and name not in known.unsure))
         if path in parts and same not in opened:
             opened.add(same)
+            before = len(loose)
             follow(parts[path], known, group, (*inside, path))
             settle(known)
+            if group and len(loose) > before:
+                others.append(group)
     return list(images.values())[:MENU_ENTRIES], list(dict.fromkeys(files))[:MENU_FILES], others[:MENU_ENTRIES]
 
 

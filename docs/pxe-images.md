@@ -20,7 +20,8 @@ As long as a server was not read, an Operator finds **Read it now** in its windo
 activity**, a Viewer sees nothing about it there, and the file has no such column.
 
 **An image is an entry of the menu that names a repository (`inst.repo`) or a kickstart file (`inst.ks`).** Other entries that
-start a system, such as another installer's, are only named under the list, as left out.
+start a system are only named under the list, as left out: another installer's, or one whose kernel line does not stand in the
+entry itself but in a function of the menu or in a file that holds nothing else.
 
 **What is from before says so.** When a server cannot be read any more, what was read of it stays, with the reason and the date
 under it. When it refuses the sign-in or its host key changed, it may have been installed anew: then the image is shown in grey
@@ -242,9 +243,10 @@ Such an image stands in grey in the list, with the reason:
 
 - it has no kickstart file: its installer would wait for somebody at the screen;
 - its repository or its kickstart file has no `http` or `https` address;
-- its entry has values that only the server's own start from the network settles, for example one that an `if` of the menu sets;
+- its entry has values that only the server's own start from the network settles, for example one that an `if` or a loop of the
+  menu sets;
 - the menu has it only for some servers: it stands under a condition that asks for something else than UEFI or BIOS, such as the
-  address of the network card;
+  address of the network card, or its entry asks for that itself;
 - its installer starts with more than one first disk (`initrd`);
 - its arguments have characters that the site does not pass on.
 

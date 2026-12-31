@@ -176,7 +176,7 @@ test("two entries with one title have names of their own; under its group's head
 
 test("the entries that are left out are named, so that nobody takes the list for the whole menu", () => {
   assert.deepEqual([leftOutText([]), leftOutText(undefined)], ["", ""]);
-  assert.equal(leftOutText(["Ubuntu 24.04", "Local disk"]), "Left out, because no repository and no kickstart file is named there: Ubuntu 24.04, Local disk");
+  assert.equal(leftOutText(["Ubuntu 24.04", "Local disk"]), "Left out, because no repository and no kickstart file was found there: Ubuntu 24.04, Local disk");
   assert.match(leftOutText(Array.from({ length: 11 }, (_, n) => `Entry ${n}`)), /Entry 6, Entry 7 and 3 more$/);
 });
 

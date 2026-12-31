@@ -112,7 +112,7 @@ const MARKER = 'LOCAL PREVIEW - TEST DATA', PASSWORD = 'test-password-123', PAGE
   const IMAGES = ['Fedora 41 for a rack Only the PXE server knows some of its values', 'RHEL 9.4 dev on 1 server', 'RHEL 9.4 bring-up on 1 server', 'RHEL 8.10 lab on 1 server', 'Rocky 9.5 lab', 'Rocky 9.5 by hand It has no kickstart file, so its installer would wait at the screen'];
   assert.deepEqual(await entries(), IMAGES, 'what stands in no group comes first');
   await menu.getByText(/^6 images, read at \d\d:\d\d$/).waitFor();
-  await menu.getByText('Left out, because no repository and no kickstart file is named there: Ubuntu 24.04 autoinstall', { exact: true }).waitFor();
+  await menu.getByText('Left out, because no repository and no kickstart file was found there: Ubuntu 24.04 autoinstall', { exact: true }).waitFor();
   pass('PAGE-3 the menu in its groups, with how many servers have each image, and what is left out');
 
   await row(page, 'opt11').getByRole('link', { name: 'OPT11' }).click();
